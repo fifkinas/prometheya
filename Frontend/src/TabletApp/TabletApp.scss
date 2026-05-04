@@ -1,0 +1,216 @@
+/* =========================================
+   ЭКРАН И КОНТЕЙНЕРЫ
+   ========================================= */
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 32px;
+
+  /* СЕНЬОР-ФИКС 1: Убрали глобальную анимацию отсюда!
+     Если тебе нужно плавное появление при самом первом входе,
+     делай это через React (framer-motion или CSSTransition),
+     иначе при каждом обновлении стейта (счетчика) экран будет моргать. */
+}
+
+.qr-container {
+  /* СЕНЬОР-ФИКС 2: GPU-оптимизированная пульсация */
+  position: relative; /* Нужно для псевдоэлемента */
+  background-color: var(--bg);
+  padding: 32px;
+  border-radius: 24px;
+  margin-bottom: 40px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--border);
+
+  /* Убираем анимацию box-shadow с самого элемента */
+  z-index: 1;
+
+  /* Делаем пульсацию через ::after (Аппаратное ускорение) */
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0.4);
+    z-index: -1;
+    animation: gpuPulse 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    /* Указываем браузеру, что будем менять, чтобы он выделил слой на видеокарте */
+    will-change: transform, opacity, box-shadow;
+  }
+}
+
+/* =========================================
+   ВЫБОР РОЛИ (Тактильные кнопки)
+   ========================================= */
+.role-grid {
+  display: flex;
+  gap: 32px;
+  width: 90%;
+  max-width: 900px;
+  height: 45vh;
+}
+
+.role-square {
+  flex: 1;
+  border: none;
+  border-radius: 32px;
+  font-size: 3.5rem;
+  font-weight: 700;
+  color: white;
+  cursor: pointer;
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.15), inset 0 4px 0 rgba(255, 255, 255, 0.2);
+  transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.1s;
+
+  /* СЕНЬОР-ФИКС 3: Обязательно для планшетов! */
+  user-select: none; /* Чтобы при быстрых кликах не выделялся текст внутри кнопки */
+  -webkit-tap-highlight-color: transparent; /* Убирает синий квадрат при тапе на Android */
+  touch-action: manipulation; /* Убирает 300ms задержку клика в мобильных браузерах */
+
+  &:active {
+    transform: scale(0.96) translateY(4px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1), inset 0 2px 0 rgba(255, 255, 255, 0.1);
+  }
+}
+
+.role-solder {
+  background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+}
+
+.role-welder {
+  background: linear-gradient(135deg, #f6d365 0%, #fda085 100%);
+}
+
+/* =========================================
+   БЛОК СЧЕТЧИКА (+ / -)
+   ========================================= */
+.amount-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 48px;
+  margin-bottom: 50px;
+  background: var(--social-bg);
+  padding: 20px 40px;
+  border-radius: 40px;
+  box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
+}
+
+.circle-btn {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  border: none;
+  background: var(--bg);
+  color: var(--text-h);
+  font-size: 3.5rem;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.08);
+  transition: transform 0.1s, box-shadow 0.1s;
+
+  /* Тач-оптимизации */
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+
+  &:active {
+    transform: scale(0.9) translateY(2px);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    background: var(--border);
+  }
+}
+
+.amount-display {
+  font-size: 7rem;
+  font-weight: 800;
+  color: var(--text-h);
+  min-width: 200px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* =========================================
+   ГЛАВНАЯ КНОПКА "ПЕЧАТЬ"
+   ========================================= */
+.print-btn {
+  width: 80%;
+  max-width: 500px;
+  padding: 32px;
+  font-size: 2.8rem;
+  border: none;
+  border-radius: 24px;
+  background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+  color: white;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  cursor: pointer;
+  box-shadow: 0 16px 32px rgba(56, 239, 125, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.3);
+  transition: all 0.1s ease-out;
+
+  /* Тач-оптимизации */
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+
+  &:active {
+    transform: scale(0.96) translateY(5px);
+    box-shadow: 0 8px 16px rgba(56, 239, 125, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+}
+
+/* =========================================
+   СТАТУС БАР И ТЕКСТЫ
+   ========================================= */
+.status-huge-text {
+  font-size: 4.5rem;
+  font-weight: 800;
+  color: var(--text-h);
+  margin-bottom: 20px;
+  /* Убрал slideUp анимацию отсюда, чтобы статус менялся мгновенно и без рывков */
+}
+
+.status-bar {
+  padding: 10px 20px;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  text-transform: uppercase;
+  color: white;
+  border-radius: 12px 12px 0 0;
+  box-shadow: 0 -4px 10px rgba(0,0,0,0.05);
+  transition: background-color 0.4s;
+}
+
+.status-online {
+  background-color: #10b981;
+}
+
+.status-offline {
+  background-color: #ef4444;
+}
+
+/* =========================================
+   KEYFRAMES (Оптимизированные)
+   ========================================= */
+@keyframes gpuPulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0.7);
+  }
+  70% {
+    transform: scale(1.05);
+    opacity: 0;
+    box-shadow: 0 0 0 20px rgba(170, 59, 255, 0);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0);
+  }
+}

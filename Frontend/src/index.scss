@@ -1,0 +1,196 @@
+:root {
+  /* Базовые цвета (с улучшенным контрастом для текста) */
+  --text: #374151;     /* Плотный темно-серый для отличной читаемости */
+  --text-h: #111827;   /* Почти черный для заголовков */
+  --bg: #ffffff;
+  --border: #e5e4e7;
+  --code-bg: #f3f4f6;
+
+  /* Сочные акценты */
+  --accent: #aa3bff;
+  --accent-gradient: linear-gradient(135deg, #aa3bff 0%, #ff5e62 100%);
+  --accent-bg: rgba(170, 59, 255, 0.08);
+  --accent-border: rgba(170, 59, 255, 0.3);
+  --social-bg: rgba(244, 243, 236, 0.6);
+
+  /* Многослойные "дорогие" тени */
+  --shadow:
+    0 20px 25px -5px rgba(0, 0, 0, 0.05),
+    0 8px 10px -6px rgba(0, 0, 0, 0.01);
+  --glow: 0 0 20px rgba(170, 59, 255, 0.15);
+
+  /* Шрифты */
+  --sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --heading: 'Inter', system-ui, -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
+
+  /* Тайминги для анимаций */
+  --transition-theme: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-hover: 0.2s ease-out;
+
+  /* ИСПРАВЛЕНО: Плотный интерлиньяж (1.4) и базовый размер 16px */
+  font: 16px/1.4 var(--sans);
+  letter-spacing: normal; /* Убрали лишнюю разрядку букв */
+  color-scheme: light dark;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  @media (max-width: 1024px) {
+    font-size: 15px; /* Чуть меньше для планшетов */
+  }
+}
+
+/* 🌙 ТЕМНАЯ ТЕМА (с плавным переходом) */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #a1a1aa;
+    --text-h: #f9fafb;
+    --bg: #0d0e12;
+    --border: #27272a;
+    --code-bg: #18181b;
+    --accent: #c084fc;
+    --accent-gradient: linear-gradient(135deg, #c084fc 0%, #ff8a8f 100%);
+    --accent-bg: rgba(192, 132, 252, 0.1);
+    --accent-border: rgba(192, 132, 252, 0.4);
+    --social-bg: rgba(39, 39, 42, 0.6);
+    --shadow:
+      0 20px 25px -5px rgba(0, 0, 0, 0.5),
+      0 8px 10px -6px rgba(0, 0, 0, 0.3);
+    --glow: 0 0 30px rgba(192, 132, 252, 0.2);
+  }
+
+  #social .button-icon {
+    filter: invert(1) brightness(2);
+    transition: filter var(--transition-theme);
+  }
+}
+
+/* =========================================
+   ГЛОБАЛЬНЫЕ СТИЛИ И ПЛАВНАЯ СМЕНА ТЕМ
+   ========================================= */
+body, html {
+  margin: 0;
+  transition: background-color var(--transition-theme), color var(--transition-theme);
+}
+
+#root {
+  width: 1126px;
+  max-width: 100%;
+  margin: 0 auto;
+  text-align: center;
+  border-inline: 1px solid var(--border);
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 0 20px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  transition: border-color var(--transition-theme), background-color var(--transition-theme), box-shadow var(--transition-theme);
+
+  animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* =========================================
+   ТИПОГРАФИКА: ПЛОТНАЯ И ЧИТАЕМАЯ
+   ========================================= */
+h1, h2 {
+  font-family: var(--heading);
+  font-weight: 700; /* Жирные заголовки для контраста с текстом */
+  color: var(--text-h);
+  transition: color var(--transition-theme);
+}
+
+h1 {
+  font-size: 46px; /* Оптимальный размер */
+  letter-spacing: -1px; /* Сбиваем буквы плотнее */
+  margin: 24px 0 16px; /* Убрали лишний "воздух" */
+
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+
+  opacity: 0;
+  animation: fadeUpText 0.8s 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+
+  @media (max-width: 1024px) {
+    font-size: 32px;
+    margin: 16px 0 12px;
+  }
+}
+
+h2 {
+  font-size: 22px;
+  line-height: 1.2;
+  margin: 0 0 8px; /* Прижали к тексту под ним */
+  opacity: 0;
+  animation: fadeUpText 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+
+  @media (max-width: 1024px) {
+    font-size: 20px;
+  }
+}
+
+p {
+  margin: 0 0 12px; /* Аккуратный отступ между абзацами */
+  opacity: 0;
+  animation: fadeUpText 0.8s 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* =========================================
+   КОДОВЫЕ БЛОКИ И СЧЕТЧИКИ
+   ========================================= */
+code, .counter {
+  font-family: var(--mono);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  color: var(--text-h);
+  transition: background-color var(--transition-theme), color var(--transition-theme), border-color var(--transition-theme);
+}
+
+code {
+  font-size: 14px;
+  line-height: 1.4;
+  padding: 4px 10px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.02);
+
+  &:hover {
+    border-color: var(--accent-border);
+    background: var(--accent-bg);
+  }
+}
+
+/* =========================================
+   КЛЮЧЕВЫЕ КАДРЫ (KEYFRAMES)
+   ========================================= */
+@keyframes fadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeUpText {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}

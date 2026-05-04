@@ -1,0 +1,43 @@
+services:
+  # -----------------------------------------------------
+  # Сервис Бэкенда (Python FastAPI)
+  # -----------------------------------------------------
+  backend:
+    build: 
+      context: ./Backend # Путь к папке с бэкендом (с учетом регистра)
+      dockerfile: Dockerfile
+    container_name: prometheya_backend
+    ports:
+      - "8000:8000" # Пробрасываем порт 8000 наружу
+    restart: unless-stopped # Автоматически перезапускать при падении или перезагрузке сервера
+    command: sh -c "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000"
+    volumes:
+      - ./Backend/factory.db:/app/factory.db
+      - ./Backend/logs:/app/logs
+    networks: # (Опционально) Изолированная сеть для безопасности
+      - prometeya-network
+    # --- НАСТРОЙКИ ДЛЯ LINUX MINT ---
+    environment:
+      - PRINTER_DEVICE=/dev/usb/lp2
+    devices:
+      - "/dev/usb/lp2:/dev/usb/lp2"
+
+  # -----------------------------------------------------
+  # Сервис Фронтенда (React/Nginx)
+  # -----------------------------------------------------
+  frontend:
+    build: 
+      context: ./Frontend # Путь к папке с фронтендом (убедитесь в правильности регистра)
+      dockerfile: Dockerfile
+    container_name: prometheya_frontend
+    ports:
+      - "3000:80" # Пробрасываем порт: на локальной машине 3000, в контейнере Nginx слушает 80
+    depends_on:
+      - backend # Говорим Докеру: "Сначала запусти бэкенд, потом фронтенд"
+    restart: unless-stopped
+    networks:
+      - prometeya-network
+
+networks:
+  prometeya-network:
+    driver: bridge

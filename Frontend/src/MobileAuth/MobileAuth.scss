@@ -1,0 +1,189 @@
+/* =========================================
+   БАЗОВЫЙ КОНТЕЙНЕР И АНИМАЦИЯ ВХОДА
+   ========================================= */
+.mobile-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  /* Добавим безопасные зоны для iPhone (челки и полоска внизу) */
+  padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom) 24px;
+  box-sizing: border-box;
+  background-color: var(--bg-main); /* Светлый фон из глобальной темы */
+
+  /* Плавное появление всего экрана */
+  animation: mobileFadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.form-wrapper {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.mobile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 360px;
+
+  /* Каскадное появление дочерних элементов */
+  & > * {
+    opacity: 0;
+    animation: slideUpFade 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  /* Задержки для эффекта лесенки (stagger effect) */
+  & > :nth-child(1) { animation-delay: 0.1s; }
+  & > :nth-child(2) { animation-delay: 0.2s; }
+  & > :nth-child(3) { animation-delay: 0.3s; }
+  & > :nth-child(4) { animation-delay: 0.4s; }
+}
+
+/* =========================================
+   ПОЛЯ ВВОДА (Premium Inputs)
+   ========================================= */
+.mobile-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 18px 20px;
+  font-size: 1.1rem;
+  border-radius: 16px; /* Более мягкие углы */
+  border: 1px solid var(--border, #e5e7eb);
+  background-color: var(--bg-card, #ffffff);
+  color: var(--text-main, #111827);
+  outline: none;
+  /* Легкая тень для объема */
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
+  transition: all 0.2s ease-out;
+
+  /* Эффект Apple при фокусе (Focus Ring) */
+  &:focus {
+    border-color: var(--accent-blue, #3b82f6);
+    box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15), 0 2px 4px rgba(0, 0, 0, 0.02);
+    transform: translateY(-1px);
+  }
+
+  &::placeholder {
+    color: #9ca3af;
+  }
+}
+
+/* =========================================
+   КНОПКА ОТПРАВКИ (Call to Action)
+   ========================================= */
+.mobile-submit {
+  width: 100%;
+  padding: 20px;
+  font-size: 1.2rem;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: white;
+  border: none;
+  border-radius: 16px;
+  font-weight: 700;
+  margin-top: 12px;
+  cursor: pointer;
+  box-shadow: 0 8px 16px rgba(16, 185, 129, 0.25);
+  transition: transform 0.15s, box-shadow 0.15s;
+
+  &:active {
+    transform: scale(0.97) translateY(2px);
+    box-shadow: 0 4px 8px rgba(16, 185, 129, 0.15);
+  }
+}
+
+/* =========================================
+   ОГРОМНЫЙ КОД / НОМЕР (OTP Style)
+   ========================================= */
+.huge-number {
+  font-size: 5rem;
+  font-weight: 900;
+  letter-spacing: 4px;
+  padding: 20px 40px;
+  /* Эффект выдавленности (Neumorphism-lite) */
+  background: var(--bg-main, #f3f4f6);
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 28px;
+  margin: 24px 0;
+  color: var(--text-h, #111827);
+  box-shadow: inset 0 4px 6px rgba(0, 0, 0, 0.04), inset 0 -2px 4px rgba(255, 255, 255, 0.8);
+  font-variant-numeric: tabular-nums;
+
+  /* Эффектный градиент на самом тексте цифр */
+  background: linear-gradient(135deg, #1f2937 0%, #4b5563 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* =========================================
+   НИЖНИЕ ССЫЛКИ
+   ========================================= */
+.bottom-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin-top: 32px;
+
+  &.single-link {
+    margin-top: 20px;
+  }
+
+  .text-link {
+    background: transparent;
+    border: none;
+    color: var(--text-dim, #6b7280);
+    font-size: 15px;
+    cursor: pointer;
+    padding: 8px 16px; /* Увеличили зону клика для пальца */
+    font-weight: 500;
+    border-radius: 8px;
+    transition: all 0.2s ease;
+
+    /* На мобилках hover работает странно, но для планшетов/десктопов оставляем */
+    &:hover {
+      color: var(--text-main, #111827);
+      background-color: rgba(0, 0, 0, 0.03);
+    }
+
+    &:active {
+      transform: scale(0.95);
+      background-color: rgba(0, 0, 0, 0.06);
+    }
+
+    &.highlight {
+      color: var(--accent-blue, #3b82f6);
+      font-weight: 600;
+    }
+  }
+
+  .divider {
+    width: 40px;
+    height: 3px;
+    border-radius: 2px;
+    background-color: var(--border, #e5e7eb);
+  }
+}
+
+/* =========================================
+   АНИМАЦИИ (Keyframes)
+   ========================================= */
+@keyframes mobileFadeIn {
+  from { opacity: 0; background-color: #ffffff; }
+  to { opacity: 1; background-color: var(--bg-main); }
+}
+
+@keyframes slideUpFade {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

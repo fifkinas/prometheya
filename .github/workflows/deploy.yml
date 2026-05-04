@@ -1,0 +1,37 @@
+name: Deploy Prometheya to Local Server
+
+# Запускаем этот скрипт только при пуше в ветку main
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  deploy:
+    # ВАЖНО: Здесь мы используем метки, которые ты задал при настройке раннера!
+    runs-on: [self-hosted, Linux, X64, prod]
+
+    steps:
+      # Шаг 1: GitHub скачивает последнюю версию твоего кода на сервер
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Шаг 2: Создаем файл .env (если он нужен твоему бэкенду)
+      # Мы можем хранить секреты в настройках GitHub и передавать их сюда безопасно.
+      # Пока закомментируем, если секретов нет.
+      - name: Create .env file
+        run: |
+           echo "DATABASE_URL=sqlite:///./factory.db" > ./Backend/.env
+           echo "SECRET_KEY=${{ secrets.SECRET_KEY }}" >> ./Backend/.env
+
+      # Шаг 3: Собираем и запускаем контейнеры через Docker Compose
+      - name: Build and Start Docker Containers
+        run: |
+          docker compose down 
+          docker compose up -d --build
+
+      # Шаг 4: Очистка системы от мусора (старых неиспользуемых образов)
+      - name: Prune old Docker images
+        run: docker image prune -f
+
+
+        # e5f0e7149706db55cd45cd8f0e06104b2a4dbb5ba20b097bf261d0f81dbd94be
