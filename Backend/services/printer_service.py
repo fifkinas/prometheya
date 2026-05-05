@@ -18,7 +18,6 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
     specific_x = 2 if is_it_welder else 10
 
     setup_commands = (
-        f"~R30\r\n"
         f"^Q20,3\r\n"
         f"^W30\r\n"
         f"^H19\r\n"
@@ -69,9 +68,7 @@ def send_to_printer(ezpl_bytes: bytes):
 
     with open(PRINTER_DEVICE, "wb") as printer_file:
         printer_file.write(ezpl_bytes)
-        # flush и os.fsync гарантируют, что данные ушли из буфера прямо в кабель
         printer_file.flush()
-        os.fsync(printer_file.fileno())
 
 
 async def print_worker():
