@@ -12,21 +12,47 @@ PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
 
 
 def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[bytes, str]:
-    """Генерирует чистые байты EZPL команд для Godex G500"""
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
     specific_x = 5 if is_it_welder else 20
 
-    ezpl_command = (
+    setup_commands = (
+        f"~R30\r\n"
         f"^Q20,3\r\n"
         f"^W30\r\n"
         f"^H19\r\n"
-        f"^P{amount}\r\n"
-        f"^L\r\n"
-        f"AG,{specific_x},34,1,1,0,0,{final_text}\r\n"
-        f"E\r\n"
+        f"^P1\r\n"
     )
+
+    labels_commands = ""
+    for i in range(1, amount + 1):
+
+        counter_text = str(i)
+
+        # МАГИЯ GOLABEL: Вычисляем координату X для правого края
+        # 230 - это правая граница (в точках) для этикетки 30мм.
+        # 15 - это ширина одного символа шрифта G в точках.
+        counter_x = 230 - (len(counter_text) * 15)
+
+        labels_commands += (
+            f"^L\r\n"
+
+            # Основной текст (Св_010)
+            # Формат команды: AG, X, Y, X-zoom, Y-zoom, gap, Поворот, Текст
+            # Поворот = 2 (это 180 градусов!). X и Y возможно придется чуть-чуть 
+            # подвигать под твои идеальные пропорции.
+            f"AG,{specific_x},130,1,1,0,2,{final_text}\r\n"
+
+            # Наш счетчик с динамическим выравниванием вправо!
+            # Он тоже перевернут (2)
+            f"AG,{counter_x},30,1,1,0,2,{counter_text}\r\n"
+
+            f"E\r\n"
+        )
+
+    ezpl_command = setup_commands + labels_commands
+
     return ezpl_command.encode('cp1251'), final_text
 
 
@@ -92,6 +118,16 @@ async def print_worker():
             await websocket.send_json({
                 "type": "print_error",
                 "message": "Принтер не подключен к серверу по USB!"
+            })
+
+        except OSError as e:
+            logger.error(f"[ОШИБКА] Сбой связи с USB. Кабель отошел во время печати? {e}")
+            if log_entry:
+                log_entry.status = "Ошибка связи (Кабель)"
+                db.commit()
+            await websocket.send_json({
+                "type": "print_error",
+                "message": "Ошибка USB-кабеля. Проверьте соединение с принтером!"
             })
 
         except Exception as e:
