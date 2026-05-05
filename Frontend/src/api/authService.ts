@@ -1,4 +1,4 @@
-const API_BASE = 'http://192.168.0.100:8000/api/v1/auth';
+const API_BASE = '/api/v1/auth';
 
 export const authApi = {
   // Проверка, привязан ли уже кто-то к этой сессии
