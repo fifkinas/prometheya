@@ -26,7 +26,11 @@ jobs:
       # Шаг 3: Собираем и запускаем контейнеры через Docker Compose
       - name: Build and Start Docker Containers
         run: |
+          docker rm -f prometheya_backend || true
+          docker rm -f prometheya_frontend || true
+          
           docker compose down --remove-orphans
+          
           docker compose up -d --build
 
       # Шаг 4: Очистка системы от мусора (старых неиспользуемых образов)
