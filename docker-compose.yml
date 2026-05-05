@@ -18,9 +18,9 @@ services:
       - prometeya-network
     # --- НАСТРОЙКИ ДЛЯ LINUX MINT ---
     environment:
-      - PRINTER_DEVICE=/dev/usb/lp2
+      - PRINTER_DEVICE=/dev/usb/lp0
     devices:
-      - "/dev/usb/lp2:/dev/usb/lp2"
+      - "/dev/usb/lp0:/dev/usb/lp0"
 
   # -----------------------------------------------------
   # Сервис Фронтенда (React/Nginx)
