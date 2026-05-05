@@ -4,7 +4,8 @@ import type { ServerMessage, AppStep, Role } from '../types.ts';
 import './TabletApp.scss';
 
 // Идеально вынести эти значения в .env файл (например: import.meta.env.VITE_WS_URL)
-const WS_URL = 'ws://192.168.0.109:8000/ws';
+const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${wsProtocol}//${location.host}/ws`;
 const FRONTEND_URL = 'http://192.168.0.109:3000';
 
 export default function TabletApp() {

@@ -1,4 +1,17 @@
 services:
+  db:
+    image: postgres:15-alpine
+    container_name: prometheya_postgres
+    restart: unless-stopped
+    # Докер сам прочитает логин, пароль и имя базы из этого файла:
+    env_file:
+      - ./Backend/.env
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - prometeya-network
   # -----------------------------------------------------
   # Сервис Бэкенда (Python FastAPI)
   # -----------------------------------------------------
@@ -9,18 +22,21 @@ services:
     container_name: prometheya_backend
     ports:
       - "8000:8000" # Пробрасываем порт 8000 наружу
+    depends_on:
+      - db
     restart: unless-stopped # Автоматически перезапускать при падении или перезагрузке сервера
     command: sh -c "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port 8000"
+    env_file:
+      - ./Backend/.env
     volumes:
-      - ./Backend/factory.db:/app/factory.db
       - ./Backend/logs:/app/logs
-    networks: # (Опционально) Изолированная сеть для безопасности
-      - prometeya-network
     # --- НАСТРОЙКИ ДЛЯ LINUX MINT ---
     environment:
-      - PRINTER_DEVICE=/dev/usb/lp0
+      - PRINTER_DEVICE=/dev/godex
     devices:
-      - "/dev/usb/lp0:/dev/usb/lp0"
+      - "/dev/godex:/dev/godex"
+    networks: # (Опционально) Изолированная сеть для безопасности
+      - prometeya-network
 
   # -----------------------------------------------------
   # Сервис Фронтенда (React/Nginx)
@@ -41,3 +57,6 @@ services:
 networks:
   prometeya-network:
     driver: bridge
+
+volumes:
+  pgdata:

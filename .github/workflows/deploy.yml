@@ -18,18 +18,32 @@ jobs:
       # Шаг 2: Создаем файл .env (если он нужен твоему бэкенду)
       # Мы можем хранить секреты в настройках GitHub и передавать их сюда безопасно.
       # Пока закомментируем, если секретов нет.
-      - name: Create .env file
+      - name: Create .env file securely
         run: |
-           echo "DATABASE_URL=sqlite:///./factory.db" > ./Backend/.env
-           echo "SECRET_KEY=${{ secrets.SECRET_KEY }}" >> ./Backend/.env
+            echo "POSTGRES_USER=admin" > ./Backend/.env
+            # Гитхаб подставит пароль из настроек, никто его не увидит в логах!
+            echo "POSTGRES_PASSWORD=${{ secrets.PROD_DB_PASSWORD }}" >> ./Backend/.env
+            echo "POSTGRES_DB=factory_db" >> ./Backend/.env
+            echo "DATABASE_URL=postgresql://admin:${{ secrets.PROD_DB_PASSWORD }}@db:5432/factory_db" >> ./Backend/.env
 
       # Шаг 3: Собираем и запускаем контейнеры через Docker Compose
       - name: Build and Start Docker Containers
         run: |
           docker rm -f prometheya_backend || true
           docker rm -f prometheya_frontend || true
-          
           docker compose down --remove-orphans
+          
+          # --- УМНАЯ ПРОВЕРКА БАЗЫ ДАННЫХ ---
+          # 1. Если Докер ранее по ошибке создал папку вместо файла - удаляем папку и создаем файл
+          if [ -d "./Backend/factory.db" ]; then
+              rm -rf ./Backend/factory.db
+              touch ./Backend/factory.db
+          # 2. Если базы вообще не существует (самый первый деплой) - создаем пустой файл
+          elif [ ! -f "./Backend/factory.db" ]; then
+              touch ./Backend/factory.db
+          fi
+          # Если файл базы уже существует, bash просто проигнорирует этот блок. 
+          # Твои данные останутся целыми и невредимыми!
           
           docker compose up -d --build
 
@@ -38,4 +52,3 @@ jobs:
         run: docker image prune -f
 
 
-        # e5f0e7149706db55cd45cd8f0e06104b2a4dbb5ba20b097bf261d0f81dbd94be
