@@ -52,7 +52,7 @@ class ConnectionManager:
 
 
     async def broadcast(self, message: dict):
-        for connections in self.active_connections:
+        for connections in list(self.active_connections):
             try:
                 await connections.send_json(message)
             except Exception as e:
