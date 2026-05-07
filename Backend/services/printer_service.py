@@ -15,7 +15,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
-    specific_x = 5 if is_it_welder else 20
+    specific_x = 2 if is_it_welder else 20
 
     setup_commands = (
         f"^Q20,2\r\n"
