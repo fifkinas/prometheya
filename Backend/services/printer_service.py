@@ -25,7 +25,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
     )
 
     labels_commands = ""
-    for i in range(start_from, amount + 1):
+    for i in range(start_from, amount + start_from):
         counter_text = str(i)
 
         counter_x = 230 - (len(counter_text) * 20)
