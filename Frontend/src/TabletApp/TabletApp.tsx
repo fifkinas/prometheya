@@ -138,11 +138,11 @@ export default function TabletApp() {
                             <div className="qr-container">
                                 <QRCodeSVG value={`${FRONTEND_URL}/auth?session=${wsSessionId}`} size={300}/>
                             </div>
-                            <h2 style={{color: '#aaa'}}>Отсканируйте код с телефона</h2>
+                            <h2 style={{color: '#aaa'}}>Відскануйте QR-код з телефона</h2>
                         </>
                     ) : (
                         <div className="status-huge-text" style={{color: '#f44336'}}>
-                            ОЖИДАНИЕ СЕРВЕРА...
+                            ОЧІКУВАННЯ СЕРВЕРА...
                         </div>
                     )}
                 </div>
@@ -150,7 +150,7 @@ export default function TabletApp() {
 
             {currentStep === 'ROLE_SELECT' && (
                 <div className="screen">
-                    <h1 style={{fontSize: '3rem', marginBottom: '50px'}}>Кто вы сегодня?</h1>
+                    <h1 style={{fontSize: '3rem', marginBottom: '50px'}}>Хто вы сьогодні?</h1>
                     <div className="role-grid">
                         <button className="role-square role-solder" onClick={() => {
                             setRole('solderer');
@@ -160,12 +160,12 @@ export default function TabletApp() {
                         <button className="role-square role-welder" onClick={() => {
                             setRole('welder');
                             setCurrentStep('AMOUNT_SELECT');
-                        }}>Сварщик
+                        }}>Зварщик
                         </button>
                     </div>
 
                     <button
-                      style={{ marginTop: '50px', padding: '15px 40px', fontSize: '1.5rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
+                      style={{ marginTop: '50px', padding: '15px 40px', fontSize: '1.5rem', backgroundColor: '#b5b5b5', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
                       onClick={resetToStart}
                       >
                       Назад к QR
@@ -176,10 +176,10 @@ export default function TabletApp() {
 
             {currentStep === 'AMOUNT_SELECT' && (
                 <div className="screen">
-                  <h1 style={{ fontSize: '2.5rem', marginBottom: '30px', color: '#aaa' }}>Параметры печати</h1>
+                  <h1 style={{ fontSize: '2.5rem', marginBottom: '30px', color: '#aaa' }}>Параметри друку</h1>
 
                   <div style={{ marginBottom: '30px' }}>
-                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Количество наклеек:</h2>
+                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
                      <div className="amount-wrapper">
                        <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, a - 1))}>-</button>
                        <div className="amount-display">{amount}</div>
@@ -189,7 +189,7 @@ export default function TabletApp() {
 
                   {/* НОВОЕ ПОЛЕ ВВОДА: НАЧАТЬ С НОМЕРА */}
                   <div style={{ marginBottom: '50px' }}>
-                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Начать с номера:</h2>
+                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
                      <input
                         type="number"
                         inputMode="numeric"
@@ -202,7 +202,7 @@ export default function TabletApp() {
                      />
                   </div>
 
-                  <button className="print-btn" onClick={handlePrint} style={{ marginBottom: '20px' }}>РАСПЕЧАТАТЬ</button>
+                  <button className="print-btn" onClick={handlePrint} style={{ marginBottom: '20px' }}>РОЗДРУКУВАТИ</button>
 
                   {/* НОВАЯ КНОПКА: ВОЗВРАТ К РОЛЯМ */}
                   <div>
@@ -210,7 +210,7 @@ export default function TabletApp() {
                       style={{ padding: '15px 40px', fontSize: '1.2rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
                       onClick={() => { setCurrentStep('ROLE_SELECT'); setRole(null); setStartFrom(1); }}
                     >
-                      Назад к выбору роли
+                      Назад до вибору ролі
                     </button>
                   </div>
                 </div>

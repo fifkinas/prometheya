@@ -144,7 +144,7 @@ export default function MobileAuth() {
     <div className="mobile-container registration-view">
       {view === 'login_phone' && (
         <div className="form-wrapper">
-          <h2 className="form-title">Вход в систему</h2>
+          <h2 className="form-title">Вхід у систему</h2>
           <form onSubmit={handleLoginSubmit} className="mobile-form">
             <input
               className="mobile-input"
@@ -159,16 +159,16 @@ export default function MobileAuth() {
             </button>
           </form>
           <div className="bottom-links">
-            <button type="button" onClick={() => setView('login_email')} className="text-link">Войти по Email</button>
+            <button type="button" onClick={() => setView('login_email')} className="text-link">Увійти за допомогою Email</button>
             <div className="divider"></div>
-            <button type="button" onClick={() => setView('register')} className="text-link highlight">Новый сотрудник? Регистрация</button>
+            <button type="button" onClick={() => setView('register')} className="text-link highlight">Новий співробітник? Реєстрація</button>
           </div>
         </div>
       )}
 
       {view === 'login_email' && (
         <div className="form-wrapper">
-          <h2 className="form-title">Вход через Email</h2>
+          <h2 className="form-title">Вхід через Email</h2>
           <form onSubmit={handleLoginSubmit} className="mobile-form">
             <input
               className="mobile-input"
@@ -184,7 +184,7 @@ export default function MobileAuth() {
             </button>
           </form>
           <div className="bottom-links">
-            <button type="button" onClick={() => setView('login_phone')} className="text-link">Вернуться к телефону</button>
+            <button type="button" onClick={() => setView('login_phone')} className="text-link">Повернутися до телефону</button>
           </div>
         </div>
       )}
@@ -225,7 +225,7 @@ export default function MobileAuth() {
           </form>
           <div className="bottom-links single-link">
             <div className="divider"></div>
-            <button type="button" onClick={() => setView('login_phone')} className="text-link highlight">Уже есть код? Назад ко входу</button>
+            <button type="button" onClick={() => setView('login_phone')} className="text-link highlight">Вже реєстровався? Повернутися до входу</button>
           </div>
         </div>
       )}
