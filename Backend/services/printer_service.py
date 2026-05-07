@@ -15,7 +15,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
-    specific_x = 7 if is_it_welder else 30
+    specific_x = 7 if is_it_welder else 26
 
     setup_commands = (
         f"^Q20,2\r\n"
@@ -41,7 +41,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
 
             # Наш счетчик с динамическим выравниванием вправо!
             # Он тоже перевернут (2)
-            f"AD,{counter_x},105,1,1,0,0,{counter_text}\r\n"
+            f"AD,{counter_x},115,1,1,0,0,{counter_text}\r\n"
 
             f"E\r\n"
         )
