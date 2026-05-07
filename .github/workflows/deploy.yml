@@ -14,6 +14,8 @@ jobs:
       # Шаг 1: GitHub скачивает последнюю версию твоего кода на сервер
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          clean: false
 
       # Шаг 2: Создаем файл .env (если он нужен твоему бэкенду)
       # Мы можем хранить секреты в настройках GitHub и передавать их сюда безопасно.
@@ -30,7 +32,7 @@ jobs:
       - name: Build and Start Docker Containers
         run: |
           docker rm -f prometheya_backend || true
-          docker rm -f prometheya_frontend || true
+          docker rm -f prometheya_frontend || true  
           docker compose down --remove-orphans
           
           # --- УМНАЯ ПРОВЕРКА БАЗЫ ДАННЫХ ---
