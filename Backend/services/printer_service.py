@@ -11,7 +11,7 @@ print_queue = asyncio.Queue()
 PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
 
 
-def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[bytes, str]:
+def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: int = 1) -> tuple[bytes, str]:
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
@@ -25,7 +25,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
     )
 
     labels_commands = ""
-    for i in range(1, amount + 1):
+    for i in range(start_from, amount + 1):
         counter_text = str(i)
 
         counter_x = 230 - (len(counter_text) * 20)
@@ -41,7 +41,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
 
             # Наш счетчик с динамическим выравниванием вправо!
             # Он тоже перевернут (2)
-            f"AD,{counter_x},115,1,1,0,0,{counter_text}\r\n"
+            f"AD,{counter_x},111,1,1,0,0,{counter_text}\r\n"
 
             f"E\r\n"
         )
@@ -78,6 +78,7 @@ async def print_worker():
         unique_code = job.get("unique_code")
         role = job.get("role")
         amount = job.get("amount")
+        start_from = job.get("start_from", 1)
         log_id = job.get("log_id")
         websocket = job.get("websocket")
 
@@ -88,7 +89,7 @@ async def print_worker():
             logger.info(f"[ПЕЧАТЬ] Задание для: {worker_name} ({role}), {amount} шт.")
 
             # 1. Генерируем команду
-            ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount)
+            ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
 
             # 2. Отправляем на железо (выполняем блокирующую I/O операцию в отдельном потоке)
             await asyncio.to_thread(send_to_printer, ezpl_bytes)

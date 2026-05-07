@@ -15,3 +15,4 @@ class PrintRequest(BaseModel):
     worker_id: str
     role: WorkerRole
     amount: int
+    start_from: int = 1

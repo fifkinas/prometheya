@@ -69,6 +69,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 worker_code = print_req.worker_id
                 role = print_req.role
                 amount = print_req.amount
+                start_from = print_req.start_from
 
                 # Выполняем работу с БД в отдельном потоке
 
@@ -119,6 +120,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     "role": role,
 
                     "amount": amount,
+
+                    "start_from": start_from,
 
                     "log_id": print_data["log_id"],
 
