@@ -17,28 +17,32 @@ export default function MobileAuth() {
 
   const [view, setView] = useState<ViewState>('login_phone');
 
-  // СЕНЬОР-ФИКС: По умолчанию сразу ставим +380
   const [contactInput, setContactInput] = useState('+380');
   const [formData, setFormData] = useState({ full_name: '', email: '', phone: '+380' });
 
-  // Если юзер переключается между телефоном и почтой, сбрасываем инпут правильно
   useEffect(() => {
     if (view === 'login_phone') setContactInput('+380');
     else if (view === 'login_email') setContactInput('');
   }, [view]);
 
-  // Магия блокировки удаления +380 для формы входа
+  const formatPhoneNumber = (value: string) => {
+    let val = value.replace(/[^\d+]/g, '');
+
+    if (!val.startsWith('+380')) {
+      if (val.startsWith('0')) val = '+38' + val;
+      else if (val.startsWith('380')) val = '+' + val;
+      else val = '+380';
+    }
+
+    return val.slice(0, 13);
+  }
+
   const handleLoginPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value;
-    if (!val.startsWith('+380')) val = '+380';
-    setContactInput(val);
+    setContactInput(formatPhoneNumber(e.target.value));
   };
 
-  // Магия блокировки удаления +380 для формы регистрации
   const handleRegisterPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    let val = e.target.value;
-    if (!val.startsWith('+380')) val = '+380';
-    setFormData({ ...formData, phone: val });
+    setFormData({ ...formData, phone: formatPhoneNumber(e.target.value) });
   };
 
   useEffect(() => {
@@ -73,8 +77,8 @@ export default function MobileAuth() {
         body: JSON.stringify({
           session_id: sessionId,
           full_name: formData.full_name,
-          email: formData.email,
-          phone: formData.phone
+          email: formData.email.trim(),
+          phone: formData.phone.replace(/\s+/g, '')
         })
       });
       const data = await response.json();
@@ -85,7 +89,7 @@ export default function MobileAuth() {
       } else {
         alert(data.message || 'Ошибка сервера');
       }
-    } catch (err) {
+    } catch {
       alert('Не удалось отправить данные');
     } finally {
       setIsSubmitting(false);
@@ -102,7 +106,7 @@ export default function MobileAuth() {
         credentials: 'include',
         body: JSON.stringify({
           session_id: sessionId,
-          contact_info: contactInput
+          contact_info: contactInput.replace(/\s+/g, '')
         })
       });
       const data = await response.json();
@@ -113,7 +117,7 @@ export default function MobileAuth() {
       } else {
         alert(data.message || 'Сотрудник не найден. Проверьте данные.');
       }
-    } catch (err) {
+    } catch {
       alert('Ошибка связи с сервером');
     } finally {
       setIsSubmitting(false);
@@ -152,7 +156,7 @@ export default function MobileAuth() {
               required
               disabled={isSubmitting}
               value={contactInput}
-              onChange={handleLoginPhoneChange} // Используем новую функцию-блокиратор!
+              onChange={handleLoginPhoneChange}
             />
             <button className="mobile-submit" type="submit" disabled={isSubmitting}>
               {isSubmitting ? 'ВХОД...' : 'ВОЙТИ'}

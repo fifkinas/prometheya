@@ -229,9 +229,9 @@ export default function TabletApp() {
                 </div>
             )}
 
-            <div className={`status-bar ${isConnected ? 'status-online' : 'status-offline'}`}>
-                {isConnected ? 'СИСТЕМА АКТИВНА' : 'ОБРЫВ СВЯЗИ'}
-            </div>
+            {/*<div className={`status-bar ${isConnected ? 'status-online' : 'status-offline'}`}>*/}
+            {/*    {isConnected ? 'СИСТЕМА АКТИВНА' : 'ОБРЫВ СВЯЗИ'}*/}
+            {/*</div>*/}
         </div>
     );
 }
