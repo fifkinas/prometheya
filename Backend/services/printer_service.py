@@ -31,7 +31,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
         # МАГИЯ GOLABEL: Вычисляем координату X для правого края
         # 230 - это правая граница (в точках) для этикетки 30мм.
         # 15 - это ширина одного символа шрифта G в точках.
-        counter_x = 220 - (len(counter_text) * 24)
+        counter_x = 200 - (len(counter_text) * 12)
 
         labels_commands += (
             f"^L\r\n"
@@ -40,7 +40,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
             # Формат команды: AG, X, Y, X-zoom, Y-zoom, gap, Поворот, Текст
             # Поворот = 2 (это 180 градусов!). X и Y возможно придется чуть-чуть 
             # подвигать под твои идеальные пропорции.
-            f"AF,{specific_x},20,1,1,0,0,{final_text}\r\n"
+            f"AG,{specific_x},40,1,1,0,0,{final_text}\r\n"
 
             # Наш счетчик с динамическим выравниванием вправо!
             # Он тоже перевернут (2)
