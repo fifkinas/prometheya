@@ -15,7 +15,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
-    specific_x = 24 if is_it_welder else 40
+    specific_x = 5 if is_it_welder else 20
 
     setup_commands = (
         f"^Q20,2\r\n"
@@ -31,7 +31,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
         # МАГИЯ GOLABEL: Вычисляем координату X для правого края
         # 230 - это правая граница (в точках) для этикетки 30мм.
         # 15 - это ширина одного символа шрифта G в точках.
-        counter_x = 200 - (len(counter_text) * 12)
+        counter_x = 235 - (len(counter_text) * 20)
 
         labels_commands += (
             f"^L\r\n"
@@ -40,7 +40,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
             # Формат команды: AG, X, Y, X-zoom, Y-zoom, gap, Поворот, Текст
             # Поворот = 2 (это 180 градусов!). X и Y возможно придется чуть-чуть 
             # подвигать под твои идеальные пропорции.
-            f"AG,{specific_x},40,1,1,0,0,{final_text}\r\n"
+            f"AF,{specific_x},20,1,1,0,0,{final_text}\r\n"
 
             # Наш счетчик с динамическим выравниванием вправо!
             # Он тоже перевернут (2)
