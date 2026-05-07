@@ -40,7 +40,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int) -> tuple[byt
             # Формат команды: AG, X, Y, X-zoom, Y-zoom, gap, Поворот, Текст
             # Поворот = 2 (это 180 градусов!). X и Y возможно придется чуть-чуть 
             # подвигать под твои идеальные пропорции.
-            f"AG,{specific_x},30,1,1,0,0,{final_text}\r\n"
+            f"AG,{specific_x},35,1,1,0,0,{final_text}\r\n"
 
             # Наш счетчик с динамическим выравниванием вправо!
             # Он тоже перевернут (2)
