@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import './MobileAuth.scss';
 
-const API_BASE = 'http://192.168.0.109:8000/api/v1/auth';
+const API_BASE = 'http://192.168.0.109:3000/api/v1/auth';
 
 type ViewState = 'register' | 'login_phone' | 'login_email';
 
