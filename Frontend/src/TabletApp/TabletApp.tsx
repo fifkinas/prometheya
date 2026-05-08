@@ -182,7 +182,26 @@ export default function TabletApp() {
                      <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
                      <div className="amount-wrapper">
                        <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, a - 1))}>-</button>
-                       <div className="amount-display">{amount}</div>
+                       <input
+                           type="number"
+                           inputMode="numeric"
+                           pattern="[0-9]*"
+                           min="1"
+                           max="1000"
+                           value={amount}
+                           onChange={(e) => setAmount(Math.min(1000, Math.max(1, Number(e.target.value))))}
+                           style={{
+                               fontSize: '3rem',
+                               width: '120px',
+                               textAlign: 'center',
+                               backgroundColor: 'transparent',
+                               color: '#fff',
+                               border: 'none',
+                               outline: 'none',
+                               margin: '0 20px',
+                               fontWeight: 'bold'
+                           }}
+                       />
                        <button className="circle-btn" onClick={() => setAmount(a => a + 1)}>+</button>
                      </div>
                   </div>
