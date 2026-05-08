@@ -15,7 +15,7 @@ export default function TabletApp() {
     const [workerId, setWorkerId] = useState<string>('');
     const [role, setRole] = useState<Role>(null);
 
-    // Храним числа как СТРОКИ, чтобы на планшете можно было стирать пустоту
+    // Храним числа как строки
     const [amount, setAmount] = useState<string>('1');
     const [startFrom, setStartFrom] = useState<string>('1');
 
@@ -126,11 +126,11 @@ export default function TabletApp() {
         }));
     };
 
-    // Универсальная функция ввода (разрешает стирать до пустоты)
+    // Функция ввода
     const handleNumberInput = (value: string, setter: (val: string) => void) => {
-        const onlyDigits = value.replace(/\D/g, ''); // Разрешаем только цифры
+        const onlyDigits = value.replace(/\D/g, '');
         if (onlyDigits === '') {
-            setter(''); // Оставляем поле пустым, если юзер все стер
+            setter('');
         } else {
             const num = parseInt(onlyDigits, 10);
             setter(num > 1000 ? '1000' : String(num));
@@ -187,18 +187,26 @@ export default function TabletApp() {
 
                     <div style={{ marginBottom: '30px' }}>
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
-                        <div className="amount-wrapper" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+
+                        {/* ИСПРАВЛЕНИЕ: Жёстко выстраиваем кнопки и поле, убирая любые нахлесты CSS */}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '30px', background: 'var(--social-bg)', padding: '20px 40px', borderRadius: '40px' }}>
 
                             <button className="circle-btn" onClick={() => setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}>-</button>
 
                             <input
                                 type="tel"
+                                inputMode="numeric"
                                 pattern="[0-9]*"
                                 value={amount}
                                 onChange={(e) => handleNumberInput(e.target.value, setAmount)}
                                 onBlur={() => { if (amount === '' || parseInt(amount) < 1) setAmount('1'); }}
+                                onClick={(e) => e.currentTarget.focus()} // ПРИНУДИТЕЛЬНЫЙ ФОКУС
                                 style={{
-                                    pointerEvents: 'auto',
+                                    position: 'relative',
+                                    zIndex: 152, // Вытаскиваем поверх всего
+                                    userSelect: 'auto',
+                                    WebkitUserSelect: 'auto', // Чтобы iOS/Android не блокировали фокус
+                                    touchAction: 'manipulation',
                                     fontSize: '3rem',
                                     padding: '10px',
                                     width: '120px',
@@ -207,7 +215,6 @@ export default function TabletApp() {
                                     border: '2px solid #555',
                                     backgroundColor: '#222',
                                     color: '#fff',
-                                    margin: '0 20px',
                                     fontWeight: 'bold'
                                 }}
                             />
@@ -220,12 +227,18 @@ export default function TabletApp() {
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
                         <input
                             type="tel"
+                            inputMode="numeric"
                             pattern="[0-9]*"
                             value={startFrom}
                             onChange={(e) => handleNumberInput(e.target.value, setStartFrom)}
                             onBlur={() => { if (startFrom === '' || parseInt(startFrom) < 1) setStartFrom('1'); }}
+                            onClick={(e) => e.currentTarget.focus()}
                             style={{
-                                pointerEvents: 'auto',
+                                position: 'relative',
+                                zIndex: 152,
+                                userSelect: 'auto',
+                                WebkitUserSelect: 'auto',
+                                touchAction: 'manipulation',
                                 fontSize: '2.5rem',
                                 padding: '10px',
                                 width: '150px',
