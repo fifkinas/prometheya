@@ -19,7 +19,9 @@ class PrintLog(Base):
     __tablename__ = "print_logs"
 
     id = Column(Integer, primary_key=True, index=True)
-    worker_id = Column(Integer, ForeignKey("workers.id"))
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     role = Column(String)
     amount = Column(Integer)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
+
+    worker = relationship("Worker", back_populates="logs")

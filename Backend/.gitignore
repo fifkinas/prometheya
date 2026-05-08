@@ -1,3 +1,5 @@
+api/routers.stats.py
+
 # --- IDEs and Editors ---
 .idea/
 .vscode/
