@@ -1,21 +1,19 @@
 from enum import Enum
 from fastapi import HTTPException, Header, Depends
 from sqlalchemy.orm import Session
+from sqlalchemy.orm import relationship
 from database.config import get_db
 from database.models import Worker
 
 
-# 1. Справочник всех возможных действий на заводе (Права)
 class Permission(str, Enum):
-    PRINT_LABELS = "print_labels"  # Печатать этикетки
-    VIEW_OWN_LOGS = "view_own_logs"  # Смотреть свою историю
-    VIEW_ALL_LOGS = "view_all_logs"  # Смотреть историю всех
-    DOWNLOAD_EXCEL = "download_excel"  # Скачивать отчеты
-    REGISTER_WORKERS = "register_workers"  # Регистрировать новичков
-    DELETE_WORKERS = "delete_workers"  # Удалять людей из базы
+    PRINT_LABELS = "print_labels"
+    VIEW_OWN_LOGS = "view_own_logs"
+    VIEW_ALL_LOGS = "view_all_logs"
+    DOWNLOAD_EXCEL = "download_excel"
+    REGISTER_WORKERS = "register_workers"
+    DELETE_WORKERS = "delete_workers"
 
-
-# 2. Матрица доступов (Связываем Роли и Права)
 ROLE_PERMISSIONS = {
     "worker": [
         Permission.PRINT_LABELS,

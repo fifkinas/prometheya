@@ -1,5 +1,4 @@
 import logging
-# ДОБАВИЛИ or_ для поиска по нескольким колонкам
 from sqlalchemy import select, cast, Integer, exists, or_
 from sqlalchemy.orm import Session, aliased
 from database.models import Worker, PrintLog
