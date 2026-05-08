@@ -182,6 +182,8 @@ export default function TabletApp() {
                      <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
                      <div className="amount-wrapper">
                        <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, a - 1))}>-</button>
+
+                       {/* НОВОЕ ПОЛЕ ВВОДА ВМЕСТО ПРОСТОГО ТЕКСТА */}
                        <input
                            type="number"
                            inputMode="numeric"
@@ -202,11 +204,11 @@ export default function TabletApp() {
                                fontWeight: 'bold'
                            }}
                        />
-                       <button className="circle-btn" onClick={() => setAmount(a => a + 1)}>+</button>
+
+                       <button className="circle-btn" onClick={() => setAmount(a => Math.min(1000, a + 1))}>+</button>
                      </div>
                   </div>
 
-                  {/* НОВОЕ ПОЛЕ ВВОДА: НАЧАТЬ С НОМЕРА */}
                   <div style={{ marginBottom: '50px' }}>
                      <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
                      <input
@@ -223,7 +225,6 @@ export default function TabletApp() {
 
                   <button className="print-btn" onClick={handlePrint} style={{ marginBottom: '20px' }}>РОЗДРУКУВАТИ</button>
 
-                  {/* НОВАЯ КНОПКА: ВОЗВРАТ К РОЛЯМ */}
                   <div>
                     <button
                       style={{ padding: '15px 40px', fontSize: '1.2rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
@@ -247,10 +248,6 @@ export default function TabletApp() {
                          style={{color: statusMessage === 'Готово!' ? '#4caf50' : '#f44336'}}>{statusMessage}</div>
                 </div>
             )}
-
-            {/*<div className={`status-bar ${isConnected ? 'status-online' : 'status-offline'}`}>*/}
-            {/*    {isConnected ? 'СИСТЕМА АКТИВНА' : 'ОБРЫВ СВЯЗИ'}*/}
-            {/*</div>*/}
         </div>
     );
 }
