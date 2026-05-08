@@ -3,7 +3,6 @@ import {QRCodeSVG} from 'qrcode.react';
 import type {ServerMessage, AppStep, Role} from '../types.ts';
 import './TabletApp.scss';
 
-// Идеально вынести эти значения в .env файл (например: import.meta.env.VITE_WS_URL)
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
 const FRONTEND_URL = 'http://192.168.0.109:3000';
@@ -15,12 +14,13 @@ export default function TabletApp() {
     const [statusMessage, setStatusMessage] = useState<string>('');
     const [workerId, setWorkerId] = useState<string>('');
     const [role, setRole] = useState<Role>(null);
-    const [amount, setAmount] = useState<number>(1);
-    const [startFrom, setStartFrom] = useState<number>(1);
+
+    // ИСПРАВЛЕНИЕ 1: Разрешаем переменным временно быть пустой строкой, пока человек печатает
+    const [amount, setAmount] = useState<number | string>(1);
+    const [startFrom, setStartFrom] = useState<number | string>(1);
 
     const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    // Флаг для предотвращения реконнекта при размонтировании компонента
     const isUnmounted = useRef<boolean>(false);
 
     const resetToStart = useCallback(() => {
@@ -28,6 +28,7 @@ export default function TabletApp() {
         setWorkerId('');
         setRole(null);
         setAmount(1);
+        setStartFrom(1);
         setStatusMessage('');
     }, []);
 
@@ -39,7 +40,6 @@ export default function TabletApp() {
     }, [currentStep, resetToStart]);
 
     useEffect(() => {
-        // document предпочтительнее globalThis для DOM событий
         document.addEventListener('click', resetInactivityTimer);
         resetInactivityTimer();
         return () => document.removeEventListener('click', resetInactivityTimer);
@@ -49,7 +49,6 @@ export default function TabletApp() {
         isUnmounted.current = false;
 
         const connectWebSocket = () => {
-            // Если компонент уже умер, не пытаемся подключиться
             if (isUnmounted.current) return;
 
             const ws = new WebSocket(WS_URL);
@@ -98,14 +97,12 @@ export default function TabletApp() {
 
             ws.onclose = () => {
                 setIsConnected(false);
-                // Реконнект только если закрытие не было вызвано размонтированием (unmount)
                 if (!isUnmounted.current) {
                     setTimeout(connectWebSocket, 3000);
                 }
             };
 
             ws.onerror = () => {
-                // Ошибка триггерит закрытие, а onclose уже решит, нужен ли реконнект
                 ws.close();
             };
         };
@@ -124,8 +121,9 @@ export default function TabletApp() {
             action: 'print',
             worker_id: workerId,
             role: role,
-            amount: amount,
-            start_from: startFrom
+            // ИСПРАВЛЕНИЕ 2: Если поле пустое, отправляем 1
+            amount: Number(amount) || 1,
+            start_from: Number(startFrom) || 1
         }));
     };
 
@@ -150,7 +148,7 @@ export default function TabletApp() {
 
             {currentStep === 'ROLE_SELECT' && (
                 <div className="screen">
-                    <h1 style={{fontSize: '3rem', marginBottom: '50px'}}>Хто вы сьогодні?</h1>
+                    <h1 style={{fontSize: '3rem', marginBottom: '50px'}}>Хто ви сьогодні?</h1>
                     <div className="role-grid">
                         <button className="role-square role-solder" onClick={() => {
                             setRole('solderer');
@@ -170,7 +168,6 @@ export default function TabletApp() {
                       >
                       Назад к QR
                     </button>
-
                 </div>
             )}
 
@@ -181,9 +178,9 @@ export default function TabletApp() {
                   <div style={{ marginBottom: '30px' }}>
                      <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
                      <div className="amount-wrapper">
-                       <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, a - 1))}>-</button>
+                       {/* ИСПРАВЛЕНИЕ 3: Безопасный минус */}
+                       <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, (Number(a) || 1) - 1))}>-</button>
 
-                       {/* НОВОЕ ПОЛЕ ВВОДА ВМЕСТО ПРОСТОГО ТЕКСТА */}
                        <input
                            type="number"
                            inputMode="numeric"
@@ -191,7 +188,16 @@ export default function TabletApp() {
                            min="1"
                            max="1000"
                            value={amount}
-                           onChange={(e) => setAmount(Math.min(1000, Math.max(1, Number(e.target.value))))}
+                           onChange={(e) => {
+                               const val = e.target.value;
+                               // Разрешаем стирать (делать пустым), иначе не больше 1000
+                               if (val === '') setAmount('');
+                               else setAmount(Math.min(1000, Number(val)));
+                           }}
+                           onBlur={() => {
+                               // Если рабочий убрал клавиатуру и оставил поле пустым - возвращаем 1
+                               if (amount === '' || Number(amount) < 1) setAmount(1);
+                           }}
                            style={{
                                fontSize: '3rem',
                                width: '120px',
@@ -205,7 +211,8 @@ export default function TabletApp() {
                            }}
                        />
 
-                       <button className="circle-btn" onClick={() => setAmount(a => Math.min(1000, a + 1))}>+</button>
+                       {/* ИСПРАВЛЕНИЕ 4: Безопасный плюс */}
+                       <button className="circle-btn" onClick={() => setAmount(a => Math.min(1000, (Number(a) || 1) + 1))}>+</button>
                      </div>
                   </div>
 
@@ -218,7 +225,14 @@ export default function TabletApp() {
                         min="1"
                         max="1000"
                         value={startFrom}
-                        onChange={(e) => setStartFrom(Math.min(1000, Math.max(1, Number(e.target.value))))}
+                        onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === '') setStartFrom('');
+                            else setStartFrom(Math.min(1000, Number(val)));
+                        }}
+                        onBlur={() => {
+                            if (startFrom === '' || Number(startFrom) < 1) setStartFrom(1);
+                        }}
                         style={{ fontSize: '2.5rem', padding: '10px', width: '150px', textAlign: 'center', borderRadius: '10px', border: 'none', backgroundColor: '#222', color: '#fff' }}
                      />
                   </div>
@@ -228,7 +242,7 @@ export default function TabletApp() {
                   <div>
                     <button
                       style={{ padding: '15px 40px', fontSize: '1.2rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
-                      onClick={() => { setCurrentStep('ROLE_SELECT'); setRole(null); setStartFrom(1); }}
+                      onClick={() => { setCurrentStep('ROLE_SELECT'); setRole(null); setStartFrom(1); setAmount(1); }}
                     >
                       Назад до вибору ролі
                     </button>
