@@ -15,7 +15,7 @@ export default function TabletApp() {
     const [workerId, setWorkerId] = useState<string>('');
     const [role, setRole] = useState<Role>(null);
 
-    // ИСПРАВЛЕНИЕ: Храним как строки! Это решает все проблемы со стиранием цифр на планшетах
+    // Храним числа как СТРОКИ, чтобы на планшете можно было стирать пустоту
     const [amount, setAmount] = useState<string>('1');
     const [startFrom, setStartFrom] = useState<string>('1');
 
@@ -121,16 +121,16 @@ export default function TabletApp() {
             action: 'print',
             worker_id: workerId,
             role: role,
-            amount: Number(amount) || 1, // Перед отправкой на бэкенд превращаем в число
-            start_from: Number(startFrom) || 1
+            amount: parseInt(amount, 10) || 1,
+            start_from: parseInt(startFrom, 10) || 1
         }));
     };
 
-    // Функция для безопасного обновления чисел (только цифры, макс 1000)
+    // Универсальная функция ввода (разрешает стирать до пустоты)
     const handleNumberInput = (value: string, setter: (val: string) => void) => {
-        const onlyDigits = value.replace(/\D/g, ''); // Вырезаем любые буквы и минусы
+        const onlyDigits = value.replace(/\D/g, ''); // Разрешаем только цифры
         if (onlyDigits === '') {
-            setter(''); // Разрешаем оставить поле полностью пустым (для стирания)
+            setter(''); // Оставляем поле пустым, если юзер все стер
         } else {
             const num = parseInt(onlyDigits, 10);
             setter(num > 1000 ? '1000' : String(num));
@@ -189,23 +189,22 @@ export default function TabletApp() {
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
                         <div className="amount-wrapper" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
 
-                            {/* Минус */}
-                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.max(1, (Number(a) || 1) - 1)))}>-</button>
+                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}>-</button>
 
-                            {/* ИСПРАВЛЕНИЕ: Явно видимое поле ввода, вызывающее большую клавиатуру */}
                             <input
                                 type="tel"
                                 pattern="[0-9]*"
                                 value={amount}
                                 onChange={(e) => handleNumberInput(e.target.value, setAmount)}
-                                onBlur={() => { if (amount === '') setAmount('1'); }} // Если бросили пустым - ставим 1
+                                onBlur={() => { if (amount === '' || parseInt(amount) < 1) setAmount('1'); }}
                                 style={{
+                                    pointerEvents: 'auto',
                                     fontSize: '3rem',
                                     padding: '10px',
                                     width: '120px',
                                     textAlign: 'center',
-                                    borderRadius: '10px', // Теперь это четкий блок, по которому легко попасть!
-                                    border: 'none',
+                                    borderRadius: '16px',
+                                    border: '2px solid #555',
                                     backgroundColor: '#222',
                                     color: '#fff',
                                     margin: '0 20px',
@@ -213,26 +212,26 @@ export default function TabletApp() {
                                 }}
                             />
 
-                            {/* Плюс */}
-                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.min(1000, (Number(a) || 1) + 1)))}>+</button>
+                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}>+</button>
                         </div>
                     </div>
 
                     <div style={{ marginBottom: '50px' }}>
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
                         <input
-                            type="tel" // type="tel" заставит планшет открыть именно крупный Numpad
+                            type="tel"
                             pattern="[0-9]*"
                             value={startFrom}
                             onChange={(e) => handleNumberInput(e.target.value, setStartFrom)}
-                            onBlur={() => { if (startFrom === '') setStartFrom('1'); }}
+                            onBlur={() => { if (startFrom === '' || parseInt(startFrom) < 1) setStartFrom('1'); }}
                             style={{
+                                pointerEvents: 'auto',
                                 fontSize: '2.5rem',
                                 padding: '10px',
                                 width: '150px',
                                 textAlign: 'center',
-                                borderRadius: '10px',
-                                border: 'none',
+                                borderRadius: '16px',
+                                border: '2px solid #555',
                                 backgroundColor: '#222',
                                 color: '#fff'
                             }}
