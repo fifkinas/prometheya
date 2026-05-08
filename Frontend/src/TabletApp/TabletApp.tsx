@@ -1,6 +1,6 @@
-import {useState, useEffect, useRef, useCallback} from 'react';
-import {QRCodeSVG} from 'qrcode.react';
-import type {ServerMessage, AppStep, Role} from '../types.ts';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import type { ServerMessage, AppStep, Role } from '../types.ts';
 import './TabletApp.scss';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -15,9 +15,9 @@ export default function TabletApp() {
     const [workerId, setWorkerId] = useState<string>('');
     const [role, setRole] = useState<Role>(null);
 
-    // ИСПРАВЛЕНИЕ 1: Разрешаем переменным временно быть пустой строкой, пока человек печатает
-    const [amount, setAmount] = useState<number | string>(1);
-    const [startFrom, setStartFrom] = useState<number | string>(1);
+    // ИСПРАВЛЕНИЕ: Храним как строки! Это решает все проблемы со стиранием цифр на планшетах
+    const [amount, setAmount] = useState<string>('1');
+    const [startFrom, setStartFrom] = useState<string>('1');
 
     const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -27,8 +27,8 @@ export default function TabletApp() {
         setCurrentStep('QR_SCAN');
         setWorkerId('');
         setRole(null);
-        setAmount(1);
-        setStartFrom(1);
+        setAmount('1');
+        setStartFrom('1');
         setStatusMessage('');
     }, []);
 
@@ -56,7 +56,7 @@ export default function TabletApp() {
 
             ws.onopen = () => {
                 setIsConnected(true);
-                ws.send(JSON.stringify({action: 'get_qr'}));
+                ws.send(JSON.stringify({ action: 'get_qr' }));
             };
 
             ws.onmessage = (event) => {
@@ -64,7 +64,7 @@ export default function TabletApp() {
 
                 switch (data.type) {
                     case 'ping':
-                        ws.send(JSON.stringify({action: 'pong'}));
+                        ws.send(JSON.stringify({ action: 'pong' }));
                         break;
                     case 'new_qr':
                         setWsSessionId(data.session_id);
@@ -82,7 +82,7 @@ export default function TabletApp() {
                         setStatusMessage('Готово!');
                         setTimeout(() => {
                             if (ws.readyState === WebSocket.OPEN) {
-                                ws.send(JSON.stringify({action: 'get_qr'}));
+                                ws.send(JSON.stringify({ action: 'get_qr' }));
                             }
                             resetToStart();
                         }, 5000);
@@ -121,10 +121,20 @@ export default function TabletApp() {
             action: 'print',
             worker_id: workerId,
             role: role,
-            // ИСПРАВЛЕНИЕ 2: Если поле пустое, отправляем 1
-            amount: Number(amount) || 1,
+            amount: Number(amount) || 1, // Перед отправкой на бэкенд превращаем в число
             start_from: Number(startFrom) || 1
         }));
+    };
+
+    // Функция для безопасного обновления чисел (только цифры, макс 1000)
+    const handleNumberInput = (value: string, setter: (val: string) => void) => {
+        const onlyDigits = value.replace(/\D/g, ''); // Вырезаем любые буквы и минусы
+        if (onlyDigits === '') {
+            setter(''); // Разрешаем оставить поле полностью пустым (для стирания)
+        } else {
+            const num = parseInt(onlyDigits, 10);
+            setter(num > 1000 ? '1000' : String(num));
+        }
     };
 
     return (
@@ -134,12 +144,12 @@ export default function TabletApp() {
                     {isConnected ? (
                         <>
                             <div className="qr-container">
-                                <QRCodeSVG value={`${FRONTEND_URL}/auth?session=${wsSessionId}`} size={300}/>
+                                <QRCodeSVG value={`${FRONTEND_URL}/auth?session=${wsSessionId}`} size={300} />
                             </div>
-                            <h2 style={{color: '#aaa'}}>Відскануйте QR-код з телефона</h2>
+                            <h2 style={{ color: '#aaa' }}>Відскануйте QR-код з телефона</h2>
                         </>
                     ) : (
-                        <div className="status-huge-text" style={{color: '#f44336'}}>
+                        <div className="status-huge-text" style={{ color: '#f44336' }}>
                             ОЧІКУВАННЯ СЕРВЕРА...
                         </div>
                     )}
@@ -148,7 +158,7 @@ export default function TabletApp() {
 
             {currentStep === 'ROLE_SELECT' && (
                 <div className="screen">
-                    <h1 style={{fontSize: '3rem', marginBottom: '50px'}}>Хто ви сьогодні?</h1>
+                    <h1 style={{ fontSize: '3rem', marginBottom: '50px' }}>Хто ви сьогодні?</h1>
                     <div className="role-grid">
                         <button className="role-square role-solder" onClick={() => {
                             setRole('solderer');
@@ -163,103 +173,95 @@ export default function TabletApp() {
                     </div>
 
                     <button
-                      style={{ marginTop: '50px', padding: '15px 40px', fontSize: '1.5rem', backgroundColor: '#b5b5b5', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
-                      onClick={resetToStart}
-                      >
-                      Назад к QR
+                        style={{ marginTop: '50px', padding: '15px 40px', fontSize: '1.5rem', backgroundColor: '#b5b5b5', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
+                        onClick={resetToStart}
+                    >
+                        Назад к QR
                     </button>
                 </div>
             )}
 
             {currentStep === 'AMOUNT_SELECT' && (
                 <div className="screen">
-                  <h1 style={{ fontSize: '2.5rem', marginBottom: '30px', color: '#aaa' }}>Параметри друку</h1>
+                    <h1 style={{ fontSize: '2.5rem', marginBottom: '30px', color: '#aaa' }}>Параметри друку</h1>
 
-                  <div style={{ marginBottom: '30px' }}>
-                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
-                     <div className="amount-wrapper">
-                       {/* ИСПРАВЛЕНИЕ 3: Безопасный минус */}
-                       <button className="circle-btn" onClick={() => setAmount(a => Math.max(1, (Number(a) || 1) - 1))}>-</button>
+                    <div style={{ marginBottom: '30px' }}>
+                        <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
+                        <div className="amount-wrapper" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
 
-                       <input
-                           type="number"
-                           inputMode="numeric"
-                           pattern="[0-9]*"
-                           min="1"
-                           max="1000"
-                           value={amount}
-                           onChange={(e) => {
-                               const val = e.target.value;
-                               // Разрешаем стирать (делать пустым), иначе не больше 1000
-                               if (val === '') setAmount('');
-                               else setAmount(Math.min(1000, Number(val)));
-                           }}
-                           onBlur={() => {
-                               // Если рабочий убрал клавиатуру и оставил поле пустым - возвращаем 1
-                               if (amount === '' || Number(amount) < 1) setAmount(1);
-                           }}
-                           style={{
-                               fontSize: '3rem',
-                               width: '120px',
-                               textAlign: 'center',
-                               backgroundColor: 'transparent',
-                               color: '#fff',
-                               border: 'none',
-                               outline: 'none',
-                               margin: '0 20px',
-                               fontWeight: 'bold'
-                           }}
-                       />
+                            {/* Минус */}
+                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.max(1, (Number(a) || 1) - 1)))}>-</button>
 
-                       {/* ИСПРАВЛЕНИЕ 4: Безопасный плюс */}
-                       <button className="circle-btn" onClick={() => setAmount(a => Math.min(1000, (Number(a) || 1) + 1))}>+</button>
-                     </div>
-                  </div>
+                            {/* ИСПРАВЛЕНИЕ: Явно видимое поле ввода, вызывающее большую клавиатуру */}
+                            <input
+                                type="tel"
+                                pattern="[0-9]*"
+                                value={amount}
+                                onChange={(e) => handleNumberInput(e.target.value, setAmount)}
+                                onBlur={() => { if (amount === '') setAmount('1'); }} // Если бросили пустым - ставим 1
+                                style={{
+                                    fontSize: '3rem',
+                                    padding: '10px',
+                                    width: '120px',
+                                    textAlign: 'center',
+                                    borderRadius: '10px', // Теперь это четкий блок, по которому легко попасть!
+                                    border: 'none',
+                                    backgroundColor: '#222',
+                                    color: '#fff',
+                                    margin: '0 20px',
+                                    fontWeight: 'bold'
+                                }}
+                            />
 
-                  <div style={{ marginBottom: '50px' }}>
-                     <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
-                     <input
-                        type="number"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        min="1"
-                        max="1000"
-                        value={startFrom}
-                        onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === '') setStartFrom('');
-                            else setStartFrom(Math.min(1000, Number(val)));
-                        }}
-                        onBlur={() => {
-                            if (startFrom === '' || Number(startFrom) < 1) setStartFrom(1);
-                        }}
-                        style={{ fontSize: '2.5rem', padding: '10px', width: '150px', textAlign: 'center', borderRadius: '10px', border: 'none', backgroundColor: '#222', color: '#fff' }}
-                     />
-                  </div>
+                            {/* Плюс */}
+                            <button className="circle-btn" onClick={() => setAmount(a => String(Math.min(1000, (Number(a) || 1) + 1)))}>+</button>
+                        </div>
+                    </div>
 
-                  <button className="print-btn" onClick={handlePrint} style={{ marginBottom: '20px' }}>РОЗДРУКУВАТИ</button>
+                    <div style={{ marginBottom: '50px' }}>
+                        <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
+                        <input
+                            type="tel" // type="tel" заставит планшет открыть именно крупный Numpad
+                            pattern="[0-9]*"
+                            value={startFrom}
+                            onChange={(e) => handleNumberInput(e.target.value, setStartFrom)}
+                            onBlur={() => { if (startFrom === '') setStartFrom('1'); }}
+                            style={{
+                                fontSize: '2.5rem',
+                                padding: '10px',
+                                width: '150px',
+                                textAlign: 'center',
+                                borderRadius: '10px',
+                                border: 'none',
+                                backgroundColor: '#222',
+                                color: '#fff'
+                            }}
+                        />
+                    </div>
 
-                  <div>
-                    <button
-                      style={{ padding: '15px 40px', fontSize: '1.2rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
-                      onClick={() => { setCurrentStep('ROLE_SELECT'); setRole(null); setStartFrom(1); setAmount(1); }}
-                    >
-                      Назад до вибору ролі
-                    </button>
-                  </div>
+                    <button className="print-btn" onClick={handlePrint} style={{ marginBottom: '20px' }}>РОЗДРУКУВАТИ</button>
+
+                    <div>
+                        <button
+                            style={{ padding: '15px 40px', fontSize: '1.2rem', backgroundColor: '#333', color: '#fff', border: 'none', borderRadius: '10px', cursor: 'pointer' }}
+                            onClick={() => { setCurrentStep('ROLE_SELECT'); setRole(null); setStartFrom('1'); setAmount('1'); }}
+                        >
+                            Назад до вибору ролі
+                        </button>
+                    </div>
                 </div>
-              )}
+            )}
 
             {currentStep === 'PRINTING' && (
                 <div className="screen">
-                    <div className="status-huge-text" style={{color: '#ffb300'}}>Печатается...</div>
+                    <div className="status-huge-text" style={{ color: '#ffb300' }}>Печатается...</div>
                 </div>
             )}
 
             {currentStep === 'RESULT' && (
                 <div className="screen">
                     <div className="status-huge-text"
-                         style={{color: statusMessage === 'Готово!' ? '#4caf50' : '#f44336'}}>{statusMessage}</div>
+                         style={{ color: statusMessage === 'Готово!' ? '#4caf50' : '#f44336' }}>{statusMessage}</div>
                 </div>
             )}
         </div>
