@@ -201,14 +201,18 @@
    PREMIUM DASHBOARD (ТЕМНАЯ ТЕМА)
    ========================================= */
 .dashboard-view {
-  /* Переопределяем светлый фон из .mobile-container */
   background-color: #09090b !important;
   min-height: 100vh;
+
+  /* ИСПРАВЛЕНИЕ: Разрешаем скролл ДЛЯ ВСЕХ, а не только для админов! */
+  height: auto;
+  overflow-y: auto;
+
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  height: auto;
-  overflow-y: auto;
+
+  /* ИСПРАВЛЕНИЕ: Даем большой отступ снизу, чтобы кнопка не пряталась за краем экрана */
   padding: 40px 20px 100px;
   animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -320,10 +324,10 @@
 }
 
 .print-now-btn {
-  position: sticky;
-  bottom: 20px;
-  margin-top: 30px;
+  margin-top: 40px;
+  position: relative;
   z-index: 10;
+  bottom: 20px;
   width: 100%;
   padding: 22px;
   border-radius: 20px;

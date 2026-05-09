@@ -59,8 +59,9 @@ export default function MobileAuth() {
                 {role === 'super_admin' || role === 'sub_admin' ? (
                     <AdminDashboard
                         workerName={workerName}
+                        workerNumber={workerNumber} // <-- ДОБАВЛЕНО
+                        role={role}                 // <-- ДОБАВЛЕНО
                         onPrintClick={(targetCode) => {
-                            // Если кликнули на рабочего - передаем его код. Иначе null (для себя)
                             printLogic.setTargetWorkerCode(targetCode || null);
                             printLogic.setIsPrintModalOpen(true);
                         }}
