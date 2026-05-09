@@ -28,9 +28,14 @@ export function AdminDashboard({ workerName, onPrintClick }: AdminDashboardProps
             .finally(() => setIsLoading(false));
     }, []);
 
-    const filtered = leaderboard.filter(w =>
-        w.full_name.toLowerCase().includes(search.toLowerCase()) || w.unique_code.includes(search)
-    );
+    const filtered = leaderboard.filter(w => {
+        // Если значения нет, превращаем его в пустую строку, чтобы .includes не падал
+        const safeName = w.full_name ? w.full_name.toLowerCase() : "";
+        const safeCode = w.unique_code ? String(w.unique_code).toLowerCase() : "";
+        const safeSearch = search.toLowerCase();
+
+        return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
+    });
 
     return (
         <div className="dashboard-view admin-mode">

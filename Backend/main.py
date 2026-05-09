@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.routers.auth import router as auth_router
 from api.routers.admin import router as admin_router
 from api.routers.websocket import router as ws_router
-from api.routers import print as print_router
+from api.routers.print import router as print_router
 
 
 from services.printer_service import print_worker
@@ -23,6 +23,11 @@ async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Остановка сервера. Сохраняем данные...")
     printer_task.cancel()
 
+    try:
+        await printer_task
+    except asyncio.CancelledError:
+        pass
+
 app = FastAPI(title="Заводской Сервер Печати", lifespan=lifespan)
 
 # CORS
@@ -38,7 +43,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(ws_router)
-app.include_router(print_router.router)
+app.include_router(print_router)
 
 @app.get("/")
 def health_check():

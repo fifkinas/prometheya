@@ -20,9 +20,15 @@ export default function TabletApp() {
     const [amount, setAmount] = useState<string>('1');
     const [startFrom, setStartFrom] = useState<string>('1');
 
+    // Рефы для логики и таймеров
     const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
+
+    // Рефы для управления фокусом в киоск-браузере
+    const amountInputRef = useRef<HTMLInputElement>(null);
+    const startFromInputRef = useRef<HTMLInputElement>(null);
 
     const resetToStart = useCallback(() => {
         setCurrentStep('QR_SCAN');
@@ -45,6 +51,17 @@ export default function TabletApp() {
         resetInactivityTimer();
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
+
+    // ИСПРАВЛЕНИЕ: Автоматический вызов клавиатуры для киоска
+    useEffect(() => {
+        if (currentStep === 'AMOUNT_SELECT') {
+            // Задержка в 300мс гарантирует, что DOM отрисовался и планшет готов принять фокус
+            const timer = setTimeout(() => {
+                amountInputRef.current?.focus();
+            }, 300);
+            return () => clearTimeout(timer);
+        }
+    }, [currentStep]);
 
     useEffect(() => {
         isUnmounted.current = false;
@@ -100,7 +117,9 @@ export default function TabletApp() {
             ws.onclose = () => {
                 setIsConnected(false);
                 if (!isUnmounted.current) {
-                    setTimeout(connectWebSocket, 3000);
+                    // ИСПРАВЛЕНИЕ: Очищаем старый таймер перед созданием нового, чтобы избежать десятков дублирующих подключений
+                    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+                    reconnectTimerRef.current = setTimeout(connectWebSocket, 3000);
                 }
             };
 
@@ -113,6 +132,7 @@ export default function TabletApp() {
 
         return () => {
             isUnmounted.current = true;
+            if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             wsRef.current?.close();
         };
     }, [resetToStart]);
@@ -128,7 +148,6 @@ export default function TabletApp() {
         }));
     };
 
-    // Функция ввода
     const handleNumberInput = (value: string, setter: (val: string) => void) => {
         const onlyDigits = value.replace(/\D/g, '');
         if (onlyDigits === '') {
@@ -192,24 +211,24 @@ export default function TabletApp() {
                     <div style={{ marginBottom: '30px' }}>
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Кількість наліпок:</h2>
 
-                        {/* ИСПРАВЛЕНИЕ: Жёстко выстраиваем кнопки и поле, убирая любые нахлесты CSS */}
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '30px', background: 'var(--social-bg)', padding: '20px 40px', borderRadius: '40px' }}>
 
                             <button className="circle-btn" onClick={() => setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}>-</button>
 
                             <input
+                                ref={amountInputRef}
                                 type="tel"
                                 inputMode="numeric"
                                 pattern="[0-9]*"
                                 value={amount}
                                 onChange={(e) => handleNumberInput(e.target.value, setAmount)}
                                 onBlur={() => { if (amount === '' || parseInt(amount) < 1) setAmount('1'); }}
-                                onClick={(e) => e.currentTarget.focus()} // ПРИНУДИТЕЛЬНЫЙ ФОКУС
+                                onClick={(e) => e.currentTarget.focus()}
                                 style={{
                                     position: 'relative',
-                                    zIndex: 152, // Вытаскиваем поверх всего
+                                    zIndex: 152,
                                     userSelect: 'auto',
-                                    WebkitUserSelect: 'auto', // Чтобы iOS/Android не блокировали фокус
+                                    WebkitUserSelect: 'auto',
                                     touchAction: 'manipulation',
                                     fontSize: '3rem',
                                     padding: '10px',
@@ -219,7 +238,9 @@ export default function TabletApp() {
                                     border: '2px solid #555',
                                     backgroundColor: '#222',
                                     color: '#fff',
-                                    fontWeight: 'bold'
+                                    fontWeight: 'bold',
+                                    caretColor: '#fff', // ИСПРАВЛЕНИЕ: Делает курсор видимым и мигающим
+                                    outline: 'none'     // ИСПРАВЛЕНИЕ: Убирает дефолтное свечение браузера, из-за которого черное поле могло выглядеть как белое
                                 }}
                             />
 
@@ -230,6 +251,7 @@ export default function TabletApp() {
                     <div style={{ marginBottom: '50px' }}>
                         <h2 style={{ fontSize: '1.5rem', color: '#fff', marginBottom: '10px' }}>Почати з номера:</h2>
                         <input
+                            ref={startFromInputRef}
                             type="tel"
                             inputMode="numeric"
                             pattern="[0-9]*"
@@ -250,7 +272,9 @@ export default function TabletApp() {
                                 borderRadius: '16px',
                                 border: '2px solid #555',
                                 backgroundColor: '#222',
-                                color: '#fff'
+                                color: '#fff',
+                                caretColor: '#fff',
+                                outline: 'none'
                             }}
                         />
                     </div>
