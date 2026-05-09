@@ -309,3 +309,61 @@
     transform: scale(0.95);
   }
 }
+
+/* МОДАЛЬНОЕ ОКНО ПЕЧАТИ */
+.print-modal-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.print-modal-content {
+  background: #18181b;
+  width: 90%;
+  max-width: 400px;
+  padding: 30px 20px;
+  border-radius: 24px;
+  border: 1px solid #333;
+  text-align: center;
+}
+
+.modal-title { color: #fff; font-size: 1.8rem; margin-bottom: 20px; }
+
+.role-grid-mobile {
+  display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px;
+}
+
+.role-btn {
+  padding: 20px; font-size: 1.5rem; border: none; border-radius: 16px; color: white; font-weight: bold;
+  &.solderer { background: #3b82f6; }
+  &.welder { background: #f59e0b; }
+}
+
+.amount-wrapper-mobile {
+  display: flex; justify-content: center; align-items: center; gap: 15px; margin-bottom: 20px;
+}
+
+.amount-input-mobile {
+  font-size: 2.5rem; width: 100px; text-align: center; padding: 10px;
+  background: #222; color: #fff; border: 2px solid #555; border-radius: 16px;
+  &.start-from-mobile { width: 120px; margin-bottom: 20px; }
+}
+
+.print-confirm-btn {
+  width: 100%; padding: 20px; background: #10b981; color: white; border: none; border-radius: 16px; font-size: 1.5rem; font-weight: bold; margin-bottom: 15px;
+}
+
+.cancel-btn {
+  width: 100%; padding: 15px; background: transparent; color: #888; border: none; font-size: 1.2rem;
+}
+
+.modal-status {
+  font-size: 2rem; font-weight: bold;
+  &.loading { color: #f59e0b; }
+  &.success { color: #10b981; }
+}

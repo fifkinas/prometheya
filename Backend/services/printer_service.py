@@ -101,10 +101,11 @@ async def print_worker():
                 log_entry.status = "Успешно"
                 db.commit()
 
-            await websocket.send_json({
-                "type": "print_success",
-                "message": f"Готово: {final_text} ({amount} шт.)"
-            })
+            if websocket:
+                await websocket.send_json({
+                    "type": "print_success",
+                    "message": f"Готово: {final_text} ({amount} шт.)"
+                })
 
         except FileNotFoundError as e:
             logger.error(f"[ОШИБКА] Принтер отключен или выключен: {e}")

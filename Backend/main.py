@@ -10,6 +10,7 @@ from api.routers.websocket import router as ws_router
 from services.printer_service import print_worker
 from contextlib import asynccontextmanager
 from core.logger import logger
+from api.routers import print as print_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -36,6 +37,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(ws_router)
+app.include_router(print_router.router)
 
 @app.get("/")
 def health_check():
