@@ -5,7 +5,7 @@ import './TabletApp.scss';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
-const FRONTEND_URL = 'http://192.168.0.109:3000';
+const FRONTEND_URL = `${location.protocol}//${location.host}`;
 
 export default function TabletApp() {
     const [isConnected, setIsConnected] = useState<boolean>(false);
@@ -13,6 +13,7 @@ export default function TabletApp() {
     const [currentStep, setCurrentStep] = useState<AppStep>('QR_SCAN');
     const [statusMessage, setStatusMessage] = useState<string>('');
     const [workerId, setWorkerId] = useState<string>('');
+    const [workerFullName, setWorkerFullName] = useState<string>('');
     const [role, setRole] = useState<Role>(null);
 
     // Храним числа как строки
@@ -71,6 +72,7 @@ export default function TabletApp() {
                         break;
                     case 'auth_success':
                         setWorkerId(data.worker_id);
+                        setWorkerFullName(data.worker_full_name)
                         setCurrentStep('ROLE_SELECT');
                         break;
                     case 'print_processing':
@@ -158,7 +160,9 @@ export default function TabletApp() {
 
             {currentStep === 'ROLE_SELECT' && (
                 <div className="screen">
-                    <h1 style={{ fontSize: '3rem', marginBottom: '50px' }}>Хто ви сьогодні?</h1>
+                    <h1 style={{ fontSize: '3rem', marginBottom: '50px' }}>
+                        {workerFullName ? `Хто ви сьогодні ${workerFullName} ${workerId}?` : 'Хто ви сьогодні?'}
+                    </h1>
                     <div className="role-grid">
                         <button className="role-square role-solder" onClick={() => {
                             setRole('solderer');

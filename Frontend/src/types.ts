@@ -1,7 +1,7 @@
 export type ServerMessage =
   | { type: 'ping' }
   | { type: 'new_qr'; session_id: string }
-  | { type: 'auth_success'; worker_id: string } // <-- ЭТО ВАЖНО!
+  | { type: 'auth_success'; worker_id: string; worker_full_name: string } // <-- ЭТО ВАЖНО!
   | { type: 'print_processing'; message: string }
   | { type: 'print_success'; message: string }
   | { type: 'print_error'; message: string };
