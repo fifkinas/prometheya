@@ -56,14 +56,14 @@ async def register_worker(
             samesite="lax"
         )
 
-        # ПРАВКА ТУТ: Добавили new_worker.full_name
         if data.session_id:
             await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name)
 
         return {
             "status": "success",
             "worker_name": new_worker.full_name,
-            "worker_id": new_worker.unique_code
+            "worker_id": new_worker.unique_code,
+            "role": new_worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
         }
 
     except IntegrityError:
@@ -102,14 +102,14 @@ async def login_worker(
     )
 
     try:
-        # ПРАВКА ТУТ: Добавили worker.full_name
         if data.session_id:
             await manager.send_auth_success(data.session_id, worker.unique_code, worker.full_name)
 
         return {
             "status": "success",
             "worker_name": worker.full_name,
-            "worker_id": worker.unique_code
+            "worker_id": worker.unique_code,
+            "role": worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
         }
     except Exception as e:
         return {"status": "error", "message": f"Ошибка связи с планшетом: {e}"}
@@ -128,14 +128,14 @@ async def check_session(
     worker = db.query(Worker).filter(Worker.unique_code == worker_code).first()
 
     if worker:
-        # ПРАВКА ТУТ: Добавили worker.full_name
         if session_id:
             await manager.send_auth_success(session_id, worker.unique_code, worker.full_name)
 
         return {
             "status": "success",
             "worker_name": worker.full_name,
-            "worker_id": worker.unique_code
+            "worker_id": worker.unique_code,
+            "role": worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
         }
     else:
         response.delete_cookie("worker_code")

@@ -1,3 +1,4 @@
+import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import './MobileAuth.scss';
 
@@ -9,19 +10,20 @@ import { useMobilePrint } from './hooks/useMobilePrint';
 // 🎨 Компоненты (Интерфейс)
 import { AuthForms } from './components/AuthForms';
 import { Dashboard } from './components/Dashboard';
+import { AdminDashboard } from './components/AdminDashboard'; // Импортируем админку
 import { PrintModal } from './components/PrintModal';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
 
-    // 1. Подключаем авторизацию
-    const { status, message, workerNumber, workerName, isSubmitting, login, register } = useWorkerAuth(sessionId);
+    // 1. Подключаем авторизацию (теперь достаем role)
+    const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
 
-    // 2. Подключаем статистику (обязательно достаем fetchStats!)
+    // 2. Подключаем статистику
     const { stats, fetchStats } = useStats(workerNumber);
 
-    // 3. Подключаем печать и передаем туда fetchStats
+    // 3. Подключаем печать
     const printLogic = useMobilePrint(workerNumber, fetchStats);
 
     // Отрисовка состояний загрузки/ошибки
@@ -38,7 +40,7 @@ export default function MobileAuth() {
         return (
             <div className="mobile-container dashboard-view">
 
-                {/* Рисуем модалку печати, если она открыта */}
+                {/* Модалка печати общая для всех */}
                 {printLogic.isPrintModalOpen && (
                     <PrintModal
                         printStep={printLogic.printStep}
@@ -54,13 +56,20 @@ export default function MobileAuth() {
                     />
                 )}
 
-                {/* Дашборд */}
-                <Dashboard
-                    workerName={workerName}
-                    workerNumber={workerNumber}
-                    stats={stats}
-                    onPrintClick={() => printLogic.setIsPrintModalOpen(true)}
-                />
+                {/* УМНОЕ ПЕРЕКЛЮЧЕНИЕ: Админ или Рабочий */}
+                {role === 'super_admin' || role === 'sub_admin' ? (
+                    <AdminDashboard
+                        workerName={workerName}
+                        onPrintClick={() => printLogic.setIsPrintModalOpen(true)}
+                    />
+                ) : (
+                    <Dashboard
+                        workerName={workerName}
+                        workerNumber={workerNumber}
+                        stats={stats}
+                        onPrintClick={() => printLogic.setIsPrintModalOpen(true)}
+                    />
+                )}
             </div>
         );
     }

@@ -8,6 +8,7 @@ export function useWorkerAuth(sessionId: string | null) {
     const [workerNumber, setWorkerNumber] = useState('');
     const [workerName, setWorkerName] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [role, setRole] = useState<string>('worker');
 
     // 1. Проверка сессии при входе
     useEffect(() => {
@@ -19,6 +20,7 @@ export function useWorkerAuth(sessionId: string | null) {
                     setStatus('success');
                     setWorkerName(data.worker_name);
                     setWorkerNumber(data.worker_id);
+                    setRole(data.role);
                 } else if (data.status === 'not_authorized') {
                     setStatus('needs_interaction');
                 } else {
@@ -47,6 +49,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 setStatus('success');
                 setWorkerName(data.worker_name);
                 setWorkerNumber(data.worker_id);
+                setRole(data.role);
             } else {
                 alert(data.message || 'Сотрудник не найден.');
             }
@@ -72,6 +75,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 setStatus('success');
                 setWorkerName(full_name);
                 setWorkerNumber(data.worker_id);
+                setRole(data.role);
             } else {
                 alert(data.message || 'Ошибка сервера');
             }
@@ -82,5 +86,5 @@ export function useWorkerAuth(sessionId: string | null) {
         }
     };
 
-    return { status, message, workerNumber, workerName, isSubmitting, login, register };
+    return { status, message, workerNumber, workerName, role, isSubmitting, login, register };
 }
