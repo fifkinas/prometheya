@@ -1,24 +1,78 @@
 import pandas as pd
 from zoneinfo import ZoneInfo
+from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import func, cast, Date
 
 from core import crud
 from database.config import get_db
+from database.models import Worker, PrintLog
 from core.security import RequirePermission, Permission
 from services.excel_service import KYIV_TZ, create_excel_response
 
-router = APIRouter(
-    prefix="/admin",
-    tags=["admin"],
-    dependencies=[Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))]
-)
+# Убираем глобальную зависимость, чтобы вешать права на каждый эндпоинт точечно
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+
+# ==========================================
+# 1. ЛИДЕРБОРД (ДЛЯ КАБИНЕТА АДМИНА НА ТЕЛЕФОНЕ)
+# ==========================================
+@router.get("/leaderboard")
+def get_leaderboard(
+        db: Session = Depends(get_db),
+        # ОХРАННИК: Пускает только тех, у кого есть право смотреть все логи
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    try:
+        today_date = datetime.now().date()
+
+        # 1. Берем всех обычных рабочих (админов в рейтинге не показываем)
+        workers = db.query(Worker).filter(Worker.system_role == 'worker').all()
+
+        # 2. Считаем, кто сколько напечатал ИМЕННО СЕГОДНЯ
+        today_logs = db.query(
+            PrintLog.worker_id,
+            func.sum(PrintLog.amount).label('total')
+        ).filter(
+            cast(PrintLog.timestamp, Date) == today_date
+            # Убрана фильтрация по status, так как колонки нет в БД
+        ).group_by(
+            PrintLog.worker_id
+        ).all()
+
+        # Превращаем в удобный словарь: {worker_id: 150_наклеек}
+        logs_dict = {log.worker_id: log.total for log in today_logs}
+
+        leaderboard = []
+        for w in workers:
+            leaderboard.append({
+                "unique_code": w.unique_code,
+                "full_name": w.full_name,
+                "today_total": logs_dict.get(w.id, 0) # Если не печатал, будет 0
+            })
+
+        # 3. Сортируем от лучших к худшим (кто больше напечатал, тот выше)
+        leaderboard.sort(key=lambda x: x["today_total"], reverse=True)
+
+        return {"status": "success", "data": leaderboard}
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==========================================
+# 2. ЭКСПОРТ В EXCEL (ДЛЯ СКАЧИВАНИЯ ОТЧЕТОВ)
+# ==========================================
 
 # --- ТАБЛИЦА ЛОГОВ ---
 @router.get("/export/logs")
-async def export_logs(db: Session = Depends(get_db)):
-
+async def export_logs(
+        db: Session = Depends(get_db),
+        # ОХРАННИК: Пускает только тех, у кого есть право скачивать Excel
+        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+):
     logs_query = crud.get_logs_for_export(db)
 
     data = []
@@ -46,8 +100,10 @@ async def export_logs(db: Session = Depends(get_db)):
 
 # --- ТАБЛИЦА ВСЕХ ЗАРЕГИСТРИРОВАННЫХ СОТРУДНИКОВ ---
 @router.get("/export/workers")
-async def export_workers(db: Session = Depends(get_db)):
-
+async def export_workers(
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+):
     workers = crud.get_workers_for_export(db)
 
     data = []
@@ -66,8 +122,10 @@ async def export_workers(db: Session = Depends(get_db)):
 
 # --- ТАБЛИЦА СТАТИСТИКИ ---
 @router.get("/export/stats")
-async def export_stats(db: Session = Depends(get_db)):
-
+async def export_stats(
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+):
     logs = crud.get_logs_for_export(db)
 
     raw_data = []

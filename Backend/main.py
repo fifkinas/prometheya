@@ -6,11 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.routers.auth import router as auth_router
 from api.routers.admin import router as admin_router
 from api.routers.websocket import router as ws_router
+from api.routers import print as print_router
+
 
 from services.printer_service import print_worker
 from contextlib import asynccontextmanager
 from core.logger import logger
-from api.routers import print as print_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

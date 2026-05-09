@@ -500,3 +500,109 @@
     .w-total { color: #a855f7; font-weight: 800; font-size: 1.2rem; }
   }
 }
+
+/* =========================================
+   ADMIN DASHBOARD (КАБИНЕТ АДМИНА)
+   ========================================= */
+.admin-mode {
+  padding-bottom: 120px; /* Защита, чтобы кнопка не перекрывала последнюю строку */
+  height: auto !important; /* Разрешаем скролл */
+  overflow-y: auto !important;
+}
+
+.admin-badge {
+  background: rgba(239, 68, 68, 0.15) !important;
+  color: #ef4444 !important;
+  border-color: rgba(239, 68, 68, 0.3) !important;
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.15) !important;
+}
+
+.admin-controls {
+  margin-bottom: 20px;
+
+  .search-input {
+    background-color: #18181b;
+    border-color: #27272a;
+    color: #fff;
+
+    &:focus {
+      border-color: #ef4444;
+      box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.15);
+    }
+  }
+}
+
+.leaderboard-container {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 24px;
+  padding: 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+
+  .table-header {
+    display: flex;
+    justify-content: space-between;
+    color: #a1a1aa;
+    font-size: 0.9rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 700;
+    margin-bottom: 15px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #27272a;
+  }
+
+  .worker-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    cursor: pointer;
+    transition: background 0.2s;
+
+    &:active {
+      background: rgba(255,255,255,0.05);
+      border-radius: 12px;
+    }
+
+    &:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+
+    .worker-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+
+      .w-name { color: #f4f4f5; font-weight: 600; font-size: 1.1rem; }
+      .w-code { color: #71717a; font-size: 0.85rem; font-weight: 500; }
+    }
+
+    .w-total {
+      color: #ef4444;
+      font-weight: 800;
+      font-size: 1.3rem;
+      background: rgba(239, 68, 68, 0.1);
+      padding: 6px 12px;
+      border-radius: 12px;
+    }
+  }
+
+  .loading-text {
+    text-align: center;
+    color: #a1a1aa;
+    padding: 20px 0;
+    font-weight: 500;
+  }
+}
+
+.admin-btn {
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  box-shadow: 0 10px 30px -10px rgba(239, 68, 68, 0.7);
+  position: sticky; /* Кнопка всегда будет "плавать" внизу экрана */
+  bottom: 20px;
+  z-index: 10;
+}

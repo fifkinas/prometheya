@@ -1,18 +1,31 @@
 import { useState, useEffect } from 'react';
 
+interface WorkerStats {
+    unique_code: string;
+    full_name: string;
+    today_total: number;
+}
+
 interface AdminDashboardProps {
     workerName: string;
-    onPrintClick: () => void;
+    // Теперь функция печати умеет принимать код рабочего (необязательный параметр)
+    onPrintClick: (targetCode?: string) => void;
 }
 
 export function AdminDashboard({ workerName, onPrintClick }: AdminDashboardProps) {
-    const [leaderboard, setLeaderboard] = useState<any[]>([]);
+    const [leaderboard, setLeaderboard] = useState<WorkerStats[]>([]);
     const [search, setSearch] = useState('');
+    const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
-        fetch('/api/v1/admin/leaderboard', { headers: { 'admin-code': '021' } }) // Твой код
+        // Убрали хардкод '021'. Теперь бэкенд сам узнает тебя по куки-файлу!
+        fetch('/api/v1/admin/leaderboard', { credentials: 'include' })
             .then(res => res.json())
-            .then(data => { if (data.status === 'success') setLeaderboard(data.data); });
+            .then(data => {
+                if (data.status === 'success') setLeaderboard(data.data);
+            })
+            .catch(err => console.error("Помилка завантаження:", err))
+            .finally(() => setIsLoading(false));
     }, []);
 
     const filtered = leaderboard.filter(w =>
@@ -24,13 +37,13 @@ export function AdminDashboard({ workerName, onPrintClick }: AdminDashboardProps
             <div className="dashboard-header">
                 <p className="welcome-subtext">Панель керування</p>
                 <h1 className="worker-name">{workerName}</h1>
-                <div className="admin-badge">SUPER ADMIN</div>
+                <div className="code-badge admin-badge">SUPER ADMIN</div>
             </div>
 
             <div className="admin-controls">
                 <input
                     className="mobile-input search-input"
-                    placeholder="Пошук співробітника..."
+                    placeholder="Пошук (ім'я або ID)..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                 />
@@ -41,19 +54,32 @@ export function AdminDashboard({ workerName, onPrintClick }: AdminDashboardProps
                     <span>Співробітник</span>
                     <span>Сьогодні</span>
                 </div>
-                {filtered.map(w => (
-                    <div className="worker-row" key={w.unique_code}>
-                        <div className="worker-info">
-                            <span className="w-name">{w.full_name}</span>
-                            <span className="w-code">ID: {w.unique_code}</span>
+
+                {isLoading ? (
+                    <div className="loading-text">Завантаження даних...</div>
+                ) : filtered.length > 0 ? (
+                    filtered.map(w => (
+                        <div
+                            className="worker-row"
+                            key={w.unique_code}
+                            // МАГИЯ: Клик по строке передает код рабочего в модалку!
+                            onClick={() => onPrintClick(w.unique_code)}
+                        >
+                            <div className="worker-info">
+                                <span className="w-name">{w.full_name}</span>
+                                <span className="w-code">ID: {w.unique_code}</span>
+                            </div>
+                            <span className="w-total">{w.today_total} шт.</span>
                         </div>
-                        <span className="w-total">{w.today_total}</span>
-                    </div>
-                ))}
+                    ))
+                ) : (
+                    <div className="loading-text">Співробітників не знайдено</div>
+                )}
             </div>
 
-            <button className="print-now-btn admin-btn" onClick={onPrintClick}>
-                НОВА ПЕЧАТЬ
+            {/* Кнопка печати для самого себя (без передачи targetCode) */}
+            <button className="print-now-btn admin-btn" onClick={() => onPrintClick()}>
+                ДРУКУВАТИ ДЛЯ СЕБЕ
             </button>
         </div>
     );

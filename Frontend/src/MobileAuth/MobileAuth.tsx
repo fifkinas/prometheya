@@ -1,4 +1,3 @@
-import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import './MobileAuth.scss';
 
@@ -17,7 +16,7 @@ export default function MobileAuth() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
 
-    // 1. Подключаем авторизацию (теперь достаем role)
+    // 1. Подключаем авторизацию (достаем role)
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
 
     // 2. Подключаем статистику
@@ -60,14 +59,21 @@ export default function MobileAuth() {
                 {role === 'super_admin' || role === 'sub_admin' ? (
                     <AdminDashboard
                         workerName={workerName}
-                        onPrintClick={() => printLogic.setIsPrintModalOpen(true)}
+                        onPrintClick={(targetCode) => {
+                            // Если кликнули на рабочего - передаем его код. Иначе null (для себя)
+                            printLogic.setTargetWorkerCode(targetCode || null);
+                            printLogic.setIsPrintModalOpen(true);
+                        }}
                     />
                 ) : (
                     <Dashboard
                         workerName={workerName}
                         workerNumber={workerNumber}
                         stats={stats}
-                        onPrintClick={() => printLogic.setIsPrintModalOpen(true)}
+                        onPrintClick={() => {
+                            printLogic.setTargetWorkerCode(null);
+                            printLogic.setIsPrintModalOpen(true);
+                        }}
                     />
                 )}
             </div>

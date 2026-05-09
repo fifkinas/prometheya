@@ -12,6 +12,7 @@ export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
     const [printAmount, setPrintAmount] = useState<string>('1');
     const [printStartFrom, setPrintStartFrom] = useState<string>('1');
     const [printResultMsg, setPrintResultMsg] = useState('');
+    const [targetWorkerCode, setTargetWorkerCode] = useState<string | null>(null);
 
     const executePrint = async () => {
         setPrintStep('PRINTING');
@@ -25,7 +26,8 @@ export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
                 body: JSON.stringify({
                     role: printRole,
                     amount: parseInt(printAmount, 10) || 1,
-                    start_from: parseInt(printStartFrom, 10) || 1
+                    start_from: parseInt(printStartFrom, 10) || 1,
+                    target_worker_code: targetWorkerCode,
                 })
             });
 
@@ -57,6 +59,7 @@ export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
         setPrintStep('ROLE');
         setPrintAmount('1');
         setPrintStartFrom('1');
+        setTargetWorkerCode(null);
     };
 
     return {
@@ -65,7 +68,7 @@ export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
         printRole, setPrintRole,
         printAmount, setPrintAmount,
         printStartFrom, setPrintStartFrom,
-        printResultMsg,
+        printResultMsg, targetWorkerCode, setTargetWorkerCode,
         executePrint, resetAndClose
     };
 }
