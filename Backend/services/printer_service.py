@@ -1,5 +1,6 @@
 import asyncio
 import os
+import traceback
 from database.config import SessionLocal
 from database.models import PrintLog
 from core.logger import logger
@@ -34,17 +35,8 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
 
         labels_commands += (
             f"^L\r\n"
-
-            # Основной текст (Св_010)
-            # Формат команды: AG, X, Y, X-zoom, Y-zoom, gap, Поворот, Текст
-            # Поворот = 2 (это 180 градусов!). X и Y возможно придется чуть-чуть 
-            # подвигать под твои идеальные пропорции.
             f"AG,{specific_x},33,1,1,0,0,{final_text}\r\n"
-
-            # Наш счетчик с динамическим выравниванием вправо!
-            # Он тоже перевернут (2)
             f"AD,{counter_x},111,1,1,0,0,{counter_text}\r\n"
-
             f"E\r\n"
         )
 
@@ -58,6 +50,9 @@ def send_to_printer(ezpl_bytes: bytes):
     if PRINTER_DEVICE == "MOCK":
         # Мы на Windows (в режиме разработки). Просто имитируем задержку железа.
         logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(ezpl_bytes)} байт. Имитация печати...")
+        # Задержка для эмуляции времени работы реального принтера
+        import time
+        time.sleep(2)
         return
 
     # Мы на Linux сервере. Пишем напрямую в USB-порт.
@@ -90,6 +85,16 @@ async def print_worker():
         try:
             logger.info(f"[ПЕЧАТЬ] Задание для: {worker_name} ({role}), {amount} шт.")
 
+            # Сообщаем планшету, что пошла жара (если печатают с планшета)
+            if websocket:
+                try:
+                    await websocket.send_json({
+                        "type": "print_processing",
+                        "message": "Відправка на принтер..."
+                    })
+                except Exception:
+                    pass
+
             # 1. Генерируем команду
             ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
 
@@ -101,42 +106,60 @@ async def print_worker():
                 log_entry.status = "Успешно"
                 db.commit()
 
+            # Сообщаем об успехе ТОЛЬКО ЕСЛИ ЕСТЬ СОКЕТ
             if websocket:
-                await websocket.send_json({
-                    "type": "print_success",
-                    "message": f"Готово: {final_text} ({amount} шт.)"
-                })
+                try:
+                    await websocket.send_json({
+                        "type": "print_success",
+                        "message": f"Готово: {final_text} ({amount} шт.)"
+                    })
+                except Exception:
+                    pass
 
         except FileNotFoundError as e:
             logger.error(f"[ОШИБКА] Принтер отключен или выключен: {e}")
             if log_entry:
                 log_entry.status = "Ошибка оборудования (Отключен)"
                 db.commit()
-            await websocket.send_json({
-                "type": "print_error",
-                "message": "Принтер не подключен к серверу по USB!"
-            })
+            if websocket:
+                try:
+                    await websocket.send_json({
+                        "type": "print_error",
+                        "message": "Принтер не подключен к серверу по USB!"
+                    })
+                except Exception:
+                    pass
 
         except OSError as e:
             logger.error(f"[ОШИБКА] Сбой связи с USB. Кабель отошел во время печати? {e}")
             if log_entry:
                 log_entry.status = "Ошибка связи (Кабель)"
                 db.commit()
-            await websocket.send_json({
-                "type": "print_error",
-                "message": "Ошибка USB-кабеля. Проверьте соединение с принтером!"
-            })
+            if websocket:
+                try:
+                    await websocket.send_json({
+                        "type": "print_error",
+                        "message": "Ошибка USB-кабеля. Проверьте соединение с принтером!"
+                    })
+                except Exception:
+                    pass
 
         except Exception as e:
             logger.error(f"[ОШИБКА] Неизвестный сбой: {e}")
+            traceback.print_exc()
             if log_entry:
                 log_entry.status = "Критическая ошибка печати"
                 db.commit()
-            await websocket.send_json({
-                "type": "print_error",
-                "message": "Системная ошибка принтера."
-            })
+            if websocket:
+                try:
+                    await websocket.send_json({
+                        "type": "print_error",
+                        "message": "Системная ошибка принтера."
+                    })
+                except Exception:
+                    pass
 
         finally:
             db.close()
+            # ГЛАВНОЕ: всегда говорим очереди, что мы закончили с задачей!
             print_queue.task_done()
