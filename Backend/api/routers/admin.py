@@ -22,8 +22,6 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 @router.get("/leaderboard")
 def get_leaderboard(
         db: Session = Depends(get_db),
-        # ОХРАННИК: Пускает только тех, у кого есть право смотреть все логи
-        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
     try:
         today_date = datetime.now().date()
@@ -32,15 +30,15 @@ def get_leaderboard(
         workers = db.query(Worker).filter(Worker.system_role == 'worker').all()
 
         # 2. Считаем, кто сколько напечатал ИМЕННО СЕГОДНЯ
+        today_start = datetime.combine(datetime.now().date(), datetime.min.time())
+
+        # Считаем логи строго от начала сегодняшнего дня
         today_logs = db.query(
             PrintLog.worker_id,
             func.sum(PrintLog.amount).label('total')
         ).filter(
-            cast(PrintLog.timestamp, Date) == today_date
-            # Убрана фильтрация по status, так как колонки нет в БД
-        ).group_by(
-            PrintLog.worker_id
-        ).all()
+            PrintLog.timestamp >= today_start
+        ).group_by(PrintLog.worker_id).all()
 
         # Превращаем в удобный словарь: {worker_id: 150_наклеек}
         logs_dict = {log.worker_id: log.total for log in today_logs}
