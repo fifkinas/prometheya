@@ -187,3 +187,125 @@
     transform: translateY(0);
   }
 }
+
+/* =========================================
+   СТИЛИ ДЛЯ ДАШБОРДА РАБОЧЕГО
+   ========================================= */
+.dashboard-view {
+  justify-content: space-between;
+  padding: 40px 20px;
+}
+
+.dashboard-header {
+  text-align: center;
+  margin-bottom: 30px;
+
+  .welcome-subtext {
+    font-size: 1.2rem;
+    color: #888;
+    margin-bottom: 5px;
+  }
+
+  .worker-name {
+    font-size: 2.5rem;
+    color: #fff;
+    margin: 0 0 15px;
+    font-weight: 800;
+  }
+
+  .code-badge {
+    display: inline-block;
+    background: rgba(170, 59, 255, 0.2);
+    color: #c084fc;
+    padding: 8px 16px;
+    border-radius: 20px;
+    font-size: 1.2rem;
+    font-weight: 700;
+    border: 1px solid rgba(192, 132, 252, 0.4);
+  }
+}
+
+.stats-container {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  margin-bottom: 40px;
+}
+
+.stat-card {
+  background: #18181b;
+  border: 1px solid #27272a;
+  border-radius: 20px;
+  padding: 20px;
+  text-align: left;
+  box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+
+  .stat-label {
+    display: block;
+    font-size: 1rem;
+    color: #aaa;
+    margin-bottom: 10px;
+  }
+
+  .stat-value-row {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+  }
+
+  .stat-number {
+    font-size: 4rem;
+    font-weight: 800;
+    color: #fff;
+    line-height: 1;
+
+    &.small {
+      font-size: 2.5rem;
+    }
+  }
+}
+
+.stats-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+}
+
+.trend-badge {
+  padding: 5px 10px;
+  border-radius: 12px;
+  font-size: 1.1rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+
+  &.positive {
+    background: rgba(16, 185, 129, 0.15);
+    color: #10b981;
+  }
+
+  &.negative {
+    background: rgba(239, 68, 68, 0.15);
+    color: #ef4444;
+  }
+}
+
+.print-now-btn {
+  width: 100%;
+  max-width: 400px;
+  padding: 25px;
+  font-size: 1.5rem;
+  border: none;
+  border-radius: 20px;
+  background: linear-gradient(135deg, #aa3bff 0%, #ff5e62 100%);
+  color: white;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 10px 20px rgba(170, 59, 255, 0.3);
+
+  &:active {
+    transform: scale(0.95);
+  }
+}
