@@ -1,11 +1,11 @@
 import React from 'react';
-import type {PrintStep} from '../hooks/useMobilePrint';
+import type { PrintStep } from '../hooks/useMobilePrint';
 
-// Описываем, какие данные компонент ждет от хука
+// ИСПРАВЛЕНИЕ: Теперь типы в точности совпадают с хуком useState!
 interface PrintModalProps {
     printStep: PrintStep;
-    setPrintStep: (step: PrintStep) => void;
-    setPrintRole: (role: 'welder' | 'solderer') => void;
+    setPrintStep: React.Dispatch<React.SetStateAction<PrintStep>>;
+    setPrintRole: React.Dispatch<React.SetStateAction<'welder' | 'solderer' | null>>;
     printAmount: string;
     setPrintAmount: React.Dispatch<React.SetStateAction<string>>;
     printStartFrom: string;
@@ -22,7 +22,6 @@ export function PrintModal({
    printResultMsg, onPrint, onClose
 }: PrintModalProps) {
 
-    // Функция для контроля ввода цифр
     const handleNumberInput = (value: string, setter: React.Dispatch<React.SetStateAction<string>>) => {
         const onlyDigits = value.replace(/\D/g, '');
         if (onlyDigits === '') setter('');

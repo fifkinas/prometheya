@@ -24,11 +24,11 @@ ROLE_PERMISSIONS = {
         Permission.VIEW_OWN_LOGS,
         Permission.VIEW_ALL_LOGS,
         Permission.DOWNLOAD_EXCEL,
-        Permission.REGISTER_WORKERS
+        Permission.REGISTER_WORKERS,
+        Permission.DELETE_WORKERS
     ],
     "super_admin": [
         Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS,
         Permission.VIEW_ALL_LOGS,
         Permission.DOWNLOAD_EXCEL,
         Permission.REGISTER_WORKERS,

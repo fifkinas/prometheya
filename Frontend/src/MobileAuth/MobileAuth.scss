@@ -1,5 +1,5 @@
 /* =========================================
-   БАЗОВЫЙ КОНТЕЙНЕР И АНИМАЦИЯ ВХОДА
+   БАЗОВЫЙ КОНТЕЙНЕР И АНИМАЦИЯ ВХОДА (ЛОГИН/РЕГА)
    ========================================= */
 .mobile-container {
   display: flex;
@@ -10,7 +10,7 @@
   /* Добавим безопасные зоны для iPhone (челки и полоска внизу) */
   padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom) 24px;
   box-sizing: border-box;
-  background-color: var(--bg-main); /* Светлый фон из глобальной темы */
+  background-color: var(--bg-main, #f3f4f6); /* Светлый фон по умолчанию для форм */
 
   /* Плавное появление всего экрана */
   animation: mobileFadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1);
@@ -51,16 +51,14 @@
   box-sizing: border-box;
   padding: 18px 20px;
   font-size: 1.1rem;
-  border-radius: 16px; /* Более мягкие углы */
+  border-radius: 16px;
   border: 1px solid var(--border, #e5e7eb);
   background-color: var(--bg-card, #ffffff);
   color: var(--text-main, #111827);
   outline: none;
-  /* Легкая тень для объема */
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
   transition: all 0.2s ease-out;
 
-  /* Эффект Apple при фокусе (Focus Ring) */
   &:focus {
     border-color: var(--accent-blue, #3b82f6);
     box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.15), 0 2px 4px rgba(0, 0, 0, 0.02);
@@ -103,7 +101,6 @@
   font-weight: 900;
   letter-spacing: 4px;
   padding: 20px 40px;
-  /* Эффект выдавленности (Neumorphism-lite) */
   background: var(--bg-main, #f3f4f6);
   border: 1px solid rgba(0, 0, 0, 0.05);
   border-radius: 28px;
@@ -111,8 +108,6 @@
   color: var(--text-h, #111827);
   box-shadow: inset 0 4px 6px rgba(0, 0, 0, 0.04), inset 0 -2px 4px rgba(255, 255, 255, 0.8);
   font-variant-numeric: tabular-nums;
-
-  /* Эффектный градиент на самом тексте цифр */
   background: linear-gradient(135deg, #1f2937 0%, #4b5563 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -139,12 +134,11 @@
     color: var(--text-dim, #6b7280);
     font-size: 15px;
     cursor: pointer;
-    padding: 8px 16px; /* Увеличили зону клика для пальца */
+    padding: 8px 16px;
     font-weight: 500;
     border-radius: 8px;
     transition: all 0.2s ease;
 
-    /* На мобилках hover работает странно, но для планшетов/десктопов оставляем */
     &:hover {
       color: var(--text-main, #111827);
       background-color: rgba(0, 0, 0, 0.03);
@@ -178,91 +172,124 @@
 }
 
 @keyframes slideUpFade {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(30px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeInBlur {
+  0% { opacity: 0; backdrop-filter: blur(0px); }
+  100% { opacity: 1; backdrop-filter: blur(12px); }
+}
+
+@keyframes modalScale {
+  0% { opacity: 0; transform: scale(0.9) translateY(20px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+
 /* =========================================
-   СТИЛИ ДЛЯ ДАШБОРДА РАБОЧЕГО
+   PREMIUM DASHBOARD (ТЕМНАЯ ТЕМА)
    ========================================= */
 .dashboard-view {
-  justify-content: space-between;
-  padding: 40px 20px;
+  /* Переопределяем светлый фон из .mobile-container */
+  background-color: #09090b !important;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 40px 20px 30px;
+  animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .dashboard-header {
   text-align: center;
-  margin-bottom: 30px;
+  margin-bottom: 40px;
 
   .welcome-subtext {
-    font-size: 1.2rem;
-    color: #888;
-    margin-bottom: 5px;
+    font-size: 1rem;
+    color: #a1a1aa;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    margin-bottom: 10px;
+    font-weight: 600;
   }
 
   .worker-name {
-    font-size: 2.5rem;
-    color: #fff;
-    margin: 0 0 15px;
+    font-size: 2.2rem;
+    line-height: 1.1;
     font-weight: 800;
+    background: linear-gradient(to right, #ffffff, #d4d4d8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin: 0 0 20px;
   }
 
   .code-badge {
-    display: inline-block;
-    background: rgba(170, 59, 255, 0.2);
+    display: inline-flex;
+    align-items: center;
+    background: rgba(168, 85, 247, 0.15);
     color: #c084fc;
-    padding: 8px 16px;
-    border-radius: 20px;
+    padding: 8px 20px;
+    border-radius: 999px;
     font-size: 1.2rem;
-    font-weight: 700;
-    border: 1px solid rgba(192, 132, 252, 0.4);
+    font-weight: 800;
+    border: 1px solid rgba(168, 85, 247, 0.3);
+    box-shadow: 0 0 20px rgba(168, 85, 247, 0.15);
   }
 }
 
 .stats-container {
-  width: 100%;
-  max-width: 400px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
-  margin-bottom: 40px;
+  gap: 16px;
+  margin-bottom: auto; /* Толкает кнопку вниз */
 }
 
 .stat-card {
   background: #18181b;
   border: 1px solid #27272a;
-  border-radius: 20px;
-  padding: 20px;
-  text-align: left;
-  box-shadow: 0 8px 16px rgba(0,0,0,0.2);
+  border-radius: 24px;
+  padding: 24px;
+  transition: transform 0.2s ease, background 0.2s ease;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+
+  &:active {
+    transform: scale(0.97);
+    background: #202024;
+  }
 
   .stat-label {
-    display: block;
     font-size: 1rem;
-    color: #aaa;
-    margin-bottom: 10px;
+    color: #a1a1aa;
+    margin-bottom: 12px;
+    display: block;
+    font-weight: 500;
   }
 
   .stat-value-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 15px;
   }
 
   .stat-number {
-    font-size: 4rem;
+    font-size: 3.5rem;
     font-weight: 800;
-    color: #fff;
+    color: #ffffff;
     line-height: 1;
 
     &.small {
-      font-size: 2.5rem;
+      font-size: 2.2rem;
     }
   }
 }
@@ -270,100 +297,178 @@
 .stats-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 15px;
+  gap: 16px;
 }
 
 .trend-badge {
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-radius: 12px;
   font-size: 1.1rem;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
+  font-weight: 800;
 
   &.positive {
     background: rgba(16, 185, 129, 0.15);
-    color: #10b981;
+    color: #34d399;
   }
 
   &.negative {
     background: rgba(239, 68, 68, 0.15);
-    color: #ef4444;
+    color: #f87171;
   }
 }
 
 .print-now-btn {
+  margin-top: 40px;
   width: 100%;
-  max-width: 400px;
-  padding: 25px;
-  font-size: 1.5rem;
-  border: none;
+  padding: 22px;
   border-radius: 20px;
-  background: linear-gradient(135deg, #aa3bff 0%, #ff5e62 100%);
+  border: none;
+  background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
   color: white;
+  font-size: 1.3rem;
   font-weight: 800;
+  letter-spacing: 1px;
   cursor: pointer;
-  box-shadow: 0 10px 20px rgba(170, 59, 255, 0.3);
+  box-shadow: 0 10px 30px -10px rgba(236, 72, 153, 0.7);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 
   &:active {
     transform: scale(0.95);
+    box-shadow: 0 5px 15px -5px rgba(236, 72, 153, 0.5);
   }
 }
 
-/* МОДАЛЬНОЕ ОКНО ПЕЧАТИ */
+/* =========================================
+   КРАСИВОЕ МОДАЛЬНОЕ ОКНО ПЕЧАТИ
+   ========================================= */
 .print-modal-overlay {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0, 0, 0, 0.85);
-  backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.6);
   display: flex;
   justify-content: center;
   align-items: center;
   z-index: 1000;
+  animation: fadeInBlur 0.4s ease forwards;
 }
 
 .print-modal-content {
   background: #18181b;
   width: 90%;
   max-width: 400px;
-  padding: 30px 20px;
-  border-radius: 24px;
-  border: 1px solid #333;
+  padding: 30px 24px;
+  border-radius: 32px;
+  border: 1px solid #27272a;
   text-align: center;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+  animation: modalScale 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.modal-title { color: #fff; font-size: 1.8rem; margin-bottom: 20px; }
+.modal-title {
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 800;
+  margin-bottom: 25px;
+}
 
 .role-grid-mobile {
-  display: flex; flex-direction: column; gap: 15px; margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 25px;
 }
 
 .role-btn {
-  padding: 20px; font-size: 1.5rem; border: none; border-radius: 16px; color: white; font-weight: bold;
-  &.solderer { background: #3b82f6; }
-  &.welder { background: #f59e0b; }
+  padding: 20px;
+  font-size: 1.3rem;
+  border: none;
+  border-radius: 20px;
+  color: white;
+  font-weight: 800;
+  transition: transform 0.2s ease;
+
+  &:active { transform: scale(0.96); }
+  &.solderer { background: linear-gradient(135deg, #3b82f6, #2563eb); }
+  &.welder { background: linear-gradient(135deg, #f59e0b, #d97706); }
 }
 
 .amount-wrapper-mobile {
-  display: flex; justify-content: center; align-items: center; gap: 15px; margin-bottom: 20px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 25px;
+}
+
+.circle-btn {
+  width: 50px; height: 50px;
+  border-radius: 25px;
+  border: none;
+  background: #27272a;
+  color: white;
+  font-size: 2rem;
+  font-weight: bold;
+  display: flex; justify-content: center; align-items: center;
+  transition: background 0.2s, transform 0.2s;
+
+  &:active { transform: scale(0.9); background: #3f3f46; }
 }
 
 .amount-input-mobile {
-  font-size: 2.5rem; width: 100px; text-align: center; padding: 10px;
-  background: #222; color: #fff; border: 2px solid #555; border-radius: 16px;
-  &.start-from-mobile { width: 120px; margin-bottom: 20px; }
+  font-size: 3rem;
+  font-weight: 800;
+  width: 120px;
+  text-align: center;
+  padding: 10px;
+  background: transparent;
+  color: #fff;
+  border: none;
+  border-bottom: 3px solid #a855f7;
+  border-radius: 0;
+  outline: none;
+
+  &.start-from-mobile { margin-bottom: 25px; }
 }
 
 .print-confirm-btn {
-  width: 100%; padding: 20px; background: #10b981; color: white; border: none; border-radius: 16px; font-size: 1.5rem; font-weight: bold; margin-bottom: 15px;
+  width: 100%;
+  padding: 22px;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: white;
+  border: none;
+  border-radius: 20px;
+  font-size: 1.3rem;
+  font-weight: 800;
+  margin-bottom: 15px;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 10px 25px -5px rgba(16, 185, 129, 0.5);
+
+  &:active { transform: scale(0.96); }
 }
 
 .cancel-btn {
-  width: 100%; padding: 15px; background: transparent; color: #888; border: none; font-size: 1.2rem;
+  width: 100%;
+  padding: 15px;
+  background: transparent;
+  color: #a1a1aa;
+  border: none;
+  font-size: 1.1rem;
+  font-weight: 600;
+  transition: color 0.2s;
+
+  &:active { color: #fff; }
 }
 
 .modal-status {
-  font-size: 2rem; font-weight: bold;
-  &.loading { color: #f59e0b; }
-  &.success { color: #10b981; }
+  font-size: 1.8rem;
+  font-weight: 800;
+  padding: 40px 0;
+
+  &.loading {
+    color: #f59e0b;
+    animation: pulse 1.5s infinite;
+  }
+  &.success {
+    color: #10b981;
+  }
 }
