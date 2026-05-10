@@ -1,216 +1,253 @@
 /* =========================================
-   ЭКРАН И КОНТЕЙНЕРЫ
+   БАЗОВЫЙ КОНТЕЙНЕР И ЭКРАНЫ
    ========================================= */
-.screen {
-  flex: 1;
+.app-container {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   align-items: center;
-  text-align: center;
-  padding: 32px;
-
-  /* СЕНЬОР-ФИКС 1: Убрали глобальную анимацию отсюда!
-     Если тебе нужно плавное появление при самом первом входе,
-     делай это через React (framer-motion или CSSTransition),
-     иначе при каждом обновлении стейта (счетчика) экран будет моргать. */
+  justify-content: center;
+  overflow: hidden;
+  position: fixed;
+  min-height: 100vh;
+  width: 100vw;
+  background-color: #09090b; /* Глубокий темный фон из MobileAuth */
+  color: #ffffff;
+  font-family: system-ui, -apple-system, sans-serif;
+  user-select: none; /* Защита от случайного выделения текста на планшете */
 }
 
-.qr-container {
-  /* СЕНЬОР-ФИКС 2: GPU-оптимизированная пульсация */
-  position: relative; /* Нужно для псевдоэлемента */
-  background-color: var(--bg);
-  padding: 32px;
-  border-radius: 24px;
-  margin-bottom: 40px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05);
-  border: 1px solid var(--border);
-
-  /* Убираем анимацию box-shadow с самого элемента */
-  z-index: 1;
-
-  /* Делаем пульсацию через ::after (Аппаратное ускорение) */
-  &::after {
-    content: '';
-    position: absolute;
-    top: 0; left: 0; right: 0; bottom: 0;
-    border-radius: inherit;
-    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0.4);
-    z-index: -1;
-    animation: gpuPulse 2.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-    /* Указываем браузеру, что будем менять, чтобы он выделил слой на видеокарте */
-    will-change: transform, opacity, box-shadow;
-  }
+.screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 800px;
+  padding: 40px;
+  opacity: 0;
+  animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* =========================================
-   ВЫБОР РОЛИ (Тактильные кнопки)
+   QR СКРИН
    ========================================= */
+.qr-wrapper {
+  background: #ffffff; /* Белый фон обязателен для считывания QR */
+  padding: 30px;
+  border-radius: 32px;
+  box-shadow: 0 25px 50px -12px rgba(168, 85, 247, 0.25);
+  margin-bottom: 40px;
+  transition: transform 0.3s ease;
+
+  svg {
+    display: block;
+  }
+}
+
+.qr-title {
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: #a1a1aa;
+  letter-spacing: 0.05em;
+}
+
+/* =========================================
+   ВЫБОР РОЛИ (Premium Buttons)
+   ========================================= */
+.screen-title {
+  font-size: 3.5rem;
+  font-weight: 800;
+  text-align: center;
+  margin-bottom: 60px;
+  background: linear-gradient(to right, #ffffff, #d4d4d8);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
 .role-grid {
   display: flex;
-  gap: 32px;
-  width: 90%;
-  max-width: 900px;
-  height: 45vh;
+  gap: 30px;
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 60px;
 }
 
 .role-square {
   flex: 1;
+  max-width: 300px;
+  aspect-ratio: 1;
   border: none;
-  border-radius: 32px;
-  font-size: 3.5rem;
-  font-weight: 700;
+  border-radius: 40px;
+  font-size: 2.5rem;
+  font-weight: 800;
   color: white;
   cursor: pointer;
-  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.15), inset 0 4px 0 rgba(255, 255, 255, 0.2);
-  transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.1s;
-
-  /* СЕНЬОР-ФИКС 3: Обязательно для планшетов! */
-  user-select: none; /* Чтобы при быстрых кликах не выделялся текст внутри кнопки */
-  -webkit-tap-highlight-color: transparent; /* Убирает синий квадрат при тапе на Android */
-  touch-action: manipulation; /* Убирает 300ms задержку клика в мобильных браузерах */
+  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.5);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s;
 
   &:active {
-    transform: scale(0.96) translateY(4px);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1), inset 0 2px 0 rgba(255, 255, 255, 0.1);
+    transform: scale(0.95);
+  }
+
+  &.role-solder {
+    background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
+    box-shadow: 0 15px 35px rgba(59, 130, 246, 0.4);
+  }
+
+  &.role-welder {
+    background: linear-gradient(135deg, #f59e0b 0%, #b45309 100%);
+    box-shadow: 0 15px 35px rgba(245, 158, 11, 0.4);
   }
 }
 
-.role-solder {
-  background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
-}
-
-.role-welder {
-  background: linear-gradient(135deg, #f6d365 0%, #fda085 100%);
-}
-
 /* =========================================
-   БЛОК СЧЕТЧИКА (+ / -)
+   УПРАВЛЕНИЕ ПЕЧАТЬЮ (Количество)
    ========================================= */
-.amount-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 48px;
+.print-settings-group {
   margin-bottom: 50px;
-  background: var(--social-bg);
-  padding: 20px 40px;
-  border-radius: 40px;
-  box-shadow: inset 0 2px 4px rgba(0,0,0,0.02);
+  text-align: center;
+  width: 100%;
 }
 
-.circle-btn {
-  width: 100px;
-  height: 100px;
-  border-radius: 50%;
-  border: none;
-  background: var(--bg);
-  color: var(--text-h);
-  font-size: 3.5rem;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.08);
-  transition: transform 0.1s, box-shadow 0.1s;
+.settings-label {
+  font-size: 1.8rem;
+  color: #a1a1aa;
+  margin-bottom: 20px;
+  font-weight: 600;
+}
 
-  /* Тач-оптимизации */
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
+.amount-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 30px;
+  background: #18181b;
+  padding: 20px 40px;
+  border-radius: 50px;
+  border: 1px solid #27272a;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.circle-btn-large {
+  width: 70px;
+  height: 70px;
+  border-radius: 35px;
+  border: none;
+  background: #27272a;
+  color: white;
+  font-size: 3rem;
+  font-weight: 400;
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  transition: all 0.15s ease;
+
+  &:active {
+    transform: scale(0.9);
+    background: #3f3f46;
+  }
+}
+
+/* Специальные стили для киоск-браузера (Курсор и цвет) */
+.kiosk-input {
+  position: relative;
+  z-index: 152;
+  user-select: auto;
+  -webkit-user-select: auto;
   touch-action: manipulation;
 
-  &:active {
-    transform: scale(0.9) translateY(2px);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
-    background: var(--border);
+  width: 140px;
+  text-align: center;
+  font-size: 4rem;
+  font-weight: 800;
+  color: #ffffff;
+  background: #09090b; /* Черное поле */
+  border: 2px solid #3f3f46;
+  border-radius: 20px;
+  padding: 15px 10px;
+
+  caret-color: #ffffff !important; /* Явно видимый белый курсор */
+  outline: none !important;        /* Убираем дефолтное свечение браузера */
+  font-variant-numeric: tabular-nums;
+
+  transition: border-color 0.2s;
+
+  &:focus {
+    border-color: #a855f7; /* Легкая фиолетовая подсветка при фокусе */
+    box-shadow: 0 0 0 4px rgba(168, 85, 247, 0.15);
   }
 }
 
-.amount-display {
-  font-size: 7rem;
-  font-weight: 800;
-  color: var(--text-h);
-  min-width: 200px;
-  font-variant-numeric: tabular-nums;
-  user-select: none;
+.kiosk-input-small {
+  width: 180px;
+  font-size: 3.5rem;
 }
 
 /* =========================================
-   ГЛАВНАЯ КНОПКА "ПЕЧАТЬ"
+   КНОПКИ ДЕЙСТВИЙ
    ========================================= */
-.print-btn {
-  width: 80%;
+.btn-primary {
+  width: 100%;
   max-width: 500px;
-  padding: 32px;
-  font-size: 2.8rem;
-  border: none;
+  padding: 25px;
   border-radius: 24px;
-  background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+  border: none;
+  background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
   color: white;
+  font-size: 1.8rem;
   font-weight: 800;
-  text-transform: uppercase;
   letter-spacing: 2px;
   cursor: pointer;
-  box-shadow: 0 16px 32px rgba(56, 239, 125, 0.4), inset 0 2px 0 rgba(255, 255, 255, 0.3);
-  transition: all 0.1s ease-out;
-
-  /* Тач-оптимизации */
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  box-shadow: 0 10px 30px -10px rgba(236, 72, 153, 0.7);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  margin-bottom: 30px;
 
   &:active {
-    transform: scale(0.96) translateY(5px);
-    box-shadow: 0 8px 16px rgba(56, 239, 125, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transform: scale(0.97);
+    box-shadow: 0 5px 15px -5px rgba(236, 72, 153, 0.5);
+  }
+}
+
+.btn-secondary {
+  padding: 20px 50px;
+  font-size: 1.4rem;
+  background: #18181b;
+  color: #a1a1aa;
+  border: 1px solid #27272a;
+  border-radius: 20px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:active {
+    background: #27272a;
+    color: #fff;
+    transform: scale(0.97);
   }
 }
 
 /* =========================================
-   СТАТУС БАР И ТЕКСТЫ
+   СТАТУСЫ И АНИМАЦИИ
    ========================================= */
 .status-huge-text {
-  font-size: 4.5rem;
-  font-weight: 800;
-  color: var(--text-h);
-  margin-bottom: 20px;
-  /* Убрал slideUp анимацию отсюда, чтобы статус менялся мгновенно и без рывков */
-}
-
-.status-bar {
-  padding: 10px 20px;
+  font-size: 4rem;
+  font-weight: 900;
   text-align: center;
-  font-size: 0.9rem;
-  font-weight: 700;
-  letter-spacing: 2.5px;
-  text-transform: uppercase;
-  color: white;
-  border-radius: 12px 12px 0 0;
-  box-shadow: 0 -4px 10px rgba(0,0,0,0.05);
-  transition: background-color 0.4s;
+  letter-spacing: 2px;
+
+  &.waiting { color: #f44336; animation: pulse 2s infinite; }
+  &.processing { color: #f59e0b; animation: pulse 1s infinite; }
+  &.success { color: #10b981; }
+  &.error { color: #ef4444; }
 }
 
-.status-online {
-  background-color: #10b981;
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(40px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
-.status-offline {
-  background-color: #ef4444;
-}
-
-/* =========================================
-   KEYFRAMES (Оптимизированные)
-   ========================================= */
-@keyframes gpuPulse {
-  0% {
-    transform: scale(1);
-    opacity: 0.8;
-    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0.7);
-  }
-  70% {
-    transform: scale(1.05);
-    opacity: 0;
-    box-shadow: 0 0 0 20px rgba(170, 59, 255, 0);
-  }
-  100% {
-    transform: scale(1);
-    opacity: 0;
-    box-shadow: 0 0 0 0 rgba(170, 59, 255, 0);
-  }
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
 }

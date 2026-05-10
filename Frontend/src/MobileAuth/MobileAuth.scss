@@ -5,15 +5,21 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  /* Добавим безопасные зоны для iPhone (челки и полоска внизу) */
-  padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom) 24px;
-  box-sizing: border-box;
-  background-color: var(--bg-main, #f3f4f6); /* Светлый фон по умолчанию для форм */
 
-  /* Плавное появление всего экрана */
+  /* ИСПРАВЛЕНИЕ СКРОЛЛА: Разрешаем скролл внутри контейнера для телефонов */
+  min-height: 100dvh;
+  width: 100%;
+  box-sizing: border-box;
+
+  /* Используем безопасные зоны, чтобы контент не залезал под челку или полоску Home */
+  padding: env(safe-area-inset-top, 24px) 24px env(safe-area-inset-bottom, 24px);
+  background-color: var(--bg-main, #f3f4f6);
   animation: mobileFadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Центрируем содержимое только для форм входа */
+.mobile-container:not(.dashboard-view) {
+  justify-content: center;
 }
 
 .form-wrapper {
@@ -36,7 +42,6 @@
     animation: slideUpFade 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
 
-  /* Задержки для эффекта лесенки (stagger effect) */
   & > :nth-child(1) { animation-delay: 0.1s; }
   & > :nth-child(2) { animation-delay: 0.2s; }
   & > :nth-child(3) { animation-delay: 0.3s; }
@@ -202,18 +207,10 @@
    ========================================= */
 .dashboard-view {
   background-color: #09090b !important;
-  min-height: 100vh;
-
-  /* ИСПРАВЛЕНИЕ: Разрешаем скролл ДЛЯ ВСЕХ, а не только для админов! */
-  height: auto;
-  overflow-y: auto;
-
-  display: flex;
-  flex-direction: column;
   justify-content: flex-start;
 
-  /* ИСПРАВЛЕНИЕ: Даем большой отступ снизу, чтобы кнопка не пряталась за краем экрана */
-  padding: 40px 20px 100px;
+  /* Убираем лишний padding-bottom, который прятал кнопку */
+  padding-bottom: 40px;
   animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -255,10 +252,13 @@
 }
 
 .stats-container {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  margin-bottom: auto; /* Толкает кнопку вниз */
+  /* margin-bottom: 40px заставит кнопку "прижаться" к низу, если контента мало,
+     но позволит ей уйти вниз, если контента много */
+  margin-bottom: 40px;
 }
 
 .stat-card {
@@ -324,13 +324,14 @@
 }
 
 .print-now-btn {
-  margin-top: 40px;
-  position: relative;
-  z-index: 10;
-  bottom: 20px;
   width: 100%;
-  padding: 22px;
+  padding: 20px;
   border-radius: 20px;
+  position: sticky;
+  bottom: 20px;
+  z-index: 100;
+
+  margin-top: auto;
   border: none;
   background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
   color: white;
@@ -509,9 +510,10 @@
    ADMIN DASHBOARD (КАБИНЕТ АДМИНА)
    ========================================= */
 .admin-mode {
-  padding-bottom: 120px; /* Защита, чтобы кнопка не перекрывала последнюю строку */
-  height: auto !important; /* Разрешаем скролл */
-  overflow-y: auto !important;
+  /* Для админов разрешаем скролл всей страницы */
+  height: auto;
+  overflow: visible;
+  width: 100%;
 }
 
 .admin-badge {
@@ -604,9 +606,17 @@
 }
 
 .admin-btn {
+  width: 100%;
+  padding: 20px;
+  border-radius: 20px;
+  position: sticky;
+  bottom: 20px;
+  z-index: 100;
+
+  margin-top: auto;
   background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
   box-shadow: 0 10px 30px -10px rgba(239, 68, 68, 0.7);
-  position: sticky; /* Кнопка всегда будет "плавать" внизу экрана */
-  bottom: 20px;
-  z-index: 10;
+  color: white;
+  font-weight: 800;
+  border: none;
 }

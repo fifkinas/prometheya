@@ -32,7 +32,7 @@ body, html, #root {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   /* УБРАЛИ -moz-osx-font-smoothing (чтобы не спамило в консоль) */
-  overflow: hidden;
+  overflow: visible;
 
   /* СЕНЬОР-ФИКС 1: Убрали глобальный transition.
      Фон должен применяться мгновенно, без вспышек при загрузке. */
