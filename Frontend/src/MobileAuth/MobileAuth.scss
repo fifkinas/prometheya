@@ -1,23 +1,37 @@
 /* =========================================
-   БАЗОВЫЙ КОНТЕЙНЕР И АНИМАЦИЯ ВХОДА (ЛОГИН/РЕГА)
+   ГЛОБАЛЬНЫЙ ФИКС БЕЛЫХ ПОЛОС (ЧЕЛКА И НИЗ)
+   ========================================= */
+html:has(.dashboard-view),
+body:has(.dashboard-view),
+#root:has(.dashboard-view) {
+  /* Жестко перекрашиваем системный фон телефона в черный, когда мы в дашборде */
+  background-color: #09090b !important;
+}
+
+html, body, #root {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+}
+
+/* =========================================
+   БАЗОВЫЙ КОНТЕЙНЕР
    ========================================= */
 .mobile-container {
   display: flex;
   flex-direction: column;
   align-items: center;
 
-  /* ИСПРАВЛЕНИЕ СКРОЛЛА: Разрешаем скролл внутри контейнера для телефонов */
+  /* Нативный скролл страницы теперь будет работать идеально */
   min-height: 100dvh;
   width: 100%;
   box-sizing: border-box;
 
-  /* Используем безопасные зоны, чтобы контент не залезал под челку или полоску Home */
   padding: env(safe-area-inset-top, 24px) 24px env(safe-area-inset-bottom, 24px);
   background-color: var(--bg-main, #f3f4f6);
   animation: mobileFadeIn 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Центрируем содержимое только для форм входа */
 .mobile-container:not(.dashboard-view) {
   justify-content: center;
 }
@@ -209,8 +223,8 @@
   background-color: #09090b !important;
   justify-content: flex-start;
 
-  /* Убираем лишний padding-bottom, который прятал кнопку */
-  padding-bottom: 40px;
+  /* ИСПРАВЛЕНИЕ: Делаем пустой отступ снизу в 110px, чтобы контент можно было докрутить до конца и его не перекрыла фиксированная кнопка */
+  padding-bottom: calc(110px + env(safe-area-inset-bottom, 24px));
   animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -323,28 +337,53 @@
   }
 }
 
-.print-now-btn {
-  width: 100%;
+/* =========================================
+   КНОПКИ ДЕЙСТВИЙ (ЖЕЛЕЗОБЕТОННО ВНИЗУ)
+   ========================================= */
+.print-now-btn, .admin-btn {
+  position: fixed;
+  /* Безопасный отступ снизу с учетом полоски на iPhone */
+  bottom: max(24px, env(safe-area-inset-bottom, 24px));
+
+  /* ИДЕАЛЬНОЕ ЦЕНТРИРОВАНИЕ */
+  left: 50%;
+  transform: translateX(-50%);
+
+  /* Ширина с красивыми отступами по бокам */
+  width: calc(100% - 48px);
+  max-width: 380px; /* Чтобы на широких телефонах кнопка не была слишком длинной */
+
+  z-index: 999;
   padding: 20px;
   border-radius: 20px;
-  position: sticky;
-  bottom: 20px;
-  z-index: 100;
-
-  margin-top: auto;
   border: none;
-  background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
-  color: white;
   font-size: 1.3rem;
   font-weight: 800;
   letter-spacing: 1px;
+  color: white;
   cursor: pointer;
-  box-shadow: 0 10px 30px -10px rgba(236, 72, 153, 0.7);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.print-now-btn {
+  background: linear-gradient(135deg, #a855f7 0%, #ec4899 100%);
+  box-shadow: 0 10px 30px -10px rgba(236, 72, 153, 0.7);
 
   &:active {
-    transform: scale(0.95);
+    /* ВАЖНО: сохраняем translateX, чтобы кнопка не прыгала при нажатии */
+    transform: translateX(-50%) scale(0.95);
     box-shadow: 0 5px 15px -5px rgba(236, 72, 153, 0.5);
+  }
+}
+
+.admin-btn {
+  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  box-shadow: 0 10px 30px -10px rgba(239, 68, 68, 0.7);
+
+  &:active {
+    /* ВАЖНО: сохраняем translateX, чтобы кнопка не прыгала при нажатии */
+    transform: translateX(-50%) scale(0.95);
+    box-shadow: 0 5px 15px -5px rgba(239, 68, 68, 0.5);
   }
 }
 
@@ -603,20 +642,4 @@
     padding: 20px 0;
     font-weight: 500;
   }
-}
-
-.admin-btn {
-  width: 100%;
-  padding: 20px;
-  border-radius: 20px;
-  position: sticky;
-  bottom: 20px;
-  z-index: 100;
-
-  margin-top: auto;
-  background: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
-  box-shadow: 0 10px 30px -10px rgba(239, 68, 68, 0.7);
-  color: white;
-  font-weight: 800;
-  border: none;
 }
