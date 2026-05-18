@@ -63,7 +63,8 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         f"^W65\r\n"    # Ширина 65мм
         f"^H12\r\n"
         f"^P1\r\n"     # Дефолт принтера (кол-во контролим циклом ниже)
-        f"^S4\r\n"     # Скорость 3 для идеальной четкости
+        f"^S4\r\n"
+        f"^I8\r\n"
         f"^AD\r\n"
     )
 
