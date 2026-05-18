@@ -63,7 +63,7 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         f"^W65\r\n"    # Ширина 65мм
         f"^H12\r\n"
         f"^P1\r\n"     # Дефолт принтера (кол-во контролим циклом ниже)
-        f"^S3\r\n"     # Скорость 3 для идеальной четкости
+        f"^S4\r\n"     # Скорость 3 для идеальной четкости
         f"^AD\r\n"
     )
 
@@ -73,9 +73,9 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         labels_commands += (
             f"^L\r\n"
             # Шрифт AD, X=60 (отступ слева ~7.5 мм), Y=35. Текст 100% не вылезет за края.
-            f"AD,60,35,1,1,0,0,{full_text}\r\n"
+            f"AD,40,35,1,1,0,0,{full_text}\r\n"
             # Шрифт AD, X=200 (идеальный центр для даты), Y=95.
-            f"AD,200,95,1,1,0,0,{date_str}\r\n"
+            f"AD,40,95,1,1,0,0,Дата виробництва: {date_str}\r\n"
             f"E\r\n"
         )
 
