@@ -251,3 +251,100 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
 }
+
+/* =========================================
+   КНОПКИ НАВИГАЦИИ (УГЛОВЫЕ) И СЕЛЕКТЫ
+   ========================================= */
+.nav-top-right-btn {
+  position: fixed;
+  top: 30px;
+  right: 30px;
+  padding: 16px 32px;
+  font-size: 1.3rem;
+  font-weight: 700;
+  border-radius: 16px;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  z-index: 9999;
+
+  &.battery-link {
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    color: white;
+    box-shadow: 0 10px 20px rgba(16, 185, 129, 0.4);
+  }
+
+  &.back-link {
+    background: #27272a;
+    color: #f4f4f5;
+  }
+
+  &:active { transform: scale(0.96); }
+}
+
+select.kiosk-input {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+/* =========================================
+   ИСПРАВЛЕНИЯ ДЛЯ ЭКРАНА БАТАРЕЙ (Компактный вид)
+   ========================================= */
+.battery-screen {
+  padding-top: 10px;
+
+  .screen-title {
+    margin-bottom: 30px;
+  }
+}
+
+.battery-grid {
+  margin-bottom: 40px !important;
+
+  .role-square {
+    aspect-ratio: auto; /* Убираем гигантские квадраты */
+    height: 120px;      /* Делаем их аккуратными прямоугольниками */
+    border-radius: 28px;
+  }
+
+  /* Стиль для неактивной кнопки */
+  .inactive-square {
+    background: #18181b;
+    border: 3px solid #3f3f46;
+    box-shadow: none;
+    color: #71717a;
+
+    &:active {
+      transform: scale(0.97);
+      background: #27272a;
+    }
+  }
+}
+
+/* Ставим дату и количество в один ряд */
+.battery-controls-wrapper {
+  display: flex;
+  gap: 50px;
+  justify-content: center;
+  align-items: flex-end; /* Выравниваем по низу (по инпутам) */
+  width: 100%;
+  margin-bottom: 40px;
+
+  .print-settings-group {
+    margin-bottom: 0; /* Отменяем нижний отступ, так как wrapper сам отступает */
+    width: auto;      /* Отменяем width: 100%, чтобы они встали рядом */
+  }
+
+  .date-selects {
+    display: flex;
+    gap: 15px;
+
+    select.kiosk-input {
+      width: auto;
+      min-width: 110px;
+      padding: 18px 20px;
+      font-size: 2.2rem;
+    }
+  }
+}

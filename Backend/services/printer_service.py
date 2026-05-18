@@ -1,15 +1,18 @@
 import asyncio
 import os
 import traceback
+import time
 from database.config import SessionLocal
 from database.models import PrintLog
 from core.logger import logger
 
 print_queue = asyncio.Queue()
 
-# Берем путь к принтеру из переменных окружения.
-# По умолчанию ставим "MOCK" (эмулятор), чтобы на Windows ничего не падало.
+# Берем пути к принтерам из переменных окружения.
+# PRINTER_DEVICE - для людей (по умолчанию MOCK)
+# PRINTER_BATTERIES - для батарей (по умолчанию MOCK)
 PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
+PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
 
 
 def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: int = 1) -> tuple[bytes, str]:
@@ -23,14 +26,13 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
         f"^W30\r\n"
         f"^H12\r\n"
         f"^P1\r\n"
-        f"^S2\r\n"
+        f"^S5\r\n"
         f"^AD\r\n"
     )
 
     labels_commands = ""
     for i in range(start_from, amount + start_from):
         counter_text = str(i)
-
         counter_x = 230 - (len(counter_text) * 20)
 
         labels_commands += (
@@ -41,51 +43,63 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
         )
 
     ezpl_command = setup_commands + labels_commands
-
     return ezpl_command.encode('cp1251'), final_text
 
 
-def send_to_printer(ezpl_bytes: bytes):
-    """Отвечает исключительно за отправку байтов на оборудование (или эмулятор)"""
-    if PRINTER_DEVICE == "MOCK":
+def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
+    command = (
+        f"^Q20,3\r\n"  # Высота этикетки батареи (подставь свою, сейчас 25мм)
+        f"^W65\r\n"  # Ширина этикетки (сейчас 40мм)
+        f"^H12\r\n"
+        f"^S5\r\n"
+        f"^AD\r\n"
+        f"^L\r\n"
+        f"AH,30,20,1,1,0,0,{battery_type}\r\n"  # Крупный тип батареи
+        f"AD,30,80,1,1,0,0,{date_str}\r\n"  # Дата производства (ММ.YYYY)
+        f"E\r\n"
+        f"^P{amount}\r\n"  # Аппаратное размножение: Принтер сам напечатает нужное количество на макс. скорости!
+    )
+    return command.encode('cp1251')
+
+
+def send_to_hardware(device_path: str, data: bytes):
+    """Отвечает за отправку байтов на оборудование с защитой от переполнения буфера"""
+    if device_path == "MOCK":
         # Мы на Windows (в режиме разработки). Просто имитируем задержку железа.
-        logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(ezpl_bytes)} байт. Имитация печати...")
-        # Задержка для эмуляции времени работы реального принтера
-        import time
-        time.sleep(2)
+        logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(data)} байт. Имитация печати...")
+        time.sleep(1.5)
         return
 
     # Мы на Linux сервере. Пишем напрямую в USB-порт.
-    if not os.path.exists(PRINTER_DEVICE):
-        raise FileNotFoundError(f"USB-принтер не найден по пути: {PRINTER_DEVICE}")
+    if not os.path.exists(device_path):
+        raise FileNotFoundError(f"USB-принтер не найден по пути: {device_path}")
 
-    with open(PRINTER_DEVICE, "wb") as printer_file:
-        printer_file.write(ezpl_bytes)
-        printer_file.flush()
+    # Чанкинг (разбивка на куски): Отправляем по 512 байт, чтобы не повесить буфер принтера на больших партиях
+    with open(device_path, "wb") as f:
+        chunk_size = 512
+        for i in range(0, len(data), chunk_size):
+            f.write(data[i:i + chunk_size])
+            f.flush()
+            time.sleep(0.01)  # Микропауза для стабилизации железного буфера Godex
 
 
 async def print_worker():
-    mode = "ЭМУЛЯТОР" if PRINTER_DEVICE == "MOCK" else f"РЕАЛЬНОЕ УСТРОЙСТВО ({PRINTER_DEVICE})"
+    mode = "ЭМУЛЯТОР" if PRINTER_DEVICE == "MOCK" else "РЕАЛЬНЫЕ УСТРОЙСТВА"
     logger.info(f"[СИСТЕМА] Воркер печати запущен. Режим: {mode}")
 
     while True:
         job = await print_queue.get()
 
-        worker_name = job.get("worker_name")
-        unique_code = job.get("unique_code")
-        role = job.get("role")
-        amount = job.get("amount")
-        start_from = job.get("start_from", 1)
-        log_id = job.get("log_id")
+        # Определяем тип задачи: для людей или для батарей
+        job_type = job.get("job_type", "workers")
         websocket = job.get("websocket")
+        log_id = job.get("log_id")
 
         db = SessionLocal()
-        log_entry = db.query(PrintLog).filter(PrintLog.id == log_id).first()
+        log_entry = db.query(PrintLog).filter(PrintLog.id == log_id).first() if log_id else None
 
         try:
-            logger.info(f"[ПЕЧАТЬ] Задание для: {worker_name} ({role}), {amount} шт.")
-
-            # Сообщаем планшету, что пошла жара (если печатают с планшета)
+            # Сообщаем планшету, что процесс пошел
             if websocket:
                 try:
                     await websocket.send_json({
@@ -95,27 +109,57 @@ async def print_worker():
                 except Exception:
                     pass
 
-            # 1. Генерируем команду
-            ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
+            # ==========================================
+            # РАЗДЕЛЕНИЕ ЛОГИКИ: БАТАРЕИ ИЛИ ЛЮДИ
+            # ==========================================
+            if job_type == "batteries":
+                b_type = job.get("battery_type")
+                b_date = job.get("date_str")
+                b_amount = job.get("amount")
 
-            # 2. Отправляем на железо (выполняем блокирующую I/O операцию в отдельном потоке)
-            await asyncio.to_thread(send_to_printer, ezpl_bytes)
+                logger.info(f"[ПЕЧАТЬ БАТАРЕЙ] Задание: {b_type}, Дата: {b_date}, {b_amount} шт.")
 
-            # 3. Успех
-            if log_entry:
-                log_entry.status = "Успешно"
-                db.commit()
+                # Генерируем и отправляем на ПРИНТЕР ДЛЯ БАТАРЕЙ
+                ezpl_bytes = generate_battery_ezpl_command(b_type, b_date, b_amount)
+                await asyncio.to_thread(send_to_hardware, PRINTER_BATTERIES, ezpl_bytes)
 
-            # Сообщаем об успехе ТОЛЬКО ЕСЛИ ЕСТЬ СОКЕТ
-            if websocket:
-                try:
-                    await websocket.send_json({
-                        "type": "print_success",
-                        "message": f"Готово: {final_text} ({amount} шт.)"
-                    })
-                except Exception:
-                    pass
+                if websocket:
+                    try:
+                        await websocket.send_json(
+                            {"type": "print_success", "message": f"Готово: Батареї {b_type} ({b_amount} шт.)"})
+                    except:
+                        pass
 
+            else:
+                worker_name = job.get("worker_name")
+                unique_code = job.get("unique_code")
+                role = job.get("role")
+                amount = job.get("amount")
+                start_from = job.get("start_from", 1)
+
+                logger.info(f"[ПЕЧАТЬ ЛЮДЕЙ] Задание для: {worker_name} ({role}), {amount} шт.")
+
+                # Генерируем и отправляем на ПРИНТЕР ДЛЯ ЛЮДЕЙ
+                ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
+                await asyncio.to_thread(send_to_hardware, PRINTER_DEVICE, ezpl_bytes)
+
+                # Успех
+                if log_entry:
+                    log_entry.status = "Успешно"
+                    db.commit()
+
+                if websocket:
+                    try:
+                        await websocket.send_json({
+                            "type": "print_success",
+                            "message": f"Готово: {final_text} ({amount} шт.)"
+                        })
+                    except Exception:
+                        pass
+
+        # ==========================================
+        # ТВОЯ ДЕТАЛЬНАЯ ОБРАБОТКА ОШИБОК
+        # ==========================================
         except FileNotFoundError as e:
             logger.error(f"[ОШИБКА] Принтер отключен или выключен: {e}")
             if log_entry:
@@ -161,5 +205,4 @@ async def print_worker():
 
         finally:
             db.close()
-            # ГЛАВНОЕ: всегда говорим очереди, что мы закончили с задачей!
             print_queue.task_done()

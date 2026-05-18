@@ -35,6 +35,7 @@ services:
       - /dev:/dev
     environment:
       - PRINTER_DEVICE=/dev/godex
+      - PRINTER_BATTERIES=/dev/godex_bat
 
     networks:
       - prometeya-network

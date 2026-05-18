@@ -25,6 +25,12 @@ class PrintRequest(BaseModel):
             return v if v else None # Если после очистки пусто, возвращаем None
         return v
 
+class BatteryPrintRequest(BaseModel):
+    battery_type: str  # "6s3p" или "3s9p"
+    date_str: str      # "MM.YYYY"
+    amount: int = Field(gt=0, le=1000)
+
+
 @router.post("/mobile")
 async def create_mobile_print_job(
         request: PrintRequest,
@@ -76,4 +82,20 @@ async def create_mobile_print_job(
         raise http_e
     except Exception as e:
         db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/battery")
+async def create_battery_print_job(request: BatteryPrintRequest):
+    try:
+        # Кладем в очередь с типом 'batteries'
+        await print_queue.put({
+            "job_type": "batteries",
+            "battery_type": request.battery_type,
+            "date_str": request.date_str,
+            "amount": request.amount,
+            "websocket": None # Прямой вызов по HTTP с планшета
+        })
+        return {"status": "success", "message": f"Черга батарей {request.battery_type} запущена!"}
+    except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
