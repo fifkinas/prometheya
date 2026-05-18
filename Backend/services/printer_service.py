@@ -9,8 +9,6 @@ from core.logger import logger
 print_queue = asyncio.Queue()
 
 # Берем пути к принтерам из переменных окружения.
-# PRINTER_DEVICE - для людей (по умолчанию MOCK)
-# PRINTER_BATTERIES - для батарей (по умолчанию MOCK)
 PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
 PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
 
@@ -25,7 +23,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
         f"^Q20,2\r\n"
         f"^W30\r\n"
         f"^H12\r\n"
-        f"^P1\r\n"
+        f"^P1\r\n"  # Здесь количество 1, потому что мы гоняем цикл в Питоне для нумерации
         f"^S5\r\n"
         f"^AD\r\n"
     )
@@ -48,11 +46,9 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
     """
-    Автоматическое центрирование и масштабирование длинного текста батарей.
+    Автоматическое центрирование шрифтом AD.
     Ширина этикетки 65мм = 520 точек.
-    Высота этикетки 20мм = 160 точек.
     """
-    # 1. Жесткий маппинг текста этикетки по твоему ТЗ
     if battery_type.lower() == "6s3p":
         full_text = "PRO-6S3P-21700-EVE50E-01"
     elif battery_type.lower() == "3s9p":
@@ -60,32 +56,29 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     else:
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
 
-    label_width = 520  # Полная ширина рулона в точках
+    label_width = 520
 
-    # 2. МАТЕМАТИЧЕСКОЕ ЦЕНТРИРОВАНИЕ
-    # Для шрифта AF средняя ширина одного символа составляет примерно 18 точек.
-    char_width_af = 15
+    # Ширина символа шрифта AD (с интервалом) = 14 точек
+    char_width_ad = 14
 
-    # Считаем ширину основного текста и находим точку старта X
-    text_width = len(full_text) * char_width_af
+    # Высчитываем точные отступы для центрирования
+    text_width = len(full_text) * char_width_ad
     x_text = max(10, (label_width - text_width) // 2)
 
-    # Считаем ширину даты (например "05.2026") и находим ее точку старта X
-    date_width = len(date_str) * char_width_af
+    date_width = len(date_str) * char_width_ad
     x_date = max(10, (label_width - date_width) // 2)
 
-    # 3. СБОРКА КОМАНДЫ EZPL
     command = (
-        f"^Q20,3\r\n"  # Высота 20мм, зазор 3мм
-        f"^W65\r\n"  # Ширина 65мм
+        f"^Q20,3\r\n"
+        f"^W65\r\n"
         f"^H12\r\n"
-        f"^S3\r\n"  # Стабильная скорость 3 — идеальный баланс между скоростью и точностью!
+        f"^P{amount}\r\n"  # ИСПРАВЛЕНИЕ: ^P стоит ДО команды ^L. Теперь тираж будет работать!
+        f"^S3\r\n"
         f"^AD\r\n"
         f"^L\r\n"
-        f"AE,{x_text},30,1,1,0,0,{full_text}\r\n"  # Основной код серии строго по центру
-        f"AE,{x_date},95,1,1,0,0,{date_str}\r\n"  # Дата сборки строго по центру чуть ниже
+        f"AD,{x_text},40,1,1,0,0,{full_text}\r\n" # ИСПРАВЛЕНИЕ: Шрифт AD, влезет 100%
+        f"AD,{x_date},100,1,1,0,0,{date_str}\r\n"
         f"E\r\n"
-        f"^P{amount}\r\n"  # Аппаратный тираж пачки
     )
     return command.encode('cp1251')
 
@@ -93,22 +86,19 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
 def send_to_hardware(device_path: str, data: bytes):
     """Отвечает за отправку байтов на оборудование с защитой от переполнения буфера"""
     if device_path == "MOCK":
-        # Мы на Windows (в режиме разработки). Просто имитируем задержку железа.
         logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(data)} байт. Имитация печати...")
         time.sleep(1.5)
         return
 
-    # Мы на Linux сервере. Пишем напрямую в USB-порт.
     if not os.path.exists(device_path):
         raise FileNotFoundError(f"USB-принтер не найден по пути: {device_path}")
 
-    # Чанкинг (разбивка на куски): Отправляем по 512 байт, чтобы не повесить буфер принтера на больших партиях
     with open(device_path, "wb") as f:
         chunk_size = 512
         for i in range(0, len(data), chunk_size):
             f.write(data[i:i + chunk_size])
             f.flush()
-            time.sleep(0.01)  # Микропауза для стабилизации железного буфера Godex
+            time.sleep(0.01)
 
 
 async def print_worker():
@@ -118,7 +108,6 @@ async def print_worker():
     while True:
         job = await print_queue.get()
 
-        # Определяем тип задачи: для людей или для батарей
         job_type = job.get("job_type", "workers")
         websocket = job.get("websocket")
         log_id = job.get("log_id")
@@ -127,7 +116,6 @@ async def print_worker():
         log_entry = db.query(PrintLog).filter(PrintLog.id == log_id).first() if log_id else None
 
         try:
-            # Сообщаем планшету, что процесс пошел
             if websocket:
                 try:
                     await websocket.send_json({
@@ -137,9 +125,6 @@ async def print_worker():
                 except Exception:
                     pass
 
-            # ==========================================
-            # РАЗДЕЛЕНИЕ ЛОГИКИ: БАТАРЕИ ИЛИ ЛЮДИ
-            # ==========================================
             if job_type == "batteries":
                 b_type = job.get("battery_type")
                 b_date = job.get("date_str")
@@ -147,7 +132,6 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ БАТАРЕЙ] Задание: {b_type}, Дата: {b_date}, {b_amount} шт.")
 
-                # Генерируем и отправляем на ПРИНТЕР ДЛЯ БАТАРЕЙ
                 ezpl_bytes = generate_battery_ezpl_command(b_type, b_date, b_amount)
                 await asyncio.to_thread(send_to_hardware, PRINTER_BATTERIES, ezpl_bytes)
 
@@ -167,11 +151,9 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ ЛЮДЕЙ] Задание для: {worker_name} ({role}), {amount} шт.")
 
-                # Генерируем и отправляем на ПРИНТЕР ДЛЯ ЛЮДЕЙ
                 ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
                 await asyncio.to_thread(send_to_hardware, PRINTER_DEVICE, ezpl_bytes)
 
-                # Успех
                 if log_entry:
                     log_entry.status = "Успешно"
                     db.commit()
@@ -185,9 +167,6 @@ async def print_worker():
                     except Exception:
                         pass
 
-        # ==========================================
-        # ТВОЯ ДЕТАЛЬНАЯ ОБРАБОТКА ОШИБОК
-        # ==========================================
         except FileNotFoundError as e:
             logger.error(f"[ОШИБКА] Принтер отключен или выключен: {e}")
             if log_entry:
