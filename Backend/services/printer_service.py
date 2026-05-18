@@ -58,14 +58,13 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     elif battery_type.lower() == "3s9p":
         full_text = "PRO-3S9P-21700-EVE50E-01"
     else:
-        # На случай, если в будущем добавится новый тип
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
 
     label_width = 520  # Полная ширина рулона в точках
 
     # 2. МАТЕМАТИЧЕСКОЕ ЦЕНТРИРОВАНИЕ
     # Для шрифта AF средняя ширина одного символа составляет примерно 18 точек.
-    char_width_af = 18
+    char_width_af = 15
 
     # Считаем ширину основного текста и находим точку старта X
     text_width = len(full_text) * char_width_af
@@ -83,8 +82,8 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         f"^S3\r\n"  # Стабильная скорость 3 — идеальный баланс между скоростью и точностью!
         f"^AD\r\n"
         f"^L\r\n"
-        f"AF,{x_text},30,1,1,0,0,{full_text}\r\n"  # Основной код серии строго по центру
-        f"AF,{x_date},95,1,1,0,0,{date_str}\r\n"  # Дата сборки строго по центру чуть ниже
+        f"AE,{x_text},30,1,1,0,0,{full_text}\r\n"  # Основной код серии строго по центру
+        f"AE,{x_date},95,1,1,0,0,{date_str}\r\n"  # Дата сборки строго по центру чуть ниже
         f"E\r\n"
         f"^P{amount}\r\n"  # Аппаратный тираж пачки
     )
