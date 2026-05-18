@@ -47,17 +47,46 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
 
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
+    """
+    Автоматическое центрирование и масштабирование длинного текста батарей.
+    Ширина этикетки 65мм = 520 точек.
+    Высота этикетки 20мм = 160 точек.
+    """
+    # 1. Жесткий маппинг текста этикетки по твоему ТЗ
+    if battery_type.lower() == "6s3p":
+        full_text = "PRO-6S3P-21700-EVE50E-01"
+    elif battery_type.lower() == "3s9p":
+        full_text = "PRO-3S9P-21700-EVE50E-01"
+    else:
+        # На случай, если в будущем добавится новый тип
+        full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
+
+    label_width = 520  # Полная ширина рулона в точках
+
+    # 2. МАТЕМАТИЧЕСКОЕ ЦЕНТРИРОВАНИЕ
+    # Для шрифта AF средняя ширина одного символа составляет примерно 18 точек.
+    char_width_af = 18
+
+    # Считаем ширину основного текста и находим точку старта X
+    text_width = len(full_text) * char_width_af
+    x_text = max(10, (label_width - text_width) // 2)
+
+    # Считаем ширину даты (например "05.2026") и находим ее точку старта X
+    date_width = len(date_str) * char_width_af
+    x_date = max(10, (label_width - date_width) // 2)
+
+    # 3. СБОРКА КОМАНДЫ EZPL
     command = (
-        f"^Q20,3\r\n"  # Высота этикетки батареи (подставь свою, сейчас 25мм)
-        f"^W65\r\n"  # Ширина этикетки (сейчас 40мм)
+        f"^Q20,3\r\n"  # Высота 20мм, зазор 3мм
+        f"^W65\r\n"  # Ширина 65мм
         f"^H12\r\n"
-        f"^S5\r\n"
+        f"^S3\r\n"  # Стабильная скорость 3 — идеальный баланс между скоростью и точностью!
         f"^AD\r\n"
         f"^L\r\n"
-        f"AH,30,20,1,1,0,0,{battery_type}\r\n"  # Крупный тип батареи
-        f"AD,30,80,1,1,0,0,{date_str}\r\n"  # Дата производства (ММ.YYYY)
+        f"AF,{x_text},30,1,1,0,0,{full_text}\r\n"  # Основной код серии строго по центру
+        f"AF,{x_date},95,1,1,0,0,{date_str}\r\n"  # Дата сборки строго по центру чуть ниже
         f"E\r\n"
-        f"^P{amount}\r\n"  # Аппаратное размножение: Принтер сам напечатает нужное количество на макс. скорости!
+        f"^P{amount}\r\n"  # Аппаратный тираж пачки
     )
     return command.encode('cp1251')
 
