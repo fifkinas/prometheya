@@ -50,6 +50,7 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     """
     Жесткое и надежное позиционирование для этикетки 65мм (520 точек).
     Используем цикл Python для количества копий (как у людей), чтобы исключить баги Godex.
+    Собираем байты напрямую, чтобы избежать проблем с кодировкой кириллицы в Linux.
     """
     if battery_type.lower() == "6s3p":
         full_text = "PRO-6S3P-21700-EVE50E-01"
@@ -58,29 +59,37 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     else:
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
 
-    setup_commands = (
-        f"^Q20,3\r\n"
-        f"^W65\r\n"
-        f"^H12\r\n"
-        f"^P1\r\n"
-        f"^S4\r\n"
-        f"^I8\r\n"
-        f"^AD\r\n"
+    # ИСПРАВЛЕНО: переменная теперь называется setup_str
+    setup_str = (
+        "^Q20,3\r\n"
+        "^W65\r\n"
+        "^H12\r\n"
+        "^P1\r\n"
+        "^S4\r\n"
+        "^I8\r\n"
+        "^AD\r\n"
     )
 
-    label_ua = "\u0414\u0430\u0442\u0430 \u0432\u0438\u0440\u043e\u0431\u043d\u0438\u0446\u0442\u0432\u0430:"
+    command_bytes = bytearray(setup_str.encode('ascii'))
 
-    # Крутим цикл ровно столько раз, сколько запросили на планшете
-    labels_commands = ""
+    ua_label = "Дата виробництва: "
+    ua_bytes = ua_label.encode('cp1251')
+
     for _ in range(amount):
-        labels_commands += (
-            f"^L\r\n"
-            f"AD,40,35,1,1,0,0,{full_text}\r\n"
-            f"AD,30,95,1,1,0,0,{label_ua} {date_str}\r\n"
-            f"E\r\n"
-        )
+        command_bytes.extend(b"^L\r\n")
 
-    return (setup_commands + labels_commands).encode('cp1251')
+        line1 = f"AD,68,35,1,1,0,0,{full_text}\r\n"
+        command_bytes.extend(line1.encode('ascii'))
+
+        command_bytes.extend(b"AD,60,95,1,1,0,0,")
+        command_bytes.extend(ua_bytes)                   # Вставляем байты кириллицы
+        command_bytes.extend(date_str.encode('ascii'))   # Вставляем цифры даты
+        command_bytes.extend(b"\r\n")
+
+        command_bytes.extend(b"E\r\n")
+
+    # ИСПРАВЛЕНО: return вынесен за пределы цикла for!
+    return bytes(command_bytes)
 
 
 def send_to_hardware(device_path: str, data: bytes):
