@@ -33,6 +33,7 @@ services:
     volumes:
       - ./Backend/logs:/app/logs
       - /dev:/dev
+      - /sys:/sys
     environment:
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
