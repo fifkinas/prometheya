@@ -8,9 +8,6 @@ from core.logger import logger
 
 print_queue = asyncio.Queue()
 
-# =====================================================================
-# АВТО-ОПРЕДЕЛЕНИЕ ПОРТОВ: Заводские серийники (Сеньорский Linux Way)
-# =====================================================================
 SERIAL_PEOPLE = "250207F4"     # Пайщики / Сварщики
 SERIAL_BATTERIES = "254607DA"  # Батареи
 
@@ -41,34 +38,26 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
 
 
 def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: int = 1) -> tuple[bytes, str]:
-    """
-    ПЕЧАТЬ ЛЮДЕЙ:
-    Убрана калибровка (не будет пустых лент).
-    Убран глючный аппаратный счетчик ^C0, возвращен безотказный цикл Python.
-    Благодаря ^G1 и ^Q цикл работает на скорости S5 без сдвигов.
-    """
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
 
-    # ИСПРАВЛЕНИЕ: Прижимаем текст максимально влево (X=2 и X=8)
-    specific_x = 2 if is_it_welder else 8
+    specific_x = 7 if is_it_welder else 26
 
     setup_commands = (
-        f"^G1\r\n"               # Включаем датчик на просвет аппаратно
-        f"^Q20,2,0\r\n"          # Жесткая геометрия убивает "слепой отсчет"
+        f"^G1\r\n"               
+        f"^Q20,2,0\r\n"          
         f"^W30\r\n"
         f"^H12\r\n"
-        f"^P1\r\n"               # Печатаем по 1 штуке внутри цикла
-        f"^S5\r\n"               # Максимальная скорость
+        f"^P1\r\n"               
+        f"^S5\r\n"               
         f"^XSET,CODEPAGE,16\r\n"
         f"^AD\r\n"
     )
 
     labels_commands = ""
-    # ИСПРАВЛЕНИЕ: Python-цикл сам считает цифры (никаких ^C0 на этикетке)
     for i in range(start_from, amount + start_from):
-        counter_text = f"{i:03d}"
+        counter_text = str(i)
         counter_x = 230 - (len(counter_text) * 20)
 
         labels_commands += (
@@ -83,6 +72,10 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
 
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
+    """
+    ПЕЧАТЬ БАТАРЕЙ:
+    - Блок поднят вверх для идеального центрирования (Y=40 и Y=90).
+    """
     if battery_type.lower() == "6s3p":
         full_text = "PRO-6S3P-21700-EVE50E-01"
     elif battery_type.lower() == "3s9p":
@@ -109,10 +102,12 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
 
-        line1 = f"AD,30,60,1,1,0,0,{full_text}\r\n"
+        # ИСПРАВЛЕНИЕ: Подняли модель вверх (Y=40 вместо 60) и отодвинули от края (X=40)
+        line1 = f"AD,40,40,1,1,0,0,{full_text}\r\n"
         command_bytes.extend(line1.encode('ascii'))
 
-        command_bytes.extend(b"AD,30,100,1,1,0,0,")
+        # ИСПРАВЛЕНИЕ: Подняли дату вверх (Y=90 вместо 100), выровняли по левому краю (X=40)
+        command_bytes.extend(b"AD,40,90,1,1,0,0,")
         command_bytes.extend(ua_bytes)
         command_bytes.extend(date_str.encode('ascii'))
         command_bytes.extend(b"\r\nE\r\n")
@@ -121,7 +116,6 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
 
 
 def send_to_hardware(device_path: str, data: bytes):
-    """Отвечает за отправку байтов на оборудование с защитой от переполнения буфера"""
     if device_path == "MOCK":
         logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(data)} байт. Имитация печати...")
         time.sleep(1.5)
@@ -162,9 +156,6 @@ async def print_worker():
                 except Exception:
                     pass
 
-            # ==========================================
-            # ПЕЧАТЬ БАТАРЕЙ
-            # ==========================================
             if job_type == "batteries":
                 b_type = job.get("battery_type")
                 b_date = job.get("date_str")
@@ -184,9 +175,6 @@ async def print_worker():
                     except:
                         pass
 
-            # ==========================================
-            # ПЕЧАТЬ ЛЮДЕЙ
-            # ==========================================
             else:
                 worker_name = job.get("worker_name")
                 unique_code = job.get("unique_code")
