@@ -26,7 +26,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
         f"^W30\r\n"
         f"^H12\r\n"
         f"^P1\r\n"
-        f"^S3\r\n"
+        f"^S2\r\n"
         f"^AD\r\n"
     )
 
@@ -65,7 +65,7 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         "^W65\r\n"
         "^H12\r\n"
         "^P1\r\n"
-        "^S3\r\n"
+        "^S2\r\n"
         "^I8\r\n"
         "^AD\r\n"
     )
