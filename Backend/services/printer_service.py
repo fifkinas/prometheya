@@ -9,7 +9,7 @@ from core.logger import logger
 print_queue = asyncio.Queue()
 
 # =====================================================================
-# АВТО-ОПРЕДЕЛЕНИЕ ПОРТОВ: Заводские серийники (Linux Way)
+# АВТО-ОПРЕДЕЛЕНИЕ ПОРТОВ: Заводские серийники (Сеньорский Linux Way)
 # =====================================================================
 SERIAL_PEOPLE = "250207F4"     # Пайщики / Сварщики
 SERIAL_BATTERIES = "254607DA"  # Батареи
@@ -42,43 +42,47 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
 
 def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: int = 1) -> tuple[bytes, str]:
     """
-    ПЕЧАТЬ ЛЮДЕЙ: Идеальная работа на скорости S5 без сбоев.
-    Циклы убраны. Отправляем 1 легкий шаблон, принтер сам крутит счетчик ^C0.
+    ПЕЧАТЬ ЛЮДЕЙ:
+    Убрана калибровка (не будет пустых лент).
+    Убран глючный аппаратный счетчик ^C0, возвращен безотказный цикл Python.
+    Благодаря ^G1 и ^Q цикл работает на скорости S5 без сдвигов.
     """
     is_it_welder = (role == "welder")
     short_name = 'Св' if is_it_welder else 'П'
     final_text = f"{short_name}_{unique_code}"
-    specific_x = 7 if is_it_welder else 26
+
+    # ИСПРАВЛЕНИЕ: Прижимаем текст максимально влево (X=2 и X=8)
+    specific_x = 2 if is_it_welder else 8
 
     setup_commands = (
-        f"~S,SENSOR,0\r\n"       # Принудительная калибровка (убивает слепой отсчет)
-        f"^G1\r\n"               # Датчик на просвет
-        f"^Q20,2,0\r\n"          # Жесткая геометрия рулона
+        f"^G1\r\n"               # Включаем датчик на просвет аппаратно
+        f"^Q20,2,0\r\n"          # Жесткая геометрия убивает "слепой отсчет"
         f"^W30\r\n"
         f"^H12\r\n"
-        f"^P{amount}\r\n"        # Аппаратный тираж!
+        f"^P1\r\n"               # Печатаем по 1 штуке внутри цикла
         f"^S5\r\n"               # Максимальная скорость
-        f"^XSET,CODEPAGE,16\r\n" # Таблица 1251 (на всякий случай)
-        f"^C0,3,1,+,\"{start_from:03d}\"\r\n"  # Настройка аппаратного счетчика
+        f"^XSET,CODEPAGE,16\r\n"
+        f"^AD\r\n"
     )
 
-    # Шаблон отправляется ровно ОДИН раз
-    labels_commands = (
-        f"^L\r\n"
-        f"AG,{specific_x},33,1,1,0,0,{final_text}\r\n"
-        f"AD,170,111,1,1,0,0,^C0\r\n"  # ^C0 сам подставит нужные цифры
-        f"E\r\n"
-    )
+    labels_commands = ""
+    # ИСПРАВЛЕНИЕ: Python-цикл сам считает цифры (никаких ^C0 на этикетке)
+    for i in range(start_from, amount + start_from):
+        counter_text = f"{i:03d}"
+        counter_x = 230 - (len(counter_text) * 20)
+
+        labels_commands += (
+            f"^L\r\n"
+            f"AG,{specific_x},33,1,1,0,0,{final_text}\r\n"
+            f"AD,{counter_x},111,1,1,0,0,{counter_text}\r\n"
+            f"E\r\n"
+        )
 
     ezpl_command = setup_commands + labels_commands
     return ezpl_command.encode('cp1251'), final_text
 
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
-    """
-    ПЕЧАТЬ БАТАРЕЙ: Идеальная кириллица без перекодировок (побайтово).
-    Циклы убраны, скорость S4, железная калибровка.
-    """
     if battery_type.lower() == "6s3p":
         full_text = "PRO-6S3P-21700-EVE50E-01"
     elif battery_type.lower() == "3s9p":
@@ -87,33 +91,31 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
 
     setup_str = (
-        "~S,SENSOR,0\r\n"        # Калибровка (исправлена опечатка ^~S)
-        "^G1\r\n"                
+        "^G1\r\n"
         "^Q20,3,0\r\n"
         "^W65\r\n"
         "^H12\r\n"
-        f"^P{amount}\r\n"        # Аппаратный тираж вместо цикла for
-        "^S4\r\n"                # Увеличена скорость (теперь не слетит)
+        "^P1\r\n"
+        "^S4\r\n"
         "^I8\r\n"
-        "^XSET,CODEPAGE,16\r\n"  # Жестко включаем кириллицу для шрифта AD
+        "^XSET,CODEPAGE,16\r\n"
         "^AD\r\n"
     )
 
     command_bytes = bytearray(setup_str.encode('ascii'))
-
     ua_label = "Дата виробництва: "
     ua_bytes = ua_label.encode('cp1251')
 
-    # Отправляем этикетку ОДИН раз, остальное напечатает аппаратный тираж ^P
-    command_bytes.extend(b"^L\r\n")
+    for _ in range(amount):
+        command_bytes.extend(b"^L\r\n")
 
-    line1 = f"AD,68,35,1,1,0,0,{full_text}\r\n"
-    command_bytes.extend(line1.encode('ascii'))
+        line1 = f"AD,30,60,1,1,0,0,{full_text}\r\n"
+        command_bytes.extend(line1.encode('ascii'))
 
-    command_bytes.extend(b"AD,40,95,1,1,0,0,")
-    command_bytes.extend(ua_bytes)                   # Вставляем байты кириллицы
-    command_bytes.extend(date_str.encode('ascii'))   # Вставляем цифры даты
-    command_bytes.extend(b"\r\nE\r\n")
+        command_bytes.extend(b"AD,30,100,1,1,0,0,")
+        command_bytes.extend(ua_bytes)
+        command_bytes.extend(date_str.encode('ascii'))
+        command_bytes.extend(b"\r\nE\r\n")
 
     return bytes(command_bytes)
 
@@ -170,7 +172,6 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ БАТАРЕЙ] Задание: {b_type}, Дата: {b_date}, {b_amount} шт.")
 
-                # ИСПРАВЛЕНО: Теперь Питон ищет актуальный порт /dev/usb/lpX
                 actual_port = get_printer_port_by_serial(SERIAL_BATTERIES, PRINTER_BATTERIES)
 
                 ezpl_bytes = generate_battery_ezpl_command(b_type, b_date, b_amount)
@@ -195,7 +196,6 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ ЛЮДЕЙ] Задание для: {worker_name} ({role}), {amount} шт.")
 
-                # ИСПРАВЛЕНО: Теперь Питон ищет актуальный порт /dev/usb/lpX
                 actual_port = get_printer_port_by_serial(SERIAL_PEOPLE, PRINTER_DEVICE)
 
                 ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
