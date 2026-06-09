@@ -105,16 +105,16 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         command_bytes.extend(b"^L\r\n")
 
         # 1-я строка: Модель (Y=30)
-        line1 = f"AD,40,32,1,1,0,0,{full_text}\r\n"
+        line1 = f"AD,40,31,1,1,0,0,{full_text}\r\n"
         command_bytes.extend(line1.encode('ascii'))
 
         # 2-я строка: Вага (Y=70)
-        command_bytes.extend(b"AD,40,72,1,1,0,0,")
+        command_bytes.extend(b"AD,40,71,1,1,0,0,")
         command_bytes.extend(weight_bytes)
         command_bytes.extend(b"\r\n")
 
         # 3-я строка: Дата виробництва (Y=110)
-        command_bytes.extend(b"AD,40,112,1,1,0,0,")
+        command_bytes.extend(b"AD,40,111,1,1,0,0,")
         command_bytes.extend(ua_bytes)
         command_bytes.extend(date_str.encode('ascii'))
         command_bytes.extend(b"\r\nE\r\n")
