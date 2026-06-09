@@ -96,7 +96,6 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
 
     command_bytes = bytearray(setup_str.encode('ascii'))
 
-    # Подготавливаем кириллицу (CP1251)
     ua_label = "Дата виробництва: "
     ua_bytes = ua_label.encode('cp1251')
     weight_bytes = weight_text.encode('cp1251')
