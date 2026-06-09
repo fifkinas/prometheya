@@ -72,16 +72,15 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
 
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
-    """
-    ПЕЧАТЬ БАТАРЕЙ:
-    - Блок поднят вверх для идеального центрирования (Y=40 и Y=90).
-    """
     if battery_type.lower() == "6s3p":
         full_text = "PRO-6S3P-21700-EVE50E-01"
+        weight_text = "Вага: 1,32 кг"
     elif battery_type.lower() == "3s9p":
         full_text = "PRO-3S9P-21700-EVE50E-01"
+        weight_text = "Вага: 1,95 кг"
     else:
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
+        weight_text = "Вага: --- кг" # На случай других моделей
 
     setup_str = (
         "^G1\r\n"
@@ -96,18 +95,26 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     )
 
     command_bytes = bytearray(setup_str.encode('ascii'))
+
+    # Подготавливаем кириллицу (CP1251)
     ua_label = "Дата виробництва: "
     ua_bytes = ua_label.encode('cp1251')
+    weight_bytes = weight_text.encode('cp1251')
 
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
 
-        # ИСПРАВЛЕНИЕ: Подняли модель вверх (Y=40 вместо 60) и отодвинули от края (X=40)
-        line1 = f"AD,40,40,1,1,0,0,{full_text}\r\n"
+        # 1-я строка: Модель (Y=30)
+        line1 = f"AD,40,32,1,1,0,0,{full_text}\r\n"
         command_bytes.extend(line1.encode('ascii'))
 
-        # ИСПРАВЛЕНИЕ: Подняли дату вверх (Y=90 вместо 100), выровняли по левому краю (X=40)
-        command_bytes.extend(b"AD,40,90,1,1,0,0,")
+        # 2-я строка: Вага (Y=70)
+        command_bytes.extend(b"AD,40,72,1,1,0,0,")
+        command_bytes.extend(weight_bytes)
+        command_bytes.extend(b"\r\n")
+
+        # 3-я строка: Дата виробництва (Y=110)
+        command_bytes.extend(b"AD,40,112,1,1,0,0,")
         command_bytes.extend(ua_bytes)
         command_bytes.extend(date_str.encode('ascii'))
         command_bytes.extend(b"\r\nE\r\n")
