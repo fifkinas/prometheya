@@ -67,6 +67,8 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
             f"E\r\n"
         )
 
+    labels_commands += "^L\r\nE\r\n"
+
     ezpl_command = setup_commands + labels_commands
     return ezpl_command.encode('cp1251'), final_text
 
@@ -117,6 +119,8 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         command_bytes.extend(ua_bytes)
         command_bytes.extend(date_str.encode('ascii'))
         command_bytes.extend(b"\r\nE\r\n")
+
+    command_bytes.extend(b"^L\r\nE\r\n")
 
     return bytes(command_bytes)
 
