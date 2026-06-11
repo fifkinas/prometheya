@@ -16,10 +16,6 @@ PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
 
 
 def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
-    """
-    Автоматически сканирует USB-шину Linux и находит путь к принтеру (/dev/usb/lpX)
-    по его уникальному заводскому серийному номеру.
-    """
     if default_mock == "MOCK":
         return "MOCK"
 
@@ -45,12 +41,12 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
     specific_x = 7 if is_it_welder else 26
 
     setup_commands = (
-        f"^G1\r\n"               
-        f"^Q20,2,0\r\n"          
+        f"^G1\r\n"
+        f"^Q20,2,0\r\n"
         f"^W30\r\n"
         f"^H12\r\n"
-        f"^P1\r\n"               
-        f"^S5\r\n"               
+        f"^P1\r\n"
+        f"^S5\r\n"
         f"^XSET,CODEPAGE,16\r\n"
         f"^AD\r\n"
     )
@@ -67,7 +63,7 @@ def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: 
             f"E\r\n"
         )
 
-    labels_commands += "^L\r\nE\r\n"
+    labels_commands += "^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
 
     ezpl_command = setup_commands + labels_commands
     return ezpl_command.encode('cp1251'), final_text
@@ -82,7 +78,7 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
         weight_text = "Вага: 1,95 кг"
     else:
         full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
-        weight_text = "Вага: --- кг" # На случай других моделей
+        weight_text = "Вага: --- кг"
 
     setup_str = (
         "^G1\r\n"
@@ -105,22 +101,19 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
 
-        # 1-я строка: Модель (Y=30)
         line1 = f"AD,40,20,1,1,0,0,{full_text}\r\n"
         command_bytes.extend(line1.encode('ascii'))
 
-        # 2-я строка: Вага (Y=70)
         command_bytes.extend(b"AD,40,60,1,1,0,0,")
         command_bytes.extend(weight_bytes)
         command_bytes.extend(b"\r\n")
 
-        # 3-я строка: Дата виробництва (Y=110)
         command_bytes.extend(b"AD,40,100,1,1,0,0,")
         command_bytes.extend(ua_bytes)
         command_bytes.extend(date_str.encode('ascii'))
         command_bytes.extend(b"\r\nE\r\n")
 
-    command_bytes.extend(b"^L\r\nE\r\n")
+    command_bytes.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
 
     return bytes(command_bytes)
 
