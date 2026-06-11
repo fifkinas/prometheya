@@ -7,6 +7,7 @@ from api.routers.auth import router as auth_router
 from api.routers.admin import router as admin_router
 from api.routers.websocket import router as ws_router
 from api.routers.print import router as print_router
+from api.routers.foreman import router as foreman_router
 
 
 from services.printer_service import print_worker
@@ -44,6 +45,7 @@ app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(ws_router)
 app.include_router(print_router)
+app.include_router(foreman_router)
 
 @app.get("/")
 def health_check():
