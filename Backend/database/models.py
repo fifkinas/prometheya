@@ -12,6 +12,7 @@ class Worker(Base):
     phone = Column(String, unique=True, index=True)
     unique_code = Column(String, unique=True, index=True)
     system_role = Column(String, default='worker')
+    tg_chat_id = Column(String, unique=True, nullable=True)
 
     logs = relationship("PrintLog", back_populates="worker", cascade="all, delete-orphan")
 

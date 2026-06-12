@@ -3,6 +3,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import type { ServerMessage, AppStep, Role } from '../types.ts';
 import './TabletApp.scss';
 
+import ForemanLogin from './components/ForemanLogin';
+import ForemanDashboard from './components/ForemanDashboard';
+
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
 const FRONTEND_URL = `${location.protocol}//${location.host}`;
@@ -34,7 +37,6 @@ export default function TabletApp() {
     const [foremanCode, setForemanCode] = useState<string>('');
     const [workersList, setWorkersList] = useState<any[]>([]);
     const [activeOrders, setActiveOrders] = useState<any[]>([]);
-    const [foremanStep, setForemanStep] = useState<'ATTENDANCE' | 'WORK_LOGS'>('ATTENDANCE');
 
     // --- Рефы ---
     const wsRef = useRef<WebSocket | null>(null);
@@ -295,77 +297,28 @@ export default function TabletApp() {
                 </div>
             )}
 
-            {/* ==================================== */}
-            {/* ДОБАВЛЕНО: ЭКРАН ВХОДА БРИГАДИРА     */}
-            {/* ==================================== */}
             {viewMode === 'foreman_login' && (
-                <div className="screen">
-                    <h1 className="screen-title">Вхід для бригадира</h1>
-                    <div className="print-settings-group">
-                        <h2 className="settings-label">Введіть ваш код:</h2>
-                        <input
-                            className="kiosk-input kiosk-input-small"
-                            type="password"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            value={foremanCode}
-                            onChange={(e) => handleNumberInput(e.target.value, setForemanCode)}
-                            autoFocus
-                        />
-                    </div>
-                    <button className="btn-primary" onClick={() => {
-                        if (foremanCode.length > 0) {
-                            setViewMode('foreman_dashboard');
-                        }
-                    }}>
-                        УВІЙТИ
-                    </button>
-                    <button className="btn-secondary" onClick={() => { setViewMode('main'); setForemanCode(''); }}>
-                        ← Назад до QR
-                    </button>
-                </div>
+                <ForemanLogin
+                    onLogin={(code) => {
+                        setForemanCode(code);
+                        setViewMode('foreman_dashboard');
+                    }}
+                    onBack={() => {
+                        setViewMode('main');
+                        setForemanCode('');
+                    }}
+                />
             )}
 
-            {/* ==================================== */}
-            {/* ДОБАВЛЕНО: КАРКАС ПАНЕЛИ БРИГАДИРА   */}
-            {/* ==================================== */}
             {viewMode === 'foreman_dashboard' && (
-                <div className="screen" style={{ maxWidth: '900px' }}>
-                    <h1 className="screen-title" style={{ fontSize: '2.5rem', marginBottom: '20px' }}>
-                        Панель керування зміною
-                    </h1>
-
-                    {/* Переключатель вкладок */}
-                    <div className="role-grid battery-grid" style={{ marginBottom: '30px' }}>
-                        <button
-                            className={`role-square ${foremanStep === 'ATTENDANCE' ? 'role-solder' : 'inactive-square'}`}
-                            onClick={() => setForemanStep('ATTENDANCE')}
-                            style={{ height: '80px', fontSize: '1.5rem', borderRadius: '20px' }}
-                        >
-                            1. Явка співробітників
-                        </button>
-                        <button
-                            className={`role-square ${foremanStep === 'WORK_LOGS' ? 'role-welder' : 'inactive-square'}`}
-                            onClick={() => setForemanStep('WORK_LOGS')}
-                            style={{ height: '80px', fontSize: '1.5rem', borderRadius: '20px' }}
-                        >
-                            2. Виробіток за день
-                        </button>
-                    </div>
-
-                    {/* Заглушка для контента (заполним на следующем шаге) */}
-                    <div style={{ width: '100%', minHeight: '300px', background: '#18181b', borderRadius: '20px', border: '1px solid #27272a', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '30px' }}>
-                      <span style={{ color: '#71717a', fontSize: '1.5rem' }}>
-                          {foremanStep === 'ATTENDANCE'
-                              ? `Тут буде список з ${workersList.length} робітників з тумблерами присутності`
-                              : `Тут буде форма додавання логів для ${activeOrders.length} активних замовлень`}
-                      </span>
-                    </div>
-
-                    <button className="btn-secondary" onClick={() => { setViewMode('main'); setForemanCode(''); }}>
-                        Завершити роботу (Вихід)
-                    </button>
-                </div>
+                <ForemanDashboard
+                    workersList={workersList}
+                    activeOrders={activeOrders}
+                    onLogout={() => {
+                        setViewMode('main');
+                        setForemanCode('');
+                    }}
+                />
             )}
 
             {/* ==================================== */}

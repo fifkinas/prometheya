@@ -8,3 +8,4 @@ alembic>=1.11.0
 websockets>=11.0
 psycopg[binary]
 python-dotenv>=1.0.0
+httpx>=0.24.0
