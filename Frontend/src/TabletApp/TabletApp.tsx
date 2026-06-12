@@ -96,6 +96,59 @@ export default function TabletApp() {
         setSelectedYear(String(now.getFullYear()));
     }, []);
 
+    // ---------------------------------------------------------
+    // ФОНОВАЯ СИНХРОНИЗАЦИЯ (BACKGROUND DAEMON)
+    // ---------------------------------------------------------
+    useEffect(() => {
+        const syncPendingShifts = async () => {
+            const queueStr = localStorage.getItem('pending_shifts');
+            if (!queueStr) return;
+
+            const queue = JSON.parse(queueStr);
+            if (!Array.isArray(queue) || queue.length === 0) return;
+
+            console.log(`[Sync Daemon] Знайдено ${queue.length} невідправлених змін. Спроба відправки...`);
+
+            const remainingQueue = [];
+
+            // Пытаемся отправить каждую смену из очереди
+            for (const payload of queue) {
+                try {
+                    const res = await fetch('/api/v1/foreman/sync-shift', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!res.ok) {
+                        // Если сервер ответил, но с ошибкой 4xx/5xx (например, код неверный)
+                        // Данные битые, но сеть есть. Оставляем в очереди для ручного разбора или логируем.
+                        console.error('[Sync Daemon] Помилка сервера при обробці:', await res.text());
+                        remainingQueue.push(payload);
+                    }
+                } catch (err) {
+                    // Сети всё ещё нет. Оставляем пакет в очереди до следующего раза.
+                    remainingQueue.push(payload);
+                }
+            }
+
+            // Перезаписываем очередь (если что-то ушло, оно исчезнет из массива)
+            localStorage.setItem('pending_shifts', JSON.stringify(remainingQueue));
+
+            if (queue.length !== remainingQueue.length) {
+                console.log(`[Sync Daemon] Успішно відправлено у фоні. Залишилось: ${remainingQueue.length}`);
+            }
+        };
+
+        // Запускаем проверку сразу при старте приложения...
+        syncPendingShifts();
+
+        // ...и повторяем каждые 30 секунд (30000 мс)
+        const intervalId = setInterval(syncPendingShifts, 30000);
+
+        return () => clearInterval(intervalId);
+    }, []);
+
     useEffect(() => {
         document.addEventListener('click', resetInactivityTimer);
         resetInactivityTimer();

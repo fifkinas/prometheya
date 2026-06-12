@@ -1,14 +1,16 @@
+import io
 import pandas as pd
 from zoneinfo import ZoneInfo
-from datetime import datetime
+from datetime import datetime, date
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, cast, Date
 
 from core import crud
 from database.config import get_db
-from database.models import Worker, PrintLog
+from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
 from core.security import RequirePermission, Permission
 from services.excel_service import KYIV_TZ, create_excel_response
 
@@ -143,3 +145,75 @@ async def export_stats(
         stats.columns = ['Сотрудник', 'Роль', 'Всего напечатано (шт)']
 
     return await create_excel_response(stats, "factory_stats")
+
+
+# --- НОВОЕ: ОТЧЕТ ПО СМЕНЕ БРИГАДИРА (ЯВКА + ВЫРАБОТКА И ФИНАНСЫ) ---
+@router.get("/export/daily_shift")
+async def export_daily_shift(
+        target_date: date,
+        db: Session = Depends(get_db),
+        # Пускает только тех, у кого есть право скачивать Excel (Владельцы/Админы)
+        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+):
+    # 1. Ищем смены за выбранный день
+    shifts = db.query(Shift).filter(Shift.date == target_date).all()
+    if not shifts:
+        raise HTTPException(status_code=404, detail="Змін за цю дату не знайдено")
+
+    shift_ids = [s.id for s in shifts]
+
+    # 2. Формируем данные по явке
+    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id) \
+        .filter(Attendance.shift_id.in_(shift_ids)).all()
+
+    att_data = []
+    for att, worker in attendances:
+        att_data.append({
+            "Працівник": worker.full_name,
+            "Роль": worker.system_role,
+            "Присутність": "Так" if att.is_present else "Ні"
+        })
+
+    # 3. Формируем данные по выработке с разделением финансов
+    work_logs = db.query(WorkLog, Worker, ProductionOrder) \
+        .join(Worker, WorkLog.worker_id == Worker.id) \
+        .join(ProductionOrder, WorkLog.order_id == ProductionOrder.id) \
+        .filter(WorkLog.shift_id.in_(shift_ids)).all()
+
+    log_data = []
+    for log, worker, order in work_logs:
+        # В будущем эти константы можно будет вынести в таблицу ProductionOrder или Settings
+        base_unit_price = 150  # Общая стоимость закрытия единицы (₴)
+        worker_compensation = 100 # Зарплата за единицу (₴)
+        owner_margin = base_unit_price - worker_compensation # Прибыль/Маржа (₴)
+
+        log_data.append({
+            "Працівник": worker.full_name,
+            "Замовлення": order.order_number,
+            "Тип роботи": log.task_type,
+            "Кількість (шт)": log.amount,
+            "Компенсація робітнику (₴)": log.amount * worker_compensation,
+            "Прибуток / Маржа (₴)": log.amount * owner_margin
+        })
+
+    # 4. Собираем многостраничный Excel-файл прямо в памяти
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+        # Лист 1: Явка
+        pd.DataFrame(att_data if att_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Явка", index=False)
+        # Лист 2: Выработка и финансы
+        pd.DataFrame(log_data if log_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Виробіток", index=False)
+
+        # Авто-расширение колонок для красоты
+        for sheet in writer.sheets.values():
+            sheet.set_column('A:F', 22)
+
+    output.seek(0)
+
+    # 5. Отдаем файл клиенту
+    headers = {'Content-Disposition': f'attachment; filename="Shift_Report_{target_date}.xlsx"'}
+    return StreamingResponse(
+        output,
+        headers=headers,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )

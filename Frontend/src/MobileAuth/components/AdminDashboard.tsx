@@ -8,18 +8,23 @@ interface WorkerStats {
 
 interface AdminDashboardProps {
     workerName: string;
-    workerNumber: string; // <-- ДОБАВИЛИ: Код для авторизации
-    role: string;         // <-- ДОБАВИЛИ: Чтобы отличать sub_admin от super_admin
+    workerNumber: string; // Код для авторизации на бэкенде
+    role: string;         // Для отображения бэйджа
     onPrintClick: (targetCode?: string) => void;
 }
 
 export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
+    // --- Состояния Лидерборда ---
     const [leaderboard, setLeaderboard] = useState<WorkerStats[]>([]);
     const [search, setSearch] = useState('');
     const [isLoading, setIsLoading] = useState(true);
 
+    // --- Состояния Экспорта (НОВОЕ) ---
+    const [reportDate, setReportDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+    // Загрузка лидерборда
     useEffect(() => {
-        // ИСПРАВЛЕНО: Строго передаем твой код в заголовке, как того требует security.py!
         fetch('/api/v1/admin/leaderboard', {
             headers: { 'admin-code': workerNumber }
         })
@@ -31,9 +36,49 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             .finally(() => setIsLoading(false));
     }, [workerNumber]);
 
+    // Функция скачивания отчета
+    const downloadExcelReport = async () => {
+        setIsDownloading(true);
+        try {
+            // ВАЖНО: Передаем admin-code, чтобы пройти RequirePermission(DOWNLOAD_EXCEL)
+            const res = await fetch(`/api/v1/admin/export/daily_shift?target_date=${reportDate}`, {
+                headers: { 'admin-code': workerNumber }
+            });
+
+            if (res.status === 403) {
+                alert('У вас немає прав для завантаження фінансових звітів!');
+                setIsDownloading(false);
+                return;
+            }
+
+            if (!res.ok) {
+                alert('Змін за обрану дату не знайдено!');
+                setIsDownloading(false);
+                return;
+            }
+
+            // Магия загрузки бинарного файла в React
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `Звіт_виробництва_${reportDate}.xlsx`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+
+            window.URL.revokeObjectURL(url);
+        } catch (error) {
+            console.error("Помилка завантаження звіту:", error);
+            alert("Помилка з'єднання з сервером");
+        } finally {
+            setIsDownloading(false);
+        }
+    };
+
     const filtered = leaderboard.filter(w => {
         const safeSearch = search.trim().toLowerCase();
-
         if (!safeSearch) return true;
 
         const safeName = String(w.full_name || '').toLowerCase();
@@ -48,11 +93,31 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 <p className="welcome-subtext">Панель керування</p>
                 <h1 className="worker-name">{workerName}</h1>
 
-                {/* ИСПРАВЛЕНО: У sub_admin выводится его личный код! */}
                 <div className="code-badge admin-badge">
                     {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
                 </div>
             </div>
+
+            {/* --- НОВЫЙ БЛОК: АНАЛИТИКА И ЭКСПОРТ --- */}
+            <div style={{ background: '#18181b', padding: '20px', borderRadius: '15px', marginBottom: '20px', border: '1px solid #27272a' }}>
+                <h2 style={{ fontSize: '1.2rem', color: '#fff', marginBottom: '15px', marginTop: 0 }}>📊 Аналітика зміни (Excel)</h2>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                    <input
+                        type="date"
+                        value={reportDate}
+                        onChange={(e) => setReportDate(e.target.value)}
+                        style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', fontSize: '1rem', outline: 'none' }}
+                    />
+                    <button
+                        onClick={downloadExcelReport}
+                        disabled={isDownloading}
+                        style={{ padding: '0 20px', borderRadius: '10px', background: isDownloading ? '#3f3f46' : '#10b981', color: '#fff', border: 'none', fontSize: '1rem', fontWeight: 'bold', cursor: isDownloading ? 'not-allowed' : 'pointer', transition: 'all 0.2s' }}
+                    >
+                        {isDownloading ? '⏳...' : 'ЗАВАНТАЖИТИ'}
+                    </button>
+                </div>
+            </div>
+            {/* --------------------------------------- */}
 
             <div className="admin-controls">
                 <input

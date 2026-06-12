@@ -16,12 +16,12 @@ interface WorkLogItem {
 
 export default function ForemanDashboard({ foremanCode, workersList, activeOrders, onLogout }: ForemanDashboardProps) {
     const [foremanStep, setForemanStep] = useState<'ATTENDANCE' | 'WORK_LOGS'>('ATTENDANCE');
-    const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | '' }>({ text: '', type: '' });
+
+    // ДОБАВЛЕНО: 'warning' для статуса при отсутствии сети
+    const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
     // --- Локальное состояние смены ---
-    // Явка: объект вида { [worker_id]: boolean }
     const [attendance, setAttendance] = useState<Record<number, boolean>>({});
-    // Выработка: массив добавленных логов
     const [workLogs, setWorkLogs] = useState<WorkLogItem[]>([]);
 
     // Состояния для формы новой выработки
@@ -65,7 +65,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         setWorkLogs(prev => prev.filter((_, index) => index !== indexToRemove));
     };
 
-    // Отправка всего пакета на сервер (Транзакция)
+    // Отправка всего пакета на сервер (Транзакция + Offline First)
     const submitShift = async () => {
         setStatusMsg({ text: 'Відправка даних...', type: '' });
 
@@ -98,7 +98,21 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 setStatusMsg({ text: data.detail || 'Помилка збереження', type: 'error' });
             }
         } catch (err) {
-            setStatusMsg({ text: 'Помилка з\'єднання з сервером', type: 'error' });
+            // ДОБАВЛЕНО: ОШИБКА СЕТИ (Отвалился Wi-Fi)
+            // Достаем старую очередь (если там уже что-то зависло) и добавляем новую смену
+            const existingQueue = JSON.parse(localStorage.getItem('pending_shifts') || '[]');
+            existingQueue.push(payload);
+            localStorage.setItem('pending_shifts', JSON.stringify(existingQueue));
+
+            setStatusMsg({
+                text: '📶 Немає інтернет-зв\'язку. Дані збережено на планшеті та будуть відправлені автоматично.',
+                type: 'warning'
+            });
+
+            // Выпускаем бригадира из панели, данные в безопасности
+            setTimeout(() => {
+                onLogout();
+            }, 4000);
         }
     };
 
@@ -114,6 +128,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
             {statusMsg.text && (
                 <div style={{
                     width: '100%', padding: '15px', borderRadius: '15px', marginBottom: '20px', textAlign: 'center', fontSize: '1.4rem', fontWeight: 'bold',
+                    // Желтая плашка для статуса 'warning', зеленая для 'success', красная для 'error'
                     backgroundColor: statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.2)' : statusMsg.type === 'success' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)',
                     color: statusMsg.type === 'error' ? '#ef4444' : statusMsg.type === 'success' ? '#10b981' : '#f59e0b'
                 }}>
