@@ -1,3 +1,4 @@
+import os
 import uuid
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
@@ -5,10 +6,14 @@ from sqlalchemy.orm import Session
 from typing import List, Optional, Dict
 from pydantic import BaseModel
 from datetime import datetime, timedelta
+from dotenv import load_dotenv
 
 from database.config import get_db
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
 from core.schemas import SyncShiftRequest
+
+load_dotenv()
+BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
@@ -16,15 +21,12 @@ router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 # 2FA И ЗАЩИТА ОТ СПАМА (In-Memory)
 # ==========================================
 
-# Хранилище сессий: { "session_uuid": {"foreman_id": 1, "status": "pending"} }
 auth_sessions: Dict[str, dict] = {}
-# Хранилище лимитов: { foreman_id: [datetime, datetime, ...] }
 rate_limits: Dict[int, List[datetime]] = {}
 
 class AuthRequest(BaseModel):
     foreman_code: str
 
-# Схемы для ответов API
 class WorkerResponse(BaseModel):
     id: int
     full_name: str
@@ -44,9 +46,9 @@ class OrderResponse(BaseModel):
 async def send_tg_confirmation(chat_id: str, session_id: str, bot_token: str):
     """Фоновая задача для отправки сообщения через Telegram API"""
     if not chat_id:
-        print("[TG WARNING] У бригадира не указан tg_chat_id, сообщение не отправлено.")
         return
 
+    # URL для подтверждения (поменяй IP на свой актуальный или домен)
     confirm_url = f"http://192.168.0.109:3000/foreman-confirm?session={session_id}"
     message = f"🔒 Запит на вхід у панель бригадира!\n\nДля підтвердження натисніть на посилання:\n{confirm_url}"
 
@@ -55,8 +57,7 @@ async def send_tg_confirmation(chat_id: str, session_id: str, bot_token: str):
         try:
             await client.post(tg_api_url, json={"chat_id": chat_id, "text": message})
         except Exception as e:
-            print(f"[TG ERROR] Помилка відправки в Telegram: {e}")
-
+            print(f"[TG ERROR] Помилка відправки: {e}")
 
 # ==========================================
 # ЭНДПОИНТЫ АВТОРИЗАЦИИ (2FA)
@@ -68,7 +69,11 @@ async def request_foreman_auth(payload: AuthRequest, background_tasks: Backgroun
     if not foreman:
         raise HTTPException(status_code=404, detail="Невірний код")
 
-    # 1. Проверка лимитов (макс 5 попыток за 30 минут)
+    # ЖЕСТКАЯ ПРОВЕРКА: Привязан ли телеграм?
+    if not foreman.tg_chat_id:
+        raise HTTPException(status_code=403, detail="Telegram не прив'язано! Зайдіть у бота авторизації та відправте /start ВАШ_КОД")
+
+    # Проверка лимитов (макс 5 попыток за 30 минут)
     now = datetime.now()
     if foreman.id in rate_limits:
         rate_limits[foreman.id] = [t for t in rate_limits[foreman.id] if now - t < timedelta(minutes=30)]
@@ -80,19 +85,12 @@ async def request_foreman_auth(payload: AuthRequest, background_tasks: Backgroun
 
     rate_limits[foreman.id].append(now)
 
-    # 2. Создание сессии
+    # Создание сессии
     session_id = str(uuid.uuid4())
     auth_sessions[session_id] = {"foreman_id": foreman.id, "status": "pending"}
 
-    # 3. Отправка в Telegram
-    bot_token = "ТВОЙ_ТОКЕН_БОТА" # <-- Вставь сюда токен твоего бота SeTme
-
-    # ПРИМЕР: Пока нет tg_chat_id в БД, можешь раскомментировать это и вставить свой личный Chat ID для тестов
-    # test_chat_id = "123456789"
-    # background_tasks.add_task(send_tg_confirmation, test_chat_id, session_id, bot_token)
-
-    # В будущем, когда добавишь колонку в модели:
-    # background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, session_id, bot_token)
+    # Отправка в Telegram
+    background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, session_id, BOT_TOKEN)
 
     return {"status": "pending", "session_id": session_id}
 
@@ -110,24 +108,20 @@ def confirm_foreman_auth(session_id: str):
         return {"status": "success"}
     raise HTTPException(status_code=404, detail="Сесія не знайдена")
 
-
 # ==========================================
 # ОСНОВНЫЕ ЭНДПОИНТЫ ДАШБОРДА
 # ==========================================
 
 @router.get("/workers", response_model=List[WorkerResponse])
 def get_workers(db: Session = Depends(get_db)):
-    """Получить список всех сотрудников для отметки явки на смену."""
     return db.query(Worker).all()
 
 @router.get("/orders/active", response_model=List[OrderResponse])
 def get_active_orders(db: Session = Depends(get_db)):
-    """Получить список активных заказов производства."""
     return db.query(ProductionOrder).filter(ProductionOrder.status == "active").all()
 
 @router.post("/sync-shift")
 def sync_shift_data(payload: SyncShiftRequest, db: Session = Depends(get_db)):
-    """Транзакционная синхронизация пакета данных за день."""
     foreman = db.query(Worker).filter(Worker.unique_code == payload.foreman_code).first()
     if not foreman:
         raise HTTPException(status_code=404, detail="Бригадир не найден")

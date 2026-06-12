@@ -312,6 +312,7 @@ export default function TabletApp() {
 
             {viewMode === 'foreman_dashboard' && (
                 <ForemanDashboard
+                    foremanCode={foremanCode}
                     workersList={workersList}
                     activeOrders={activeOrders}
                     onLogout={() => {
