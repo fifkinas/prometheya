@@ -12,6 +12,7 @@
   "dependencies": {
     "@sentry/react": "^10.49.0",
     "@sentry/vite-plugin": "^5.2.0",
+    "idb": "^8.0.3",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",

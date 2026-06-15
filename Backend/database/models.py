@@ -1,56 +1,67 @@
-import sys
-import os
-from logging.config import fileConfig
-
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-from alembic import context
-
-# 1. Бронебойный абсолютный путь к корню проекта (СПАСАЕТ ОТ ОШИБКИ ИМПОРТОВ В DOCKER)
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# 2. Импортируем ВООБЩЕ ВСЕ твои модели, чтобы Alembic их увидел!
+import enum
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum
+from sqlalchemy.orm import relationship
 from database.config import Base
-from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
 
-config = context.config
+# --- 1. СТРОГИЕ ENUM ДЛЯ БАЗЫ ДАННЫХ ---
+class TaskType(str, enum.Enum):
+    SOLDERING = "Пайка"
+    WELDING = "Сварка"
+    ASSEMBLY = "Збірка"
 
-# 3. ГЛАВНАЯ МАГИЯ БЕЗОПАСНОСТИ: берем URL из Docker / .env
-db_url = os.getenv("DATABASE_URL")
-if db_url:
-    config.set_main_option("sqlalchemy.url", db_url)
+class SystemRole(str, enum.Enum):
+    WORKER = "worker"
+    FOREMAN = "foreman"
+    ADMIN = "admin"
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+class ShiftStatus(str, enum.Enum):
+    OPEN = "open"
+    CLOSED = "closed"
 
-# 4. Твоя метадата для автогенерации
-target_metadata = Base.metadata
+# --- 2. МОДЕЛИ ДАННЫХ ---
+class Worker(Base):
+    __tablename__ = "workers"
+    id = Column(Integer, primary_key=True, index=True)
+    full_name = Column(String, nullable=False)
+    unique_code = Column(String, unique=True, index=True)
+    phone = Column(String, unique=True, nullable=True)
+    email = Column(String, unique=True, nullable=True)
+    tg_chat_id = Column(String, nullable=True)
+    system_role = Column(Enum(SystemRole), default=SystemRole.WORKER)
 
-def run_migrations_offline() -> None:
-    url = config.get_main_option("sqlalchemy.url")
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-    )
-    with context.begin_transaction():
-        context.run_migrations()
+class ProductionOrder(Base):
+    __tablename__ = "production_orders"
+    id = Column(Integer, primary_key=True, index=True)
+    order_number = Column(String, unique=True, index=True)
+    description = Column(String, nullable=True)
+    status = Column(String, default="active")
 
-def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
-        with context.begin_transaction():
-            context.run_migrations()
+class Shift(Base):
+    __tablename__ = "shifts"
+    id = Column(Integer, primary_key=True, index=True)
+    date = Column(Date, nullable=False)
+    foreman_id = Column(Integer, ForeignKey("workers.id"))
+    status = Column(Enum(ShiftStatus), default=ShiftStatus.CLOSED)
 
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+class Attendance(Base):
+    __tablename__ = "attendances"
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"))
+    worker_id = Column(Integer, ForeignKey("workers.id"))
+    is_present = Column(Boolean, default=False)
+
+class WorkLog(Base):
+    __tablename__ = "work_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"))
+    worker_id = Column(Integer, ForeignKey("workers.id"))
+    order_id = Column(Integer, ForeignKey("production_orders.id"))
+    task_type = Column(Enum(TaskType), nullable=False)
+    amount = Column(Integer, nullable=False)
+
+class PrintLog(Base):
+    __tablename__ = "print_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    worker_id = Column(Integer, ForeignKey("workers.id"))
+    role = Column(String)
+    amount = Column(Integer)
