@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import { openDB } from 'idb';
-// Вкажи правильний шлях до твого файлу types.ts (залежить від структури папок)
-import { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '../../types';
+
+// ИМПОРТ ЗНАЧЕНИЙ (останется в JS)
+import { TASK_TYPES } from '../../types';
+// ИМПОРТ ТИПОВ (вырежется при сборке Vite — исправляет TS1484)
+import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '../../types';
 
 interface ForemanDashboardProps {
     foremanCode: string;
@@ -10,7 +13,6 @@ interface ForemanDashboardProps {
     onLogout: () => void;
 }
 
-// Ініціалізація IndexedDB для надійного збереження даних без інтернету
 const initDB = async () => {
     return openDB('PrometheyaOfflineDB', 1, {
         upgrade(db) {
@@ -25,31 +27,26 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
     const [foremanStep, setForemanStep] = useState<'ATTENDANCE' | 'WORK_LOGS'>('ATTENDANCE');
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
-    // --- Локальний стан зміни ---
     const [attendance, setAttendance] = useState<Record<number, boolean>>({});
     const [workLogs, setWorkLogs] = useState<WorkLogItem[]>([]);
 
-    // Стани для форми нового виробітку
     const [selectedWorker, setSelectedWorker] = useState<string>('');
     const [selectedOrder, setSelectedOrder] = useState<string>('');
 
-    // Використовуємо суворий Enum замість звичайного рядка
-    const [taskType, setTaskType] = useState<TaskType>(TaskType.SOLDERING);
+    // Используем новый Union Type
+    const [taskType, setTaskType] = useState<TaskType>('Пайка');
     const [taskAmount, setTaskAmount] = useState<string>('1');
 
-    // При першому завантаженні ставимо всім робітникам "Присутній"
     useEffect(() => {
         if (workersList.length > 0 && Object.keys(attendance).length === 0) {
             const initialAttendance: Record<number, boolean> = {};
             workersList.forEach(w => initialAttendance[w.id] = true);
             setAttendance(initialAttendance);
 
-            // Ставимо дефолтні значення для випадаючих списків
             setSelectedWorker(String(workersList[0].id));
             if (activeOrders.length > 0) setSelectedOrder(String(activeOrders[0].id));
         }
 
-        // Слухач відновлення мережі (Background Sync)
         const handleOnline = () => {
             syncOfflineShifts();
         };
@@ -58,7 +55,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         return () => window.removeEventListener('online', handleOnline);
     }, [workersList, activeOrders]);
 
-    // Фонова відправка накопичених змін при появі інтернету
     const syncOfflineShifts = async () => {
         const db = await initDB();
         const tx = db.transaction('pending_shifts', 'readwrite');
@@ -77,11 +73,11 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                     body: JSON.stringify(shift.payload)
                 });
                 if (res.ok) {
-                    await store.delete(shift.id); // Видаляємо успішно відправлену зміну з офлайн-бази
+                    await store.delete(shift.id);
                 }
             } catch (error) {
                 console.error("Офлайн зміна ще чекає на зв'язок", error);
-                break; // Якщо знову впало, перериваємо цикл
+                break;
             }
         }
 
@@ -107,19 +103,18 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         };
 
         setWorkLogs(prev => [newLog, ...prev]);
-        setTaskAmount('1'); // Скидаємо кількість після додавання
+        setTaskAmount('1');
     };
 
     const removeWorkLog = (indexToRemove: number) => {
         setWorkLogs(prev => prev.filter((_, index) => index !== indexToRemove));
     };
 
-    // Відправка всього пакету на сервер (Транзакція + Offline First)
     const submitShift = async () => {
         setStatusMsg({ text: 'Відправка даних...', type: '' });
 
         const payload = {
-            shift_date: new Date().toISOString().split('T')[0], // YYYY-MM-DD
+            shift_date: new Date().toISOString().split('T')[0],
             foreman_code: foremanCode,
             attendances: Object.entries(attendance).map(([w_id, is_present]) => ({
                 worker_id: parseInt(w_id),
@@ -128,7 +123,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
             work_logs: workLogs
         };
 
-        // ПЕРЕВІРКА: Якщо немає інтернету — одразу в IndexedDB
         if (!navigator.onLine) {
             const db = await initDB();
             await db.add('pending_shifts', { payload, timestamp: Date.now() });
@@ -151,14 +145,13 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
             if (res.ok) {
                 setStatusMsg({ text: 'Зміну успішно збережено!', type: 'success' });
                 setTimeout(() => {
-                    onLogout(); // Виходимо після успіху
+                    onLogout();
                 }, 3000);
             } else {
                 const data = await res.json();
                 setStatusMsg({ text: data.detail || 'Помилка збереження', type: 'error' });
             }
         } catch (err) {
-            // ПОМИЛКА МЕРЕЖІ: Зберігаємо у внутрішню базу IndexedDB
             const db = await initDB();
             await db.add('pending_shifts', { payload, timestamp: Date.now() });
 
@@ -167,7 +160,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 type: 'warning'
             });
 
-            // Випускаємо бригадира з панелі, дані в безпеці
             setTimeout(() => {
                 onLogout();
             }, 4000);
@@ -193,7 +185,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 </div>
             )}
 
-            {/* Перемикач вкладок */}
             <div className="role-grid battery-grid" style={{ marginBottom: '20px', gap: '15px' }}>
                 <button
                     className={`role-square ${foremanStep === 'ATTENDANCE' ? 'role-solder' : 'inactive-square'}`}
@@ -211,7 +202,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 </button>
             </div>
 
-            {/* Вкладка 1: ЯВКА */}
             {foremanStep === 'ATTENDANCE' && (
                 <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '50vh', overflowY: 'auto', paddingRight: '10px' }}>
                     {workersList.map(worker => (
@@ -235,11 +225,8 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 </div>
             )}
 
-            {/* Вкладка 2: ВИРОБІТОК */}
             {foremanStep === 'WORK_LOGS' && (
                 <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-
-                    {/* Форма додавання */}
                     <div style={{ background: '#18181b', padding: '25px', borderRadius: '20px', border: '1px solid #27272a' }}>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
                             <div>
@@ -259,9 +246,9 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '20px', alignItems: 'end' }}>
                             <div>
                                 <label style={{ display: 'block', color: '#a1a1aa', marginBottom: '10px', fontSize: '1.2rem' }}>Тип роботи:</label>
-                                {/* Автоматичний рендер опцій із суворого Enum */}
                                 <select className="kiosk-input" style={{ width: '100%', fontSize: '1.5rem', padding: '15px' }} value={taskType} onChange={e => setTaskType(e.target.value as TaskType)}>
-                                    {Object.values(TaskType).map(type => (
+                                    {/* Рендерим опции из нашего нового массива TASK_TYPES */}
+                                    {TASK_TYPES.map(type => (
                                         <option key={type} value={type}>{type}</option>
                                     ))}
                                 </select>
@@ -276,7 +263,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                         </div>
                     </div>
 
-                    {/* Список доданих логів */}
                     <div style={{ maxHeight: '30vh', overflowY: 'auto' }}>
                         {workLogs.map((log, idx) => {
                             const workerName = workersList.find(w => w.id === log.worker_id)?.full_name || 'Невідомо';

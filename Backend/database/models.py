@@ -3,7 +3,6 @@ from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum
 from sqlalchemy.orm import relationship
 from database.config import Base
 
-# --- 1. СТРОГИЕ ENUM ДЛЯ БАЗЫ ДАННЫХ ---
 class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
     WELDING = "Сварка"
@@ -21,12 +20,17 @@ class ShiftStatus(str, enum.Enum):
 # --- 2. МОДЕЛИ ДАННЫХ ---
 class Worker(Base):
     __tablename__ = "workers"
+
     id = Column(Integer, primary_key=True, index=True)
     full_name = Column(String, nullable=False)
     unique_code = Column(String, unique=True, index=True)
     phone = Column(String, unique=True, nullable=True)
     email = Column(String, unique=True, nullable=True)
     tg_chat_id = Column(String, nullable=True)
+
+    # ДОБАВЛЕНО: PIN-код для защиты аккаунта (Решение проблемы №3)
+    pin_code = Column(String, nullable=False, default="0000")
+
     system_role = Column(Enum(SystemRole), default=SystemRole.WORKER)
 
 class ProductionOrder(Base):

@@ -1,18 +1,16 @@
-from fastapi import APIRouter, Depends, Response, Cookie
+from fastapi import APIRouter, Depends, Response, Cookie, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+import hashlib # Для базового хеширования PIN-кодов
 
 from database.config import SessionLocal
 from database.models import Worker
-from core.schemas import WorkerRegistration
+from core.schemas import WorkerRegistration # Убедись, что добавил pin_code в эту схему!
 from core.crud import get_next_worker_code, get_worker_by_contact
-
-# Используем менеджер напрямую
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
-
 
 def get_db():
     db = SessionLocal()
@@ -21,6 +19,9 @@ def get_db():
     finally:
         db.close()
 
+# Простая функция для защиты PIN-кодов (чтобы не хранить в открытом виде)
+def hash_pin(pin: str) -> str:
+    return hashlib.sha256(pin.encode()).hexdigest()
 
 @router.post("/register")
 async def register_worker(
@@ -33,7 +34,7 @@ async def register_worker(
     ).first()
 
     if existing_worker:
-        return {"status": "error", "message": "Сотрудник с такой почтой или телефоном уже существует"}
+        return {"status": "error", "message": "Співробітник з такою поштою або телефоном вже існує"}
 
     try:
         new_code = get_next_worker_code(db)
@@ -42,42 +43,40 @@ async def register_worker(
             full_name=data.full_name,
             email=data.email,
             phone=data.phone,
-            unique_code=new_code
+            unique_code=new_code,
+            pin_code=hash_pin(data.pin_code) # Хешируем PIN перед сохранением
         )
         db.add(new_worker)
         db.commit()
         db.refresh(new_worker)
 
+        # СЕКЬЮРИТИ: Убрали 10 лет, теперь cookie сессионная (до закрытия вкладки) + защита
         response.set_cookie(
             key="worker_code",
             value=new_worker.unique_code,
-            max_age=31536000,
             httponly=True,
+            secure=True, # Только HTTPS (если есть)
             samesite="lax"
         )
 
-        if data.session_id:
+        if hasattr(data, 'session_id') and data.session_id:
             await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name)
 
         return {
             "status": "success",
             "worker_name": new_worker.full_name,
             "worker_id": new_worker.unique_code,
-            "role": new_worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
+            "role": new_worker.system_role
         }
 
     except IntegrityError:
         db.rollback()
-        return {"status": "error", "message": "Ошибка БД: нарушение уникальности данных"}
-    except Exception as e:
-        db.rollback()
-        return {"status": "error", "message": str(e)}
-
+        return {"status": "error", "message": "Помилка БД: порушення унікальності"}
 
 class LoginRequest(BaseModel):
     session_id: str
     contact_info: str
-
+    pin_code: str # <-- ДОБАВЛЕНО ОБЯЗАТЕЛЬНОЕ ПОЛЕ PIN
 
 @router.post("/login")
 async def login_worker(
@@ -88,16 +87,17 @@ async def login_worker(
     worker = get_worker_by_contact(db, data.contact_info)
 
     if not worker:
-        return {
-            "status": "error",
-            "message": "Сотрудник не найден. Проверьте данные или зарегистрируйтесь."
-        }
+        return {"status": "error", "message": "Користувача не знайдено"}
+
+    # СЕКЬЮРИТИ: Проверка PIN-кода
+    if worker.pin_code != hash_pin(data.pin_code):
+        return {"status": "error", "message": "Невірний PIN-код!"}
 
     response.set_cookie(
         key="worker_code",
         value=worker.unique_code,
-        max_age=31536000,
         httponly=True,
+        secure=True,
         samesite="lax"
     )
 
@@ -109,11 +109,10 @@ async def login_worker(
             "status": "success",
             "worker_name": worker.full_name,
             "worker_id": worker.unique_code,
-            "role": worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
+            "role": worker.system_role
         }
     except Exception as e:
-        return {"status": "error", "message": f"Ошибка связи с планшетом: {e}"}
-
+        return {"status": "error", "message": f"Помилка зв'язку з планшетом: {e}"}
 
 @router.get("/check")
 async def check_session(
@@ -135,7 +134,7 @@ async def check_session(
             "status": "success",
             "worker_name": worker.full_name,
             "worker_id": worker.unique_code,
-            "role": worker.system_role  # <-- ДОБАВЛЕНО: передаем роль на фронтенд
+            "role": worker.system_role
         }
     else:
         response.delete_cookie("worker_code")

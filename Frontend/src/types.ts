@@ -9,11 +9,11 @@ export type ServerMessage =
 export type AppStep = 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_SELECT' | 'PRINTING' | 'RESULT';
 export type Role = 'solderer' | 'welder' | null;
 
-export enum TaskType {
-    SOLDERING = 'Пайка',
-    WELDING = 'Сварка',
-    ASSEMBLY = 'Збірка'
-}
+// СОВРЕМЕННЫЙ ПАТТЕРН: Создаем массив реальных значений (останется в JS)
+export const TASK_TYPES = ['Пайка', 'Сварка', 'Збірка'] as const;
+
+// Автоматически вытягиваем из массива тип: 'Пайка' | 'Сварка' | 'Збірка' (сотрется при сборке)
+export type TaskType = typeof TASK_TYPES[number];
 
 export interface WorkerInfo {
     id: number;
