@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 interface WorkerStats {
     unique_code: string;
@@ -8,22 +9,19 @@ interface WorkerStats {
 
 interface AdminDashboardProps {
     workerName: string;
-    workerNumber: string; // Код для авторизации на бэкенде
-    role: string;         // Для отображения бэйджа
+    workerNumber: string;
+    role: string;
     onPrintClick: (targetCode?: string) => void;
 }
 
 export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
-    // --- Состояния Лидерборда ---
+    const navigate = useNavigate();
     const [leaderboard, setLeaderboard] = useState<WorkerStats[]>([]);
     const [search, setSearch] = useState('');
     const [isLoading, setIsLoading] = useState(true);
-
-    // --- Состояния Экспорта (НОВОЕ) ---
     const [reportDate, setReportDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [isDownloading, setIsDownloading] = useState<boolean>(false);
 
-    // Загрузка лидерборда
     useEffect(() => {
         fetch('/api/v1/admin/leaderboard', {
             headers: { 'admin-code': workerNumber }
@@ -36,11 +34,9 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             .finally(() => setIsLoading(false));
     }, [workerNumber]);
 
-    // Функция скачивания отчета
     const downloadExcelReport = async () => {
         setIsDownloading(true);
         try {
-            // ВАЖНО: Передаем admin-code, чтобы пройти RequirePermission(DOWNLOAD_EXCEL)
             const res = await fetch(`/api/v1/admin/export/daily_shift?target_date=${reportDate}`, {
                 headers: { 'admin-code': workerNumber }
             });
@@ -57,7 +53,6 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 return;
             }
 
-            // Магия загрузки бинарного файла в React
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);
 
@@ -98,7 +93,6 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             </div>
 
-            {/* --- НОВЫЙ БЛОК: АНАЛИТИКА И ЭКСПОРТ --- */}
             <div style={{ background: '#18181b', padding: '20px', borderRadius: '15px', marginBottom: '20px', border: '1px solid #27272a' }}>
                 <h2 style={{ fontSize: '1.2rem', color: '#fff', marginBottom: '15px', marginTop: 0 }}>📊 Аналітика зміни (Excel)</h2>
                 <div style={{ display: 'flex', gap: '10px' }}>
@@ -117,7 +111,6 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     </button>
                 </div>
             </div>
-            {/* --------------------------------------- */}
 
             <div className="admin-controls">
                 <input
@@ -157,6 +150,15 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
 
             <button className="print-now-btn admin-btn" onClick={() => onPrintClick()}>
                 ДРУКУВАТИ ДЛЯ СЕБЕ
+            </button>
+
+            {/* ФІКС КНОПКИ: Змінили клас на btn-primary, щоб вона не відлітала */}
+            <button
+                className="btn-primary"
+                style={{ marginTop: '15px', backgroundColor: '#3b82f6', width: '100%' }}
+                onClick={() => navigate('/')}
+            >
+                ⚙️ ВІДКРИТИ ПАНЕЛЬ БРИГАДИРА
             </button>
         </div>
     );

@@ -1,5 +1,5 @@
 import enum
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum
 from sqlalchemy.orm import relationship
 from database.config import Base
 
@@ -7,15 +7,6 @@ class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
     WELDING = "Сварка"
     ASSEMBLY = "Збірка"
-
-class SystemRole(str, enum.Enum):
-    WORKER = "worker"
-    FOREMAN = "foreman"
-    ADMIN = "admin"
-
-class ShiftStatus(str, enum.Enum):
-    OPEN = "open"
-    CLOSED = "closed"
 
 # --- 2. МОДЕЛИ ДАННЫХ ---
 class Worker(Base):
@@ -27,11 +18,11 @@ class Worker(Base):
     phone = Column(String, unique=True, nullable=True)
     email = Column(String, unique=True, nullable=True)
     tg_chat_id = Column(String, nullable=True)
-
-    # ДОБАВЛЕНО: PIN-код для защиты аккаунта (Решение проблемы №3)
     pin_code = Column(String, nullable=False, default="0000")
 
-    system_role = Column(Enum(SystemRole), default=SystemRole.WORKER)
+    # ФІКС: Зробили звичайною строкою. Більше жодних крашів через Enum!
+    system_role = Column(String, default="worker")
+    specialization = Column(String, nullable=True)
 
 class ProductionOrder(Base):
     __tablename__ = "production_orders"
@@ -45,7 +36,7 @@ class Shift(Base):
     id = Column(Integer, primary_key=True, index=True)
     date = Column(Date, nullable=False)
     foreman_id = Column(Integer, ForeignKey("workers.id"))
-    status = Column(Enum(ShiftStatus), default=ShiftStatus.CLOSED)
+    status = Column(String, default="closed")
 
 class Attendance(Base):
     __tablename__ = "attendances"
@@ -60,7 +51,7 @@ class WorkLog(Base):
     shift_id = Column(Integer, ForeignKey("shifts.id"))
     worker_id = Column(Integer, ForeignKey("workers.id"))
     order_id = Column(Integer, ForeignKey("production_orders.id"))
-    task_type = Column(Enum(TaskType), nullable=False)
+    task_type = Column(SqlEnum(TaskType), nullable=False)
     amount = Column(Integer, nullable=False)
 
 class PrintLog(Base):

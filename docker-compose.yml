@@ -50,6 +50,19 @@ services:
     networks:
       - prometeya-network
 
+  bot:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    container_name: prometheya_bot
+    depends_on:
+      - db
+    restart: unless-stopped
+    command: python auth_bot.py
+    env_file:
+      - ./Backend/.env
+    networks:
+      - prometeya-network
   # -----------------------------------------------------
   # Сервис Фронтенда
   # -----------------------------------------------------
