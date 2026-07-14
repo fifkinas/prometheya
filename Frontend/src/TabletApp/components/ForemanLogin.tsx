@@ -12,28 +12,40 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
     const [sessionId, setSessionId] = useState<string>('');
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
+    const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
 
-    // Тільки цифри
+    useEffect(() => {
+        const checkExistingSession = async () => {
+            try {
+                const res = await fetch('/api/v1/foreman/check-session');
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.status === 'success' && (data.role === 'sub_admin' || data.role === 'super_admin')) {
+                        // Сесія дійсна! Миттєво пускаємо всередину без PIN-кодів
+                        onLogin(data.worker_id);
+                    }
+                }
+            } catch (err) {
+                console.error("Авто-вхід не вдався", err);
+            }
+        };
+        checkExistingSession();
+    }, [onLogin]);
+
     const handleCodeInput = (value: string) => {
         setLocalCode(value.replace(/\D/g, ''));
         if (errorMsg) setErrorMsg('');
     };
 
-    // Тільки цифры, макс 4 символи
     const handlePinInput = (value: string) => {
         setPinCode(value.replace(/\D/g, '').slice(0, 4));
         if (errorMsg) setErrorMsg('');
     };
 
-    // 1. Спочатку звіряємо код і ПІН на бекенді. Якщо ок - чекаємо ТГ
     const requestAuth = async () => {
         setIsLoading(true);
         try {
-            // ФОРМУЄМО ПРАВИЛЬНИЙ ЗАПИТ
-            const payload = {
-                foreman_code: localCode,
-                pin_code: pinCode
-            };
+            const payload = { foreman_code: localCode, pin_code: pinCode };
 
             const res = await fetch('/api/v1/foreman/request-auth', {
                 method: 'POST',
@@ -46,11 +58,12 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                 setSessionId(data.session_id);
                 setStep('WAITING');
             } else {
-                // Перехоплюємо помилки від сервера
-                if (res.status === 422) {
-                    setErrorMsg('Помилка системи: PIN-код не був відправлений на сервер.');
-                } else {
-                    setErrorMsg(data.detail || 'Помилка авторизації');
+                const errText = data.detail || 'Помилка авторизації';
+                setErrorMsg(errText);
+
+                // Якщо помилка в Телеграмі - ховаємо інпути, показуємо ТГ екран
+                if (errText.includes("Telegram не прив'язано")) {
+                    setShowTgBinding(true);
                 }
             }
         } catch (err) {
@@ -60,7 +73,18 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         }
     };
 
-    // 2. Фонове опитування: чекаємо, поки бригадир натисне кнопку в ТГ
+    // РОЗУМНА КНОПКА "НАЗАД"
+    const handleLocalBack = () => {
+        if (showTgBinding) {
+            // Якщо ми на екрані ТГ - повертаємось до вводу ПІН-коду
+            setShowTgBinding(false);
+            setErrorMsg('');
+        } else {
+            // Якщо ми на екрані вводу - виходимо взагалі
+            onBack();
+        }
+    };
+
     useEffect(() => {
         if (step === 'WAITING' && sessionId) {
             const interval = setInterval(async () => {
@@ -82,79 +106,112 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
     }, [step, sessionId, localCode, onLogin]);
 
     return (
-        <div className="screen">
+        <div className="screen fade-in-up">
             {step === 'INPUT' ? (
-                <>
-                    <h1 className="screen-title">Вхід для бригадира</h1>
-                    <div className="print-settings-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '15px' }}>
-                        <h2 className="settings-label">Табельний номер:</h2>
-                        <input
-                            className="kiosk-input kiosk-input-small"
-                            type="tel"
-                            inputMode="numeric"
-                            value={localCode}
-                            onChange={(e) => handleCodeInput(e.target.value)}
-                            disabled={isLoading}
-                            autoFocus
-                        />
+                showTgBinding ? (
+                    /* =========================================
+                       ЕКРАН 1.5: ПРИВ'ЯЗКА TELEGRAM (ІНПУТІВ НЕМАЄ)
+                       ========================================= */
+                    <div className="tg-binding-view fade-in-up" style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <h1 className="screen-title warning-gradient">Увага!</h1>
+                        <p style={{ color: '#a1a1aa', fontSize: '1.4rem', textAlign: 'center', marginBottom: '30px' }}>
+                            Ваш акаунт не прив'язаний до Telegram.<br/>Без цього вхід неможливий.
+                        </p>
 
-                        <h2 className="settings-label">PIN-код (4 цифри):</h2>
-                        <input
-                            className="kiosk-input kiosk-input-small"
-                            type="password"
-                            inputMode="numeric"
-                            maxLength={4}
-                            value={pinCode}
-                            onChange={(e) => handlePinInput(e.target.value)}
-                            disabled={isLoading}
-                            style={{ letterSpacing: '0.5em', textAlign: 'center' }}
-                        />
+                        <div className="industrial-box">
+                            <p className="box-label">СКОПІЮЙТЕ КОМАНДУ:</p>
+                            <div className="code-block">
+                                /start {localCode}
+                            </div>
 
-                        {/* РОЗУМНИЙ ВИВІД ПОМИЛОК ТА КНОПКИ TELEGRAM */}
-                        {errorMsg && (
-                            <div style={{ textAlign: 'center', marginTop: '10px' }}>
-                                <div style={{ color: '#ef4444', fontSize: '1.2rem', fontWeight: 'bold' }}>
+                            <a
+                                href={`tg://resolve?domain=prometeya_auth_Bot&start=${localCode}`}
+                                className="btn-primary"
+                                style={{ display: 'block', textDecoration: 'none', marginBottom: '15px' }}
+                            >
+                                📱 ВІДКРИТИ ДОДАТОК
+                            </a>
+
+                            <a
+                                href={`https://telegram.me/prometeya_auth_Bot?start=${localCode}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-secondary"
+                                style={{ display: 'block', textDecoration: 'none' }}
+                            >
+                                🌐 TELEGRAM WEB
+                            </a>
+                        </div>
+
+                        <button className="btn-secondary" onClick={handleLocalBack} style={{ marginTop: '30px', width: '100%', maxWidth: '350px' }}>
+                            ← Назад до вводу
+                        </button>
+                    </div>
+                ) : (
+                    /* =========================================
+                       ЕКРАН 1: ВВІД ПІН-КОДУ
+                       ========================================= */
+                    <div className="input-view fade-in-up" style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <h1 className="screen-title">Вхід для бригадира</h1>
+
+                        <div className="print-settings-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '20px' }}>
+                            <h2 className="settings-label">Табельний номер:</h2>
+                            <input
+                                className="kiosk-input kiosk-input-small"
+                                type="tel"
+                                inputMode="numeric"
+                                value={localCode}
+                                onChange={(e) => handleCodeInput(e.target.value)}
+                                disabled={isLoading}
+                                autoFocus
+                            />
+
+                            <h2 className="settings-label" style={{ marginTop: '15px' }}>PIN-код (4 цифри):</h2>
+                            <input
+                                className="kiosk-input kiosk-input-small"
+                                type="password"
+                                inputMode="numeric"
+                                maxLength={4}
+                                value={pinCode}
+                                onChange={(e) => handlePinInput(e.target.value)}
+                                disabled={isLoading}
+                                style={{ letterSpacing: '0.4em', textAlign: 'center' }}
+                            />
+
+                            {errorMsg && (
+                                <div className="error-text">
                                     {errorMsg}
                                 </div>
+                            )}
+                        </div>
 
-                                {/* З'являється ТІЛЬКИ якщо проблема в неприв'язаному Телеграмі */}
-                                {errorMsg.includes("Telegram не прив'язано") && (
-                                    <a
-                                        href={`https://t.me/prometeya_auth_Bot?start=${localCode}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="btn-primary"
-                                        style={{ display: 'inline-block', marginTop: '20px', textDecoration: 'none', backgroundColor: '#0088cc', border: 'none' }}
-                                    >
-                                        Відкрити Telegram бота
-                                    </a>
-                                )}
-                            </div>
-                        )}
+                        <button
+                            className="btn-primary"
+                            onClick={requestAuth}
+                            disabled={localCode.length === 0 || pinCode.length < 4 || isLoading}
+                            style={{ marginTop: '30px' }}
+                        >
+                            {isLoading ? 'ПЕРЕВІРКА...' : 'УВІЙТИ'}
+                        </button>
+
+                        <button className="btn-secondary" onClick={handleLocalBack} disabled={isLoading}>
+                            ← Скасувати
+                        </button>
                     </div>
-
-                    <button
-                        className="btn-primary"
-                        onClick={requestAuth}
-                        disabled={localCode.length === 0 || pinCode.length < 4 || isLoading}
-                        style={{ marginTop: '20px' }}
-                    >
-                        {isLoading ? 'ПЕРЕВІРКА...' : 'ДАЛІ'}
-                    </button>
-                    <button className="btn-secondary" onClick={onBack} disabled={isLoading}>
-                        ← Назад
-                    </button>
-                </>
+                )
             ) : (
-                <>
-                    <h1 className="screen-title" style={{ color: '#f59e0b' }}>Підтвердіть вхід</h1>
+                /* =========================================
+                   ЕКРАН 2: ОЧІКУВАННЯ ПІДТВЕРДЖЕННЯ
+                   ========================================= */
+                <div className="fade-in-up" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                    <h1 className="screen-title warning-gradient">Підтвердіть вхід</h1>
                     <p style={{ fontSize: '1.5rem', color: '#a1a1aa', textAlign: 'center', marginBottom: '40px' }}>
-                        PIN-код підтверджено.<br/>Перевірте Telegram для завершення входу.
+                        PIN-код правильний.<br/>Натисніть кнопку в Telegram для входу.
                     </p>
                     <div className="status-huge-text processing">Очікування...</div>
                     <button
                         className="btn-secondary"
-                        style={{ marginTop: '40px' }}
+                        style={{ marginTop: '50px' }}
                         onClick={() => {
                             setStep('INPUT');
                             setSessionId('');
@@ -162,7 +219,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                     >
                         Скасувати
                     </button>
-                </>
+                </div>
             )}
         </div>
     );

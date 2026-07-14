@@ -8,7 +8,7 @@ class TaskType(str, enum.Enum):
     WELDING = "Сварка"
     ASSEMBLY = "Збірка"
 
-# --- 2. МОДЕЛИ ДАННЫХ ---
+# --- 2. МОДЕЛІ ДАНИХ ---
 class Worker(Base):
     __tablename__ = "workers"
 
@@ -20,7 +20,7 @@ class Worker(Base):
     tg_chat_id = Column(String, nullable=True)
     pin_code = Column(String, nullable=False, default="0000")
 
-    # ФІКС: Зробили звичайною строкою. Більше жодних крашів через Enum!
+    # Роль тепер звичайний текст, ніяких крашів
     system_role = Column(String, default="worker")
     specialization = Column(String, nullable=True)
 
@@ -35,28 +35,30 @@ class Shift(Base):
     __tablename__ = "shifts"
     id = Column(Integer, primary_key=True, index=True)
     date = Column(Date, nullable=False)
-    foreman_id = Column(Integer, ForeignKey("workers.id"))
+    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="RESTRICT"))
     status = Column(String, default="closed")
 
 class Attendance(Base):
     __tablename__ = "attendances"
     id = Column(Integer, primary_key=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id"))
-    worker_id = Column(Integer, ForeignKey("workers.id"))
+    # Повернули каскадне видалення!
+    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     is_present = Column(Boolean, default=False)
+    hours = Column(Integer, default=0) # <--- Наші години для табелювання
 
 class WorkLog(Base):
     __tablename__ = "work_logs"
     id = Column(Integer, primary_key=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id"))
-    worker_id = Column(Integer, ForeignKey("workers.id"))
-    order_id = Column(Integer, ForeignKey("production_orders.id"))
+    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
+    order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="CASCADE"))
     task_type = Column(SqlEnum(TaskType), nullable=False)
     amount = Column(Integer, nullable=False)
 
 class PrintLog(Base):
     __tablename__ = "print_logs"
     id = Column(Integer, primary_key=True, index=True)
-    worker_id = Column(Integer, ForeignKey("workers.id"))
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     role = Column(String)
     amount = Column(Integer)

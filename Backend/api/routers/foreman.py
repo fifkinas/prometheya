@@ -3,7 +3,7 @@ import uuid
 import httpx
 import pandas as pd
 import hashlib
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, Cookie
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict
 from pydantic import BaseModel
@@ -59,16 +59,28 @@ async def send_tg_confirmation(chat_id: str, session_id: str, bot_token: str):
     if not chat_id:
         return
 
-    confirm_url = f"{FRONTEND_URL}/foreman-confirm?session={session_id}"
-    message = f"🔒 Запит на вхід у панель бригадира!\n\nДля підтвердження натисніть на посилання:\n{confirm_url}"
+    # Заменяем localhost на IP компа, чтобы кнопка открывалась на телефоне!
+    safe_url = FRONTEND_URL.replace("localhost", "192.168.0.208")
+    confirm_url = f"{safe_url}/foreman-confirm?session={session_id}"
+    message = f"🔒 Запит на вхід у панель бригадира!\n\nНатисніть кнопку нижче для підтвердження:"
+
+    # Формируем красивую кнопку под сообщением
+    reply_markup = {
+        "inline_keyboard": [[
+            {"text": "✅ Підтвердити вхід", "url": confirm_url}
+        ]]
+    }
 
     tg_api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
     async with httpx.AsyncClient() as client:
         try:
-            await client.post(tg_api_url, json={"chat_id": chat_id, "text": message})
+            await client.post(tg_api_url, json={
+                "chat_id": chat_id,
+                "text": message,
+                "reply_markup": reply_markup
+            })
         except Exception as e:
             print(f"[TG ERROR] Помилка відправки: {e}")
-
 
 def get_shift_df(db: Session, shift_id: int) -> pd.DataFrame:
     """Збирає дані про виробіток за конкретну зміну у pandas DataFrame"""
@@ -182,7 +194,6 @@ def check_auth_status(session_id: str, response: Response, db: Session = Depends
     if not session:
         raise HTTPException(status_code=404, detail="Сесія закінчилась або не знайдена")
 
-    # МАГИЯ АВТОВХОДА: Если телефон подтвердил вход, выдаем планшету куки!
     if session["status"] == "approved":
         foreman_id = session["foreman_id"]
         foreman = db.query(Worker).filter(Worker.id == foreman_id).first()
@@ -191,29 +202,39 @@ def check_auth_status(session_id: str, response: Response, db: Session = Depends
                 key="worker_code",
                 value=foreman.unique_code,
                 httponly=True,
-                secure=True,
+                secure=False, # <--- ВИПРАВЛЕНО: Тепер браузер не буде видаляти кукі на звичайному HTTP!
                 samesite="lax",
-                max_age=182 * 24 * 60 * 60
+                max_age=21 * 24 * 60 * 60 # 21 день
             )
 
     return {"status": session["status"]}
 
-@router.post("/confirm-auth/{session_id}")
+# =======================================================
+# НОВИЙ МАРШРУТ: Перевірка сесії при оновленні сторінки
+# =======================================================
+@router.get("/check-session")
+def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
+    # Якщо куки немає - людина не авторизована
+    if not worker_code:
+        return {"status": "error", "detail": "Немає збереженої сесії"}
+
+    # Перевіряємо, чи існує такий робітник і чи він бригадир/адмін
+    worker = db.query(Worker).filter(Worker.unique_code == worker_code).first()
+    if not worker or worker.system_role not in ["sub_admin", "super_admin"]:
+        return {"status": "error", "detail": "Сесія недійсна або немає прав"}
+
+    return {
+        "status": "success",
+        "worker_id": worker.unique_code,
+        "role": worker.system_role
+        @router.post("/confirm-auth/{session_id}")
+    }
+
 def confirm_foreman_auth(session_id: str):
     if session_id in auth_sessions:
         auth_sessions[session_id]["status"] = "approved"
         return {"status": "success"}
     raise HTTPException(status_code=404, detail="Сесія не знайдена")
-
-
-# ==========================================
-# ОСНОВНЫЕ ЭНДПОИНТЫ ДАШБОРДА
-# ==========================================
-
-@router.get("/workers", response_model=List[WorkerResponse])
-def get_workers(db: Session = Depends(get_db)):
-    return db.query(Worker).all()
-
 
 @router.get("/orders/active", response_model=List[OrderResponse])
 def get_active_orders(db: Session = Depends(get_db)):
@@ -232,7 +253,12 @@ def sync_shift_data(payload: SyncShiftRequest, background_tasks: BackgroundTasks
         db.flush()
 
         for att in payload.attendances:
-            db.add(Attendance(shift_id=new_shift.id, worker_id=att.worker_id, is_present=att.is_present))
+            db.add(Attendance(
+                shift_id=new_shift.id,
+                worker_id=att.worker_id,
+                is_present=att.is_present,
+                hours=att.hours  # <--- ТЕПЕР ЗБЕРІГАЄМО ГОДИНИ
+            ))
 
         for log in payload.work_logs:
             db.add(WorkLog(

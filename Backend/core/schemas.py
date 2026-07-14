@@ -37,3 +37,8 @@ class SyncShiftRequest(BaseModel):
     foreman_code: str  # Принимаем unique_code бригадира
     attendances: List[AttendanceItem]
     work_logs: List[WorkLogItem]
+
+class AttendanceItem(BaseModel):
+    worker_id: int
+    is_present: bool
+    hours: int = 0

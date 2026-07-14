@@ -1,7 +1,6 @@
 import sys
 import os
 
-# ЖЕСТКИЙ ФИКС ДЛЯ ДОКЕРА
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import telebot
@@ -15,13 +14,11 @@ from database.models import Worker
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
-# Берем URL из .env (ОБЯЗАТЕЛЬНО ПОМЕНЯЙ ТАМ LOCALHOST НА IP!)
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://127.0.0.1:3000")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.208:3000")
 
 if not BOT_TOKEN:
     raise ValueError("Токен AUTH_BOT_TOKEN не знайдено в .env!")
 
-# ОБХОД READ-ONLY БЛОКИРОВКИ
 DATABASE_URL = os.getenv("DATABASE_URL")
 if DATABASE_URL and "stas_readonly" in DATABASE_URL:
     DATABASE_URL = DATABASE_URL.replace("stas_readonly", "admin")
@@ -36,13 +33,12 @@ user_states = {}
 def handle_start(message):
     try:
         chat_id = message.chat.id
-        # Сбрасываем попытки при новом старте
         user_states[chat_id] = {'attempts': 0}
 
         msg = bot.send_message(
             chat_id,
-            "🔒 **Вітаємо в системі безпеки підприємства Prometheya!**\n\nВведіть ваш табельний номер (ID):",
-            parse_mode="Markdown"
+            "🔒 <b>Вітаємо в системі безпеки підприємства Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
+            parse_mode="HTML"
         )
         bot.register_next_step_handler(msg, process_id_step)
     except Exception as e:
@@ -62,7 +58,6 @@ def process_id_step(message):
         with BotSessionLocal() as db:
             worker = db.query(Worker).filter(Worker.unique_code == unique_code).first()
 
-            # 1. Если человека вообще нет в базе
             if not worker:
                 state['attempts'] += 1
                 if state['attempts'] >= 3:
@@ -74,15 +69,13 @@ def process_id_step(message):
                     bot.register_next_step_handler(msg, process_id_step)
                 return
 
-            # 🔥 2. ЖЕСТКАЯ ПРОВЕРКА РОЛИ (ВЫШИБАЛА) 🔥
             if worker.system_role not in ["sub_admin", "super_admin"]:
                 bot.send_message(chat_id, "❌ Доступ заборонено!\n\nВи зареєстровані як звичайний робітник. Цей бот призначений лише для керівництва.")
                 user_states.pop(chat_id, None)
                 return
 
-            # 3. Если это админ - идем дальше
             user_states[chat_id] = {'unique_code': unique_code, 'attempts': 0}
-            msg = bot.send_message(chat_id, "🔑 **Добре. Тепер введіть ваш 4-значний PIN-код:**", parse_mode="Markdown")
+            msg = bot.send_message(chat_id, "🔑 <b>Добре. Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML")
             bot.register_next_step_handler(msg, process_pin_step)
 
     except Exception as e:
@@ -111,40 +104,37 @@ def process_pin_step(message):
                 user_states.pop(chat_id, None)
                 return
 
-            # Проверка PIN-кода
             hashed_input_pin = hashlib.sha256(input_pin.encode()).hexdigest()
             if worker.pin_code != hashed_input_pin and worker.pin_code != input_pin:
                 state['attempts'] += 1
                 if state['attempts'] >= 3:
-                    bot.send_message(chat_id, "❌ **Невірний PIN-код 3 рази!**\n\nПрив'язку скасовано. Натисніть /start для нової спроби.", parse_mode="Markdown")
+                    bot.send_message(chat_id, "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start для нової спроби.", parse_mode="HTML")
                     user_states.pop(chat_id, None)
                 else:
                     user_states[chat_id] = state
-                    msg = bot.send_message(chat_id, f"❌ **Невірний PIN-код!**\nСпробуйте ще раз (спроба {state['attempts']}/3):", parse_mode="Markdown")
+                    msg = bot.send_message(chat_id, f"❌ <b>Невірний PIN-код!</b>\nСпробуйте ще раз (спроба {state['attempts']}/3):", parse_mode="HTML")
                     bot.register_next_step_handler(msg, process_pin_step)
                 return
 
-            # Записываем ID
             worker.tg_chat_id = str(chat_id)
             db.commit()
 
             role_disp = worker.specialization if worker.specialization else worker.system_role
 
-            # Чтобы Телеграм 100% не крашился, принудительно заменяем слово localhost на 127.0.0.1 для кнопки
-            safe_url = FRONTEND_URL.replace("localhost", "127.0.0.1")
+            safe_url = FRONTEND_URL.replace("localhost", "192.168.0.208")
             markup = InlineKeyboardMarkup()
-            btn = InlineKeyboardButton(text="🌐 Відкрити особистий кабінет", url=safe_url)
+            btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=safe_url)
             markup.add(btn)
 
             bot.send_message(
                 chat_id,
-                f"✅ **Успішно прив'язано!**\n\n"
-                f"👤 **Користувач:** {worker.full_name}\n"
-                f"🪪 **ID:** {worker.unique_code}\n"
-                f"🛠 **Посада/Роль:** {role_disp}\n\n"
+                f"✅ <b>Успішно прив'язано!</b>\n\n"
+                f"👤 <b>Користувач:</b> {worker.full_name}\n"
+                f"🪪 <b>ID:</b> {worker.unique_code}\n"
+                f"🛠 <b>Посада/Роль:</b> {role_disp}\n\n"
                 f"🛡 Ваш Telegram успішно підключено до системи 2FA.",
                 reply_markup=markup,
-                parse_mode="Markdown"
+                parse_mode="HTML"
             )
 
         user_states.pop(chat_id, None)
