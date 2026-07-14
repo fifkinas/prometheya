@@ -210,7 +210,7 @@ def check_auth_status(session_id: str, response: Response, db: Session = Depends
     return {"status": session["status"]}
 
 # =======================================================
-# НОВИЙ МАРШРУТ: Перевірка сесії при оновленні сторінки
+# Перевірка сесії при оновленні сторінки
 # =======================================================
 @router.get("/check-session")
 def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
@@ -227,9 +227,9 @@ def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depen
         "status": "success",
         "worker_id": worker.unique_code,
         "role": worker.system_role
-        @router.post("/confirm-auth/{session_id}")
     }
 
+@router.post("/confirm-auth/{session_id}")
 def confirm_foreman_auth(session_id: str):
     if session_id in auth_sessions:
         auth_sessions[session_id]["status"] = "approved"

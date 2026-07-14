@@ -23,7 +23,21 @@ const initDB = async () => {
     });
 };
 
-export default function ForemanDashboard({ foremanCode, workersList, activeOrders, onLogout }: ForemanDashboardProps) {
+export default function ForemanDashboard({
+                                             foremanCode,
+                                             workersList,
+                                             activeOrders,
+                                             onLogout
+                                         }: ForemanDashboardProps) {
+
+    // =======================================================
+    // ЗАХИСТ ВІД ЧОРНОГО ЕКРАНУ (БРОНЯ)
+    // Якщо дані ще не прийшли, ставимо порожні масиви замість undefined
+    // =======================================================
+    const safeWorkers = Array.isArray(workersList) ? workersList : [];
+    const safeOrders = Array.isArray(activeOrders) ? activeOrders : [];
+    const safeTaskTypes = Array.isArray(TASK_TYPES) ? TASK_TYPES : ['Пайка', 'Сварка', 'Збірка'];
+
     const [foremanStep, setForemanStep] = useState<'ATTENDANCE' | 'WORK_LOGS'>('ATTENDANCE');
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
@@ -40,14 +54,20 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
 
     // Ініціалізація
     useEffect(() => {
-        if (workersList.length > 0 && Object.keys(attendance).length === 0) {
+        // Використовуємо safeWorkers замість workersList
+        if (safeWorkers.length > 0 && Object.keys(attendance).length === 0) {
             const initialAttendance: Record<number, { isPresent: boolean, hours: number }> = {};
+
             // За замовчуванням всі присутні і мають 8 годин
-            workersList.forEach(w => initialAttendance[w.id] = { isPresent: true, hours: 8 });
+            safeWorkers.forEach(w => {
+                if (w && w.id) {
+                    initialAttendance[w.id] = { isPresent: true, hours: 8 };
+                }
+            });
             setAttendance(initialAttendance);
 
-            setSelectedWorker(String(workersList[0].id));
-            if (activeOrders.length > 0) setSelectedOrder(String(activeOrders[0].id));
+            if (safeWorkers[0]?.id) setSelectedWorker(String(safeWorkers[0].id));
+            if (safeOrders.length > 0 && safeOrders[0]?.id) setSelectedOrder(String(safeOrders[0].id));
         }
 
         const handleOnline = () => {
@@ -56,7 +76,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         window.addEventListener('online', handleOnline);
 
         return () => window.removeEventListener('online', handleOnline);
-    }, [workersList, activeOrders]);
+    }, [safeWorkers, safeOrders]); // Залежимо від безпечних масивів
 
     // ОФЛАЙН СИНХРОНІЗАЦІЯ
     const syncOfflineShifts = async () => {
@@ -114,10 +134,11 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         }));
     };
 
-    // ФІЛЬТРАЦІЯ ДЛЯ ЖИВОГО ПОШУКУ
-    const filteredWorkers = workersList.filter(w =>
-        w.full_name.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    // ФІЛЬТРАЦІЯ ДЛЯ ЖИВОГО ПОШУКУ (БЕЗПЕЧНА)
+    const filteredWorkers = safeWorkers.filter(w => {
+        const name = w?.full_name || '';
+        return name.toLowerCase().includes(searchQuery.toLowerCase());
+    });
 
     // КЕРУВАННЯ ЛОГАМИ ВИРОБІТКУ
     const addWorkLog = () => {
@@ -242,6 +263,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                     {/* СПИСОК */}
                     <div style={{ maxHeight: '45vh', overflowY: 'auto', paddingRight: '10px' }}>
                         {filteredWorkers.map(w => {
+                            if (!w || !w.id) return null; // Захист від порожніх записів
                             const att = attendance[w.id] || { isPresent: false, hours: 0 };
 
                             return (
@@ -255,10 +277,10 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                                     {/* ІМ'Я ТА ПОСАДА */}
                                     <div style={{ flex: 1 }}>
                                         <span style={{ fontSize: '1.5rem', fontWeight: 'bold', color: att.isPresent ? '#fff' : '#71717a' }}>
-                                            {w.full_name}
+                                            {w.full_name || 'Невідомо'}
                                         </span>
                                         <span style={{ fontSize: '1.1rem', color: att.isPresent ? '#eab308' : '#52525b', marginLeft: '10px', textTransform: 'uppercase' }}>
-                                            ({(w as any).specialization || w.system_role})
+                                            ({(w as any).specialization || w.system_role || 'worker'})
                                         </span>
                                     </div>
 
@@ -296,7 +318,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                         })}
                         {filteredWorkers.length === 0 && (
                             <div style={{ textAlign: 'center', color: '#71717a', fontSize: '1.5rem', padding: '20px' }}>
-                                Працівників за запитом не знайдено
+                                Працівників не знайдено або дані завантажуються...
                             </div>
                         )}
                     </div>
@@ -315,13 +337,13 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                             <div>
                                 <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Працівник:</label>
                                 <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={selectedWorker} onChange={e => setSelectedWorker(e.target.value)}>
-                                    {workersList.map(w => <option key={w.id} value={w.id}>{w.full_name}</option>)}
+                                    {safeWorkers.map(w => <option key={w.id} value={w.id}>{w.full_name}</option>)}
                                 </select>
                             </div>
                             <div>
                                 <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Замовлення:</label>
                                 <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={selectedOrder} onChange={e => setSelectedOrder(e.target.value)}>
-                                    {activeOrders.map(o => <option key={o.id} value={o.id}>{o.order_number}</option>)}
+                                    {safeOrders.map(o => <option key={o.id} value={o.id}>{o.order_number}</option>)}
                                 </select>
                             </div>
                         </div>
@@ -330,7 +352,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                             <div>
                                 <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Тип роботи:</label>
                                 <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={taskType} onChange={e => setTaskType(e.target.value as TaskType)}>
-                                    {TASK_TYPES.map(type => (
+                                    {safeTaskTypes.map(type => (
                                         <option key={type} value={type}>{type}</option>
                                     ))}
                                 </select>
@@ -348,8 +370,8 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                     {/* СПИСОК ДОДАНИХ ЛОГІВ */}
                     <div style={{ maxHeight: '30vh', overflowY: 'auto', paddingRight: '10px' }}>
                         {workLogs.map((log, idx) => {
-                            const workerName = workersList.find(w => w.id === log.worker_id)?.full_name || 'Невідомо';
-                            const orderNum = activeOrders.find(o => o.id === log.order_id)?.order_number || 'Невідомо';
+                            const workerName = safeWorkers.find(w => w.id === log.worker_id)?.full_name || 'Невідомо';
+                            const orderNum = safeOrders.find(o => o.id === log.order_id)?.order_number || 'Невідомо';
                             return (
                                 <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 20px', background: '#09090b', borderRadius: '15px', border: '1px dashed #f97316', marginBottom: '10px' }}>
                                     <div>
