@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 
 // ІМПОРТ ЗНАЧЕНЬ ТА ТИПІВ
 import { TASK_TYPES } from '../../types';
@@ -30,7 +30,9 @@ export default function ForemanDashboard({
 
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed'>('draft');
-    const [showOverwriteWarning, setShowOverwriteWarning] = useState(false);
+
+    // 🔥 СТЕЙТ ДЛЯ МОДАЛКИ (Початкова відправка АБО Перезапис)
+    const [modalConfig, setModalConfig] = useState<{show: boolean, type: 'initial' | 'overwrite'}>({ show: false, type: 'initial' });
 
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
     const [localOrders, setLocalOrders] = useState<OrderInfo[]>(Array.isArray(activeOrders) ? activeOrders : []);
@@ -42,7 +44,10 @@ export default function ForemanDashboard({
     const [searchQuery, setSearchQuery] = useState('');
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string }>>({});
     const [attendanceFetched, setAttendanceFetched] = useState(false);
+
+    // Фільтри спеціалізацій та присутності
     const [activeFilters, setActiveFilters] = useState<Record<string, boolean>>({});
+    const [attFilter, setAttFilter] = useState<'ALL' | 'PRESENT' | 'ABSENT'>('ALL');
 
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
     const [selectedWorker, setSelectedWorker] = useState<string>('');
@@ -74,10 +79,9 @@ export default function ForemanDashboard({
     }, [workersList, activeOrders]);
 
     // =======================================================
-    // 2. ЗАВАНТАЖЕННЯ: ХМАРНА ЧЕРНЕТКА (З АНТИ-КЕШОМ)
+    // 2. ЗАВАНТАЖЕННЯ: ХМАРНА ЧЕРНЕТКА (АБСОЛЮТНА СИНХРОНІЗАЦІЯ)
     // =======================================================
     useEffect(() => {
-        // 🔥 ФІКС КЕШУ: ?t=${Date.now()} гарантує, що при F5 завжди будуть свіжі дані
         fetch(`/api/v1/foreman/shift/current?t=${Date.now()}`, { credentials: 'include' })
             .then(res => res.ok ? res.json() : {})
             .then((data: any) => {
@@ -108,24 +112,15 @@ export default function ForemanDashboard({
     }, []);
 
     // =======================================================
-    // 3. ІНІЦІАЛІЗАЦІЯ ФІЛЬТРІВ ТА ЗНАЧЕНЬ ЗА ЗАМОВЧУВАННЯМ
+    // 3. ІНІЦІАЛІЗАЦІЯ ФІЛЬТРІВ (БЕЗ ПЕРЕЗАПИСУ СТАТУСІВ)
     // =======================================================
     useEffect(() => {
         const safeWorkers = Array.isArray(localWorkers) ? localWorkers : [];
         if (safeWorkers.length > 0 && attendanceFetched) {
             const initialFilters: Record<string, boolean> = {};
 
-            setAttendance(prev => {
-                const newAtt = { ...prev };
-                safeWorkers.forEach(w => {
-                    if (!w) return;
-                    initialFilters[getWorkerSpec(w)] = true;
-                    // Якщо робітника не було в збереженій хмарі - ставимо його присутнім
-                    if (w.id && !newAtt[w.id]) {
-                        newAtt[w.id] = { isPresent: true, hours: 8 };
-                    }
-                });
-                return newAtt;
+            safeWorkers.forEach(w => {
+                if (w) initialFilters[getWorkerSpec(w)] = true;
             });
 
             setActiveFilters(prev => ({ ...initialFilters, ...prev }));
@@ -133,7 +128,6 @@ export default function ForemanDashboard({
             if (safeWorkers[0]?.id && !selectedWorker) {
                 setSelectedWorker(String(safeWorkers[0].id));
             }
-
             const safeOrders = Array.isArray(localOrders) ? localOrders : [];
             if (safeOrders.length > 0 && safeOrders[0]?.id && !selectedOrder) {
                 setSelectedOrder(String(safeOrders[0].id));
@@ -218,7 +212,7 @@ export default function ForemanDashboard({
                 setShiftStatus('draft');
             }
         } catch (e) {
-            setStatusMsg({ text: 'Помилка збереження виробітку', type: 'error' });
+            setStatusMsg({ text: '❌ Помилка збереження виробітку', type: 'error' });
         }
     };
 
@@ -237,50 +231,71 @@ export default function ForemanDashboard({
     };
 
     // =======================================================
-    // ЗАКРИТТЯ ЗМІНИ
+    // ЗАКРИТТЯ ЗМІНИ ТА ПОПЕРЕДЖЕННЯ
     // =======================================================
     const handleSaveClick = () => {
+        if (!currentShiftId) {
+            setStatusMsg({ text: '❌ Помилка: Немає активної зміни. Оновіть сторінку.', type: 'error' });
+            return;
+        }
         if (shiftStatus === 'closed') {
-            setShowOverwriteWarning(true);
+            setModalConfig({ show: true, type: 'overwrite' });
         } else {
-            executeCloseShift();
+            setModalConfig({ show: true, type: 'initial' });
         }
     };
 
     const executeCloseShift = async () => {
         if (!currentShiftId) return;
-        setShowOverwriteWarning(false);
-        setStatusMsg({ text: 'Закриття зміни та генерація звіту...', type: '' });
+
+        // 1. Миттєво ховаємо модалку, щоб кнопка не "зависала"
+        setModalConfig({ show: false, type: 'initial' });
+
+        // 2. Виводимо статус загрузки
+        setStatusMsg({ text: '⏳ Зберігаємо в Базу та вивантажуємо на Google Drive...', type: 'warning' });
 
         try {
             const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/close`, {
                 method: 'POST',
                 credentials: 'include'
             });
-            if (res.ok) {
+            const data = await res.json();
+
+            // 3. Обробляємо відповідь сервера (Синхронно)
+            if (res.ok && data.status === 'success') {
                 setShiftStatus('closed');
-                setStatusMsg({ text: 'Зміну закрито! Звіт відправлено в Telegram.', type: 'success' });
-                setTimeout(() => { onLogout(); }, 3000);
+                setStatusMsg({ text: '✅ УСПІШНО! Звіт надійно збережено в БД та на Google Drive.', type: 'success' });
             } else {
-                setStatusMsg({ text: 'Помилка при закритті зміни', type: 'error' });
+                setStatusMsg({ text: `❌ ПОМИЛКА: ${data.detail || data.error || 'Не вдалося зберегти'}`, type: 'error' });
             }
         } catch (err) {
-            setStatusMsg({ text: 'Сервер недоступний', type: 'error' });
+            setStatusMsg({ text: '❌ Сервер недоступний або стався таймаут. Перевірте інтернет.', type: 'error' });
         }
     };
 
-    // ФІЛЬТРАЦІЯ (ДЛЯ ЖИВОГО ПОШУКУ)
-    const safeWorkers = Array.isArray(localWorkers) ? localWorkers : [];
-    const filteredWorkers = safeWorkers.filter(w => {
-        if (!w) return false;
-        const name = (w.full_name || '').toLowerCase();
-        const searchMatches = name.includes(searchQuery.toLowerCase());
+    // 🔥 ОПТИМІЗАЦІЯ: useMemo для фільтрації, щоб інтерфейс не лагав при введенні тексту
+    const filteredWorkers = useMemo(() => {
+        const safeWorkers = Array.isArray(localWorkers) ? localWorkers : [];
+        return safeWorkers.filter(w => {
+            if (!w) return false;
 
-        const spec = getWorkerSpec(w);
-        const filterMatches = activeFilters[spec] !== false;
+            // 1. Пошук по імені
+            const name = (w.full_name || '').toLowerCase();
+            const searchMatches = name.includes(searchQuery.toLowerCase());
 
-        return searchMatches && filterMatches;
-    });
+            // 2. Фільтр по професії
+            const spec = getWorkerSpec(w);
+            const filterMatches = activeFilters[spec] !== false;
+
+            // 3. Фільтр Присутні/Відсутні
+            const att = attendance[w.id] || { isPresent: false, hours: 0 };
+            let attMatches = true;
+            if (attFilter === 'PRESENT' && !att.isPresent) attMatches = false;
+            if (attFilter === 'ABSENT' && att.isPresent) attMatches = false;
+
+            return searchMatches && filterMatches && attMatches;
+        });
+    }, [localWorkers, searchQuery, activeFilters, attendance, attFilter]);
 
     const toggleFilter = (spec: string) => {
         setActiveFilters(prev => ({ ...prev, [spec]: !prev[spec] }));
@@ -289,8 +304,8 @@ export default function ForemanDashboard({
     return (
         <div className="screen fade-in-up" style={{ maxWidth: '1000px', width: '100%', padding: '20px', position: 'relative' }}>
 
-            {/* 🔥 МОДАЛКА: ПОПЕРЕДЖЕННЯ ПРО ПЕРЕЗАПИС */}
-            {showOverwriteWarning && (
+            {/* 🔥 МОДАЛКА: ПІДТВЕРДЖЕННЯ АБО ПЕРЕЗАПИС */}
+            {modalConfig.show && (
                 <div style={{
                     position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
                     backgroundColor: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(8px)',
@@ -299,28 +314,33 @@ export default function ForemanDashboard({
                 }}>
                     <div className="fade-in-up" style={{
                         background: '#18181b', padding: '30px', borderRadius: '24px',
-                        border: '2px solid #f59e0b', maxWidth: '450px', width: '100%', textAlign: 'center',
-                        boxShadow: '0 20px 50px rgba(245, 158, 11, 0.2)'
+                        border: `2px solid ${modalConfig.type === 'overwrite' ? '#f59e0b' : '#3b82f6'}`, maxWidth: '450px', width: '100%', textAlign: 'center',
+                        boxShadow: `0 20px 50px ${modalConfig.type === 'overwrite' ? 'rgba(245, 158, 11, 0.2)' : 'rgba(59, 130, 246, 0.2)'}`
                     }}>
-                        <div style={{ fontSize: '4rem', marginBottom: '15px' }}>⚠️</div>
-                        <h2 style={{ color: '#f59e0b', fontSize: '2rem', marginBottom: '15px', textTransform: 'uppercase' }}>Увага!</h2>
+                        <div style={{ fontSize: '4rem', marginBottom: '15px' }}>
+                            {modalConfig.type === 'overwrite' ? '⚠️' : '❓'}
+                        </div>
+                        <h2 style={{ color: modalConfig.type === 'overwrite' ? '#f59e0b' : '#3b82f6', fontSize: '2rem', marginBottom: '15px', textTransform: 'uppercase' }}>
+                            {modalConfig.type === 'overwrite' ? 'Увага!' : 'Підтвердження'}
+                        </h2>
                         <p style={{ color: '#a1a1aa', fontSize: '1.2rem', lineHeight: '1.5', marginBottom: '30px' }}>
-                            Звіт за сьогоднішній день <b>вже був сформований та відправлений</b>.<br/><br/>
-                            Ви впевнені, що хочете перезаписати його і відправити новий файл у Telegram?
+                            {modalConfig.type === 'overwrite'
+                                ? <><b style={{color: '#fff'}}>Звіт за сьогодні ВЖЕ БУВ ВІДПРАВЛЕНИЙ.</b><br/><br/>Бажаєте перезаписати базу та створити Звіт №2 на Google Drive?</>
+                                : 'Ви впевнені, що хочете закрити зміну та відправити звіт керівництву?'}
                         </p>
 
                         <button
                             onClick={executeCloseShift}
                             style={{
                                 width: '100%', padding: '16px', borderRadius: '12px', border: 'none',
-                                background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                                background: modalConfig.type === 'overwrite' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)',
                                 color: '#fff', fontSize: '1.2rem', fontWeight: 'bold', marginBottom: '15px', cursor: 'pointer'
                             }}
                         >
-                            Так, перезаписати звіт
+                            {modalConfig.type === 'overwrite' ? 'Так, перезаписати звіт' : 'Так, відправити звіт'}
                         </button>
                         <button
-                            onClick={() => setShowOverwriteWarning(false)}
+                            onClick={() => setModalConfig({ show: false, type: 'initial' })}
                             style={{
                                 width: '100%', padding: '16px', borderRadius: '12px', border: '1px solid #3f3f46',
                                 background: '#27272a', color: '#fff', fontSize: '1.2rem', fontWeight: 'bold', cursor: 'pointer'
@@ -376,6 +396,13 @@ export default function ForemanDashboard({
 
             {foremanStep === 'ATTENDANCE' && (
                 <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+
+                    {/* 🔥 ФІЛЬТРИ ПРИСУТНОСТІ */}
+                    <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+                        <button onClick={() => setAttFilter('ALL')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'ALL' ? '#3b82f6' : '#27272a' }}>Всі</button>
+                        <button onClick={() => setAttFilter('PRESENT')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'PRESENT' ? '#10b981' : '#27272a' }}>Присутні</button>
+                        <button onClick={() => setAttFilter('ABSENT')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'ABSENT' ? '#f97316' : '#27272a' }}>Відсутні</button>
+                    </div>
 
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '5px' }}>
                         {Object.keys(activeFilters || {}).map(spec => (
