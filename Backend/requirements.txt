@@ -10,3 +10,6 @@ psycopg[binary]
 python-dotenv>=1.0.0
 httpx>=0.24.0
 pyTelegramBotAPI
+google-api-python-client
+google-auth-httplib2
+google-auth-oauthlib

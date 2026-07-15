@@ -42,3 +42,13 @@ class AttendanceItem(BaseModel):
     worker_id: int
     is_present: bool
     hours: int = 0
+
+class AttendanceUpdate(BaseModel):
+    is_present: bool
+    hours: int
+
+class WorkLogCreate(BaseModel):
+    worker_id: int
+    order_id: int
+    task_type: str
+    amount: int

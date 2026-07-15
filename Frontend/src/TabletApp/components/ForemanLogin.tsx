@@ -14,19 +14,24 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
     const [isLoading, setIsLoading] = useState(false);
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
 
+    const [isChecking, setIsChecking] = useState(true);
+
     useEffect(() => {
         const checkExistingSession = async () => {
             try {
-                const res = await fetch('/api/v1/foreman/check-session');
+                // 🔥 ФІКС: ДОДАНО credentials: 'include'
+                const res = await fetch('/api/v1/foreman/check-session', { credentials: 'include' });
                 if (res.ok) {
                     const data = await res.json();
                     if (data.status === 'success' && (data.role === 'sub_admin' || data.role === 'super_admin')) {
-                        // Сесія дійсна! Миттєво пускаємо всередину без PIN-кодів
                         onLogin(data.worker_id);
+                        return;
                     }
                 }
+                setIsChecking(false);
             } catch (err) {
                 console.error("Авто-вхід не вдався", err);
+                setIsChecking(false);
             }
         };
         checkExistingSession();
@@ -47,9 +52,11 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         try {
             const payload = { foreman_code: localCode, pin_code: pinCode };
 
+            // 🔥 ФІКС: ДОДАНО credentials: 'include'
             const res = await fetch('/api/v1/foreman/request-auth', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
@@ -61,7 +68,6 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                 const errText = data.detail || 'Помилка авторизації';
                 setErrorMsg(errText);
 
-                // Якщо помилка в Телеграмі - ховаємо інпути, показуємо ТГ екран
                 if (errText.includes("Telegram не прив'язано")) {
                     setShowTgBinding(true);
                 }
@@ -73,14 +79,11 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         }
     };
 
-    // РОЗУМНА КНОПКА "НАЗАД"
     const handleLocalBack = () => {
         if (showTgBinding) {
-            // Якщо ми на екрані ТГ - повертаємось до вводу ПІН-коду
             setShowTgBinding(false);
             setErrorMsg('');
         } else {
-            // Якщо ми на екрані вводу - виходимо взагалі
             onBack();
         }
     };
@@ -89,7 +92,8 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         if (step === 'WAITING' && sessionId) {
             const interval = setInterval(async () => {
                 try {
-                    const res = await fetch(`/api/v1/foreman/auth-status/${sessionId}`);
+                    // 🔥 ФІКС: ДОДАНО credentials: 'include'
+                    const res = await fetch(`/api/v1/foreman/auth-status/${sessionId}`, { credentials: 'include' });
                     if (res.ok) {
                         const data = await res.json();
                         if (data.status === 'approved') {
@@ -105,13 +109,20 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         }
     }, [step, sessionId, localCode, onLogin]);
 
+    if (isChecking) {
+        return (
+            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
+                <div style={{ fontSize: '4rem', animation: 'spin 1s linear infinite' }}>⏳</div>
+                <div style={{ color: '#a1a1aa', marginTop: '20px', fontSize: '1.2rem', textTransform: 'uppercase' }}>Перевірка доступу...</div>
+                <style>{`@keyframes spin { 100% { transform: rotate(360deg); } }`}</style>
+            </div>
+        );
+    }
+
     return (
         <div className="screen fade-in-up">
             {step === 'INPUT' ? (
                 showTgBinding ? (
-                    /* =========================================
-                       ЕКРАН 1.5: ПРИВ'ЯЗКА TELEGRAM (ІНПУТІВ НЕМАЄ)
-                       ========================================= */
                     <div className="tg-binding-view fade-in-up" style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                         <h1 className="screen-title warning-gradient">Увага!</h1>
                         <p style={{ color: '#a1a1aa', fontSize: '1.4rem', textAlign: 'center', marginBottom: '30px' }}>
@@ -148,9 +159,6 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                         </button>
                     </div>
                 ) : (
-                    /* =========================================
-                       ЕКРАН 1: ВВІД ПІН-КОДУ
-                       ========================================= */
                     <div className="input-view fade-in-up" style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                         <h1 className="screen-title">Вхід для бригадира</h1>
 
@@ -200,9 +208,6 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                     </div>
                 )
             ) : (
-                /* =========================================
-                   ЕКРАН 2: ОЧІКУВАННЯ ПІДТВЕРДЖЕННЯ
-                   ========================================= */
                 <div className="fade-in-up" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                     <h1 className="screen-title warning-gradient">Підтвердіть вхід</h1>
                     <p style={{ fontSize: '1.5rem', color: '#a1a1aa', textAlign: 'center', marginBottom: '40px' }}>
