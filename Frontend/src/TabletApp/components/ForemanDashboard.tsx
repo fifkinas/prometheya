@@ -36,8 +36,10 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string }>>({});
     const [attendanceFetched, setAttendanceFetched] = useState(false);
 
+    // НОВІ ФІЛЬТРИ
+    const [showPresent, setShowPresent] = useState(true);
+    const [showAbsent, setShowAbsent] = useState(true);
     const [activeFilters, setActiveFilters] = useState<Record<string, boolean>>({});
-    const [attFilter, setAttFilter] = useState<'ALL' | 'PRESENT' | 'ABSENT'>('ALL');
 
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
     const [selectedWorker, setSelectedWorker] = useState<string>('');
@@ -45,7 +47,6 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
     const [taskType, setTaskType] = useState<TaskType>('Пайка');
     const [taskAmount, setTaskAmount] = useState<string>('1');
 
-    // 🔥 ВИНОСИМО safeWorkers СЮДИ, ЩОБ ЙОГО БАЧИЛИ І ФІЛЬТРИ, І ВИПАДАЮЧІ СПИСКИ
     const safeWorkers: WorkerInfo[] = Array.isArray(localWorkers) ? localWorkers : [];
     const safeOrders: OrderInfo[] = Array.isArray(localOrders) ? localOrders : [];
 
@@ -89,24 +90,19 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
                     if (Array.isArray(data.work_logs)) setWorkLogs(data.work_logs);
                 } else {
                     setAttendanceFetched(true);
-                    setStatusMsg({ text: '❌ Помилка БД: Зробіть міграцію!', type: 'error' });
                 }
             })
-            // 🔥 ПРИБРАЛИ 'err', щоб TypeScript не лаявся
             .catch(() => {
                 setAttendanceFetched(true);
-                setStatusMsg({ text: '❌ Сервер не відповідає.', type: 'error' });
             });
     }, []);
 
     useEffect(() => {
         if (safeWorkers.length > 0 && attendanceFetched) {
             const initialFilters: Record<string, boolean> = {};
-
             safeWorkers.forEach(w => {
                 if (w) initialFilters[getWorkerSpec(w)] = true;
             });
-
             setActiveFilters(prev => ({ ...initialFilters, ...prev }));
 
             if (safeWorkers[0]?.id && !selectedWorker) setSelectedWorker(String(safeWorkers[0].id));
@@ -127,7 +123,7 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
                     method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                     body: JSON.stringify({ is_present: newIsPresent, hours: newHours })
                 });
-                setShiftStatus('draft');
+                // ВИДАЛЕНО setShiftStatus('draft') -> кнопка залишається "ПЕРЕЗАПИСАТИ"
             } catch (e) { console.error("Помилка синхронізації явки"); }
         }
     };
@@ -154,14 +150,14 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
                     method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
                     body: JSON.stringify({ is_present: true, hours: finalHours })
                 });
-                setShiftStatus('draft');
+                // ВИДАЛЕНО setShiftStatus('draft')
             } catch (e) { console.error("Помилка синхронізації годин"); }
         }
     };
 
     const addWorkLog = async () => {
         if (!selectedWorker || !selectedOrder || !taskAmount || !currentShiftId) {
-            setStatusMsg({ text: '❌ Немає зв\'язку зі зміною. Оновіть сторінку!', type: 'error' });
+            setStatusMsg({ text: '❌ Оновіть сторінку!', type: 'error' });
             return;
         }
 
@@ -182,7 +178,7 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
             if (data.status === 'success') {
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
                 setTaskAmount('1');
-                setShiftStatus('draft');
+                // ВИДАЛЕНО setShiftStatus('draft')
             }
         } catch (e) {
             setStatusMsg({ text: '❌ Помилка збереження виробітку', type: 'error' });
@@ -194,14 +190,14 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
         if (logId) {
             try {
                 await fetch(`/api/v1/foreman/shift/log/${logId}`, { method: 'DELETE', credentials: 'include' });
-                setShiftStatus('draft');
+                // ВИДАЛЕНО setShiftStatus('draft')
             } catch (e) { console.error("Помилка видалення"); }
         }
     };
 
     const handleSaveClick = () => {
         if (!currentShiftId) {
-            setStatusMsg({ text: '❌ КРИТИЧНА ПОМИЛКА БАЗИ ДАНИХ. Відсутній ID зміни.', type: 'error' });
+            setStatusMsg({ text: '❌ Відсутній ID зміни.', type: 'error' });
             return;
         }
         if (shiftStatus === 'closed') setModalConfig({ show: true, type: 'overwrite' });
@@ -238,13 +234,13 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
             const filterMatches = activeFilters[spec] !== false;
 
             const att = attendance[w.id] || { isPresent: true, hours: 8 };
-            let attMatches = true;
-            if (attFilter === 'PRESENT' && !att.isPresent) attMatches = false;
-            if (attFilter === 'ABSENT' && att.isPresent) attMatches = false;
+            let attMatches = false;
+            if (att.isPresent && showPresent) attMatches = true;
+            if (!att.isPresent && showAbsent) attMatches = true;
 
             return searchMatches && filterMatches && attMatches;
         });
-    }, [safeWorkers, searchQuery, activeFilters, attendance, attFilter]);
+    }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
 
     const toggleFilter = (spec: string) => setActiveFilters(prev => ({ ...prev, [spec]: !prev[spec] }));
 
@@ -305,15 +301,20 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
 
             {foremanStep === 'ATTENDANCE' && (
                 <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
-                        <button onClick={() => setAttFilter('ALL')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'ALL' ? '#3b82f6' : '#27272a' }}>Всі</button>
-                        <button onClick={() => setAttFilter('PRESENT')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'PRESENT' ? '#10b981' : '#27272a' }}>Присутні</button>
-                        <button onClick={() => setAttFilter('ABSENT')} style={{ padding: '8px 16px', borderRadius: '12px', border: 'none', fontWeight: 'bold', color: '#fff', cursor: 'pointer', background: attFilter === 'ABSENT' ? '#f97316' : '#27272a' }}>Відсутні</button>
-                    </div>
 
-                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '5px' }}>
+                    {/* НОВИЙ РЯДОК ФІЛЬТРІВ */}
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px' }}>
+                        <button onClick={() => setShowPresent(!showPresent)} style={{ padding: '8px 16px', borderRadius: '20px', background: showPresent ? '#10b981' : '#27272a', color: showPresent ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            Присутні {showPresent ? '✓' : '×'}
+                        </button>
+                        <button onClick={() => setShowAbsent(!showAbsent)} style={{ padding: '8px 16px', borderRadius: '20px', background: showAbsent ? '#f97316' : '#27272a', color: showAbsent ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            Відсутні {showAbsent ? '✓' : '×'}
+                        </button>
+
+                        <div style={{ width: '2px', background: '#3f3f46', margin: '0 5px' }}></div> {/* Розділювач */}
+
                         {Object.keys(activeFilters || {}).map(spec => (
-                            <button key={spec} onClick={() => toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '20px', background: activeFilters[spec] ? '#10b981' : '#27272a', color: activeFilters[spec] ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <button key={spec} onClick={() => toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '20px', background: activeFilters[spec] ? '#3b82f6' : '#27272a', color: activeFilters[spec] ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                 {spec} {activeFilters[spec] ? '✓' : '×'}
                             </button>
                         ))}

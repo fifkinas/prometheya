@@ -33,8 +33,23 @@ user_states = {}
 def handle_start(message):
     try:
         chat_id = message.chat.id
-        user_states[chat_id] = {'attempts': 0}
+        args = message.text.split()
 
+        # 🔥 НОВЕ: Обробка переходу для Апеляції
+        if len(args) > 1 and args[1].startswith('appeal_'):
+            shift_id = args[1].split('_')[1]
+            user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
+
+            msg = bot.send_message(
+                chat_id,
+                f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його всім іншим керівникам для вирішення конфлікту:",
+                parse_mode="HTML"
+            )
+            bot.register_next_step_handler(msg, process_appeal_step)
+            return
+
+        # Стандартна логіка входу
+        user_states[chat_id] = {'attempts': 0}
         msg = bot.send_message(
             chat_id,
             "🔒 <b>Вітаємо в системі безпеки підприємства Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
@@ -43,6 +58,48 @@ def handle_start(message):
         bot.register_next_step_handler(msg, process_id_step)
     except Exception as e:
         bot.send_message(message.chat.id, f"⚠️ Системна помилка ініціалізації: {str(e)}")
+
+
+# 🔥 НОВА ФУНКЦІЯ: Обробка тексту апеляції та пересилка
+def process_appeal_step(message):
+    try:
+        chat_id = message.chat.id
+        state = user_states.get(chat_id)
+
+        if not state or state.get('action') != 'appeal':
+            return
+
+        shift_id = state['shift_id']
+        appeal_text = message.text
+
+        with BotSessionLocal() as db:
+            sender = db.query(Worker).filter(Worker.tg_chat_id == str(chat_id)).first()
+            sender_name = sender.full_name if sender else "Невідомий бригадир"
+
+            # Шукаємо ВСІХ інших керівників
+            admins = db.query(Worker).filter(
+                Worker.system_role.in_(["sub_admin", "super_admin"]),
+                Worker.tg_chat_id.isnot(None),
+                Worker.tg_chat_id != str(chat_id)
+            ).all()
+
+            # Розсилаємо їм апеляцію
+            for admin in admins:
+                try:
+                    bot.send_message(
+                        admin.tg_chat_id,
+                        f"⚖️ <b>АПЕЛЯЦІЯ ВІД {sender_name.upper()} (Звіт #{shift_id})</b>\n\n"
+                        f"💬 <i>«{appeal_text}»</i>\n\n"
+                        f"Будь ласка, узгодьте дані та внесіть виправлення в панелі.",
+                        parse_mode="HTML"
+                    )
+                except:
+                    pass
+
+        bot.send_message(chat_id, "✅ Вашу апеляцію успішно надіслано керівництву!")
+        user_states.pop(chat_id, None)
+    except Exception as e:
+        bot.send_message(message.chat.id, f"⚠️ Помилка відправки апеляції: {str(e)}")
 
 def process_id_step(message):
     try:

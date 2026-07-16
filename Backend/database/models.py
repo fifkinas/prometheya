@@ -2,6 +2,7 @@ import enum
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum
 from sqlalchemy.orm import relationship
 from database.config import Base
+from sqlalchemy import DateTime
 
 class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
@@ -36,7 +37,8 @@ class Shift(Base):
     id = Column(Integer, primary_key=True, index=True)
     date = Column(Date, nullable=False)
     foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="RESTRICT"))
-    status = Column(String, default="closed")
+    status = Column(String, default="draft")
+    submitted_at = Column(DateTime(timezone=True), nullable=True)
 
 class Attendance(Base):
     __tablename__ = "attendances"

@@ -9,6 +9,7 @@ from database.models import Worker
 from core.schemas import WorkerRegistration # Убедись, что добавил pin_code в эту схему!
 from core.crud import get_next_worker_code, get_worker_by_contact
 from services.ws_manager import manager
+from typing import Optional
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -76,7 +77,7 @@ async def register_worker(
 class LoginRequest(BaseModel):
     session_id: str
     contact_info: str
-    pin_code: str # <-- ДОБАВЛЕНО ОБЯЗАТЕЛЬНОЕ ПОЛЕ PIN
+    pin_code: Optional[str] = None
 
 @router.post("/login")
 async def login_worker(
@@ -89,10 +90,15 @@ async def login_worker(
     if not worker:
         return {"status": "error", "message": "Користувача не знайдено"}
 
-    # СЕКЬЮРИТИ: Проверка PIN-кода
-    if worker.pin_code != hash_pin(data.pin_code):
-        return {"status": "error", "message": "Невірний PIN-код!"}
+    # 🔥 СЕКЬЮРИТИ: Проверяем PIN-код ТОЛЬКО у руководства!
+    if worker.system_role in ["sub_admin", "super_admin"]:
+        if not data.pin_code:
+            return {"status": "error", "message": "Введіть PIN-код!"}
 
+        if worker.pin_code != hash_pin(data.pin_code) and worker.pin_code != data.pin_code:
+            return {"status": "error", "message": "Невірний PIN-код!"}
+
+    # Обычные работяги (worker) пролетают без проверки PIN-кода
     response.set_cookie(
         key="worker_code",
         value=worker.unique_code,

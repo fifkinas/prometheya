@@ -194,3 +194,17 @@ code {
     filter: blur(0);
   }
 }
+
+/* Адаптивний контейнер для профілю та панелей */
+.adaptive-container {
+  width: 100%;
+  max-width: 600px; /* Для телефону це 100%, для ПК - гарна центрована колонка */
+  margin: 0 auto;
+  padding: 20px;
+  box-sizing: border-box;
+
+  @media (min-width: 768px) {
+    max-width: 900px; /* На ПК розширюємо */
+    padding: 40px;
+  }
+}
