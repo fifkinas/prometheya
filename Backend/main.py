@@ -1,18 +1,19 @@
+from contextlib import asynccontextmanager
+
+from services.scheduler_service import daily_reminder_task
 import asyncio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-# Импортируем роутеры
 from api.routers.auth import router as auth_router
 from api.routers.admin import router as admin_router
 from api.routers.websocket import router as ws_router
 from api.routers.print import router as print_router
 from api.routers.foreman import router as foreman_router
 
-# Импортируем фоновые сервисы
 from services.printer_service import print_worker
-from services.scheduler_service import daily_reminder_task
+from services.scheduler_service import start_scheduler
 from core.logger import logger
 
 @asynccontextmanager
@@ -20,12 +21,13 @@ async def lifespan(app: FastAPI):
     logger.info("Запуск фоновых задач...")
     printer_task = asyncio.create_task(print_worker())
 
-    # Запускаємо наш новий надійний планувальник
+
+    # 🔥 ЗАПУСКАЄМО ПЛАНУВАЛЬНИК
     start_scheduler()
 
     yield
 
-    logger.info("[СИСТЕМА] Остановка сервера. Сохраняем данные...")
+    logger.info("[СИСТЕМА] Остановка сервера...")
     printer_task.cancel()
     try:
         await printer_task

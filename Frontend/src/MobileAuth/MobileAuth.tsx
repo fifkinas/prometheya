@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import './MobileAuth.scss';
 
 // 🧠 Хуки (Логика)
@@ -9,12 +9,15 @@ import { useMobilePrint } from './hooks/useMobilePrint';
 // 🎨 Компоненты (Интерфейс)
 import { AuthForms } from './components/AuthForms';
 import { Dashboard } from './components/Dashboard';
-import { AdminDashboard } from './components/AdminDashboard'; // Импортируем админку
+import { AdminDashboard } from './components/AdminDashboard';
 import { PrintModal } from './components/PrintModal';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
+
+    // 🔥 ДОБАВИЛИ НАВИГАЦИЮ
+    const navigate = useNavigate();
 
     // 1. Подключаем авторизацию (достаем role)
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
@@ -78,10 +81,12 @@ export default function MobileAuth() {
         );
     }
 
-    // Отрисовка успешного входа
+    // =======================================================
+    // УСПЕШНЫЙ ВХОД (ПРОФИЛЬ)
+    // =======================================================
     if (status === 'success') {
         return (
-            <div className="mobile-container dashboard-view">
+            <div className="mobile-container dashboard-view" style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
 
                 {/* Модалка печати общая для всех */}
                 {printLogic.isPrintModalOpen && (
@@ -97,6 +102,33 @@ export default function MobileAuth() {
                         onPrint={printLogic.executePrint}
                         onClose={printLogic.resetAndClose}
                     />
+                )}
+
+                {/* 🔥 КНОПКА ПАНЕЛИ БРИГАДИРА (ТОЛЬКО ДЛЯ РУКОВОДСТВА) */}
+                {(role === 'super_admin' || role === 'sub_admin') && (
+                    <button
+                        className="btn-primary fade-in-up"
+                        style={{
+                            background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                            padding: '18px',
+                            fontSize: '1.3rem',
+                            borderRadius: '16px',
+                            display: 'flex',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            gap: '12px',
+                            boxShadow: '0 8px 25px rgba(245, 158, 11, 0.25)',
+                            marginTop: '10px',
+                            border: 'none',
+                            cursor: 'pointer',
+                            color: '#fff',
+                            fontWeight: 'bold',
+                            width: '100%'
+                        }}
+                        onClick={() => navigate('/foreman-dashboard')}
+                    >
+                        <span style={{ fontSize: '1.5rem' }}>📋</span> ВІДКРИТИ ПАНЕЛЬ БРИГАДИРА
+                    </button>
                 )}
 
                 {/* УМНОЕ ПЕРЕКЛЮЧЕНИЕ: Админ или Рабочий */}
@@ -125,7 +157,9 @@ export default function MobileAuth() {
         );
     }
 
-    // Формы входа по умолчанию
+    // =======================================================
+    // ФОРМЫ ВХОДА (ПО УМОЛЧАНИЮ)
+    // =======================================================
     return (
         <div className="mobile-container">
             <AuthForms

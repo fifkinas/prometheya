@@ -1,46 +1,25 @@
-:root {
-  /* Базовые цвета (с улучшенным контрастом для текста) */
-  --text: #374151;     /* Плотный темно-серый для отличной читаемости */
-  --text-h: #111827;   /* Почти черный для заголовков */
-  --bg: #ffffff;
-  --border: #e5e4e7;
-  --code-bg: #f3f4f6;
-
-  /* Сочные акценты */
-  --accent: #aa3bff;
-  --accent-gradient: linear-gradient(135deg, #aa3bff 0%, #ff5e62 100%);
-  --accent-bg: rgba(170, 59, 255, 0.08);
-  --accent-border: rgba(170, 59, 255, 0.3);
-  --social-bg: rgba(244, 243, 236, 0.6);
-
-  /* Многослойные "дорогие" тени */
-  --shadow:
-    0 20px 25px -5px rgba(0, 0, 0, 0.05),
-    0 8px 10px -6px rgba(0, 0, 0, 0.01);
-  --glow: 0 0 20px rgba(170, 59, 255, 0.15);
-
-  /* Шрифты */
-  --sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --heading: 'Inter', system-ui, -apple-system, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
-
-  /* Тайминги для анимаций */
-  --transition-theme: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-hover: 0.2s ease-out;
-
-  /* ИСПРАВЛЕНО: Плотный интерлиньяж (1.4) и базовый размер 16px */
-  font: 16px/1.4 var(--sans);
-  letter-spacing: normal; /* Убрали лишнюю разрядку букв */
-  color-scheme: light dark;
-  color: var(--text);
+#root {
+  /* Зробили ширину гнучкою */
+  width: 100%;
+  max-width: 1126px; /* На ПК не більше ніж 1126px */
+  margin: 0 auto;
+  text-align: center;
+  border-inline: 1px solid var(--border);
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 0 15px; /* Трохи менші відступи для мобілок */
   background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  box-shadow: var(--shadow);
+  transition: border-color var(--transition-theme), background-color var(--transition-theme), box-shadow var(--transition-theme);
+  animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 
-  @media (max-width: 1024px) {
-    font-size: 15px; /* Чуть меньше для планшетов */
+  /* На телефонах забираємо бокові рамки і тіні, щоб займало весь екран */
+  @media (max-width: 768px) {
+    border-inline: none;
+    box-shadow: none;
+    padding: 0 10px;
   }
 }
 
