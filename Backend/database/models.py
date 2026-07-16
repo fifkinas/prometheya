@@ -53,7 +53,7 @@ class WorkLog(Base):
     shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="CASCADE"))
-    task_type = Column(SqlEnum(TaskType), nullable=False)
+    task_type = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
 
 class PrintLog(Base):
