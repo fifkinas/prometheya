@@ -9,7 +9,7 @@ import { useMobilePrint } from './hooks/useMobilePrint';
 // 🎨 Компоненты (Интерфейс)
 import { AuthForms } from './components/AuthForms';
 import { Dashboard } from './components/Dashboard';
-import { AdminDashboard } from './components/AdminDashboard';
+import { AdminDashboard } from './components/AdminDashboard'; // Импортируем админку
 import { PrintModal } from './components/PrintModal';
 
 export default function MobileAuth() {
