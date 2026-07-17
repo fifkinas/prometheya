@@ -1,9 +1,9 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import TabletApp from '../TabletApp/TabletApp.tsx';
-import MobileAuth from '../MobileAuth/MobileAuth.tsx';
-import ForemanConfirm from '../TabletApp/components/ForemanConfirm.tsx';
-import ReadOnlyShift from '../TabletApp/components/ReadOnlyShift.tsx';
-import ForemanDashboardDirect from '../TabletApp/components/ForemanDashboardDirect.tsx';
+import TabletApp from '@/TabletApp/TabletApp.tsx';
+import MobileAuth from '@/MobileAuth/MobileAuth.tsx';
+import ForemanConfirm from '@/TabletApp/components/ForemanConfirm.tsx';
+import ReadOnlyShift from '@/TabletApp/components/ReadOnlyShift.tsx';
+import ForemanDashboardDirect from '@/TabletApp/components/ForemanDashboardDirect.tsx';
 
 export default function App() {
     return (

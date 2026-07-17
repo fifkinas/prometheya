@@ -2,10 +2,17 @@ import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { defineConfig } from 'vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import babel from '@rolldown/plugin-babel';
-import { VitePWA } from 'vite-plugin-pwa'; // <-- ДОБАВЛЕНО: Плагин для оффлайн-работы
+import { VitePWA } from 'vite-plugin-pwa';
+import { fileURLToPath, URL } from 'url'; // 🔥 ДОБАВЛЕНО: для работы с путями
 
-// https://vite.dev/config/
 export default defineConfig({
+  // 🔥 ДОБАВЛЕНО: Говорим Vite, что @ означает папку src
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url))
+    }
+  },
+
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),

@@ -1,6 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
-import { TASK_TYPES } from '../../types';
-import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '../../types';
+import type { WorkerInfo, OrderInfo } from '@/types';
+import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
+
+import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
+import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
+import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
 interface ForemanDashboardProps {
     foremanCode: string;
@@ -9,400 +12,43 @@ interface ForemanDashboardProps {
     onLogout: () => void;
 }
 
-const getWorkerSpec = (w: any): string => {
-    if (!w) return 'Інше';
-    const spec = w.specialization || w.system_role || 'worker';
-    if (spec === 'welder') return 'Сварщик';
-    if (spec === 'solderer') return 'Пайщик';
-    if (spec === 'worker') return 'Різноробочий';
-    if (spec === 'sub_admin' || spec === 'super_admin') return 'Керівництво';
-    return spec.toUpperCase();
-};
-
 export default function ForemanDashboard({ workersList, activeOrders, onLogout }: ForemanDashboardProps) {
-
-    const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
-    const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed'>('draft');
-    const [modalConfig, setModalConfig] = useState<{show: boolean, type: 'initial' | 'overwrite'}>({ show: false, type: 'initial' });
-
-    const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
-    const [localOrders, setLocalOrders] = useState<OrderInfo[]>(Array.isArray(activeOrders) ? activeOrders : []);
-    const safeTaskTypes = Array.isArray(TASK_TYPES) ? TASK_TYPES : ['Пайка', 'Сварка', 'Збірка'];
-
-    const [foremanStep, setForemanStep] = useState<'ATTENDANCE' | 'WORK_LOGS'>('ATTENDANCE');
-    const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
-
-    const [searchQuery, setSearchQuery] = useState('');
-    const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string }>>({});
-    const [attendanceFetched, setAttendanceFetched] = useState(false);
-
-    // НОВІ ФІЛЬТРИ
-    const [showPresent, setShowPresent] = useState(true);
-    const [showAbsent, setShowAbsent] = useState(true);
-    const [activeFilters, setActiveFilters] = useState<Record<string, boolean>>({});
-
-    const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
-    const [selectedWorker, setSelectedWorker] = useState<string>('');
-    const [selectedOrder, setSelectedOrder] = useState<string>('');
-    const [taskType, setTaskType] = useState<TaskType>('Пайка');
-    const [taskAmount, setTaskAmount] = useState<string>('1');
-
-    const safeWorkers: WorkerInfo[] = Array.isArray(localWorkers) ? localWorkers : [];
-    const safeOrders: OrderInfo[] = Array.isArray(localOrders) ? localOrders : [];
-
-    useEffect(() => {
-        if (!Array.isArray(workersList) || workersList.length === 0) {
-            fetch('/api/v1/foreman/workers', { credentials: 'include' })
-                .then(res => res.ok ? res.json() : [])
-                .then((data: any) => setLocalWorkers(Array.isArray(data) ? data : []))
-                .catch(() => setLocalWorkers([]));
-        } else {
-            setLocalWorkers(workersList);
-        }
-
-        if (!Array.isArray(activeOrders) || activeOrders.length === 0) {
-            fetch('/api/v1/foreman/orders/active', { credentials: 'include' })
-                .then(res => res.ok ? res.json() : [])
-                .then((data: any) => setLocalOrders(Array.isArray(data) ? data : []))
-                .catch(() => setLocalOrders([]));
-        } else {
-            setLocalOrders(activeOrders);
-        }
-    }, [workersList, activeOrders]);
-
-    useEffect(() => {
-        fetch(`/api/v1/foreman/shift/current?t=${Date.now()}`, { credentials: 'include' })
-            .then(res => res.ok ? res.json() : {})
-            .then((data: any) => {
-                if (data.status === 'success') {
-                    setCurrentShiftId(data.shift_id);
-                    setShiftStatus(data.shift_status || 'draft');
-
-                    const cloudAtt: Record<number, { isPresent: boolean, hours: number | string }> = {};
-                    if (Array.isArray(data.attendances)) {
-                        data.attendances.forEach((a: any) => {
-                            cloudAtt[a.worker_id] = { isPresent: a.is_present, hours: a.hours };
-                        });
-                    }
-                    setAttendance(cloudAtt);
-                    setAttendanceFetched(true);
-
-                    if (Array.isArray(data.work_logs)) setWorkLogs(data.work_logs);
-                } else {
-                    setAttendanceFetched(true);
-                }
-            })
-            .catch(() => {
-                setAttendanceFetched(true);
-            });
-    }, []);
-
-    useEffect(() => {
-        if (safeWorkers.length > 0 && attendanceFetched) {
-            const initialFilters: Record<string, boolean> = {};
-            safeWorkers.forEach(w => {
-                if (w) initialFilters[getWorkerSpec(w)] = true;
-            });
-            setActiveFilters(prev => ({ ...initialFilters, ...prev }));
-
-            if (safeWorkers[0]?.id && !selectedWorker) setSelectedWorker(String(safeWorkers[0].id));
-            if (safeOrders.length > 0 && safeOrders[0]?.id && !selectedOrder) setSelectedOrder(String(safeOrders[0].id));
-        }
-    }, [safeWorkers, safeOrders, attendanceFetched, selectedWorker, selectedOrder]);
-
-    const toggleAttendance = async (workerId: number) => {
-        const isCurrentlyPresent = attendance[workerId]?.isPresent ?? true;
-        const newIsPresent = !isCurrentlyPresent;
-        const newHours = newIsPresent ? 8 : 1;
-
-        setAttendance(prev => ({ ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours } }));
-
-        if (currentShiftId) {
-            try {
-                await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
-                    method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                    body: JSON.stringify({ is_present: newIsPresent, hours: newHours })
-                });
-                // ВИДАЛЕНО setShiftStatus('draft') -> кнопка залишається "ПЕРЕЗАПИСАТИ"
-            } catch (e) { console.error("Помилка синхронізації явки"); }
-        }
-    };
-
-    const handleHoursChange = (workerId: number, value: string) => {
-        if (value === '') {
-            setAttendance(prev => ({ ...prev, [workerId]: { ...prev[workerId], hours: '' } }));
-            return;
-        }
-        const parsed = Math.min(parseInt(value.replace(/\D/g, ''), 10), 24);
-        setAttendance(prev => ({ ...prev, [workerId]: { ...prev[workerId], hours: parsed } }));
-    };
-
-    const handleHoursBlur = async (workerId: number) => {
-        let finalHours = attendance[workerId]?.hours;
-        if (finalHours === '' || finalHours === 0 || finalHours === '0') {
-            finalHours = 1;
-            setAttendance(prev => ({ ...prev, [workerId]: { ...prev[workerId], hours: 1 } }));
-        }
-
-        if (currentShiftId && attendance[workerId]?.isPresent) {
-            try {
-                await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
-                    method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                    body: JSON.stringify({ is_present: true, hours: finalHours })
-                });
-                // ВИДАЛЕНО setShiftStatus('draft')
-            } catch (e) { console.error("Помилка синхронізації годин"); }
-        }
-    };
-
-    const addWorkLog = async () => {
-        if (!selectedWorker || !selectedOrder || !taskAmount || !currentShiftId) {
-            setStatusMsg({ text: '❌ Оновіть сторінку!', type: 'error' });
-            return;
-        }
-
-        const newLogPayload = {
-            worker_id: parseInt(selectedWorker),
-            order_id: parseInt(selectedOrder),
-            task_type: taskType,
-            amount: parseInt(taskAmount)
-        };
-
-        try {
-            const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/log`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-                body: JSON.stringify(newLogPayload)
-            });
-            const data = await res.json();
-
-            if (data.status === 'success') {
-                setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
-                setTaskAmount('1');
-                // ВИДАЛЕНО setShiftStatus('draft')
-            }
-        } catch (e) {
-            setStatusMsg({ text: '❌ Помилка збереження виробітку', type: 'error' });
-        }
-    };
-
-    const removeWorkLog = async (logId: number | undefined, indexToRemove: number) => {
-        setWorkLogs(prev => prev.filter((_, index) => index !== indexToRemove));
-        if (logId) {
-            try {
-                await fetch(`/api/v1/foreman/shift/log/${logId}`, { method: 'DELETE', credentials: 'include' });
-                // ВИДАЛЕНО setShiftStatus('draft')
-            } catch (e) { console.error("Помилка видалення"); }
-        }
-    };
-
-    const handleSaveClick = () => {
-        if (!currentShiftId) {
-            setStatusMsg({ text: '❌ Відсутній ID зміни.', type: 'error' });
-            return;
-        }
-        if (shiftStatus === 'closed') setModalConfig({ show: true, type: 'overwrite' });
-        else setModalConfig({ show: true, type: 'initial' });
-    };
-
-    const executeCloseShift = async () => {
-        setModalConfig({ show: false, type: 'initial' });
-        setStatusMsg({ text: '⏳ Зберігаємо в Базу та вивантажуємо на Google Drive...', type: 'warning' });
-
-        try {
-            const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/close`, { method: 'POST', credentials: 'include' });
-            const data = await res.json();
-
-            if (res.ok && data.status === 'success') {
-                setShiftStatus('closed');
-                setStatusMsg({ text: '✅ УСПІШНО! Звіт збережено в БД та на Google Drive.', type: 'success' });
-            } else {
-                setStatusMsg({ text: `❌ ПОМИЛКА: ${data.detail || data.error || 'Не вдалося зберегти'}`, type: 'error' });
-            }
-        } catch (err) {
-            setStatusMsg({ text: '❌ Сервер недоступний або стався таймаут.', type: 'error' });
-        }
-    };
-
-    const filteredWorkers = useMemo(() => {
-        return safeWorkers.filter((w: WorkerInfo) => {
-            if (!w) return false;
-
-            const name = (w.full_name || '').toLowerCase();
-            const searchMatches = name.includes(searchQuery.toLowerCase());
-
-            const spec = getWorkerSpec(w);
-            const filterMatches = activeFilters[spec] !== false;
-
-            const att = attendance[w.id] || { isPresent: true, hours: 8 };
-            let attMatches = false;
-            if (att.isPresent && showPresent) attMatches = true;
-            if (!att.isPresent && showAbsent) attMatches = true;
-
-            return searchMatches && filterMatches && attMatches;
-        });
-    }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
-
-    const toggleFilter = (spec: string) => setActiveFilters(prev => ({ ...prev, [spec]: !prev[spec] }));
+    const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders });
 
     return (
         <div className="screen fade-in-up" style={{ maxWidth: '1000px', width: '100%', padding: '20px', position: 'relative' }}>
 
-            {modalConfig.show && (
-                <div style={{
-                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-                    backgroundColor: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(8px)',
-                    display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000,
-                    padding: '20px'
-                }}>
-                    <div className="fade-in-up" style={{
-                        background: '#18181b', padding: '30px', borderRadius: '24px',
-                        border: `2px solid ${modalConfig.type === 'overwrite' ? '#f59e0b' : '#3b82f6'}`, maxWidth: '450px', width: '100%', textAlign: 'center',
-                        boxShadow: `0 20px 50px ${modalConfig.type === 'overwrite' ? 'rgba(245, 158, 11, 0.2)' : 'rgba(59, 130, 246, 0.2)'}`
-                    }}>
-                        <div style={{ fontSize: '4rem', marginBottom: '15px' }}>
-                            {modalConfig.type === 'overwrite' ? '⚠️' : '❓'}
-                        </div>
-                        <h2 style={{ color: modalConfig.type === 'overwrite' ? '#f59e0b' : '#3b82f6', fontSize: '2rem', marginBottom: '15px', textTransform: 'uppercase' }}>
-                            {modalConfig.type === 'overwrite' ? 'Увага!' : 'Підтвердження'}
-                        </h2>
-                        <p style={{ color: '#a1a1aa', fontSize: '1.2rem', lineHeight: '1.5', marginBottom: '30px' }}>
-                            {modalConfig.type === 'overwrite'
-                                ? <><b style={{color: '#fff'}}>Звіт за сьогодні ВЖЕ БУВ ВІДПРАВЛЕНИЙ.</b><br/><br/>Бажаєте перезаписати базу та створити Звіт №2 на Google Drive?</>
-                                : 'Ви впевнені, що хочете закрити зміну та відправити звіт керівництву?'}
-                        </p>
-
-                        <button onClick={executeCloseShift} style={{ width: '100%', padding: '16px', borderRadius: '12px', border: 'none', background: modalConfig.type === 'overwrite' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', color: '#fff', fontSize: '1.2rem', fontWeight: 'bold', marginBottom: '15px', cursor: 'pointer' }}>
-                            {modalConfig.type === 'overwrite' ? 'Так, перезаписати звіт' : 'Так, відправити звіт'}
-                        </button>
-                        <button onClick={() => setModalConfig({ show: false, type: 'initial' })} style={{ width: '100%', padding: '16px', borderRadius: '12px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', fontSize: '1.2rem', fontWeight: 'bold', cursor: 'pointer' }}>
-                            Ні, скасувати
-                        </button>
-                    </div>
-                </div>
-            )}
+            <ConfirmModal
+                modalConfig={state.modalConfig}
+                setModalConfig={actions.setModalConfig}
+                executeCloseShift={actions.executeCloseShift}
+            />
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: '30px' }}>
                 <h1 className="screen-title" style={{ fontSize: '2.5rem', margin: 0 }}>Панель бригадира</h1>
-                <button className="btn-primary" style={{ margin: 0, padding: '15px 30px', width: 'auto', fontSize: '1.4rem', background: shiftStatus === 'closed' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : '' }} onClick={handleSaveClick}>
-                    {shiftStatus === 'closed' ? '🔄 ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
+                <button
+                    className="btn-primary"
+                    style={{ margin: 0, padding: '15px 30px', width: 'auto', fontSize: '1.4rem', background: state.shiftStatus === 'closed' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : '' }}
+                    onClick={() => actions.setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
+                >
+                    {state.shiftStatus === 'closed' ? '🔄 ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
                 </button>
             </div>
 
-            {statusMsg.text && (
-                <div style={{ width: '100%', padding: '15px', borderRadius: '15px', marginBottom: '20px', textAlign: 'center', fontSize: '1.4rem', fontWeight: 'bold', border: '1px solid', backgroundColor: statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : statusMsg.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)', borderColor: statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.3)' : statusMsg.type === 'success' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)', color: statusMsg.type === 'error' ? '#ef4444' : statusMsg.type === 'success' ? '#10b981' : '#f59e0b' }}>
-                    {statusMsg.text}
+            {state.statusMsg.text && (
+                <div style={{ width: '100%', padding: '15px', borderRadius: '15px', marginBottom: '20px', textAlign: 'center', fontSize: '1.4rem', fontWeight: 'bold', border: '1px solid', backgroundColor: state.statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : state.statusMsg.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)', borderColor: state.statusMsg.type === 'error' ? 'rgba(239, 68, 68, 0.3)' : state.statusMsg.type === 'success' ? 'rgba(16, 185, 129, 0.3)' : 'rgba(245, 158, 11, 0.3)', color: state.statusMsg.type === 'error' ? '#ef4444' : state.statusMsg.type === 'success' ? '#10b981' : '#f59e0b' }}>
+                    {state.statusMsg.text}
                 </div>
             )}
 
             <div className="role-grid battery-grid" style={{ marginBottom: '20px', gap: '15px' }}>
-                <button className={`role-square ${foremanStep === 'ATTENDANCE' ? 'role-solder' : 'inactive-square'}`} onClick={() => setForemanStep('ATTENDANCE')} style={{ height: '70px', fontSize: '1.5rem', borderRadius: '15px' }}>📋 Явка та години</button>
-                <button className={`role-square ${foremanStep === 'WORK_LOGS' ? 'role-welder' : 'inactive-square'}`} onClick={() => setForemanStep('WORK_LOGS')} style={{ height: '70px', fontSize: '1.5rem', borderRadius: '15px' }}>⚙️ Виробіток за день</button>
+                <button className={`role-square ${state.foremanStep === 'ATTENDANCE' ? 'role-solder' : 'inactive-square'}`} onClick={() => actions.setForemanStep('ATTENDANCE')} style={{ height: '70px', fontSize: '1.5rem', borderRadius: '15px' }}>📋 Явка та години</button>
+                <button className={`role-square ${state.foremanStep === 'WORK_LOGS' ? 'role-welder' : 'inactive-square'}`} onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ height: '70px', fontSize: '1.5rem', borderRadius: '15px' }}>⚙️ Виробіток за день</button>
             </div>
 
-            {foremanStep === 'ATTENDANCE' && (
-                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} />}
+            {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} />}
 
-                    {/* НОВИЙ РЯДОК ФІЛЬТРІВ */}
-                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px' }}>
-                        <button onClick={() => setShowPresent(!showPresent)} style={{ padding: '8px 16px', borderRadius: '20px', background: showPresent ? '#10b981' : '#27272a', color: showPresent ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            Присутні {showPresent ? '✓' : '×'}
-                        </button>
-                        <button onClick={() => setShowAbsent(!showAbsent)} style={{ padding: '8px 16px', borderRadius: '20px', background: showAbsent ? '#f97316' : '#27272a', color: showAbsent ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            Відсутні {showAbsent ? '✓' : '×'}
-                        </button>
-
-                        <div style={{ width: '2px', background: '#3f3f46', margin: '0 5px' }}></div> {/* Розділювач */}
-
-                        {Object.keys(activeFilters || {}).map(spec => (
-                            <button key={spec} onClick={() => toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '20px', background: activeFilters[spec] ? '#3b82f6' : '#27272a', color: activeFilters[spec] ? '#fff' : '#71717a', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: 'bold', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                {spec} {activeFilters[spec] ? '✓' : '×'}
-                            </button>
-                        ))}
-                    </div>
-
-                    <input type="text" className="kiosk-input search-input" placeholder="🔍 Пошук працівника..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} style={{ width: '100%', maxWidth: '100%', marginBottom: '15px', fontSize: '1.5rem', textAlign: 'left', paddingLeft: '20px' }} />
-
-                    <div style={{ maxHeight: '45vh', overflowY: 'auto', paddingRight: '10px' }}>
-                        {filteredWorkers.map((w: WorkerInfo) => {
-                            if (!w || !w.id) return null;
-                            const att = attendance[w.id] || { isPresent: true, hours: 8 };
-                            const specLabel = getWorkerSpec(w);
-
-                            return (
-                                <div key={w.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#18181b', padding: '15px 20px', borderRadius: '15px', marginBottom: '10px', border: `1px solid ${att.isPresent ? '#f97316' : '#3f3f46'}`, transition: 'all 0.2s' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <span style={{ fontSize: '1.5rem', fontWeight: 'bold', color: att.isPresent ? '#fff' : '#71717a' }}>{w.full_name || 'Невідомо'}</span>
-                                        <span style={{ fontSize: '1.1rem', color: att.isPresent ? '#eab308' : '#52525b', marginLeft: '10px', fontWeight: 'bold' }}>({specLabel})</span>
-                                    </div>
-
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                                        {att.isPresent && (
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                                <span style={{ color: '#a1a1aa', fontSize: '1.2rem', textTransform: 'uppercase' }}>Годин:</span>
-                                                <input type="number" min="1" className="kiosk-input" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} style={{ width: '80px', height: '50px', fontSize: '2rem', padding: '5px', textAlign: 'center' }} />
-                                            </div>
-                                        )}
-                                        <button onClick={() => toggleAttendance(w.id)} style={{ padding: '12px 25px', fontSize: '1.2rem', fontWeight: 'bold', borderRadius: '12px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s', width: '150px' }}>
-                                            {att.isPresent ? 'ПРИСУТНІЙ' : 'ВІДСУТНІЙ'}
-                                        </button>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
-
-            {foremanStep === 'WORK_LOGS' && (
-                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <div style={{ background: '#18181b', padding: '25px', borderRadius: '20px', border: '1px solid #27272a' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '20px' }}>
-                            <div>
-                                <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Працівник:</label>
-                                <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={selectedWorker} onChange={e => setSelectedWorker(e.target.value)}>
-                                    {safeWorkers.map((w: WorkerInfo) => <option key={w.id} value={w.id}>{w.full_name}</option>)}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Замовлення:</label>
-                                <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={selectedOrder} onChange={e => setSelectedOrder(e.target.value)}>
-                                    {safeOrders.map((o: OrderInfo) => <option key={o.id} value={o.id}>{o.order_number}</option>)}
-                                </select>
-                            </div>
-                        </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: '20px', alignItems: 'end' }}>
-                            <div>
-                                <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Тип роботи:</label>
-                                <select className="kiosk-input" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px', textAlign: 'left' }} value={taskType} onChange={e => setTaskType(e.target.value as TaskType)}>
-                                    {safeTaskTypes.map(type => <option key={type} value={type}>{type}</option>)}
-                                </select>
-                            </div>
-                            <div>
-                                <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Кількість:</label>
-                                <input className="kiosk-input" type="number" min="1" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px' }} value={taskAmount} onChange={e => { const val = e.target.value; if (val === '' || val === '0') setTaskAmount(''); else setTaskAmount(val.replace(/\D/g, '')); }} onBlur={() => { if (!taskAmount || parseInt(taskAmount) < 1) setTaskAmount('1'); }} />
-                            </div>
-                            <button className="btn-primary" style={{ margin: 0, padding: '15px 30px', height: '62px', maxWidth: '100%' }} onClick={addWorkLog}>+ ДОДАТИ</button>
-                        </div>
-                    </div>
-
-                    <div style={{ maxHeight: '30vh', overflowY: 'auto', paddingRight: '10px' }}>
-                        {workLogs.map((log, idx) => {
-                            const workerName = safeWorkers.find((w: WorkerInfo) => w.id === log.worker_id)?.full_name || 'Невідомо';
-                            const orderNum = safeOrders.find((o: OrderInfo) => o.id === log.order_id)?.order_number || 'Невідомо';
-                            return (
-                                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '15px 20px', background: '#09090b', borderRadius: '15px', border: '1px dashed #f97316', marginBottom: '10px' }}>
-                                    <div>
-                                        <div style={{ fontSize: '1.4rem', fontWeight: 'bold', color: '#fff' }}>{workerName} <span style={{ color: '#eab308' }}>— {log.amount} шт. ({log.task_type})</span></div>
-                                        <div style={{ fontSize: '1.1rem', color: '#a1a1aa', marginTop: '5px' }}>Замовлення: {orderNum}</div>
-                                    </div>
-                                    <button onClick={() => removeWorkLog(log.id, idx)} style={{ background: 'transparent', border: 'none', color: '#ef4444', fontSize: '2.5rem', cursor: 'pointer', padding: '0 10px' }}>×</button>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            )}
             <button className="btn-secondary" style={{ marginTop: '30px', width: '100%', maxWidth: '100%' }} onClick={onLogout}>← Вийти з панелі бригадира</button>
         </div>
     );

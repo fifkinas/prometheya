@@ -1,5 +1,26 @@
 /* =========================================
-   ГЛОБАЛЬНІ НАЛАШТУВАННЯ ТА СКРОЛБАР
+   1. ПЕРЕМЕННЫЕ (ЦВЕТОВАЯ ПАЛИТРА)
+   ========================================= */
+:root {
+  --bg-base: #09090b;
+  --bg-card: #18181b;
+  --bg-hover: #27272a;
+
+  --accent-main: #eab308;
+  --accent-hover: #facc15;
+  --accent-glow: rgba(234, 179, 8, 0.25);
+
+  --text-main: #ffffff;
+  --text-muted: #a1a1aa;
+  --text-dark: #000000;
+
+  --border-main: #3f3f46;
+  --error: #ef4444;
+  --success: #10b981;
+}
+
+/* =========================================
+   2. ГЛОБАЛЬНЫЕ НАСТРОЙКИ (ФИКС ТРЯСКИ ЭКРАНА)
    ========================================= */
 * {
   box-sizing: border-box;
@@ -8,32 +29,26 @@
 }
 
 body, html, #root {
-  background-color: #09090b !important; /* Глибокий темний фон */
-  color: #ffffff;
+  background-color: var(--bg-base) !important;
+  color: var(--text-main);
   font-family: system-ui, -apple-system, sans-serif;
-  overflow-y: auto;  /* Вертикальний скрол для ноутів працює ідеально */
-  overflow-x: hidden; /* Горизонтальний вбиваємо */
+  /* ФИКС ТРЯСКИ: Скроллбар теперь виден всегда, контент не прыгает */
+  overflow-y: scroll;
+  overflow-x: hidden;
   -webkit-tap-highlight-color: transparent;
   min-height: 100vh;
 }
 
-/* Красивий скролбар для ПК в Індустріальному стилі */
-::-webkit-scrollbar {
-  width: 8px;
-}
-::-webkit-scrollbar-track {
-  background: #09090b;
-}
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: var(--bg-base); }
 ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: var(--border-main);
   border-radius: 10px;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #f97316; /* Помаранчевий при наведенні */
-}
+::-webkit-scrollbar-thumb:hover { background: var(--accent-main); }
 
 /* =========================================
-   БАЗОВИЙ КОНТЕЙНЕР І ЕКРАНИ
+   3. КОНТЕЙНЕРЫ
    ========================================= */
 .app-container {
   display: flex;
@@ -44,7 +59,7 @@ body, html, #root {
   width: 100%;
   user-select: none;
   padding: 20px;
-  background-color: #09090b;
+  background-color: var(--bg-base);
 }
 
 .screen {
@@ -56,56 +71,29 @@ body, html, #root {
   max-width: 800px;
   padding: 40px 20px;
   opacity: 0;
-  animation: fadeUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* =========================================
-   QR СКРІН
-   ========================================= */
-.qr-wrapper {
-  background: #ffffff; /* Білий фон обов'язковий для зчитування QR */
-  padding: 30px;
-  border-radius: 32px;
-  box-shadow: 0 25px 50px -12px rgba(249, 115, 22, 0.25); /* Помаранчеве світіння */
-  margin-bottom: 40px;
-  transition: transform 0.3s ease;
-
-  svg {
-    display: block;
-  }
-}
-
-.qr-title {
-  font-size: 2.5rem;
-  font-weight: 700;
-  color: #a1a1aa;
-  letter-spacing: 0.05em;
-  text-align: center;
-}
-
-/* =========================================
-   ТЕКСТИ, ЗАГОЛОВКИ ТА АНІМАЦІЇ
+   4. ТИПОГРАФИКА
    ========================================= */
 .screen-title {
   font-size: 3.5rem;
   font-weight: 900;
   text-align: center;
   margin-bottom: 60px;
-  background: linear-gradient(to right, #ffffff, #a1a1aa);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text-main);
   text-transform: uppercase;
   letter-spacing: 2px;
 }
 
 .warning-gradient {
-  background: linear-gradient(to right, #facc15, #f97316); /* Жовто-помаранчевий градієнт */
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--accent-main);
+  text-shadow: 0 0 20px var(--accent-glow);
 }
 
 .error-text {
-  color: #ef4444;
+  color: var(--error);
   font-size: 1.2rem;
   font-weight: bold;
   text-align: center;
@@ -117,24 +105,138 @@ body, html, #root {
   width: 100%;
 }
 
-.fade-in-up {
-  opacity: 0;
-  animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
+.status-huge-text {
+  font-size: 4rem;
+  font-weight: 900;
+  text-align: center;
+  letter-spacing: 2px;
+  text-transform: uppercase;
 
-@keyframes fadeUp {
-  0% { opacity: 0; transform: translateY(30px); }
-  100% { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes pulse-orange {
-  0%, 100% { opacity: 1; text-shadow: 0 0 15px rgba(249, 115, 22, 0.4); }
-  50% { opacity: 0.7; text-shadow: none; }
+  &.waiting { color: var(--error); animation: pulse-glow 2s infinite; }
+  &.processing { color: var(--accent-main); animation: pulse-glow 1.5s infinite; }
+  &.success { color: var(--success); }
+  &.error { color: var(--error); }
 }
 
 /* =========================================
-   ВИБІР РОЛІ (Industrial Buttons)
+   5. ЭЛЕМЕНТЫ УПРАВЛЕНИЯ (КНОПКИ И ИНПУТЫ)
    ========================================= */
+.btn-primary {
+  width: 100%;
+  max-width: 400px;
+  padding: 22px;
+  border-radius: 16px;
+  border: none;
+  background: var(--accent-main);
+  color: var(--text-dark);
+  font-size: 1.5rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  cursor: pointer;
+  box-shadow: 0 10px 25px var(--accent-glow);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  margin-bottom: 20px;
+  text-align: center;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+
+  &:hover:not(:disabled) {
+    background: var(--accent-hover);
+    box-shadow: 0 15px 35px var(--accent-glow);
+    transform: translateY(-2px);
+  }
+
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: var(--border-main);
+    color: var(--text-muted);
+    box-shadow: none;
+  }
+}
+
+.btn-secondary {
+  width: 100%;
+  max-width: 400px;
+  padding: 18px 50px;
+  font-size: 1.3rem;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border: 2px solid var(--border-main);
+  border-radius: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: center;
+
+  &:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--accent-main);
+    border-color: var(--accent-main);
+  }
+
+  &:active:not(:disabled) { transform: scale(0.97); }
+}
+
+.kiosk-input {
+  width: 140px;
+  text-align: center;
+  font-size: 4rem;
+  font-weight: 800;
+  color: var(--text-main);
+  background: var(--bg-card);
+  border: 2px solid var(--border-main);
+  border-radius: 16px;
+  padding: 15px 10px;
+  caret-color: var(--accent-main) !important;
+  outline: none !important;
+  font-variant-numeric: tabular-nums;
+  transition: all 0.3s ease;
+
+  &:focus {
+    border-color: var(--accent-main);
+    box-shadow: 0 0 0 4px var(--accent-glow);
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    background: var(--bg-base);
+  }
+}
+
+.kiosk-input-small {
+  width: 180px;
+  font-size: 3.5rem;
+}
+
+/* =========================================
+   6. СПЕЦИФИЧНЫЕ КОМПОНЕНТЫ
+   ========================================= */
+.qr-wrapper {
+  background: #ffffff;
+  padding: 30px;
+  border-radius: 24px;
+  box-shadow: 0 25px 50px -12px var(--accent-glow);
+  margin-bottom: 40px;
+  svg { display: block; }
+}
+
+.qr-title {
+  font-size: 2.5rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.05em;
+  text-align: center;
+}
+
 .role-grid {
   display: flex;
   gap: 30px;
@@ -147,296 +249,87 @@ body, html, #root {
   flex: 1;
   max-width: 300px;
   aspect-ratio: 1;
-  border: none;
-  border-radius: 40px;
+  border: 2px solid var(--accent-main);
+  border-radius: 24px;
   font-size: 2.5rem;
   font-weight: 900;
-  color: #000; /* Чорний текст для агресивного контрасту */
   cursor: pointer;
-  box-shadow: 0 15px 35px rgba(0, 0, 0, 0.5);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s;
+  transition: transform 0.2s, background 0.2s, color 0.2s;
   text-transform: uppercase;
 
-  &:active {
-    transform: scale(0.95);
-  }
+  &:active { transform: scale(0.95); }
 
   &.role-solder {
-    background: linear-gradient(135deg, #facc15 0%, #ca8a04 100%); /* Жовтий метал */
-    box-shadow: 0 15px 35px rgba(250, 204, 21, 0.3);
+    background: var(--accent-main);
+    color: var(--text-dark);
+    box-shadow: 0 15px 35px var(--accent-glow);
   }
 
   &.role-welder {
-    background: linear-gradient(135deg, #f97316 0%, #b45309 100%); /* Розпечений помаранчевий */
-    box-shadow: 0 15px 35px rgba(249, 115, 22, 0.3);
-  }
-}
-
-/* =========================================
-   УПРАВЛІННЯ ДРУКОМ ТА ІНПУТИ
-   ========================================= */
-.print-settings-group {
-  margin-bottom: 50px;
-  text-align: center;
-  width: 100%;
-}
-
-.settings-label {
-  font-size: 1.8rem;
-  color: #a1a1aa;
-  margin-bottom: 20px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.amount-controls {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 30px;
-  background: #18181b;
-  padding: 20px 40px;
-  border-radius: 50px;
-  border: 1px solid #3f3f46;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-}
-
-.circle-btn-large {
-  width: 70px;
-  height: 70px;
-  border-radius: 35px;
-  border: none;
-  background: #27272a;
-  color: white;
-  font-size: 3rem;
-  font-weight: 400;
-  cursor: pointer;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  transition: all 0.15s ease;
-
-  &:active {
-    transform: scale(0.9);
-    background: #f97316; /* Спалах помаранчевим при кліку */
-    color: #000;
-  }
-}
-
-/* Спеціальні стилі для кіоск-браузера */
-.kiosk-input {
-  position: relative;
-  z-index: 152;
-  user-select: auto;
-  -webkit-user-select: auto;
-  touch-action: manipulation;
-
-  width: 140px;
-  text-align: center;
-  font-size: 4rem;
-  font-weight: 800;
-  color: #ffffff;
-  background: #18181b;
-  border: 2px solid #3f3f46;
-  border-radius: 20px;
-  padding: 15px 10px;
-
-  caret-color: #f97316 !important; /* Помаранчевий курсор */
-  outline: none !important;
-  font-variant-numeric: tabular-nums;
-  box-shadow: inset 0 4px 6px rgba(0,0,0,0.3);
-  transition: all 0.3s ease;
-
-  &:focus {
-    border-color: #f97316;
-    box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.2), inset 0 4px 6px rgba(0,0,0,0.3);
+    background: var(--bg-card);
+    color: var(--accent-main);
   }
 
-  &:disabled {
-    opacity: 0.5;
-    background: #09090b;
-  }
-}
-
-.kiosk-input-small {
-  width: 180px;
-  font-size: 3.5rem;
-}
-
-/* =========================================
-   БЛОК ТЕЛЕГРАМУ (INDUSTRIAL BOX)
-   ========================================= */
-.industrial-box {
-  background: #18181b;
-  border: 1px solid #3f3f46;
-  padding: 25px;
-  border-radius: 20px;
-  width: 100%;
-  max-width: 380px;
-  text-align: center;
-  box-shadow: 0 20px 40px rgba(0,0,0,0.5);
-}
-
-.box-label {
-  color: #71717a;
-  font-size: 1.1rem;
-  font-weight: bold;
-  margin-bottom: 10px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-}
-
-.code-block {
-  background: #000000;
-  border: 1px dashed #f97316;
-  color: #eab308; /* Жовтий текст коду */
-  font-size: 1.8rem;
-  font-weight: 900;
-  padding: 15px;
-  border-radius: 12px;
-  margin-bottom: 25px;
-  user-select: all; /* Виділяється одним кліком */
-  letter-spacing: 2px;
-}
-
-/* =========================================
-   КНОПКИ ДІЙ (ОРАНЖЕВО-ЖОВТА ТЕМА)
-   ========================================= */
-.btn-primary {
-  width: 100%;
-  max-width: 400px;
-  padding: 22px;
-  border-radius: 20px;
-  border: none;
-  background: linear-gradient(135deg, #f97316 0%, #eab308 100%); /* Вогняний градієнт */
-  color: #000000;
-  font-size: 1.5rem;
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 2px;
-  cursor: pointer;
-  box-shadow: 0 10px 25px rgba(249, 115, 22, 0.3);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  margin-bottom: 20px;
-  text-align: center;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-
-  &:hover:not(:disabled) {
-    box-shadow: 0 15px 35px rgba(249, 115, 22, 0.5);
-    transform: translateY(-2px);
-  }
-
-  &:active:not(:disabled) {
-    transform: scale(0.97);
-    box-shadow: 0 5px 15px rgba(249, 115, 22, 0.3);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-    background: #3f3f46;
-    color: #a1a1aa;
+  &.inactive-square {
+    border-color: var(--border-main);
+    background: var(--bg-card);
+    color: var(--text-muted);
     box-shadow: none;
-  }
-}
-
-.btn-secondary {
-  width: 100%;
-  max-width: 400px;
-  padding: 18px 50px;
-  font-size: 1.3rem;
-  background: #18181b;
-  color: #a1a1aa;
-  border: 1px solid #3f3f46;
-  border-radius: 18px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  text-align: center;
-
-  &:hover:not(:disabled) {
-    background: #27272a;
-    color: #f97316; /* Текст стає помаранчевим при наведенні */
-    border-color: #f97316;
-  }
-
-  &:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
+    &:active { background: var(--bg-hover); }
   }
 }
 
 /* =========================================
-   СТАТУСИ ТА АНІМАЦІЇ
+   7. КНОПКИ ВЕРХНЕЙ НАВИГАЦИИ (ФИКС)
    ========================================= */
-.status-huge-text {
-  font-size: 4rem;
-  font-weight: 900;
-  text-align: center;
-  letter-spacing: 2px;
-  text-transform: uppercase;
-
-  &.waiting { color: #ef4444; animation: pulse-orange 2s infinite; }
-  &.processing { color: #f97316; animation: pulse-orange 1.5s infinite; }
-  &.success { color: #10b981; }
-  &.error { color: #ef4444; }
-}
-
-/* =========================================
-   КНОПКИ НАВІГАЦІЇ (КУТОВІ) ТА СЕЛЕКТИ
-   ========================================= */
+.nav-top-left-btn,
 .nav-top-right-btn {
   position: absolute;
   top: 30px;
-  right: 30px;
   padding: 16px 32px;
   font-size: 1.3rem;
   font-weight: 700;
   border-radius: 16px;
-  border: none;
+  border: 2px solid var(--border-main);
+  background: var(--bg-card);
+  color: var(--text-main);
   cursor: pointer;
   transition: all 0.2s ease;
   z-index: 100;
   text-transform: uppercase;
 
-  &.battery-link {
-    background: linear-gradient(135deg, #eab308 0%, #ca8a04 100%); /* Підігнано під індустріальний стиль */
-    color: #000;
-    box-shadow: 0 10px 20px rgba(234, 179, 8, 0.3);
-  }
-
-  &.back-link {
-    background: #27272a;
-    color: #f4f4f5;
+  &:hover {
+    border-color: var(--accent-main);
+    color: var(--accent-main);
   }
 
   &:active { transform: scale(0.96); }
 }
 
-select.kiosk-input {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
+.nav-top-left-btn {
+  left: 30px;
+}
+
+.nav-top-right-btn {
+  right: 30px;
+
+  &.battery-link {
+    background: var(--accent-main);
+    border-color: var(--accent-main);
+    color: var(--text-dark);
+    box-shadow: 0 10px 20px var(--accent-glow);
+    &:hover {
+      background: var(--accent-hover);
+      color: var(--text-dark);
+    }
+  }
 }
 
 /* =========================================
-   ЕКРАН БАТАРЕЙ (Компактний вигляд)
+   8. ЕКРАН БАТАРЕЙ (ФИКС)
    ========================================= */
 .battery-screen {
   padding-top: 10px;
-
-  .screen-title {
-    margin-bottom: 30px;
-  }
 }
 
 .battery-grid {
@@ -447,18 +340,6 @@ select.kiosk-input {
     height: 120px;
     border-radius: 28px;
   }
-
-  .inactive-square {
-    background: #18181b;
-    border: 3px solid #3f3f46;
-    box-shadow: none;
-    color: #71717a;
-
-    &:active {
-      transform: scale(0.97);
-      background: #27272a;
-    }
-  }
 }
 
 .battery-controls-wrapper {
@@ -468,6 +349,7 @@ select.kiosk-input {
   align-items: flex-end;
   width: 100%;
   margin-bottom: 40px;
+  flex-direction: row; /* ВОЗВРАЩАЕМ ГОРИЗОНТАЛЬНЫЙ РЯД */
 
   .print-settings-group {
     margin-bottom: 0;
@@ -488,56 +370,32 @@ select.kiosk-input {
 }
 
 /* =========================================
-   АДАПТИВНІСТЬ ДЛЯ СМАРТФОНІВ ТА НОУТІВ
+   9. АНИМАЦИИ И АДАПТИВНОСТЬ
    ========================================= */
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 1; text-shadow: 0 0 15px var(--accent-glow); }
+  50% { opacity: 0.7; text-shadow: none; }
+}
+
 @media (max-width: 768px) {
-  .screen-title {
-    font-size: 2.2rem;
-    margin-bottom: 30px;
-  }
-
-  .role-grid {
-    flex-direction: column;
-    gap: 15px;
-    margin-bottom: 30px;
-  }
-
-  .role-square {
-    max-width: 100%;
-    aspect-ratio: auto;
-    height: 100px;
-    font-size: 2rem;
-  }
-
-  .kiosk-input {
-    font-size: 2.5rem;
-    padding: 10px;
-  }
-
-  .kiosk-input-small {
-    width: 100%;
-    max-width: 250px;
-  }
-
-  .status-huge-text {
-    font-size: 2.5rem;
-  }
-
-  .nav-top-right-btn {
-    top: 15px;
-    right: 15px;
-    padding: 10px 20px;
-    font-size: 1rem;
-  }
+  .screen-title { font-size: 2.2rem; margin-bottom: 30px; }
+  .role-grid { flex-direction: column; gap: 15px; margin-bottom: 30px; }
+  .role-square { max-width: 100%; height: 100px; font-size: 2rem; }
+  .kiosk-input { font-size: 2.5rem; padding: 10px; }
+  .kiosk-input-small { width: 100%; max-width: 250px; }
+  .status-huge-text { font-size: 2.5rem; }
+  .nav-top-left-btn { left: 15px; top: 15px; padding: 10px 20px; font-size: 1rem; }
+  .nav-top-right-btn { right: 15px; top: 15px; padding: 10px 20px; font-size: 1rem; }
+  .btn-primary, .btn-secondary { font-size: 1.2rem; padding: 18px; }
 
   .battery-controls-wrapper {
     flex-direction: column;
     align-items: center;
     gap: 20px;
-  }
-
-  .btn-primary, .btn-secondary {
-    font-size: 1.2rem;
-    padding: 18px;
   }
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import ForemanDashboard from './ForemanDashboard';
+import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 
 export default function ForemanDashboardDirect() {
     const navigate = useNavigate();

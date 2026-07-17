@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { authApi } from '../api/authService';
+import { authApi } from '@/api/authService';
 
 export type AuthStatus = 'checking' | 'needs_interaction' | 'success' | 'error';
 
