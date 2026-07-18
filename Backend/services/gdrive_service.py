@@ -1,6 +1,6 @@
 import os
 import io
-from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
@@ -18,7 +18,7 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
         return None
 
     try:
-        creds = service_account.Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
+        creds = Credentials.from_authorized_user_file('token.json', SCOPES)
         service = build('drive', 'v3', credentials=creds)
 
         file_metadata = {
