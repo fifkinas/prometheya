@@ -142,7 +142,8 @@ async def daily_midnight_export():
     db = SessionLocal()
     try:
         # О 00:00 зміна, яку ми маємо закрити, була "вчора"
-        target_date = date.today() - timedelta(days=1)
+        # target_date = date.today() - timedelta(days=1)
+        target_date = date.today()  # ДЛЯ ТЕСТА: Ищем за сегодня!
         closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
 
         if not closed_shifts:
@@ -232,7 +233,8 @@ async def daily_midnight_export():
 def start_scheduler():
     scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
-    scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0))
+    #scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0))
+    scheduler.add_job(daily_midnight_export, CronTrigger(minute="*")) # ДЛЯ ТЕСТА: Каждую минуту!
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")

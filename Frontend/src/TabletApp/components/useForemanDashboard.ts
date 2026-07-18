@@ -12,26 +12,22 @@ export const getWorkerSpec = (w: any): string => {
     return spec.toUpperCase();
 };
 
-interface UseForemanProps {
-    workersList: WorkerInfo[];
-    activeOrders: OrderInfo[];
-}
-
-export function useForemanDashboard({ workersList, activeOrders }: UseForemanProps) {
-    // --- СИСТЕМНЫЕ СОСТОЯНИЯ ---
-    const [currentShiftId, setCurrentShiftId] = usePersistentState<number | null>('activeShiftId', null);
+export function useForemanDashboard({ workersList, activeOrders }: any) {
+    // ==========================================
+    // 1. ДАННЫЕ С СЕРВЕРА (НЕ КЭШИРУЕМ!)
+    // ==========================================
+    const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed'>('draft');
-    const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
-    const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
+    const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string }>>({});
+    const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
 
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
     const [localOrders, setLocalOrders] = useState<OrderInfo[]>(Array.isArray(activeOrders) ? activeOrders : []);
-
-    const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string }>>({});
     const [attendanceFetched, setAttendanceFetched] = useState(false);
-    const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
 
-    // --- ПОЛЬЗОВАТЕЛЬСКИЕ СОСТОЯНИЯ (КЭШИРУЕМЫЕ) ---
+    // ==========================================
+    // 2. ПОЛЬЗОВАТЕЛЬСКИЙ ВВОД (КЭШИРУЕМ!)
+    // ==========================================
     const [foremanStep, setForemanStep] = usePersistentState<'ATTENDANCE' | 'WORK_LOGS'>('foreman_step', 'ATTENDANCE');
     const [searchQuery, setSearchQuery] = usePersistentState<string>('foreman_search', '');
     const [showPresent, setShowPresent] = usePersistentState<boolean>('foreman_show_present', true);
@@ -43,10 +39,13 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
     const [taskType, setTaskType] = usePersistentState<TaskType>('foreman_task_type', 'Пайка');
     const [taskAmount, setTaskAmount] = usePersistentState<string>('foreman_task_amount', '1');
 
+    const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
+    const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
+
     const safeWorkers = Array.isArray(localWorkers) ? localWorkers : [];
     const safeOrders = Array.isArray(localOrders) ? localOrders : [];
 
-    // Инициализация списков
+    // --- ЗАГРУЗКА РАБОЧИХ И ЗАКАЗОВ ---
     useEffect(() => {
         if (!Array.isArray(workersList) || workersList.length === 0) {
             fetch('/api/v1/foreman/workers', { credentials: 'include' })
@@ -63,12 +62,14 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
         } else setLocalOrders(activeOrders);
     }, [workersList, activeOrders]);
 
-    // Загрузка активной смены
+    // --- ЗАГРУЗКА АКТИВНОЙ СМЕНЫ ИЗ БД ---
     useEffect(() => {
         fetch(`/api/v1/foreman/shift/current?t=${Date.now()}`, { credentials: 'include' })
             .then(async res => {
                 if (!res.ok) {
-                    console.error("Помилка завантаження зміни з бекенду");
+                    const err = await res.json().catch(() => ({}));
+                    // 🔥 ВЫВОДИМ ОШИБКУ ПРЯМО НА ЭКРАН, ЕСЛИ СЛЕТЕЛА АВТОРИЗАЦИЯ
+                    setStatusMsg({ text: `❌ Помилка сервера: ${err.detail || res.status}. Можливо, злетіла авторизація. Натисніть "Вийти" та увійдіть знову.`, type: 'error' });
                     return null;
                 }
                 return res.json();
@@ -89,10 +90,13 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
                 }
                 setAttendanceFetched(true);
             })
-            .catch(() => setAttendanceFetched(true));
+            .catch(e => {
+                setStatusMsg({ text: `❌ Помилка мережі: ${e.message}`, type: 'error' });
+                setAttendanceFetched(true);
+            });
     }, []);
 
-    // Авто-выбор селектов
+    // Авто-выбор фильтров и селектов
     useEffect(() => {
         if (safeWorkers.length > 0 && attendanceFetched) {
             if (Object.keys(activeFilters).length === 0) {
@@ -105,7 +109,11 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
         }
     }, [safeWorkers, safeOrders, attendanceFetched]);
 
-    // --- ФУНКЦИИ ---
+
+    // ==========================================
+    // ФУНКЦИИ УПРАВЛЕНИЯ
+    // ==========================================
+
     const toggleAttendance = async (workerId: number) => {
         const isCurrentlyPresent = attendance[workerId]?.isPresent ?? true;
         const newIsPresent = !isCurrentlyPresent;
@@ -123,26 +131,28 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
         }
     };
 
-    // 🔥 ИСПРАВЛЕНИЕ: Безопасное обновление часов без потери флага isPresent
+    // 🔥 ЖЕЛЕЗОБЕТОННЫЙ ВВОД ЧАСОВ (Человек больше не исчезнет при стирании цифры)
     const handleHoursChange = (workerId: number, value: string) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 8 };
-            if (value === '') {
-                return { ...prev, [workerId]: { ...current, hours: '' } };
+            let newHours: number | string = '';
+
+            if (value !== '') {
+                newHours = Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24);
             }
-            const parsed = Math.min(parseInt(value.replace(/\D/g, ''), 10), 24);
-            return { ...prev, [workerId]: { ...current, hours: parsed } };
+
+            // Жестко копируем isPresent, чтобы он никуда не делся
+            return { ...prev, [workerId]: { isPresent: current.isPresent, hours: newHours } };
         });
     };
 
-    // 🔥 ИСПРАВЛЕНИЕ: Безопасный блюр с подстановкой дефолтной единицы
     const handleHoursBlur = async (workerId: number) => {
         const current = attendance[workerId] || { isPresent: true, hours: 8 };
         let finalHours = current.hours;
 
         if (finalHours === '' || finalHours === 0 || finalHours === '0') {
             finalHours = 1;
-            setAttendance(prev => ({ ...prev, [workerId]: { ...current, hours: 1 } }));
+            setAttendance(prev => ({ ...prev, [workerId]: { isPresent: current.isPresent, hours: 1 } }));
         }
 
         if (currentShiftId && current.isPresent) {
@@ -157,7 +167,7 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
 
     const addWorkLog = async () => {
         if (!selectedWorker || !selectedOrder || !taskAmount || !currentShiftId) {
-            setStatusMsg({ text: '❌ Відсутні дані! Зачекайте завантаження.', type: 'error' });
+            setStatusMsg({ text: '❌ Відсутні дані або ID зміни. Зачекайте завантаження.', type: 'error' });
             return;
         }
 
@@ -178,6 +188,8 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
             if (data.status === 'success') {
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
                 setTaskAmount('1');
+            } else {
+                setStatusMsg({ text: `❌ Помилка: ${data.detail || 'Невідома помилка'}`, type: 'error' });
             }
         } catch (e) {
             setStatusMsg({ text: '❌ Помилка збереження виробітку', type: 'error' });
@@ -194,9 +206,8 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
     };
 
     const executeCloseShift = async () => {
-        // Защита от пустого ID
         if (!currentShiftId) {
-            setStatusMsg({ text: '❌ Відсутній ID зміни. Оновіть сторінку.', type: 'error' });
+            setStatusMsg({ text: '❌ Відсутній ID зміни. Натисніть "Вийти з панелі" та увійдіть знову.', type: 'error' });
             setModalConfig({ show: false, type: 'initial' });
             return;
         }
@@ -210,17 +221,10 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
 
             if (res.ok && data.status === 'success') {
                 setShiftStatus('closed');
-
-                // Очищаем локальные формы
-                localStorage.removeItem('activeShiftId');
-                localStorage.removeItem('foreman_task_amount');
-                localStorage.removeItem('foreman_search');
                 setTaskAmount('1');
                 setSearchQuery('');
-
                 setStatusMsg({ text: '✅ УСПІШНО! Звіт збережено в БД та на Google Drive.', type: 'success' });
             } else {
-                // 🔥 ИСПРАВЛЕНИЕ: Безопасный парсинг ошибок FastAPI (массивы)
                 const errorDetail = data.detail
                     ? (typeof data.detail === 'object' ? JSON.stringify(data.detail) : data.detail)
                     : (data.error || 'Не вдалося зберегти');
@@ -251,7 +255,7 @@ export function useForemanDashboard({ workersList, activeOrders }: UseForemanPro
         state: {
             shiftStatus, modalConfig, statusMsg, foremanStep, searchQuery, showPresent, showAbsent,
             activeFilters, selectedWorker, selectedOrder, taskType, taskAmount, workLogs, attendance,
-            safeWorkers, safeOrders
+            safeWorkers, safeOrders, currentShiftId
         },
         actions: {
             setModalConfig, setForemanStep, setSearchQuery, setShowPresent, setShowAbsent,

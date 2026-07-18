@@ -5,12 +5,10 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
 
-SCOPES = ['https://www.googleapis.com/auth/drive.file']
-# Шлях до твого JSON-ключа (має лежати в папці Backend)
+SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive']
 SERVICE_ACCOUNT_FILE = 'credentials.json'
 
 def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str):
-    """Завантажує файл на Google Drive і повертає посилання"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано GOOGLE_DRIVE_FOLDER_ID в .env!")
         return None
@@ -20,34 +18,41 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
         return None
 
     try:
-        # Авторизація за допомогою JSON-ключа
-        creds = service_account.Credentials.from_service_account_file(
-            SERVICE_ACCOUNT_FILE, scopes=SCOPES)
-
+        creds = service_account.Credentials.from_service_account_file(SERVICE_ACCOUNT_FILE, scopes=SCOPES)
         service = build('drive', 'v3', credentials=creds)
 
-        # Метадані файлу (назва і в яку папку покласти)
         file_metadata = {
             'name': file_name,
             'parents': [folder_id]
         }
 
-        # Створюємо медіа-об'єкт для завантаження
         media = MediaIoBaseUpload(
             file_buffer,
             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             resumable=True
         )
 
-        # Завантажуємо на диск (запитуємо ID та посилання для перегляду)
+        # 🔥 ДОДАНО: supportsAllDrives=True - це ключ до обходу помилки квот у Google
         file = service.files().create(
             body=file_metadata,
             media_body=media,
-            fields='id, webViewLink'
+            fields='id, webViewLink',
+            supportsAllDrives=True
         ).execute()
 
         link = file.get('webViewLink')
         logger.info(f"[GDRIVE] Файл успішно завантажено. Посилання: {link}")
+
+        # Відкриваємо доступ за посиланням (щоб ти міг його читати з будь-якого пристрою)
+        try:
+            service.permissions().create(
+                fileId=file.get('id'),
+                body={'type': 'anyone', 'role': 'reader'},
+                supportsAllDrives=True
+            ).execute()
+        except Exception as perm_err:
+            logger.warning(f"[GDRIVE] Не вдалося відкрити доступ за посиланням: {perm_err}")
+
         return link
 
     except Exception as e:
