@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, cast, Date
+from pydantic import BaseModel
 
 from core import crud
 from database.config import get_db
@@ -14,26 +15,23 @@ from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, Produc
 from core.security import RequirePermission, Permission
 from services.excel_service import KYIV_TZ, create_excel_response
 
-# Убираем глобальную зависимость, чтобы вешать права на каждый эндпоинт точечно
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
+# Схема для оновлення спеціальності
+class SpecUpdate(BaseModel):
+    specialization: str
 
 # ==========================================
-# 1. ЛИДЕРБОРД (ДЛЯ КАБИНЕТА АДМИНА НА ТЕЛЕФОНЕ)
+# 1. ЛИДЕРБОРД ТА УПРАВЛІННЯ ПРАЦІВНИКАМИ
 # ==========================================
 @router.get("/leaderboard")
-def get_leaderboard(
-        db: Session = Depends(get_db),
-):
+def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        today_date = datetime.now().date()
-
-        workers = db.query(Worker).filter(~Worker.system_role.in_(["sub_admin", "super_admin"])).all()
-
-        # 2. Считаем, кто сколько напечатал ИМЕННО СЕГОДНЯ
         today_start = datetime.combine(datetime.now().date(), datetime.min.time())
 
-        # Считаем логи строго от начала сегодняшнего дня
+        # 🔥 НАДІЙНИЙ ПОШУК: Беремо всіх, крім адмінів (notin_ працює безвідмовно)
+        workers = db.query(Worker).filter(Worker.system_role.notin_(["sub_admin", "super_admin"])).all()
+
         today_logs = db.query(
             PrintLog.worker_id,
             func.sum(PrintLog.amount).label('total')
@@ -41,25 +39,40 @@ def get_leaderboard(
             PrintLog.timestamp >= today_start
         ).group_by(PrintLog.worker_id).all()
 
-        # Превращаем в удобный словарь: {worker_id: 150_наклеек}
         logs_dict = {log.worker_id: log.total for log in today_logs}
 
         leaderboard = []
         for w in workers:
             leaderboard.append({
+                "id": w.id,  # Додали ID для запитів
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
-                "today_total": logs_dict.get(w.id, 0) # Если не печатал, будет 0
+                "specialization": w.specialization or "", # Порожній рядок = Без спеціальності
+                "today_total": logs_dict.get(w.id, 0)
             })
 
-        # 3. Сортируем от лучших к худшим (кто больше напечатал, тот выше)
-        leaderboard.sort(key=lambda x: x["today_total"], reverse=True)
+        leaderboard.sort(key=lambda x: x["full_name"]) # Тепер сортуємо за алфавітом для зручності пошуку
 
         return {"status": "success", "data": leaderboard}
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+@router.put("/worker/{worker_id}/specialization")
+def update_worker_specialization(
+        worker_id: int,
+        data: SpecUpdate,
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))
+):
+    worker = db.query(Worker).filter(Worker.id == worker_id).first()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    worker.specialization = data.specialization if data.specialization else None
+    db.commit()
+    return {"status": "success"}
 
 # ==========================================
 # 2. ЭКСПОРТ В EXCEL (ДЛЯ СКАЧИВАНИЯ ОТЧЕТОВ)
