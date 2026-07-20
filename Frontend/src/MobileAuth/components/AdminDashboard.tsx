@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 
 interface WorkerStats {
     unique_code: string;
@@ -15,7 +14,6 @@ interface AdminDashboardProps {
 }
 
 export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
-    const navigate = useNavigate();
     const [leaderboard, setLeaderboard] = useState<WorkerStats[]>([]);
     const [search, setSearch] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -48,7 +46,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             }
 
             if (!res.ok) {
-                alert('Змін за обрану дату не знайдено!');
+                alert('Закритих змін за обрану дату не знайдено!');
                 setIsDownloading(false);
                 return;
             }
@@ -93,25 +91,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             </div>
 
-            <div style={{ background: '#18181b', padding: '20px', borderRadius: '15px', marginBottom: '20px', border: '1px solid #27272a' }}>
-                <h2 style={{ fontSize: '1.2rem', color: '#fff', marginBottom: '15px', marginTop: 0 }}>📊 Аналітика зміни (Excel)</h2>
-                <div style={{ display: 'flex', gap: '10px' }}>
-                    <input
-                        type="date"
-                        value={reportDate}
-                        onChange={(e) => setReportDate(e.target.value)}
-                        style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', fontSize: '1rem', outline: 'none' }}
-                    />
-                    <button
-                        onClick={downloadExcelReport}
-                        disabled={isDownloading}
-                        style={{ padding: '0 20px', borderRadius: '10px', background: isDownloading ? '#3f3f46' : '#10b981', color: '#fff', border: 'none', fontSize: '1rem', fontWeight: 'bold', cursor: isDownloading ? 'not-allowed' : 'pointer', transition: 'all 0.2s' }}
-                    >
-                        {isDownloading ? '⏳...' : 'ЗАВАНТАЖИТИ'}
-                    </button>
-                </div>
-            </div>
-
+            {/* ПОШУК І СПИСОК ПРАЦІВНИКІВ ЗВЕРХУ */}
             <div className="admin-controls">
                 <input
                     className="mobile-input search-input"
@@ -148,18 +128,41 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 )}
             </div>
 
-            <button className="print-now-btn admin-btn" onClick={() => onPrintClick()}>
+            {/* КНОПКА ДРУКУ ДЛЯ СЕБЕ */}
+            <button
+                className="print-now-btn admin-btn"
+                style={{ position: 'relative', transform: 'none', bottom: 'auto', left: 'auto', width: '100%', marginBottom: '30px' }}
+                onClick={() => onPrintClick()}
+            >
                 ДРУКУВАТИ ДЛЯ СЕБЕ
             </button>
 
-            {/* ФІКС КНОПКИ: Змінили клас на btn-primary, щоб вона не відлітала */}
-            <button
-                className="btn-primary"
-                style={{ marginTop: '15px', backgroundColor: '#3b82f6', width: '100%' }}
-                onClick={() => navigate('/')}
-            >
-                ⚙️ ВІДКРИТИ ПАНЕЛЬ БРИГАДИРА
-            </button>
+            {/* 🔥 АНАЛІТИКА ЛИШЕ ДЛЯ СУПЕРАДМІНА І В САМОМУ НИЗУ В ЧОРНО-ЖОВТОМУ СТИЛІ */}
+            {role === 'super_admin' && (
+                <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)' }}>
+                    <h2 style={{ fontSize: '1.4rem', color: '#eab308', marginBottom: '10px', marginTop: 0, textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px', textAlign: 'center' }}>
+                        📊 Глобальна Аналітика
+                    </h2>
+                    <p style={{ color: '#a1a1aa', fontSize: '1rem', marginBottom: '25px', textAlign: 'center' }}>
+                        Вивантаження зведеного звіту у форматі Excel.
+                    </p>
+                    <div style={{ display: 'flex', gap: '15px', flexDirection: 'column' }}>
+                        <input
+                            type="date"
+                            value={reportDate}
+                            onChange={(e) => setReportDate(e.target.value)}
+                            style={{ width: '100%', padding: '18px', borderRadius: '12px', border: '1px solid #3f3f46', background: '#09090b', color: '#fff', fontSize: '1.2rem', outline: 'none', boxSizing: 'border-box', textAlign: 'center' }}
+                        />
+                        <button
+                            onClick={downloadExcelReport}
+                            disabled={isDownloading}
+                            style={{ width: '100%', padding: '20px', borderRadius: '12px', background: isDownloading ? '#3f3f46' : '#eab308', color: isDownloading ? '#a1a1aa' : '#000', border: 'none', fontSize: '1.2rem', fontWeight: '900', cursor: isDownloading ? 'not-allowed' : 'pointer', transition: 'all 0.2s', textTransform: 'uppercase' }}
+                        >
+                            {isDownloading ? '⏳ ФОРМУВАННЯ...' : 'ЗАВАНТАЖИТИ EXCEL'}
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

@@ -28,8 +28,7 @@ def get_leaderboard(
     try:
         today_date = datetime.now().date()
 
-        # 1. Берем всех обычных рабочих (админов в рейтинге не показываем)
-        workers = db.query(Worker).filter(Worker.system_role == 'worker').all()
+        workers = db.query(Worker).filter(Worker.system_role.notin_(['sub_admin', 'super_admin'])).all()
 
         # 2. Считаем, кто сколько напечатал ИМЕННО СЕГОДНЯ
         today_start = datetime.combine(datetime.now().date(), datetime.min.time())
@@ -147,7 +146,6 @@ async def export_stats(
     return await create_excel_response(stats, "factory_stats")
 
 
-# --- НОВОЕ: ОТЧЕТ ПО СМЕНЕ БРИГАДИРА (ЯВКА + ВЫРАБОТКА И ФИНАНСЫ) ---
 @router.get("/export/daily_shift")
 async def export_daily_shift(
         target_date: date,
@@ -155,63 +153,94 @@ async def export_daily_shift(
         # Пускает только тех, у кого есть право скачивать Excel (Владельцы/Админы)
         current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
 ):
-    # 1. Ищем смены за выбранный день
-    shifts = db.query(Shift).filter(Shift.date == target_date).all()
+    # 1. Шукаємо ТІЛЬКИ ЗАКРИТІ зміни за обраний день
+    shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == 'closed').all()
     if not shifts:
-        raise HTTPException(status_code=404, detail="Змін за цю дату не знайдено")
+        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
 
     shift_ids = [s.id for s in shifts]
 
-    # 2. Формируем данные по явке
-    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id) \
-        .filter(Attendance.shift_id.in_(shift_ids)).all()
+    # 2. Формуємо консолідовані дані по явці (щоб не було дублів, якщо людину відмітили 2 бригадири)
+    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
-    att_data = []
+    consolidated_att = {}
     for att, worker in attendances:
-        att_data.append({
-            "Працівник": worker.full_name,
-            "Роль": worker.system_role,
-            "Присутність": "Так" if att.is_present else "Ні"
-        })
+        if worker.id not in consolidated_att:
+            consolidated_att[worker.id] = {
+                "Працівник": worker.full_name,
+                "Спеціалізація": worker.specialization or worker.system_role,
+                "is_present": att.is_present,
+                "hours": att.hours
+            }
+        else:
+            # Злиття (беремо максимум годин і пріоритет присутності)
+            consolidated_att[worker.id]["is_present"] = consolidated_att[worker.id]["is_present"] or att.is_present
+            consolidated_att[worker.id]["hours"] = max(consolidated_att[worker.id]["hours"], att.hours)
 
-    # 3. Формируем данные по выработке с разделением финансов
-    work_logs = db.query(WorkLog, Worker, ProductionOrder) \
-        .join(Worker, WorkLog.worker_id == Worker.id) \
-        .join(ProductionOrder, WorkLog.order_id == ProductionOrder.id) \
-        .filter(WorkLog.shift_id.in_(shift_ids)).all()
+    att_data = [
+        {
+            "Працівник": data["Працівник"],
+            "Спеціалізація": data["Спеціалізація"],
+            "Присутність": "Так" if data["is_present"] else "Ні",
+            "Години": data["hours"] if data["is_present"] else "-"
+        }
+        for data in consolidated_att.values()
+    ]
+
+    # 3. Формуємо дані по виробітку (фінанси поки що вимкнуті для простоти, тільки кількість)
+    work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
 
     log_data = []
     for log, worker, order in work_logs:
-        # В будущем эти константы можно будет вынести в таблицу ProductionOrder или Settings
-        base_unit_price = 150  # Общая стоимость закрытия единицы (₴)
-        worker_compensation = 100 # Зарплата за единицу (₴)
-        owner_margin = base_unit_price - worker_compensation # Прибыль/Маржа (₴)
-
+        task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         log_data.append({
             "Працівник": worker.full_name,
             "Замовлення": order.order_number,
-            "Тип роботи": log.task_type,
-            "Кількість (шт)": log.amount,
-            "Компенсація робітнику (₴)": log.amount * worker_compensation,
-            "Прибуток / Маржа (₴)": log.amount * owner_margin
+            "Тип роботи": task_name,
+            "Кількість (шт)": log.amount
         })
 
-    # 4. Собираем многостраничный Excel-файл прямо в памяти
+    # 4. Збираємо красивий Excel у стилі Senior-розробки[cite: 1]
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        # Лист 1: Явка
-        pd.DataFrame(att_data if att_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Явка", index=False)
-        # Лист 2: Выработка и финансы
-        pd.DataFrame(log_data if log_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Виробіток", index=False)
+        df_att = pd.DataFrame(att_data if att_data else [{"Info": "Немає даних"}])
+        df_log = pd.DataFrame(log_data if log_data else [{"Info": "Немає даних"}])
 
-        # Авто-расширение колонок для красоты
-        for sheet in writer.sheets.values():
-            sheet.set_column('A:F', 22)
+        df_att.to_excel(writer, sheet_name="Явка", index=False)
+        df_log.to_excel(writer, sheet_name="Виробіток", index=False)
+
+        workbook = writer.book
+        worksheet_att = writer.sheets['Явка']
+        worksheet_log = writer.sheets['Виробіток']
+
+        # Створюємо стилі
+        header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#FFC000', 'border': 1})
+        cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
+        cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
+        format_yes = workbook.add_format({'bg_color': '#D4EDDA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
+        format_no = workbook.add_format({'bg_color': '#F8D7DA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
+
+        # Застосування до аркуша "Явка"
+        for col_num, value in enumerate(df_att.columns.values):
+            worksheet_att.write(0, col_num, value, header_format)
+
+        worksheet_att.set_column('A:A', 35, cell_left)
+        worksheet_att.set_column('B:D', 20, cell_center)
+
+        if att_data:
+            worksheet_att.conditional_format(f'C2:C{len(att_data)+1}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
+            worksheet_att.conditional_format(f'C2:C{len(att_data)+1}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
+
+        # Застосування до аркуша "Виробіток"
+        for col_num, value in enumerate(df_log.columns.values):
+            worksheet_log.write(0, col_num, value, header_format)
+
+        worksheet_log.set_column('A:B', 30, cell_left)
+        worksheet_log.set_column('C:D', 18, cell_center)
 
     output.seek(0)
-
-    # 5. Отдаем файл клиенту
     headers = {'Content-Disposition': f'attachment; filename="Shift_Report_{target_date}.xlsx"'}
+
     return StreamingResponse(
         output,
         headers=headers,
