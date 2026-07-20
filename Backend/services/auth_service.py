@@ -7,7 +7,6 @@ from core.schemas import WorkerRegistration
 from core.crud import get_next_worker_code, get_worker_by_contact
 from services.ws_manager import manager
 
-# Утилита изолирована
 def hash_pin(pin: str) -> str:
     return hashlib.sha256(pin.encode()).hexdigest()
 
@@ -47,13 +46,8 @@ async def process_login(session_id: str, contact_info: str, pin_code: str | None
     if not worker:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
-    # СЕКЬЮРИТИ: Проверяем PIN-код ТОЛЬКО у руководства!
-    if worker.system_role in ["sub_admin", "super_admin"]:
-        if not pin_code:
-            raise HTTPException(status_code=400, detail="Введіть PIN-код!")
-
-        if worker.pin_code != hash_pin(pin_code) and worker.pin_code != pin_code:
-            raise HTTPException(status_code=403, detail="Невірний PIN-код!")
+    # 🔥 ВИРІЗАНО: Перевірку PIN-коду! Мобільний вхід (з телефону) здійснюється лише за номером.
+    # PIN-код перевіряється тільки при вході на робочому Планшеті (це робить інший сервіс - foreman_service).
 
     try:
         if session_id:

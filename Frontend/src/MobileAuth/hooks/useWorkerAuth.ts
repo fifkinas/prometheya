@@ -27,7 +27,7 @@ export function useWorkerAuth(sessionId: string | null) {
                     setStatus('needs_interaction');
                 } else {
                     setStatus('error');
-                    setMessage(data.message || 'Помилка сесії');
+                    setMessage(data.detail || data.message || 'Помилка сесії');
                 }
             })
             .catch(() => {
@@ -46,13 +46,16 @@ export function useWorkerAuth(sessionId: string | null) {
                 body: JSON.stringify({ session_id: sessionId || '', contact_info, pin_code: "" })
             });
             const data = await response.json();
-            if (data.status === 'success') {
+
+            // 🔥 ФІКС: Перевіряємо response.ok
+            if (response.ok && data.status === 'success') {
                 setStatus('success');
                 setWorkerName(data.worker_name);
                 setWorkerNumber(data.worker_id);
                 setRole(data.role);
             } else {
-                alert(data.message || 'Співробітника не знайдено');
+                // 🔥 ФІКС: Читаємо реальну помилку з бекенда (data.detail)
+                alert(data.detail || data.message || 'Співробітника не знайдено');
             }
         } catch {
             alert('Помилка зв\'язку з сервером');
@@ -71,13 +74,15 @@ export function useWorkerAuth(sessionId: string | null) {
                 body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone, pin_code: "" })
             });
             const data = await response.json();
-            if (data.status === 'success') {
+
+            if (response.ok && data.status === 'success') {
                 setStatus('success');
                 setWorkerName(full_name);
                 setWorkerNumber(data.worker_id);
                 setRole(data.role);
             } else {
-                alert(data.message || 'Помилка сервера');
+                // 🔥 ФІКС: Читаємо реальну помилку (напр. "Такий номер вже існує")
+                alert(data.detail || data.message || 'Помилка сервера');
             }
         } catch {
             alert('Не вдалося відправити дані');
