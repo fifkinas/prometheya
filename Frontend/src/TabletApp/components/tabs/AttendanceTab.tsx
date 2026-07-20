@@ -40,7 +40,8 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                                 {att.isPresent && (
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                                         <span style={{ color: '#a1a1aa', fontSize: '1.2rem', textTransform: 'uppercase' }}>Годин:</span>
-                                        <input type="number" min="1" className="kiosk-input" value={att.hours} onChange={(e) => actions.handleHoursChange(w.id, e.target.value)} onBlur={() => actions.handleHoursBlur(w.id)} style={{ width: '80px', height: '50px', fontSize: '2rem', padding: '5px', textAlign: 'center' }} />
+                                        {/* 🔥 ЗМІНЕНО: type="text" замість "number" з inputMode="numeric" */}
+                                        <input type="text" inputMode="numeric" pattern="[0-9]*" className="kiosk-input" value={att.hours} onChange={(e) => actions.handleHoursChange(w.id, e.target.value)} onBlur={() => actions.handleHoursBlur(w.id)} style={{ width: '80px', height: '50px', fontSize: '2rem', padding: '5px', textAlign: 'center' }} />
                                     </div>
                                 )}
                                 <button onClick={() => actions.toggleAttendance(w.id)} style={{ padding: '12px 25px', fontSize: '1.2rem', fontWeight: 'bold', borderRadius: '12px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s', width: '150px' }}>

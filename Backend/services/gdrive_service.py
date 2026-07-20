@@ -5,20 +5,21 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
 
-SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive']
-SERVICE_ACCOUNT_FILE = 'credentials.json'
+SCOPES = ['https://www.googleapis.com/auth/drive.file']
+TOKEN_FILE = 'token.json' # 🔥 ТЕПЕР ШУКАЄМО ПРАВИЛЬНИЙ ФАЙЛ
 
 def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str):
     if not folder_id:
         logger.error("[GDRIVE] Не вказано GOOGLE_DRIVE_FOLDER_ID в .env!")
         return None
 
-    if not os.path.exists(SERVICE_ACCOUNT_FILE):
-        logger.error(f"[GDRIVE] Файл {SERVICE_ACCOUNT_FILE} не знайдено!")
+    # 🔥 ТЕПЕР ПЕРЕВІРЯЄМО НАЯВНІСТЬ token.json
+    if not os.path.exists(TOKEN_FILE):
+        logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
 
     try:
-        creds = Credentials.from_authorized_user_file('token.json', SCOPES)
+        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
         service = build('drive', 'v3', credentials=creds)
 
         file_metadata = {
@@ -32,7 +33,6 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             resumable=True
         )
 
-        # 🔥 ДОДАНО: supportsAllDrives=True - це ключ до обходу помилки квот у Google
         file = service.files().create(
             body=file_metadata,
             media_body=media,
@@ -43,7 +43,6 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
         link = file.get('webViewLink')
         logger.info(f"[GDRIVE] Файл успішно завантажено. Посилання: {link}")
 
-        # Відкриваємо доступ за посиланням (щоб ти міг його читати з будь-якого пристрою)
         try:
             service.permissions().create(
                 fileId=file.get('id'),

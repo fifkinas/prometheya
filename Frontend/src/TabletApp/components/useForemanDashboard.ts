@@ -45,6 +45,16 @@ export function useForemanDashboard({ workersList, activeOrders }: any) {
     const safeWorkers = Array.isArray(localWorkers) ? localWorkers : [];
     const safeOrders = Array.isArray(localOrders) ? localOrders : [];
 
+    // 🔥 АВТОМАТИЧНЕ ЗНИКНЕННЯ ПЛАШКИ УСПІХУ ЧЕРЕЗ 3 СЕКУНДИ
+    useEffect(() => {
+        if (statusMsg.text && statusMsg.type === 'success') {
+            const timer = setTimeout(() => {
+                setStatusMsg({ text: '', type: '' });
+            }, 3000);
+            return () => clearTimeout(timer);
+        }
+    }, [statusMsg]);
+
     // --- ЗАГРУЗКА РАБОЧИХ И ЗАКАЗОВ ---
     useEffect(() => {
         if (!Array.isArray(workersList) || workersList.length === 0) {
@@ -68,7 +78,6 @@ export function useForemanDashboard({ workersList, activeOrders }: any) {
             .then(async res => {
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    // 🔥 ВЫВОДИМ ОШИБКУ ПРЯМО НА ЭКРАН, ЕСЛИ СЛЕТЕЛА АВТОРИЗАЦИЯ
                     setStatusMsg({ text: `❌ Помилка сервера: ${err.detail || res.status}. Можливо, злетіла авторизація. Натисніть "Вийти" та увійдіть знову.`, type: 'error' });
                     return null;
                 }
@@ -131,7 +140,6 @@ export function useForemanDashboard({ workersList, activeOrders }: any) {
         }
     };
 
-    // 🔥 ЖЕЛЕЗОБЕТОННЫЙ ВВОД ЧАСОВ (Человек больше не исчезнет при стирании цифры)
     const handleHoursChange = (workerId: number, value: string) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 8 };
@@ -141,7 +149,6 @@ export function useForemanDashboard({ workersList, activeOrders }: any) {
                 newHours = Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24);
             }
 
-            // Жестко копируем isPresent, чтобы он никуда не делся
             return { ...prev, [workerId]: { isPresent: current.isPresent, hours: newHours } };
         });
     };

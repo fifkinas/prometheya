@@ -31,7 +31,8 @@ export default function WorkLogsTab({ state, actions }: any) {
                     </div>
                     <div>
                         <label className="box-label" style={{ display: 'block', textAlign: 'left' }}>Кількість:</label>
-                        <input className="kiosk-input" type="number" min="1" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px' }} value={state.taskAmount} onChange={e => { const val = e.target.value; if (val === '' || val === '0') actions.setTaskAmount(''); else actions.setTaskAmount(val.replace(/\D/g, '')); }} onBlur={() => { if (!state.taskAmount || parseInt(state.taskAmount) < 1) actions.setTaskAmount('1'); }} />
+                        {/* 🔥 ЗМІНЕНО: type="text" замість "number" з inputMode="numeric" */}
+                        <input className="kiosk-input" type="text" inputMode="numeric" pattern="[0-9]*" style={{ width: '100%', maxWidth: '100%', fontSize: '1.5rem', padding: '15px' }} value={state.taskAmount} onChange={e => { const val = e.target.value; if (val === '' || val === '0') actions.setTaskAmount(''); else actions.setTaskAmount(val.replace(/\D/g, '')); }} onBlur={() => { if (!state.taskAmount || parseInt(state.taskAmount) < 1) actions.setTaskAmount('1'); }} />
                     </div>
                     <button className="btn-primary" style={{ margin: 0, padding: '15px 30px', height: '62px', maxWidth: '100%' }} onClick={actions.addWorkLog}>+ ДОДАТИ</button>
                 </div>
