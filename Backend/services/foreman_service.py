@@ -3,30 +3,38 @@ import hashlib
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
 from fastapi import HTTPException
 from typing import List, Dict
 
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
 from services.telegram_service import send_tg_alert, send_tg_confirmation, notify_admins_about_shift, send_complaint_to_tg
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Словники для сесій та анти-спаму (в идеале перенести в Redis)
+# Словники для сесій та анти-спаму
 auth_sessions: Dict[str, dict] = {}
 rate_limits: Dict[int, List[datetime]] = {}
 failed_attempts: Dict[int, int] = {}
 lockouts: Dict[int, datetime] = {}
 
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
+    """
+    Жорстка фільтрація робітників залежно від спеціалізації бригадира.
+    """
+    # Ховаємо суперадмінів (Директорів) із табеля, щоб вони не світилися як звичайні робітники
     base_query = db.query(Worker).filter(Worker.system_role != 'super_admin')
-    spec = (foreman.specialization or "").lower()
 
-    if "старший пайщик" in spec:
-        return base_query.filter(or_(Worker.specialization == "solderer", Worker.specialization == "Пайщик")).all()
-    if "старший сварщик" in spec:
-        return base_query.filter(or_(Worker.specialization == "welder", Worker.specialization == "Сварщик")).all()
+    spec = foreman.specialization
 
+    # 1. Старші майстри бачать ТІЛЬКИ свою бригаду
+    if spec == "senior_welder":
+        return base_query.filter(Worker.specialization == "welder").all()
+
+    if spec == "senior_solderer":
+        return base_query.filter(Worker.specialization == "solderer").all()
+
+    # 2. Керівництво (shift_supervisor, group_leader, product_engineer, industrial_engineer)
+    # бачать УСІХ доступних робітників.
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
@@ -44,9 +52,15 @@ def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
 
 def process_auth_request(foreman_code: str, pin_code: str, db: Session, background_tasks) -> str:
     foreman = db.query(Worker).filter(Worker.unique_code == foreman_code).first()
-    if not foreman: raise HTTPException(status_code=404, detail="Невірний номер")
-    if foreman.system_role not in ["sub_admin", "super_admin"]: raise HTTPException(status_code=403, detail="Доступ заборонено")
-    if not foreman.tg_chat_id: raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
+    if not foreman:
+        raise HTTPException(status_code=404, detail="Невірний номер")
+
+    # Перевірка базового доступу: Тільки керівництво (sub_admin / super_admin) має право входу в Панель
+    if foreman.system_role not in ["sub_admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Доступ заборонено. Тільки для керівництва.")
+
+    if not foreman.tg_chat_id:
+        raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
     # Анти-брутфорс
     if foreman.id in lockouts:
@@ -60,9 +74,11 @@ def process_auth_request(foreman_code: str, pin_code: str, db: Session, backgrou
     now = datetime.now()
     rate_limits.setdefault(foreman.id, [])
     rate_limits[foreman.id] = [t for t in rate_limits[foreman.id] if now - t < timedelta(minutes=30)]
-    if len(rate_limits[foreman.id]) >= 5: raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
+    if len(rate_limits[foreman.id]) >= 5:
+        raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
     rate_limits[foreman.id].append(now)
 
+    # Перевірка PIN (тільки для керівників у Панелі Бригадира)
     hashed_input_pin = hashlib.sha256(pin_code.encode()).hexdigest()
 
     if foreman.pin_code != hashed_input_pin and foreman.pin_code != pin_code:
@@ -82,7 +98,8 @@ def process_auth_request(foreman_code: str, pin_code: str, db: Session, backgrou
 
 def check_auth_session_status(session_id: str, db: Session):
     session = auth_sessions.get(session_id)
-    if not session: raise HTTPException(status_code=404, detail="Сесія закінчилась")
+    if not session:
+        raise HTTPException(status_code=404, detail="Сесія закінчилась")
     worker = None
     if session["status"] == "approved":
         worker = db.query(Worker).filter(Worker.id == session["foreman_id"]).first()
@@ -96,9 +113,11 @@ def confirm_session(session_id: str):
 
 def get_or_create_shift(worker_code: str, db: Session):
     foreman = db.query(Worker).filter(Worker.unique_code == worker_code).first()
-    if not foreman: raise HTTPException(status_code=403, detail="Не авторизовано")
+    if not foreman:
+        raise HTTPException(status_code=403, detail="Не авторизовано")
 
     today = date.today()
+    # Отримуємо ЛИШЕ тих робітників, яких дозволено бачити цьому керівнику
     allowed_workers = get_allowed_workers(db, foreman)
 
     try:

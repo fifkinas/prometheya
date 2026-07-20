@@ -2,14 +2,34 @@ import { useState, useEffect, useMemo } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
 
+// 🔥 ПОВНИЙ СЛОВНИК ТВОЇХ СПЕЦІАЛІЗАЦІЙ
+export const ROLE_TRANSLATIONS: Record<string, string> = {
+    'solderer': 'Пайщик',
+    'welder': 'Сварщик',
+    'packer': 'Упаковщик',
+    'preparator': 'Препаратор',
+    'feeder': 'Фідер',
+    'assembler': 'Оператор позиції комплектування',
+    'student': 'Студент',
+    'trainee': 'Стажер',
+    'senior_welder': 'Старший сварщик',
+    'shift_supervisor': 'Керівник зміни',
+    'product_engineer': 'Продукт інженер',
+    'director': 'Директор',
+    'industrial_engineer': 'Індастріал інженер',
+    'group_leader': 'Груп лідер',
+    'senior_solderer': 'Старший пайщик'
+};
+
 export const getWorkerSpec = (w: any): string => {
     if (!w) return 'Інше';
-    const spec = w.specialization || w.system_role || 'worker';
-    if (spec === 'welder') return 'Сварщик';
-    if (spec === 'solderer') return 'Пайщик';
-    if (spec === 'worker') return 'Різноробочий';
-    if (spec === 'sub_admin' || spec === 'super_admin') return 'Керівництво';
-    return spec.toUpperCase();
+    const spec = w.specialization;
+    // Якщо спеціалізація є в нашому словнику - повертаємо українську/російську назву
+    if (spec && ROLE_TRANSLATIONS[spec]) {
+        return ROLE_TRANSLATIONS[spec];
+    }
+    // Дефолтна назва
+    return 'Різноробочий';
 };
 
 export function useForemanDashboard({ workersList, activeOrders }: any) {

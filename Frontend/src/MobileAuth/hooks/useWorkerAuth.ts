@@ -5,7 +5,6 @@ const API_BASE = '/api/v1/auth';
 type AuthStatus = 'checking' | 'needs_interaction' | 'success' | 'error';
 
 export function useWorkerAuth(sessionId: string | null) {
-    // 1. ЗАЩИТА ОТ ПРОСКАЛЬЗЫВАНИЯ: Начальный статус ВСЕГДА 'checking'
     const [status, setStatus] = useState<AuthStatus>('checking');
     const [message, setMessage] = useState('');
     const [workerNumber, setWorkerNumber] = useState('');
@@ -13,9 +12,7 @@ export function useWorkerAuth(sessionId: string | null) {
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [role, setRole] = useState<string>('worker');
 
-    // 2. Проверка сессии при входе (теперь проверяем ВСЕГДА, даже без sessionId)
     useEffect(() => {
-        // Передаем пустую строку, если sessionId нет, чтобы FastAPI не выдал ошибку 422
         const safeSessionId = sessionId || '';
 
         fetch(`${API_BASE}/check?session_id=${safeSessionId}`, { credentials: 'include' })
@@ -27,7 +24,6 @@ export function useWorkerAuth(sessionId: string | null) {
                     setWorkerNumber(data.worker_id);
                     setRole(data.role);
                 } else if (data.status === 'not_authorized') {
-                    // Куки нет — спокойно показываем форму входа
                     setStatus('needs_interaction');
                 } else {
                     setStatus('error');
@@ -40,15 +36,14 @@ export function useWorkerAuth(sessionId: string | null) {
             });
     }, [sessionId]);
 
-    // 3. Вход в систему
-    const login = async (contact_info: string, pin_code: string) => {
+    const login = async (contact_info: string) => {
         setIsSubmitting(true);
         try {
             const response = await fetch(`${API_BASE}/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ session_id: sessionId || '', contact_info, pin_code })
+                body: JSON.stringify({ session_id: sessionId || '', contact_info, pin_code: "" })
             });
             const data = await response.json();
             if (data.status === 'success') {
@@ -57,7 +52,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 setWorkerNumber(data.worker_id);
                 setRole(data.role);
             } else {
-                alert(data.message || 'Співробітника не знайдено або невірний PIN.');
+                alert(data.message || 'Співробітника не знайдено');
             }
         } catch {
             alert('Помилка зв\'язку з сервером');
@@ -66,15 +61,14 @@ export function useWorkerAuth(sessionId: string | null) {
         }
     };
 
-    // 4. Регистрация
-    const register = async (full_name: string, email: string, phone: string, pin_code: string) => {
+    const register = async (full_name: string, email: string, phone: string) => {
         setIsSubmitting(true);
         try {
             const response = await fetch(`${API_BASE}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone, pin_code })
+                body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone, pin_code: "" })
             });
             const data = await response.json();
             if (data.status === 'success') {

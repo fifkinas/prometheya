@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import TabletApp from '@/TabletApp/TabletApp.tsx';
 import MobileAuth from '@/MobileAuth/MobileAuth.tsx';
 import ForemanConfirm from '@/TabletApp/components/ForemanConfirm.tsx';
@@ -9,8 +9,16 @@ export default function App() {
     return (
         <BrowserRouter>
             <Routes>
-                <Route path="/" element={<TabletApp />} />
-                <Route path="/auth" element={<MobileAuth />} />
+                {/* 📱 Головна сторінка (ТЕЛЕФОН/КОМП) - Профіль або Реєстрація */}
+                <Route path="/" element={<MobileAuth />} />
+
+                {/* Перенаправлення зі старого посилання, щоб не зламати старі QR-коди */}
+                <Route path="/auth" element={<Navigate to="/" replace />} />
+
+                {/* 🖥️ ПЛАНШЕТ (Кіоск з QR-кодом) - Тепер за окремим посиланням */}
+                <Route path="/tablet" element={<TabletApp />} />
+
+                {/* Інші системні екрани */}
                 <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                 <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                 <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />

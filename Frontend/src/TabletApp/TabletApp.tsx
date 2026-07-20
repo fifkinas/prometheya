@@ -42,7 +42,8 @@ export default function TabletApp() {
                     {state.isConnected ? (
                         <>
                             <div className="qr-wrapper">
-                                <QRCodeSVG value={`${FRONTEND_URL}/auth?session=${state.wsSessionId}`} size={320} />
+                                {/* 🔥 ЗМІНЕНО ПОСИЛАННЯ В QR-КОДІ: тепер веде на головну сторінку */}
+                                <QRCodeSVG value={`${FRONTEND_URL}/?session=${state.wsSessionId}`} size={320} />
                             </div>
                             <h2 className="qr-title">Відскануйте QR-код з телефона</h2>
                         </>
@@ -109,7 +110,7 @@ export default function TabletApp() {
                                 </select>
                                 <select className="kiosk-input" value={state.selectedYear} onChange={(e) => actions.setSelectedYear(e.target.value)}>
                                     {Array.from({ length: 6 }, (_, i) => String(2025 + i)).map(y => <option key={y} value={y}>{y}</option>)}
-                                </select>s
+                                </select>
                             </div>
                         </div>
 
