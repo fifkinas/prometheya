@@ -28,7 +28,7 @@ def get_leaderboard(
     try:
         today_date = datetime.now().date()
 
-        workers = db.query(Worker).filter(Worker.system_role.notin_(['sub_admin', 'super_admin'])).all()
+        workers = db.query(Worker).filter(~Worker.system_role.in_(["sub_admin", "super_admin"])).all()
 
         # 2. Считаем, кто сколько напечатал ИМЕННО СЕГОДНЯ
         today_start = datetime.combine(datetime.now().date(), datetime.min.time())
