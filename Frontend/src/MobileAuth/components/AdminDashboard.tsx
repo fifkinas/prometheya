@@ -107,7 +107,9 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     });
 
     return (
-        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%' }}>
+
+            {/* ШАПКА */}
             <div className="dashboard-header">
                 <p className="welcome-subtext">Панель керування</p>
                 <h1 className="worker-name">{workerName}</h1>
@@ -116,6 +118,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             </div>
 
+            {/* ПОШУК */}
             <div className="admin-controls">
                 <input
                     className="mobile-input search-input"
@@ -126,12 +129,14 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px', flexGrow: 1 }}>
+            {/* СПИСОК ПРАЦІВНИКІВ */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
                 {isLoading ? (
                     <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Завантаження...</div>
                 ) : filtered.length > 0 ? (
                     filtered.map(w => (
                         <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 <div style={{ color: '#fff', fontWeight: 900, fontSize: '1.25rem', textTransform: 'uppercase', lineHeight: '1.3', letterSpacing: '0.5px' }}>
                                     {w.full_name}
@@ -163,7 +168,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                     style={{
                                         flexShrink: 0, background: '#eab308', color: '#000', border: 'none', borderRadius: '12px',
                                         padding: '0 20px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer', display: 'flex',
-                                        alignItems: 'center', gap: '8px', boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)', transition: 'transform 0.15s ease'
+                                        alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)', transition: 'transform 0.15s ease'
                                     }}
                                     onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.94)'}
                                     onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
@@ -179,6 +184,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 )}
             </div>
 
+            {/* БЛОК АНАЛІТИКИ */}
             {role === 'super_admin' && (
                 <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)', marginBottom: '30px' }}>
                     <h2 style={{ fontSize: '1.4rem', color: '#eab308', marginBottom: '10px', marginTop: 0, textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px', textAlign: 'center' }}>
@@ -194,8 +200,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             )}
 
-            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '20px', marginTop: '15px' }}>
+            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ (Притиснуті до низу екрана через marginTop: auto) */}
+            <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '10px', paddingTop: '30px' }}>
                 <button
                     onClick={() => onPrintClick()}
                     style={{

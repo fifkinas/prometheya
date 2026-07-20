@@ -5,7 +5,7 @@ import type { PrintStep } from '@/MobileAuth/hooks/useMobilePrint';
 interface PrintModalProps {
     printStep: PrintStep;
     setPrintStep: React.Dispatch<React.SetStateAction<PrintStep>>;
-    setPrintRole: React.Dispatch<React.SetStateAction<'welder' | 'solderer' | null>>;
+    setPrintRole: React.Dispatch<React.SetStateAction<'welder' | 'solderer' | 'handyman' | null>>;
     printAmount: string;
     setPrintAmount: React.Dispatch<React.SetStateAction<string>>;
     printStartFrom: string;
@@ -31,10 +31,13 @@ export function PrintModal({
         }
     };
 
-    // 🔥 СТВОРЮЄМО КОНТЕНТ МОДАЛКИ (Ідеально фіксований)
+    // 🔥 СТВОРЮЄМО КОНТЕНТ МОДАЛКИ
+    // position: fixed + inset: 0 гарантують, що воно розтягнеться рівно на видиму частину екрана
     const modalContent = (
         <div style={{
-            position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh',
+            position: 'fixed',
+            top: 0, left: 0, right: 0, bottom: 0,
+            width: '100vw', height: '100vh',
             backgroundColor: 'rgba(0, 0, 0, 0.85)',
             display: 'flex', justifyContent: 'center', alignItems: 'center',
             zIndex: 999999, margin: 0, padding: 0
@@ -90,6 +93,6 @@ export function PrintModal({
         </div>
     );
 
-    // 🔥 РЕАКТ ПОРТАЛ: Малює модалку поверх усього сайту, вирішуючи проблему скролу
+    // 🔥 РЕАКТ ПОРТАЛ: Рендерить модалку фізично в <body>, уникаючи багів CSS
     return createPortal(modalContent, document.body);
 }
