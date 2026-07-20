@@ -6,6 +6,7 @@ import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
 export const ROLE_TRANSLATIONS: Record<string, string> = {
     'solderer': 'Пайщик',
     'welder': 'Сварщик',
+    'handyman': 'Різноробочий',
     'packer': 'Упаковщик',
     'preparator': 'Препаратор',
     'feeder': 'Фідер',
