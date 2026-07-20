@@ -1,5 +1,5 @@
 import React from 'react';
-import type { PrintStep } from '../hooks/useMobilePrint';
+import type { PrintStep } from '@/MobileAuth/hooks/useMobilePrint';
 
 // ИСПРАВЛЕНИЕ: Теперь типы в точности совпадают с хуком useState!
 interface PrintModalProps {

@@ -2,18 +2,20 @@ import { useState, useEffect } from 'react';
 
 const API_BASE = '/api/v1/auth';
 
+type AuthStatus = 'checking' | 'needs_interaction' | 'success' | 'error';
+
 export function useWorkerAuth(sessionId: string | null) {
-    const [status, setStatus] = useState<'checking' | 'needs_interaction' | 'success' | 'error'>(sessionId ? 'checking' : 'error');
-    const [message, setMessage] = useState(sessionId ? '' : 'Неверный код сессии');
+    const [status, setStatus] = useState<AuthStatus>('checking');
+    const [message, setMessage] = useState('');
     const [workerNumber, setWorkerNumber] = useState('');
     const [workerName, setWorkerName] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [role, setRole] = useState<string>('worker');
 
-    // 1. Проверка сессии при входе
     useEffect(() => {
-        if (!sessionId) return;
-        fetch(`${API_BASE}/check?session_id=${sessionId}`, { credentials: 'include' })
+        const safeSessionId = sessionId || '';
+
+        fetch(`${API_BASE}/check?session_id=${safeSessionId}`, { credentials: 'include' })
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'success') {
@@ -25,16 +27,15 @@ export function useWorkerAuth(sessionId: string | null) {
                     setStatus('needs_interaction');
                 } else {
                     setStatus('error');
-                    setMessage(data.message || 'Ошибка сессии');
+                    setMessage(data.message || 'Помилка сесії');
                 }
             })
             .catch(() => {
                 setStatus('error');
-                setMessage('Ошибка связи с сервером');
+                setMessage('Помилка зв\'язку з сервером');
             });
     }, [sessionId]);
 
-    // 2. Вход в систему
     const login = async (contact_info: string) => {
         setIsSubmitting(true);
         try {
@@ -42,7 +43,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ session_id: sessionId, contact_info })
+                body: JSON.stringify({ session_id: sessionId || '', contact_info, pin_code: "" })
             });
             const data = await response.json();
             if (data.status === 'success') {
@@ -51,16 +52,15 @@ export function useWorkerAuth(sessionId: string | null) {
                 setWorkerNumber(data.worker_id);
                 setRole(data.role);
             } else {
-                alert(data.message || 'Сотрудник не найден.');
+                alert(data.message || 'Співробітника не знайдено');
             }
         } catch {
-            alert('Ошибка связи с сервером');
+            alert('Помилка зв\'язку з сервером');
         } finally {
             setIsSubmitting(false);
         }
     };
 
-    // 3. Регистрация
     const register = async (full_name: string, email: string, phone: string) => {
         setIsSubmitting(true);
         try {
@@ -68,7 +68,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ session_id: sessionId, full_name, email, phone })
+                body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone, pin_code: "" })
             });
             const data = await response.json();
             if (data.status === 'success') {
@@ -77,10 +77,10 @@ export function useWorkerAuth(sessionId: string | null) {
                 setWorkerNumber(data.worker_id);
                 setRole(data.role);
             } else {
-                alert(data.message || 'Ошибка сервера');
+                alert(data.message || 'Помилка сервера');
             }
         } catch {
-            alert('Не удалось отправить данные');
+            alert('Не вдалося відправити дані');
         } finally {
             setIsSubmitting(false);
         }

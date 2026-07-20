@@ -8,6 +8,9 @@ ENV TZ=Europe/Kyiv
 # Создаем рабочую папку
 WORKDIR /app
 
+# === ВОТ ЭТА СТРОКА СПАСАЕТ ОТ ОШИБКИ "ModuleNotFoundError" ===
+ENV PYTHONPATH=/app
+
 # Копируем зависимости и устанавливаем их
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

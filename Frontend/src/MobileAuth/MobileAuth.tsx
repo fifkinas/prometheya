@@ -1,45 +1,48 @@
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import './MobileAuth.scss';
 
-// 🧠 Хуки (Логика)
-import { useWorkerAuth } from './hooks/useWorkerAuth';
-import { useStats } from './hooks/useStats';
-import { useMobilePrint } from './hooks/useMobilePrint';
+import { useWorkerAuth } from '@/MobileAuth/hooks/useWorkerAuth';
+import { useStats } from '@/MobileAuth/hooks/useStats';
+import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
 
-// 🎨 Компоненты (Интерфейс)
-import { AuthForms } from './components/AuthForms';
-import { Dashboard } from './components/Dashboard';
-import { AdminDashboard } from './components/AdminDashboard'; // Импортируем админку
-import { PrintModal } from './components/PrintModal';
+import { AuthForms } from '@/MobileAuth/components/AuthForms';
+import { Dashboard } from '@/MobileAuth/components/Dashboard';
+import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
+import { PrintModal } from '@/MobileAuth/components/PrintModal';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
+    const navigate = useNavigate();
 
-    // 1. Подключаем авторизацию (достаем role)
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
-
-    // 2. Подключаем статистику
     const { stats, fetchStats } = useStats(workerNumber);
-
-    // 3. Подключаем печать
     const printLogic = useMobilePrint(workerNumber, fetchStats);
 
-    // Отрисовка состояний загрузки/ошибки
     if (status === 'checking') {
-        return <div className="mobile-container">Загрузка...</div>;
+        return (
+            <div className="full-screen-loader">
+                <div className="loader-spinner">⏳</div>
+                <div className="loader-text">Завантаження...</div>
+            </div>
+        );
     }
 
     if (status === 'error') {
-        return <div className="mobile-container"><div className="error-text">{message}</div></div>;
+        return (
+            <div className="error-screen">
+                <div className="error-card-alert">
+                    <div className="error-icon">❌</div>
+                    <h2 className="error-title">Помилка</h2>
+                    <div className="error-description">{message}</div>
+                </div>
+            </div>
+        );
     }
 
-    // Отрисовка успешного входа
     if (status === 'success') {
         return (
-            <div className="mobile-container dashboard-view">
-
-                {/* Модалка печати общая для всех */}
+            <div className="mobile-container dashboard-view flex-col-gap-15">
                 {printLogic.isPrintModalOpen && (
                     <PrintModal
                         printStep={printLogic.printStep}
@@ -55,12 +58,20 @@ export default function MobileAuth() {
                     />
                 )}
 
-                {/* УМНОЕ ПЕРЕКЛЮЧЕНИЕ: Админ или Рабочий */}
+                {(role === 'super_admin' || role === 'sub_admin') && (
+                    <button
+                        className="btn-open-foreman fade-in-up"
+                        onClick={() => navigate('/foreman-dashboard')}
+                    >
+                        <span style={{ fontSize: '1.5rem' }}>📋</span> ВІДКРИТИ ПАНЕЛЬ БРИГАДИРА
+                    </button>
+                )}
+
                 {role === 'super_admin' || role === 'sub_admin' ? (
                     <AdminDashboard
                         workerName={workerName}
-                        workerNumber={workerNumber} // <-- ДОБАВЛЕНО
-                        role={role}                 // <-- ДОБАВЛЕНО
+                        workerNumber={workerNumber}
+                        role={role}
                         onPrintClick={(targetCode) => {
                             printLogic.setTargetWorkerCode(targetCode || null);
                             printLogic.setIsPrintModalOpen(true);
@@ -81,7 +92,6 @@ export default function MobileAuth() {
         );
     }
 
-    // Формы входа по умолчанию
     return (
         <div className="mobile-container">
             <AuthForms

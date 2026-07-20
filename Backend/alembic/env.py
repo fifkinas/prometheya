@@ -6,12 +6,11 @@ from sqlalchemy import engine_from_config
 from sqlalchemy import pool
 from alembic import context
 
-# 1. Твой правильный путь к корню проекта
-sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+# 1. Бронебойный путь к корню проекта
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# 2. Твои модели
 from database.config import Base
-from database.models import Worker, PrintLog
+from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
 
 config = context.config
 
@@ -36,7 +35,6 @@ def run_migrations_offline() -> None:
     )
     with context.begin_transaction():
         context.run_migrations()
-
 
 def run_migrations_online() -> None:
     connectable = engine_from_config(
