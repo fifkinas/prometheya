@@ -70,7 +70,6 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         }
     };
 
-    // 🔥 SENIOR-ПІДХІД ДО ЛОГАУТУ (Безпечне видалення куки через сервер)
     const handleLogout = async () => {
         const confirmLogout = window.confirm("Ви впевнені, що хочете вийти з профілю?");
         if (!confirmLogout) return;

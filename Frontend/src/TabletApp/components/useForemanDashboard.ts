@@ -11,15 +11,16 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'preparator': 'Препаратор',
     'feeder': 'Фідер',
     'assembler': 'Оператор позиції комплектування',
-    'student': 'Студент',
     'trainee': 'Стажер',
+    'student': 'Студент',
+
+    'senior_solderer': 'Старший пайщик',
     'senior_welder': 'Старший сварщик',
-    'shift_supervisor': 'Керівник зміни',
-    'product_engineer': 'Продукт інженер',
-    'director': 'Директор',
-    'industrial_engineer': 'Індастріал інженер',
     'group_leader': 'Груп лідер',
-    'senior_solderer': 'Старший пайщик'
+    'industrial_engineer': 'Індастріал інженер',
+    'product_engineer': 'Продукт інженер',
+    'shift_supervisor': 'Керівник зміни',
+    'director': 'Директор',
 };
 
 export const getWorkerSpec = (w: any): string => {
