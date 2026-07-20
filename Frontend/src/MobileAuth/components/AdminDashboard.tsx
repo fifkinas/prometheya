@@ -15,7 +15,6 @@ interface AdminDashboardProps {
     onPrintClick: (targetCode?: string) => void;
 }
 
-// Список усіх професій. Якщо людина нова — у неї буде перша опція (Без спеціальності)
 const SPECIALIZATIONS = [
     { value: '', label: '-- Без спеціальності --' },
     { value: 'handyman', label: 'Різноробочий' },
@@ -48,9 +47,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             .finally(() => setIsLoading(false));
     }, [workerNumber]);
 
-    // 🔥 Функція миттєвої зміни професії
     const handleSpecChange = async (workerId: number, newSpec: string) => {
-        // Оновлюємо UI миттєво, щоб не було лагів
         setLeaderboard(prev => prev.map(w => w.id === workerId ? { ...w, specialization: newSpec } : w));
 
         try {
@@ -110,7 +107,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     });
 
     return (
-        <div className="dashboard-view admin-mode">
+        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
             <div className="dashboard-header">
                 <p className="welcome-subtext">Панель керування</p>
                 <h1 className="worker-name">{workerName}</h1>
@@ -129,48 +126,58 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px', flexGrow: 1 }}>
                 {isLoading ? (
                     <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Завантаження...</div>
                 ) : filtered.length > 0 ? (
                     filtered.map(w => (
-                        <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                                <div>
-                                    <div style={{ color: '#fff', fontWeight: 900, fontSize: '1.2rem', textTransform: 'uppercase' }}>{w.full_name}</div>
-                                    <div style={{ color: '#a1a1aa', fontSize: '0.9rem', marginTop: '5px', fontWeight: 'bold' }}>ID: {w.unique_code} | Друк: {w.today_total} шт.</div>
+                        <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                <div style={{ color: '#fff', fontWeight: 900, fontSize: '1.25rem', textTransform: 'uppercase', lineHeight: '1.3', letterSpacing: '0.5px' }}>
+                                    {w.full_name}
                                 </div>
+                                <div style={{ color: '#a1a1aa', fontSize: '0.95rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span>ID: {w.unique_code}</span>
+                                    <span style={{ color: '#3f3f46' }}>|</span>
+                                    <span>Друк: <span style={{ color: '#eab308' }}>{w.today_total} шт.</span></span>
+                                </div>
+                            </div>
+
+                            <div style={{ display: 'flex', gap: '12px', alignItems: 'stretch' }}>
+                                <select
+                                    value={w.specialization || ''}
+                                    onChange={(e) => handleSpecChange(w.id, e.target.value)}
+                                    style={{
+                                        flex: 1, padding: '12px 16px', borderRadius: '12px', background: '#27272a',
+                                        color: w.specialization ? '#10b981' : '#a1a1aa', border: `1px solid ${w.specialization ? '#10b981' : '#3f3f46'}`,
+                                        outline: 'none', fontSize: '1.1rem', fontWeight: 'bold', appearance: 'none', cursor: 'pointer', transition: 'all 0.2s'
+                                    }}
+                                >
+                                    {SPECIALIZATIONS.map(spec => (
+                                        <option key={spec.value} value={spec.value}>{spec.label}</option>
+                                    ))}
+                                </select>
+
                                 <button
                                     onClick={() => onPrintClick(w.unique_code)}
-                                    style={{ background: '#eab308', color: '#000', border: 'none', borderRadius: '12px', padding: '12px 16px', fontWeight: '900', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)' }}
+                                    style={{
+                                        flexShrink: 0, background: '#eab308', color: '#000', border: 'none', borderRadius: '12px',
+                                        padding: '0 20px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer', display: 'flex',
+                                        alignItems: 'center', gap: '8px', boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)', transition: 'transform 0.15s ease'
+                                    }}
+                                    onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.94)'}
+                                    onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                                    onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
                                 >
                                     🖨️ ДРУК
                                 </button>
                             </div>
-
-                            <select
-                                value={w.specialization || ''}
-                                onChange={(e) => handleSpecChange(w.id, e.target.value)}
-                                style={{ width: '100%', padding: '15px', borderRadius: '12px', background: '#27272a', color: w.specialization ? '#10b981' : '#a1a1aa', border: `1px solid ${w.specialization ? '#10b981' : '#3f3f46'}`, outline: 'none', fontSize: '1.1rem', fontWeight: 'bold', appearance: 'none' }}
-                            >
-                                {SPECIALIZATIONS.map(spec => (
-                                    <option key={spec.value} value={spec.value}>{spec.label}</option>
-                                ))}
-                            </select>
                         </div>
                     ))
                 ) : (
                     <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Співробітників не знайдено</div>
                 )}
             </div>
-
-            <button
-                className="print-now-btn admin-btn"
-                style={{ position: 'relative', transform: 'none', bottom: 'auto', left: 'auto', width: '100%', marginBottom: '30px' }}
-                onClick={() => onPrintClick()}
-            >
-                ДРУКУВАТИ ДЛЯ СЕБЕ
-            </button>
 
             {role === 'super_admin' && (
                 <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)', marginBottom: '30px' }}>
@@ -187,9 +194,37 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             )}
 
-            <button onClick={handleLogout} style={{ width: '100%', padding: '16px', borderRadius: '16px', background: 'transparent', color: '#ef4444', border: '2px solid #ef4444', fontSize: '1.2rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase', marginBottom: '20px' }}>
-                🚪 Вийти з профілю
-            </button>
+            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '20px', marginTop: '15px' }}>
+                <button
+                    onClick={() => onPrintClick()}
+                    style={{
+                        width: '100%', maxWidth: '400px', padding: '16px', borderRadius: '14px', background: '#18181b', color: '#eab308',
+                        border: '1px solid #3f3f46', fontSize: '1.1rem', fontWeight: '800', textTransform: 'uppercase', cursor: 'pointer',
+                        transition: 'all 0.2s', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px'
+                    }}
+                    onMouseOver={(e) => e.currentTarget.style.borderColor = '#eab308'}
+                    onMouseOut={(e) => e.currentTarget.style.borderColor = '#3f3f46'}
+                    onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.97)'}
+                    onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                    onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                >
+                    🖨️ Друкувати для себе
+                </button>
+
+                <button
+                    onClick={handleLogout}
+                    style={{
+                        marginTop: '25px', background: 'transparent', color: '#71717a', border: 'none', fontSize: '0.95rem',
+                        fontWeight: '700', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
+                        display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                    onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
+                    onMouseOut={(e) => e.currentTarget.style.color = '#71717a'}
+                >
+                    🚪 Вийти з профілю
+                </button>
+            </div>
         </div>
     );
 }

@@ -1,7 +1,7 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import type { PrintStep } from '@/MobileAuth/hooks/useMobilePrint';
 
-// ИСПРАВЛЕНИЕ: Теперь типы в точности совпадают с хуком useState!
 interface PrintModalProps {
     printStep: PrintStep;
     setPrintStep: React.Dispatch<React.SetStateAction<PrintStep>>;
@@ -16,11 +16,11 @@ interface PrintModalProps {
 }
 
 export function PrintModal({
-   printStep, setPrintStep, setPrintRole,
-   printAmount, setPrintAmount,
-   printStartFrom, setPrintStartFrom,
-   printResultMsg, onPrint, onClose
-}: PrintModalProps) {
+                               printStep, setPrintStep, setPrintRole,
+                               printAmount, setPrintAmount,
+                               printStartFrom, setPrintStartFrom,
+                               printResultMsg, onPrint, onClose
+                           }: PrintModalProps) {
 
     const handleNumberInput = (value: string, setter: React.Dispatch<React.SetStateAction<string>>) => {
         const onlyDigits = value.replace(/\D/g, '');
@@ -31,8 +31,14 @@ export function PrintModal({
         }
     };
 
-    return (
-        <div className="print-modal-overlay">
+    // 🔥 СТВОРЮЄМО КОНТЕНТ МОДАЛКИ (Ідеально фіксований)
+    const modalContent = (
+        <div style={{
+            position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh',
+            backgroundColor: 'rgba(0, 0, 0, 0.85)',
+            display: 'flex', justifyContent: 'center', alignItems: 'center',
+            zIndex: 999999, margin: 0, padding: 0
+        }}>
             <div className="print-modal-content">
 
                 {printStep === 'ROLE' && (
@@ -83,4 +89,7 @@ export function PrintModal({
             </div>
         </div>
     );
+
+    // 🔥 РЕАКТ ПОРТАЛ: Малює модалку поверх усього сайту, вирішуючи проблему скролу
+    return createPortal(modalContent, document.body);
 }
