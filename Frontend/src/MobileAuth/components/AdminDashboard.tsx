@@ -107,7 +107,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     });
 
     return (
-        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%' }}>
+        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%', boxSizing: 'border-box' }}>
 
             {/* ШАПКА */}
             <div className="dashboard-header">
@@ -130,13 +130,14 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             </div>
 
             {/* СПИСОК ПРАЦІВНИКІВ */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px', flexGrow: 1, width: '100%' }}>
                 {isLoading ? (
                     <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Завантаження...</div>
                 ) : filtered.length > 0 ? (
                     filtered.map(w => (
-                        <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+                        <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)', boxSizing: 'border-box', width: '100%' }}>
 
+                            {/* ІНФО */}
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                 <div style={{ color: '#fff', fontWeight: 900, fontSize: '1.25rem', textTransform: 'uppercase', lineHeight: '1.3', letterSpacing: '0.5px' }}>
                                     {w.full_name}
@@ -148,14 +149,28 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                 </div>
                             </div>
 
-                            <div style={{ display: 'flex', gap: '12px', alignItems: 'stretch' }}>
+                            {/* СЕЛЕКТ + КНОПКА ДРУК */}
+                            <div style={{ display: 'flex', gap: '12px', alignItems: 'stretch', width: '100%' }}>
                                 <select
                                     value={w.specialization || ''}
                                     onChange={(e) => handleSpecChange(w.id, e.target.value)}
                                     style={{
-                                        flex: 1, padding: '12px 16px', borderRadius: '12px', background: '#27272a',
-                                        color: w.specialization ? '#10b981' : '#a1a1aa', border: `1px solid ${w.specialization ? '#10b981' : '#3f3f46'}`,
-                                        outline: 'none', fontSize: '1.1rem', fontWeight: 'bold', appearance: 'none', cursor: 'pointer', transition: 'all 0.2s'
+                                        flex: 1,
+                                        minWidth: 0, // 🔥 ГОЛОВНИЙ ФІКС: дозволяє селекту стискатися, щоб він не виштовхував кнопку
+                                        padding: '12px 10px',
+                                        borderRadius: '12px',
+                                        background: '#27272a',
+                                        color: w.specialization ? '#10b981' : '#a1a1aa',
+                                        border: `1px solid ${w.specialization ? '#10b981' : '#3f3f46'}`,
+                                        outline: 'none',
+                                        fontSize: '1.1rem',
+                                        fontWeight: 'bold',
+                                        appearance: 'none',
+                                        cursor: 'pointer',
+                                        transition: 'all 0.2s',
+                                        textOverflow: 'ellipsis', // Додає три крапки, якщо текст довгий
+                                        overflow: 'hidden',
+                                        whiteSpace: 'nowrap'
                                     }}
                                 >
                                     {SPECIALIZATIONS.map(spec => (
@@ -166,9 +181,21 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                 <button
                                     onClick={() => onPrintClick(w.unique_code)}
                                     style={{
-                                        flexShrink: 0, background: '#eab308', color: '#000', border: 'none', borderRadius: '12px',
-                                        padding: '0 20px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer', display: 'flex',
-                                        alignItems: 'center', justifyContent: 'center', gap: '8px', boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)', transition: 'transform 0.15s ease'
+                                        flexShrink: 0, // Забороняємо кнопці стискатися
+                                        background: '#eab308',
+                                        color: '#000',
+                                        border: 'none',
+                                        borderRadius: '12px',
+                                        padding: '0 16px', // Трохи зменшили бокові відступи для вузьких екранів
+                                        fontWeight: '900',
+                                        fontSize: '1.1rem',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: '6px',
+                                        boxShadow: '0 5px 15px rgba(234, 179, 8, 0.2)',
+                                        transition: 'transform 0.15s ease'
                                     }}
                                     onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.94)'}
                                     onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
@@ -200,7 +227,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 </div>
             )}
 
-            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ (Притиснуті до низу екрана через marginTop: auto) */}
+            {/* МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ */}
             <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '10px', paddingTop: '30px' }}>
                 <button
                     onClick={() => onPrintClick()}

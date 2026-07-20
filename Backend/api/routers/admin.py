@@ -26,17 +26,21 @@ class SpecUpdate(BaseModel):
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        # 🔥 Беремо всіх, крім адмінів
+        # 🔥 Визначаємо початок поточного дня
+        today_start = datetime.combine(datetime.now().date(), datetime.min.time())
+
+        # Беремо всіх, крім адмінів
         workers = db.query(Worker).filter(Worker.system_role.notin_(["sub_admin", "super_admin"])).all()
 
-        # 🔥 ФІКС 500 ПОМИЛКИ: Прибрано фільтр по timestamp, бо його немає у БД!
-        # Рахуємо просто загальну кількість надрукованого
-        all_logs = db.query(
+        # 🔥 ПОВЕРНУТО ФІЛЬТР: Рахуємо наклейки ТІЛЬКИ від початку сьогоднішнього дня
+        today_logs = db.query(
             PrintLog.worker_id,
             func.sum(PrintLog.amount).label('total')
+        ).filter(
+            PrintLog.timestamp >= today_start
         ).group_by(PrintLog.worker_id).all()
 
-        logs_dict = {log.worker_id: log.total for log in all_logs}
+        logs_dict = {log.worker_id: log.total for log in today_logs}
 
         leaderboard = []
         for w in workers:
@@ -54,7 +58,7 @@ def get_leaderboard(db: Session = Depends(get_db)):
 
     except Exception as e:
         import traceback
-        traceback.print_exc()  # Щоб у консолі було видно, якщо ще щось впаде
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/worker/{worker_id}/specialization")
