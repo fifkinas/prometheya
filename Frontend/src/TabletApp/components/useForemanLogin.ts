@@ -12,30 +12,11 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
-    const [isChecking, setIsChecking] = useState(true);
 
-    // Авто-вход при загрузке
-    useEffect(() => {
-        const checkExistingSession = async () => {
-            try {
-                const res = await fetch('/api/v1/foreman/check-session', { credentials: 'include' });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.status === 'success' && (data.role === 'sub_admin' || data.role === 'super_admin')) {
-                        onLogin(data.worker_id);
-                        return;
-                    }
-                }
-                setIsChecking(false);
-            } catch (err) {
-                console.error("Авто-вход не удался", err);
-                setIsChecking(false);
-            }
-        };
-        checkExistingSession();
-    }, [onLogin]);
+    // Більше ніякого автологіну (isChecking прибрано).
+    // Планшет — це кіоск, тут кожен вхід має бути авторизованим!
 
-    // Поллинг статуса (ожидание подтверждения из Telegram)
+    // Полінг статусу (очікування підтвердження з Telegram) залишається
     useEffect(() => {
         if (step === 'WAITING' && sessionId) {
             const interval = setInterval(async () => {
@@ -49,7 +30,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                         }
                     }
                 } catch (e) {
-                    console.error('Ошибка проверки статуса:', e);
+                    console.error('Помилка перевірки статусу:', e);
                 }
             }, 2000);
             return () => clearInterval(interval);
@@ -83,7 +64,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                 setSessionId(data.session_id);
                 setStep('WAITING');
             } else {
-                const errText = data.detail || 'Ошибка авторизации';
+                const errText = data.detail || 'Помилка авторизації';
                 setErrorMsg(errText);
 
                 if (errText.includes("Telegram не прив'язано") || errText.includes("Telegram не привязан")) {
@@ -91,7 +72,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                 }
             }
         } catch (err) {
-            setErrorMsg('Ошибка соединения с сервером');
+            setErrorMsg('Помилка з\'єднання з сервером');
         } finally {
             setIsLoading(false);
         }
@@ -108,7 +89,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     };
 
     return {
-        state: { localCode, pinCode, step, errorMsg, isLoading, showTgBinding, isChecking },
+        state: { localCode, pinCode, step, errorMsg, isLoading, showTgBinding, isChecking: false },
         actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding }
     };
 }

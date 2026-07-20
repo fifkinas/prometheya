@@ -685,3 +685,48 @@ html, body, #root {
 @keyframes spin {
   100% { transform: rotate(360deg); }
 }
+
+/* =========================================
+   АДАПТИВНІСТЬ ДЛЯ ПК ТА ВЕЛИКИХ ЕКРАНІВ
+   ========================================= */
+@media (min-width: 768px) {
+  html:has(.dashboard-view),
+  body:has(.dashboard-view),
+  #root:has(.dashboard-view) {
+    /* На ПК фон стає трохи світлішим, щоб виділити сам телефонний інтерфейс */
+    background-color: #121214 !important;
+  }
+
+  .mobile-container {
+    /* Робимо імітацію екрану телефону по центру екрана */
+    max-width: 480px !important;
+    margin: 40px auto !important;
+    min-height: calc(100vh - 80px) !important;
+    border-radius: 40px;
+    border: 8px solid var(--border-main, #27272a);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    padding: 40px 30px !important;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Кнопки, які були прибиті до низу (fixed), тепер прив'язані до "телефону" (absolute) */
+  .print-now-btn, .admin-btn {
+    position: absolute !important;
+    bottom: 30px !important;
+    width: calc(100% - 60px) !important;
+  }
+
+  /* Трохи зменшуємо гігантські шрифти для комфортного читання на моніторі */
+  .dashboard-header .worker-name {
+    font-size: 1.8rem;
+  }
+
+  .stat-card .stat-number {
+    font-size: 3rem;
+  }
+
+  .print-modal-content {
+    max-width: 380px;
+  }
+}
