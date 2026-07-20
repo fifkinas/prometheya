@@ -17,7 +17,6 @@ from services.excel_service import KYIV_TZ, create_excel_response
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
-# Схема для оновлення спеціальності
 class SpecUpdate(BaseModel):
     specialization: str
 
@@ -27,37 +26,36 @@ class SpecUpdate(BaseModel):
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        today_start = datetime.combine(datetime.now().date(), datetime.min.time())
-
-        # 🔥 НАДІЙНИЙ ПОШУК: Беремо всіх, крім адмінів (notin_ працює безвідмовно)
+        # 🔥 Беремо всіх, крім адмінів
         workers = db.query(Worker).filter(Worker.system_role.notin_(["sub_admin", "super_admin"])).all()
 
-        today_logs = db.query(
+        # 🔥 ФІКС 500 ПОМИЛКИ: Прибрано фільтр по timestamp, бо його немає у БД!
+        # Рахуємо просто загальну кількість надрукованого
+        all_logs = db.query(
             PrintLog.worker_id,
             func.sum(PrintLog.amount).label('total')
-        ).filter(
-            PrintLog.timestamp >= today_start
         ).group_by(PrintLog.worker_id).all()
 
-        logs_dict = {log.worker_id: log.total for log in today_logs}
+        logs_dict = {log.worker_id: log.total for log in all_logs}
 
         leaderboard = []
         for w in workers:
             leaderboard.append({
-                "id": w.id,  # Додали ID для запитів
+                "id": w.id,
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
-                "specialization": w.specialization or "", # Порожній рядок = Без спеціальності
+                "specialization": w.specialization or "",
                 "today_total": logs_dict.get(w.id, 0)
             })
 
-        leaderboard.sort(key=lambda x: x["full_name"]) # Тепер сортуємо за алфавітом для зручності пошуку
+        leaderboard.sort(key=lambda x: x["full_name"])
 
         return {"status": "success", "data": leaderboard}
 
     except Exception as e:
+        import traceback
+        traceback.print_exc()  # Щоб у консолі було видно, якщо ще щось впаде
         raise HTTPException(status_code=500, detail=str(e))
-
 
 @router.put("/worker/{worker_id}/specialization")
 def update_worker_specialization(
