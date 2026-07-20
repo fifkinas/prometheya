@@ -15,57 +15,69 @@ interface ForemanDashboardProps {
 export default function ForemanDashboard({ workersList, activeOrders, onLogout }: ForemanDashboardProps) {
     const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders });
 
-    // 🔥 Clean Code: Винесли визначення кольорів у зручну функцію, щоб не було "каші" в HTML
     const getStatusStyles = (type: string) => {
         switch(type) {
             case 'error': return { bg: 'rgba(239, 68, 68, 0.1)', border: 'rgba(239, 68, 68, 0.3)', color: '#ef4444' };
             case 'success': return { bg: 'rgba(16, 185, 129, 0.1)', border: 'rgba(16, 185, 129, 0.3)', color: '#10b981' };
-            default: return { bg: 'rgba(245, 158, 11, 0.1)', border: 'rgba(245, 158, 11, 0.3)', color: '#f59e0b' }; // warning
+            default: return { bg: 'rgba(245, 158, 11, 0.1)', border: 'rgba(245, 158, 11, 0.3)', color: '#f59e0b' };
         }
     };
 
     const statusStyle = getStatusStyles(state.statusMsg.type);
 
     return (
-        <div className="screen fade-in-up" style={{ maxWidth: '1000px', width: '100%', padding: '20px', position: 'relative', boxSizing: 'border-box' }}>
+        <div className="screen fade-in-up" style={{ maxWidth: '1000px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', minHeight: '100vh', boxSizing: 'border-box' }}>
 
-            <ConfirmModal
-                modalConfig={state.modalConfig}
-                setModalConfig={actions.setModalConfig}
-                executeCloseShift={actions.executeCloseShift}
-            />
+            <ConfirmModal modalConfig={state.modalConfig} setModalConfig={actions.setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
-            {/* 🔥 Адаптивний хедер (кнопки не налізають на текст) */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '15px', justifyContent: 'space-between', alignItems: 'center', width: '100%', marginBottom: '25px' }}>
-                <h1 className="screen-title" style={{ fontSize: 'clamp(1.8rem, 5vw, 2.5rem)', margin: 0, textAlign: 'left', lineHeight: '1.1' }}>
-                    Панель бригадира
-                </h1>
-                <button
-                    className="btn-primary"
-                    style={{ margin: 0, padding: '15px 20px', width: 'auto', flexGrow: 1, fontSize: '1.2rem', background: state.shiftStatus === 'closed' ? 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)' : 'var(--accent-main)', color: '#000' }}
-                    onClick={() => actions.setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
-                >
-                    {state.shiftStatus === 'closed' ? '🔄 ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
-                </button>
-            </div>
+            <h1 className="screen-title" style={{ fontSize: 'clamp(1.8rem, 5vw, 2.5rem)', margin: '0 0 15px 0', textAlign: 'center', lineHeight: '1.1' }}>
+                ПАНЕЛЬ БРИГАДИРА
+            </h1>
 
-            {/* Виведення статусів */}
+            {/* 🔥 КНОПКА ЗБЕРЕЖЕННЯ (Зелена - Зберегти, Червона - Перезаписати) */}
+            <button
+                style={{
+                    margin: '0 0 20px 0', padding: '15px 20px', width: '100%', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '1px', textTransform: 'uppercase', borderRadius: '16px', border: 'none', cursor: 'pointer', transition: 'all 0.2s',
+                    background: state.shiftStatus === 'closed' ? '#ef4444' : '#10b981',
+                    color: '#fff',
+                    boxShadow: state.shiftStatus === 'closed' ? '0 8px 20px rgba(239, 68, 68, 0.3)' : '0 8px 20px rgba(16, 185, 129, 0.3)'
+                }}
+                onClick={() => actions.setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
+            >
+                {state.shiftStatus === 'closed' ? '🔄 ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
+            </button>
+
             {state.statusMsg.text && (
                 <div style={{ width: '100%', padding: '15px', borderRadius: '15px', marginBottom: '20px', textAlign: 'center', fontSize: '1.2rem', fontWeight: 'bold', border: `1px solid ${statusStyle.border}`, backgroundColor: statusStyle.bg, color: statusStyle.color }}>
                     {state.statusMsg.text}
                 </div>
             )}
 
-            {/* 🔥 Адаптивні вкладки */}
-            <div className="role-grid battery-grid" style={{ marginBottom: '20px', gap: '10px', display: 'flex', flexWrap: 'wrap' }}>
-                <button className={`role-square ${state.foremanStep === 'ATTENDANCE' ? 'role-solder' : 'inactive-square'}`} onClick={() => actions.setForemanStep('ATTENDANCE')} style={{ height: 'auto', minHeight: '60px', padding: '10px', fontSize: '1.2rem', borderRadius: '15px', flex: '1 1 45%' }}>📋 Явка та години</button>
-                <button className={`role-square ${state.foremanStep === 'WORK_LOGS' ? 'role-welder' : 'inactive-square'}`} onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ height: 'auto', minHeight: '60px', padding: '10px', fontSize: '1.2rem', borderRadius: '15px', flex: '1 1 45%' }}>⚙️ Виробіток</button>
+            {/* 🔥 МІНІМАЛІСТИЧНІ ВКЛАДКИ (Як на твоєму макеті) */}
+            <div style={{ display: 'flex', background: '#18181b', borderRadius: '16px', padding: '6px', marginBottom: '25px', border: '1px solid #27272a' }}>
+                <button
+                    onClick={() => actions.setForemanStep('ATTENDANCE')}
+                    style={{ flex: 1, padding: '12px 0', fontSize: '1.1rem', fontWeight: '900', borderRadius: '12px', border: 'none', cursor: 'pointer', transition: 'all 0.3s', background: state.foremanStep === 'ATTENDANCE' ? '#eab308' : 'transparent', color: state.foremanStep === 'ATTENDANCE' ? '#000' : '#a1a1aa' }}
+                >
+                    📋 Явка та години
+                </button>
+                <button
+                    onClick={() => actions.setForemanStep('WORK_LOGS')}
+                    style={{ flex: 1, padding: '12px 0', fontSize: '1.1rem', fontWeight: '900', borderRadius: '12px', border: 'none', cursor: 'pointer', transition: 'all 0.3s', background: state.foremanStep === 'WORK_LOGS' ? '#eab308' : 'transparent', color: state.foremanStep === 'WORK_LOGS' ? '#000' : '#a1a1aa' }}
+                >
+                    ⚙️ Виробіток
+                </button>
             </div>
 
-            {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} />}
-            {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} />}
+            {/* Контент вкладок займає вільний простір */}
+            <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
+                {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} />}
+                {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} />}
+            </div>
 
-            <button className="btn-secondary" style={{ marginTop: '30px', width: '100%', maxWidth: '100%' }} onClick={onLogout}>← Вийти з панелі бригадира</button>
+            <button className="btn-secondary" style={{ marginTop: '20px', width: '100%', padding: '15px', borderRadius: '16px', background: '#27272a', color: '#fff', border: 'none', fontSize: '1.1rem', fontWeight: 'bold' }} onClick={onLogout}>
+                ← ВИЙТИ З ПАНЕЛІ
+            </button>
         </div>
     );
 }

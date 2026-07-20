@@ -70,6 +70,24 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         }
     };
 
+    // 🔥 SENIOR-ПІДХІД ДО ЛОГАУТУ (Безпечне видалення куки через сервер)
+    const handleLogout = async () => {
+        const confirmLogout = window.confirm("Ви впевнені, що хочете вийти з профілю?");
+        if (!confirmLogout) return;
+
+        try {
+            await fetch('/api/v1/auth/logout', {
+                method: 'POST',
+                credentials: 'include'
+            });
+        } catch (e) {
+            console.error("Помилка при виході:", e);
+        } finally {
+            // Жорстке перезавантаження сторінки для очищення стейту React
+            window.location.href = '/';
+        }
+    };
+
     const filtered = leaderboard.filter(w => {
         const safeSearch = search.trim().toLowerCase();
         if (!safeSearch) return true;
@@ -137,9 +155,9 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                 ДРУКУВАТИ ДЛЯ СЕБЕ
             </button>
 
-            {/* 🔥 АНАЛІТИКА ЛИШЕ ДЛЯ СУПЕРАДМІНА І В САМОМУ НИЗУ В ЧОРНО-ЖОВТОМУ СТИЛІ */}
+            {/* 🔥 АНАЛІТИКА ЛИШЕ ДЛЯ СУПЕРАДМІНА В ЧОРНО-ЖОВТОМУ СТИЛІ */}
             {role === 'super_admin' && (
-                <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)' }}>
+                <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)', marginBottom: '30px' }}>
                     <h2 style={{ fontSize: '1.4rem', color: '#eab308', marginBottom: '10px', marginTop: 0, textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px', textAlign: 'center' }}>
                         📊 Глобальна Аналітика
                     </h2>
@@ -163,6 +181,34 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     </div>
                 </div>
             )}
+
+            {/* 🔥 КНОПКА "ВИЙТИ З ПРОФІЛЮ" В САМОМУ НИЗУ */}
+            <button
+                onClick={handleLogout}
+                style={{
+                    width: '100%',
+                    padding: '16px',
+                    borderRadius: '16px',
+                    background: 'transparent',
+                    color: '#ef4444',
+                    border: '2px solid #ef4444',
+                    fontSize: '1.2rem',
+                    fontWeight: '900',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                    textTransform: 'uppercase',
+                    letterSpacing: '1px',
+                    marginBottom: '20px'
+                }}
+                onMouseOver={(e) => {
+                    e.currentTarget.style.background = 'rgba(239, 68, 68, 0.1)';
+                }}
+                onMouseOut={(e) => {
+                    e.currentTarget.style.background = 'transparent';
+                }}
+            >
+                🚪 Вийти з профілю
+            </button>
         </div>
     );
 }
