@@ -6,7 +6,7 @@ from datetime import datetime, date
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import func, cast, Date
+from sqlalchemy import func, or_
 from pydantic import BaseModel
 
 from core import crud
@@ -26,19 +26,26 @@ class SpecUpdate(BaseModel):
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        # 🔥 Визначаємо початок поточного дня
+        # 🔥 ФІКС 1: Пастка SQL NULL. Беремо всіх не-адмінів ТА тих, кого додали через DBeaver (NULL)
+        workers = db.query(Worker).filter(
+            or_(
+                Worker.system_role.notin_(["sub_admin", "super_admin"]),
+                Worker.system_role.is_(None)
+            )
+        ).all()
+
         today_start = datetime.combine(datetime.now().date(), datetime.min.time())
 
-        # Беремо всіх, крім адмінів
-        workers = db.query(Worker).filter(Worker.system_role.notin_(["sub_admin", "super_admin"])).all()
-
-        # 🔥 ПОВЕРНУТО ФІЛЬТР: Рахуємо наклейки ТІЛЬКИ від початку сьогоднішнього дня
-        today_logs = db.query(
-            PrintLog.worker_id,
-            func.sum(PrintLog.amount).label('total')
-        ).filter(
-            PrintLog.timestamp >= today_start
-        ).group_by(PrintLog.worker_id).all()
+        # 🔥 ФІКС 2: Рахуємо тільки сьогоднішні наклейки (і захищаємо від падіння, якщо колонки нема)
+        if hasattr(PrintLog, 'timestamp'):
+            today_logs = db.query(
+                PrintLog.worker_id,
+                func.sum(PrintLog.amount).label('total')
+            ).filter(
+                PrintLog.timestamp >= today_start
+            ).group_by(PrintLog.worker_id).all()
+        else:
+            today_logs = [] # Якщо забув додати timestamp в models.py, покаже 0, але НЕ ВПАДЕ
 
         logs_dict = {log.worker_id: log.total for log in today_logs}
 
@@ -52,13 +59,14 @@ def get_leaderboard(db: Session = Depends(get_db)):
                 "today_total": logs_dict.get(w.id, 0)
             })
 
+        # Сортуємо за алфавітом
         leaderboard.sort(key=lambda x: x["full_name"])
 
         return {"status": "success", "data": leaderboard}
 
     except Exception as e:
         import traceback
-        traceback.print_exc()
+        traceback.print_exc() # Виведе точну помилку в консоль докера
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/worker/{worker_id}/specialization")

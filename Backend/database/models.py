@@ -1,8 +1,7 @@
 import enum
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum
-from sqlalchemy.orm import relationship
+from sqlalchemy.sql import func
 from database.config import Base
-from sqlalchemy import DateTime
 
 class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
@@ -64,3 +63,4 @@ class PrintLog(Base):
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     role = Column(String)
     amount = Column(Integer)
+    timestamp = Column(DateTime(timezone=True), server_default=func.now())
