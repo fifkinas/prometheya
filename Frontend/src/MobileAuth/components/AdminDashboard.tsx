@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 
 interface WorkerStats {
     id: number;
@@ -34,6 +34,9 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     const [isLoading, setIsLoading] = useState(true);
     const [reportDate, setReportDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+    // 🔥 Стан для розумної кнопки виходу
+    const [logoutConfirm, setLogoutConfirm] = useState(false);
 
     useEffect(() => {
         fetch('/api/v1/admin/leaderboard', {
@@ -89,8 +92,13 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         }
     };
 
+    // 🔥 Логіка подвійного натискання для виходу
     const handleLogout = async () => {
-        if (!window.confirm("Ви впевнені, що хочете вийти з профілю?")) return;
+        if (!logoutConfirm) {
+            setLogoutConfirm(true);
+            setTimeout(() => setLogoutConfirm(false), 3000);
+            return;
+        }
         try {
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
@@ -98,13 +106,17 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         }
     };
 
-    const filtered = leaderboard.filter(w => {
+    // 🔥 Оптимізація пошуку: кешуємо результат, щоб не перераховувати при кожному рендері
+    const filtered = useMemo(() => {
         const safeSearch = search.trim().toLowerCase();
-        if (!safeSearch) return true;
-        const safeName = String(w.full_name || '').toLowerCase();
-        const safeCode = String(w.unique_code || '').toLowerCase();
-        return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
-    });
+        if (!safeSearch) return leaderboard;
+
+        return leaderboard.filter(w => {
+            const safeName = String(w.full_name || '').toLowerCase();
+            const safeCode = String(w.unique_code || '').toLowerCase();
+            return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
+        });
+    }, [leaderboard, search]);
 
     return (
         <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%', boxSizing: 'border-box' }}>
@@ -156,7 +168,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                     onChange={(e) => handleSpecChange(w.id, e.target.value)}
                                     style={{
                                         flex: 1,
-                                        minWidth: 0, // 🔥 ГОЛОВНИЙ ФІКС: дозволяє селекту стискатися, щоб він не виштовхував кнопку
+                                        minWidth: 0,
                                         padding: '12px 10px',
                                         borderRadius: '12px',
                                         background: '#27272a',
@@ -168,7 +180,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                         appearance: 'none',
                                         cursor: 'pointer',
                                         transition: 'all 0.2s',
-                                        textOverflow: 'ellipsis', // Додає три крапки, якщо текст довгий
+                                        textOverflow: 'ellipsis',
                                         overflow: 'hidden',
                                         whiteSpace: 'nowrap'
                                     }}
@@ -181,12 +193,12 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                 <button
                                     onClick={() => onPrintClick(w.unique_code)}
                                     style={{
-                                        flexShrink: 0, // Забороняємо кнопці стискатися
+                                        flexShrink: 0,
                                         background: '#eab308',
                                         color: '#000',
                                         border: 'none',
                                         borderRadius: '12px',
-                                        padding: '0 16px', // Трохи зменшили бокові відступи для вузьких екранів
+                                        padding: '0 16px',
                                         fontWeight: '900',
                                         fontSize: '1.1rem',
                                         cursor: 'pointer',
@@ -245,17 +257,17 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     🖨️ Друкувати для себе
                 </button>
 
+                {/* 🔥 Оновлена розумна кнопка виходу */}
                 <button
                     onClick={handleLogout}
                     style={{
-                        marginTop: '25px', background: 'transparent', color: '#71717a', border: 'none', fontSize: '0.95rem',
-                        fontWeight: '700', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
-                        display: 'flex', alignItems: 'center', gap: '6px'
+                        marginTop: '25px', background: logoutConfirm ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
+                        color: logoutConfirm ? '#ef4444' : '#71717a', border: 'none', fontSize: '1rem',
+                        fontWeight: '800', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
+                        display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 20px', borderRadius: '12px'
                     }}
-                    onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
-                    onMouseOut={(e) => e.currentTarget.style.color = '#71717a'}
                 >
-                    🚪 Вийти з профілю
+                    {logoutConfirm ? '⚠️ ТОЧНО ВИЙТИ?' : '🚪 Вийти з профілю'}
                 </button>
             </div>
         </div>

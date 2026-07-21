@@ -11,9 +11,10 @@ from apscheduler.triggers.cron import CronTrigger
 
 from database.config import SessionLocal
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
+from core.logger import logger
+from services.excel_service import generate_shift_report_buffer
 from services.telegram_service import send_conflict_spam
 from services.gdrive_service import upload_excel_to_drive
-from core.logger import logger
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -25,44 +26,6 @@ scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
 # ==========================================
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
-
-def _generate_attendance_excel(data: List[Dict[str, Any]]) -> io.BytesIO:
-    """Генерує та стилізує Excel файл у пам'яті."""
-    df = pd.DataFrame(data if data else [{"Info": "Немає даних про явку"}])
-    output_buffer = io.BytesIO()
-
-    with pd.ExcelWriter(output_buffer, engine='xlsxwriter') as writer:
-        df.to_excel(writer, sheet_name="Табель_Явки", index=False)
-
-        workbook = writer.book
-        worksheet = writer.sheets['Табель_Явки']
-
-        # Стилі
-        header_format = workbook.add_format({
-            'bold': True, 'text_wrap': True, 'valign': 'vcenter',
-            'align': 'center', 'fg_color': '#FFC000', 'border': 1
-        })
-        cell_center = workbook.add_format({'valign': 'vcenter', 'align': 'center', 'border': 1})
-        cell_left = workbook.add_format({'valign': 'vcenter', 'align': 'left', 'border': 1})
-
-        format_yes = workbook.add_format({'bg_color': '#D4EDDA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
-        format_no = workbook.add_format({'bg_color': '#F8D7DA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
-
-        for col_num, value in enumerate(df.columns.values):
-            worksheet.write(0, col_num, value, header_format)
-
-        worksheet.set_column('A:A', 35, cell_left)
-        worksheet.set_column('B:B', 20, cell_center)
-        worksheet.set_column('C:C', 12, cell_center)
-        worksheet.set_column('D:D', 22, cell_center)
-
-        max_row = len(df)
-        worksheet.conditional_format(f'C2:C{max_row + 1}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
-        worksheet.conditional_format(f'C2:C{max_row + 1}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
-
-    output_buffer.seek(0)
-    return output_buffer
-
 async def _notify_foremen(chat_ids: set, text: str, document: Optional[tuple] = None):
     """Універсальна функція для розсилки повідомлень у Telegram."""
     if not BOT_TOKEN or not chat_ids:
@@ -247,14 +210,7 @@ async def daily_midnight_export():
             log_data = list(consolidated_logs.values())
 
             # 3. ГЕНЕРАЦІЯ EXCEL
-            output_buffer = io.BytesIO()
-            with pd.ExcelWriter(output_buffer, engine='xlsxwriter') as writer:
-                pd.DataFrame(att_data if att_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Табель_Явки", index=False)
-                pd.DataFrame(log_data if log_data else [{"Info": "Немає даних"}]).to_excel(writer, sheet_name="Виробіток", index=False)
-                for sheet in writer.sheets.values():
-                    sheet.set_column('A:E', 22)
-
-            output_buffer.seek(0)
+            output_buffer = generate_shift_report_buffer(att_data, log_data)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
             # 4. ЗАВАНТАЖЕННЯ ТА РОЗСИЛКА

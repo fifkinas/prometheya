@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 interface DashboardProps {
     workerName: string;
     workerNumber: string;
@@ -6,10 +8,14 @@ interface DashboardProps {
 }
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
+    const [logoutConfirm, setLogoutConfirm] = useState(false);
 
-    // 🔥 ДОДАНО: Логіка виходу з профілю
     const handleLogout = async () => {
-        if (!window.confirm("Ви впевнені, що хочете вийти з профілю?")) return;
+        if (!logoutConfirm) {
+            setLogoutConfirm(true);
+            setTimeout(() => setLogoutConfirm(false), 3000); // Скидаємо через 3 сек
+            return;
+        }
         try {
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
@@ -58,7 +64,6 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 </div>
             </div>
 
-            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ (Притиснуті до низу екрана через marginTop: auto) */}
             <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '10px', paddingTop: '30px' }}>
                 <button
                     onClick={onPrintClick}
@@ -74,17 +79,17 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                     РОЗДРУКУВАТИ ЗАРАЗ
                 </button>
 
+                {/* 🔥 РОЗУМНА КНОПКА ВИХОДУ */}
                 <button
                     onClick={handleLogout}
                     style={{
-                        marginTop: '25px', background: 'transparent', color: '#71717a', border: 'none', fontSize: '0.95rem',
-                        fontWeight: '700', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
-                        display: 'flex', alignItems: 'center', gap: '6px'
+                        marginTop: '25px', background: logoutConfirm ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
+                        color: logoutConfirm ? '#ef4444' : '#71717a', border: 'none', fontSize: '1rem',
+                        fontWeight: '800', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
+                        display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 20px', borderRadius: '12px'
                     }}
-                    onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
-                    onMouseOut={(e) => e.currentTarget.style.color = '#71717a'}
                 >
-                    🚪 Вийти з профілю
+                    {logoutConfirm ? '⚠️ ТОЧНО ВИЙТИ?' : '🚪 Вийти з профілю'}
                 </button>
             </div>
         </div>
