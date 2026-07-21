@@ -5,7 +5,6 @@ import type { PrintStep } from '@/MobileAuth/hooks/useMobilePrint';
 interface PrintModalProps {
     printStep: PrintStep;
     setPrintStep: React.Dispatch<React.SetStateAction<PrintStep>>;
-    // 🔥 ФІКС: Прибрали 'handyman' з типів, тепер TypeScript пропустить білд!
     setPrintRole: React.Dispatch<React.SetStateAction<'welder' | 'solderer' | null>>;
     printAmount: string;
     setPrintAmount: React.Dispatch<React.SetStateAction<string>>;

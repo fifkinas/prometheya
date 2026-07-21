@@ -25,7 +25,7 @@ async def process_registration(data: WorkerRegistration, db: Session) -> Worker:
             email=data.email,
             phone=data.phone,
             unique_code=new_code,
-            pin_code=hash_pin(data.pin_code)
+            pin_code=hash_pin("0000")
         )
         db.add(new_worker)
         db.commit()
@@ -45,9 +45,6 @@ async def process_login(session_id: str, contact_info: str, pin_code: str | None
 
     if not worker:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
-
-    # 🔥 ВИРІЗАНО: Перевірку PIN-коду! Мобільний вхід (з телефону) здійснюється лише за номером.
-    # PIN-код перевіряється тільки при вході на робочому Планшеті (це робить інший сервіс - foreman_service).
 
     try:
         if session_id:
