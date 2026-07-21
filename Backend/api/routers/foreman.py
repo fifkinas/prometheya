@@ -82,8 +82,10 @@ def get_current_shift(admin_code: Optional[str] = Header(None), worker_code: Opt
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
 def update_attendance(shift_id: int, worker_id: int, data: AttendanceUpdate, db: Session = Depends(get_db)):
     att = db.query(Attendance).filter(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id).first()
-    if not att: db.add(Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=data.hours))
-    else: att.is_present, att.hours = data.is_present, data.hours
+    if not att:
+        db.add(Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=data.hours, minutes=data.minutes))
+    else:
+        att.is_present, att.hours, att.minutes = data.is_present, data.hours, data.minutes
     db.commit()
     return {"status": "success"}
 

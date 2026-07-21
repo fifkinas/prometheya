@@ -45,7 +45,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '20px' }}>
                 {computed.filteredWorkers.map((w: WorkerInfo) => {
                     if (!w || !w.id) return null;
-                    const att = state.attendance[w.id] || { isPresent: true, hours: 8 };
+                    const att = state.attendance[w.id] || { isPresent: true, hours: 8, minutes: 0 };
                     const specLabel = getWorkerSpec(w);
 
                     return (
@@ -63,8 +63,9 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                {/* 🔥 КРАСИВИЙ UI ДЛЯ ГОДИН ТА ХВИЛИН */}
                                 <div style={{ visibility: att.isPresent ? 'visible' : 'hidden', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОДИН:</span>
+                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
                                     <input
                                         type="text"
                                         inputMode="numeric"
@@ -72,9 +73,21 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                                         value={att.hours}
                                         onChange={(e) => actions.handleHoursChange(w.id, e.target.value)}
                                         onBlur={() => actions.handleHoursBlur(w.id)}
-                                        style={{ width: '50px', height: '40px', fontSize: '1.2rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff' }}
+                                        style={{ width: '45px', height: '40px', fontSize: '1.2rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff' }}
                                     />
+                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ХВ:</span>
+                                    <select
+                                        value={att.minutes || 0}
+                                        onChange={(e) => actions.handleMinutesChange(w.id, parseInt(e.target.value))}
+                                        style={{ width: '60px', height: '40px', fontSize: '1.1rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', appearance: 'none', cursor: 'pointer', paddingLeft: '8px' }}
+                                    >
+                                        <option value={0}>00</option>
+                                        <option value={15}>15</option>
+                                        <option value={30}>30</option>
+                                        <option value={45}>45</option>
+                                    </select>
                                 </div>
+
                                 <button
                                     onClick={() => actions.toggleAttendance(w.id)}
                                     style={{ padding: '10px 16px', fontSize: '1rem', fontWeight: '900', borderRadius: '10px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s' }}
@@ -87,13 +100,11 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                 })}
             </div>
 
-            {/* 🔥 КАСТОМНА МОДАЛКА З ПІДТВЕРДЖЕННЯМ БЕЗ WINDOW.CONFIRM */}
             {state.infoModalWorker && createPortal(
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
                     <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
                         <div style={{ fontSize: '4rem', marginBottom: '15px' }}>👤</div>
                         <h2 style={{ color: '#fff', marginBottom: '10px', textTransform: 'uppercase', fontSize: '1.4rem' }}>{state.infoModalWorker.full_name}</h2>
-
                         <p style={{ color: '#eab308', fontSize: '1.1rem', marginBottom: '5px', fontWeight: 'bold' }}>{getWorkerSpec(state.infoModalWorker)}</p>
                         <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '30px', fontWeight: 'bold' }}>ID: {state.infoModalWorker.unique_code}</p>
 

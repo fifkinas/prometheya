@@ -7,13 +7,12 @@ export default function ForemanDashboardDirect() {
     const [foremanCode, setForemanCode] = useState<string | null>(null);
 
     useEffect(() => {
-        fetch('/api/v1/foreman/check-session', { credentials: 'include' })
+        fetch(`/api/v1/foreman/check-session?t=${Date.now()}`, { credentials: 'include', cache: 'no-store' })
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'success' && (data.role === 'sub_admin' || data.role === 'super_admin')) {
                     setForemanCode(data.worker_id);
                 } else {
-                    // Якщо немає Telegram-прив'язки, даємо пряме посилання на бота
                     if (data.detail && data.detail.includes("Telegram")) {
                         const openBot = window.confirm(
                             "⛔ У доступі відмовлено: Ваш профіль не прив'язаний до Telegram.\n\nБажаєте відкрити Telegram-бота для швидкої прив'язки?"

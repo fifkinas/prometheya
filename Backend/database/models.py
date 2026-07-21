@@ -52,6 +52,7 @@ class Attendance(Base):
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     is_present = Column(Boolean, default=False)
     hours = Column(Integer, default=0)
+    minutes = Column(Integer, default=0)
 
 
 class WorkLog(Base):
