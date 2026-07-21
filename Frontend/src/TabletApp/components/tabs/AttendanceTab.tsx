@@ -45,7 +45,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '20px' }}>
                 {computed.filteredWorkers.map((w: WorkerInfo) => {
                     if (!w || !w.id) return null;
-                    const att = state.attendance[w.id] || { isPresent: true, hours: 8, minutes: 0 };
+                    const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 }; // 🔥 9 ГОДИН СЮДИ ТЕЖ
                     const specLabel = getWorkerSpec(w);
 
                     return (
@@ -63,7 +63,6 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                {/* 🔥 КРАСИВИЙ UI ДЛЯ ГОДИН ТА ХВИЛИН */}
                                 <div style={{ visibility: att.isPresent ? 'visible' : 'hidden', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
                                     <input

@@ -45,7 +45,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed'>('draft');
 
-    // 🔥 ДОДАНО: Стан тепер зберігає і години, і хвилини
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number }>>({});
 
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
@@ -109,7 +108,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 if (data && data.status === 'success') {
                     setCurrentShiftId(data.shift_id);
                     setShiftStatus(data.shift_status || 'draft');
-                    // 🔥 ДОДАНО: Читаємо хвилини з бекенду
                     const cloudAtt: Record<number, { isPresent: boolean, hours: number | string, minutes: number }> = {};
                     if (Array.isArray(data.attendances)) {
                         data.attendances.forEach((a: any) => { cloudAtt[a.worker_id] = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0 }; });
@@ -134,9 +132,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 8, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             const newIsPresent = !current.isPresent;
-            const newHours = newIsPresent ? 8 : 1;
+            const newHours = newIsPresent ? 9 : 1; // 🔥 9 ГОДИН
             const newMinutes = newIsPresent ? 0 : 0;
             if (currentShiftId && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
@@ -150,7 +148,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     const handleHoursChange = useCallback((workerId: number, value: string) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 8, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             let newHours: number | string = '';
             if (value !== '') newHours = Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24);
             return { ...prev, [workerId]: { ...current, hours: newHours } };
@@ -159,7 +157,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     const handleHoursBlur = useCallback((workerId: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 8, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             let finalHours = current.hours;
             if (finalHours === '' || finalHours === 0 || finalHours === '0') finalHours = 1;
 
@@ -173,10 +171,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         });
     }, [currentShiftId, foremanCode]);
 
-    // 🔥 НОВА ФУНКЦІЯ: Зміна хвилин
     const handleMinutesChange = useCallback((workerId: number, value: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 8, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             if (currentShiftId && current.isPresent && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
@@ -269,7 +266,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             const spec = getWorkerSpec(w);
             const filterMatches = activeFilters[spec] !== false;
 
-            const att = attendance[w.id] || { isPresent: true, hours: 8, minutes: 0 };
+            const att = attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 }; // 🔥 9 ГОДИН
             let attMatches = false;
             if (att.isPresent && showPresent) attMatches = true;
             if (!att.isPresent && showAbsent) attMatches = true;

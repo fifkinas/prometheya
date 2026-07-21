@@ -26,10 +26,6 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    """
-    Ізоляція бригад: Старший пайщик бачить тільки пайщиків, Старший сварщик - тільки сварщиків.
-    Керівництво (sub_admin, super_admin) бачить усіх.
-    """
     base_query = db.query(Worker).filter(Worker.system_role != 'super_admin')
 
     spec = foreman.specialization
@@ -42,7 +38,6 @@ def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
 
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
-    """Визначає, чи був працівник присутній останні 2 зміни. Якщо ні — ставимо 'Відсутній' за замовчуванням."""
     try:
         recent_atts = db.query(Attendance.is_present).join(
             Shift, Attendance.shift_id == Shift.id
@@ -73,14 +68,12 @@ def process_auth_request(foreman_code: str, pin_code: str, db: Session, backgrou
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
-    # Перевірка на блокування (Анти-брутфорс)
     if foreman.id in lockouts:
         if datetime.now() < lockouts[foreman.id]:
             raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!")
         del lockouts[foreman.id]
         failed_attempts[foreman.id] = 0
 
-    # Анти-спам запитів (не більше 5 за 30 хвилин)
     now = datetime.now()
     rate_limits.setdefault(foreman.id, [])
     rate_limits[foreman.id] = [t for t in rate_limits[foreman.id] if now - t < timedelta(minutes=30)]
@@ -89,7 +82,6 @@ def process_auth_request(foreman_code: str, pin_code: str, db: Session, backgrou
         raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
     rate_limits[foreman.id].append(now)
 
-    # Перевірка PIN-коду
     hashed_input_pin = hashlib.sha256(pin_code.encode()).hexdigest()
     if foreman.pin_code not in (hashed_input_pin, pin_code):
         failed_attempts[foreman.id] = failed_attempts.get(foreman.id, 0) + 1
@@ -140,18 +132,15 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
     allowed_workers = get_allowed_workers(db, foreman)
 
     try:
-        # 1. Знаходимо або створюємо зміну
         shift = db.query(Shift).filter(Shift.date == today, Shift.foreman_id == foreman.id).first()
         if not shift:
             shift = Shift(date=today, foreman_id=foreman.id, status="draft")
             db.add(shift)
             db.flush()
 
-        # 2. Знаходимо існуючі відмітки, щоб не створити дублікатів
         existing_atts = db.query(Attendance.worker_id).filter(Attendance.shift_id == shift.id).all()
         existing_ids = {a[0] for a in existing_atts}
 
-        # 3. Додаємо ТІЛЬКИ тих робітників, яких ще немає у списку
         new_attendances = []
         for w in allowed_workers:
             if w.id not in existing_ids:
@@ -160,8 +149,8 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                     shift_id=shift.id,
                     worker_id=w.id,
                     is_present=is_pres,
-                    hours=8 if is_pres else 1,
-                    minutes=0  # 🔥 Логіка хвилин працює!
+                    hours=9 if is_pres else 1, # 🔥 9 ГОДИН ЗА ЗАМОВЧУВАННЯМ
+                    minutes=0
                 ))
 
         if new_attendances:
@@ -173,7 +162,6 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
         logger.error(f"[БД] Помилка створення зміни: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="КРИТИЧНА ПОМИЛКА БАЗИ ДАНИХ")
 
-    # Збираємо дані для фронтенду
     attendances = db.query(Attendance).filter(Attendance.shift_id == shift.id).all()
     work_logs = db.query(WorkLog).filter(WorkLog.shift_id == shift.id).all()
 
@@ -187,7 +175,7 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                 "worker_id": a.worker_id,
                 "is_present": a.is_present,
                 "hours": a.hours,
-                "minutes": getattr(a, "minutes", 0) # Безпечно забираємо хвилини
+                "minutes": getattr(a, "minutes", 0)
             } for a in attendances
         ],
         "work_logs": [
@@ -213,7 +201,6 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
 
     foreman = db.query(Worker).filter(Worker.id == shift.foreman_id).first()
 
-    # Шукаємо інших керівників для сповіщення
     other_admins = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "super_admin"]),
         Worker.id != foreman.id,
@@ -233,12 +220,10 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
     attendances = db.query(Attendance).filter(Attendance.shift_id == shift.id).all()
     work_logs = db.query(WorkLog).filter(WorkLog.shift_id == shift.id).all()
 
-    # Оптимізований запит для отримання всіх робітників за один раз (N+1 safe)
     worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
     workers = db.query(Worker).filter(Worker.id.in_(worker_ids)).all()
     worker_map = {w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers}
 
-    # Оптимізований запит для замовлень
     order_ids = {wl.order_id for wl in work_logs}
     orders = db.query(ProductionOrder).filter(ProductionOrder.id.in_(order_ids)).all()
     order_map = {o.id: o.order_number for o in orders}
