@@ -246,11 +246,12 @@ async def daily_midnight_export():
 # ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА (ОДНА ФУНКЦІЯ)
 # ==========================================
 def start_scheduler():
-    # scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
+
+    scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
 
     # Тестовый 2 строчки
-    test_time = datetime.now() + timedelta(minutes=3)
-    scheduler.add_job(send_reminders_to_foremen, trigger='date', run_date=test_time)
+    #test_time = datetime.now() + timedelta(minutes=3)
+    #scheduler.add_job(send_reminders_to_foremen, trigger='date', run_date=test_time)
 
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
 
