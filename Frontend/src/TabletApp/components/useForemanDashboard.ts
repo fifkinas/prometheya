@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
 
-// 🔥 ПОВНИЙ СЛОВНИК СПЕЦІАЛІЗАЦІЙ
 export const ROLE_TRANSLATIONS: Record<string, string> = {
     'solderer': 'Пайщик',
     'welder': 'Сварщик',
@@ -13,7 +12,6 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'assembler': 'Оператор позиції комплектування',
     'trainee': 'Стажер',
     'student': 'Студент',
-
     'senior_solderer': 'Старший пайщик',
     'senior_welder': 'Старший сварщик',
     'group_leader': 'Груп лідер',
@@ -32,7 +30,6 @@ export const getWorkerSpec = (w: any): string => {
     return 'Різноробочий';
 };
 
-// 🔥 ФУНКЦІЯ РОЗУМНОГО СКОРОЧЕННЯ НАЗВ
 export const getShortSpecName = (spec: string): string => {
     const words = spec.split(' ');
     if (words.length === 2) {
@@ -67,17 +64,16 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
-    const [infoModalWorker, setInfoModalWorker] = useState<WorkerInfo | null>(null);
 
-    // 🔥 ФІКС: Жорстко вирізаємо Директорів зі списку одразу на старті
+    const [infoModalWorker, setInfoModalWorker] = useState<WorkerInfo | null>(null);
+    // 🔥 ДОДАНО: Стан для кастомного підтвердження видалення
+    const [deleteConfirmWorkerId, setDeleteConfirmWorkerId] = useState<number | null>(null);
+
     const safeWorkers = useMemo(() => {
         const arr = Array.isArray(localWorkers) ? localWorkers : [];
         return arr.filter(w => {
             if (!w) return false;
-            const isSpecDirector = getWorkerSpec(w) === 'Директор';
-            const isRoleSuperAdmin = w.system_role === 'super_admin';
-            // Пропускаємо працівника далі, ТІЛЬКИ якщо він не директор
-            return !isSpecDirector && !isRoleSuperAdmin;
+            return getWorkerSpec(w) !== 'Директор' && w.system_role !== 'super_admin';
         });
     }, [localWorkers]);
 
@@ -212,9 +208,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         } catch (err) { setStatusMsg({ text: '❌ Помилка сервера.', type: 'error' }); }
     }, [currentShiftId, foremanCode, setSearchQuery, setTaskAmount]);
 
-    const deleteWorker = async (workerId: number) => {
-        const conf = window.confirm("🚨 ВИДАЛЕННЯ 🚨\n\nВи впевнені? Це безповоротно видалить працівника та всі його логи з бази!");
-        if (!conf) return;
+    // 🔥 ФІКС: Ніяких `window.confirm`. Керуємо через `confirmed` параметр!
+    const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
+        if (!confirmed) return;
 
         try {
             const res = await fetch(`/api/v1/admin/worker/${workerId}`, {
@@ -224,12 +220,17 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             if (res.ok) {
                 setLocalWorkers(prev => prev.filter(w => w.id !== workerId));
                 setInfoModalWorker(null);
+                setDeleteConfirmWorkerId(null);
                 setStatusMsg({ text: '✅ Працівника успішно видалено', type: 'success' });
             } else {
                 const data = await res.json();
+                setInfoModalWorker(null);
+                setDeleteConfirmWorkerId(null);
                 setStatusMsg({ text: `❌ Помилка: ${data.detail}`, type: 'error' });
             }
         } catch (e) {
+            setInfoModalWorker(null);
+            setDeleteConfirmWorkerId(null);
             setStatusMsg({ text: '❌ Помилка з\'єднання', type: 'error' });
         }
     };
@@ -271,13 +272,13 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         state: {
             shiftStatus, modalConfig, statusMsg, foremanStep, searchQuery, showPresent, showAbsent,
             activeFilters, selectedWorker, selectedOrder, taskType, taskAmount, workLogs, attendance,
-            safeWorkers, safeOrders, currentShiftId, infoModalWorker
+            safeWorkers, safeOrders, currentShiftId, infoModalWorker, deleteConfirmWorkerId
         },
         actions: {
             setModalConfig, setForemanStep, setSearchQuery, setShowPresent, setShowAbsent,
             setActiveFilters, setSelectedWorker, setSelectedOrder, setTaskType, setTaskAmount,
             toggleAttendance, handleHoursChange, handleHoursBlur, addWorkLog, removeWorkLog, executeCloseShift,
-            setInfoModalWorker, deleteWorker,
+            setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
             toggleFilter: useCallback((spec: string) => setActiveFilters((prev: Record<string, boolean>) => {
                 const isCurrentlyActive = prev[spec] !== false;
                 return { ...prev, [spec]: !isCurrentlyActive };

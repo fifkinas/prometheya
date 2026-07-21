@@ -17,10 +17,11 @@ export type TaskType = typeof TASK_TYPES[number];
 
 export interface WorkerInfo {
     id: number;
+    unique_code: string; // 🔥 ДОДАНО
     full_name: string;
     system_role: string;
+    specialization?: string;
 }
-
 export interface OrderInfo {
     id: number;
     order_number: string;

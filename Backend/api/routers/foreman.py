@@ -19,6 +19,7 @@ class ComplainRequest(BaseModel):
 
 class WorkerResponse(BaseModel):
     id: int
+    unique_code: str  # 🔥 ДОДАНО: Тепер фронтенд отримуватиме ID
     full_name: str
     system_role: str
     specialization: Optional[str] = None
