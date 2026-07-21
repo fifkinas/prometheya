@@ -15,6 +15,7 @@ from core.logger import logger
 from services.excel_service import generate_shift_report_buffer
 from services.telegram_service import send_conflict_spam
 from services.gdrive_service import upload_excel_to_drive
+from datetime import datetime, timedelta
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -245,7 +246,12 @@ async def daily_midnight_export():
 # ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА (ОДНА ФУНКЦІЯ)
 # ==========================================
 def start_scheduler():
-    scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
+    # scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
+
+    # Тестовый 2 строчки
+    test_time = datetime.now() + timedelta(minutes=3)
+    scheduler.add_job(send_reminders_to_foremen, trigger='date', run_date=test_time)
+
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
 
     # Детектор конфліктів працює кожні 10 хвилин
