@@ -246,19 +246,16 @@ async def daily_midnight_export():
 # ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА (ОДНА ФУНКЦІЯ)
 # ==========================================
 def start_scheduler():
-
-    # scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
-
-    # Тестовый 2 строчки
+    # Тестовий запуск через 2 хвилини САМЕ ДЛЯ ЕКСПОРТУ
     test_time = datetime.now() + timedelta(minutes=2)
-    scheduler.add_job(send_reminders_to_foremen, trigger='date', run_date=test_time)
+    scheduler.add_job(daily_midnight_export, trigger='date', run_date=test_time)
 
+    # Інші залишаємо на стандартному часі
+    scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
-
-    # Детектор конфліктів працює кожні 10 хвилин
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
 
-    scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0))
+    # scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0)) # На час тесту закоментували
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")
