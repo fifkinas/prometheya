@@ -6,14 +6,15 @@ import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
 interface ForemanDashboardProps {
-    foremanCode: string;
+    foremanCode: string; // <-- Воно приходить сюди...
     workersList: WorkerInfo[];
     activeOrders: OrderInfo[];
     onLogout: () => void;
 }
 
-export default function ForemanDashboard({ workersList, activeOrders, onLogout }: ForemanDashboardProps) {
-    const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders });
+export default function ForemanDashboard({ foremanCode, workersList, activeOrders, onLogout }: ForemanDashboardProps) {
+    // 🔥 ФІКС РОКУ: ...але я забув передати його сюди! Тепер хук бачить код бригадира і вантажить людей!
+    const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders, foremanCode });
 
     const getStatusStyles = (type: string) => {
         switch(type) {
@@ -26,7 +27,6 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
     const statusStyle = getStatusStyles(state.statusMsg.type);
 
     return (
-        // 🔥 ФІКС ЦЕНТРУВАННЯ: Обгортка, що розтягується на весь екран і центрує вміст
         <div style={{ display: 'flex', justifyContent: 'center', width: '100%', minHeight: '100vh', backgroundColor: '#09090b' }}>
             <div className="screen fade-in-up" style={{ margin: '0 auto', maxWidth: '1000px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
 
@@ -36,7 +36,6 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
                     ПАНЕЛЬ БРИГАДИРА
                 </h1>
 
-                {/* 🔥 КНОПКА ЗБЕРЕЖЕННЯ */}
                 <button
                     style={{
                         margin: '0 0 20px 0', padding: '15px 20px', width: '100%', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '1px', textTransform: 'uppercase', borderRadius: '16px', border: 'none', cursor: 'pointer', transition: 'all 0.2s',
@@ -55,7 +54,6 @@ export default function ForemanDashboard({ workersList, activeOrders, onLogout }
                     </div>
                 )}
 
-                {/* 🔥 ВКЛАДКИ */}
                 <div style={{ display: 'flex', background: '#18181b', borderRadius: '16px', padding: '6px', marginBottom: '25px', border: '1px solid #27272a' }}>
                     <button
                         onClick={() => actions.setForemanStep('ATTENDANCE')}

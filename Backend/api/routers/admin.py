@@ -290,7 +290,7 @@ def delete_worker(
         db.query(WorkLog).filter(WorkLog.worker_id == worker.id).delete()
         db.query(PrintLog).filter(PrintLog.worker_id == worker.id).delete()
 
-        # Якщо ця людина була бригадиром, видаляємо і її зміни
+        # Якщо ця людина була бригадиром, видаляємо і її зміни (чернетки)
         db.query(Shift).filter(Shift.foreman_id == worker.id).delete()
 
         # Тепер безпечно видаляємо саму людину
@@ -301,5 +301,5 @@ def delete_worker(
     except Exception as e:
         db.rollback()
         import traceback
-        traceback.print_exc() # Виведе причину в лог, якщо раптом щось піде не так
-        raise HTTPException(status_code=500, detail=str(e))
+        traceback.print_exc() # Виведе точну причину в лог докера, якщо щось піде не так
+        raise HTTPException(status_code=500, detail="Помилка БД при видаленні")
