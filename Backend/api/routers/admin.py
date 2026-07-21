@@ -254,7 +254,6 @@ async def export_daily_shift(
         for log, worker, order in work_logs
     ]
 
-    # 4. Формуємо Excel файл використовуючи єдиний сервіс
     output = generate_shift_report_buffer(att_data, log_data)
     headers = {'Content-Disposition': f'attachment; filename="Shift_Report_{target_date}.xlsx"'}
 
