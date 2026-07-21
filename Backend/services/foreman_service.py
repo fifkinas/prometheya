@@ -19,9 +19,10 @@ lockouts: Dict[int, datetime] = {}
 
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
     """
-    Жорстка фільтрація робітників залежно від спеціалізації бригадира.
+    🔥 ПОВЕРНЕНО ІЗОЛЯЦІЮ БРИГАД:
+    Старший пайщик бачить тільки пайщиків, Старший сварщик - тільки сварщиків!
     """
-    # Ховаємо суперадмінів (Директорів) із табеля, щоб вони не світилися як звичайні робітники
+    # Ховаємо суперадмінів (Директорів) із табеля
     base_query = db.query(Worker).filter(Worker.system_role != 'super_admin')
 
     spec = foreman.specialization
@@ -33,8 +34,7 @@ def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
     if spec == "senior_solderer":
         return base_query.filter(Worker.specialization == "solderer").all()
 
-    # 2. Керівництво (shift_supervisor, group_leader, product_engineer, industrial_engineer)
-    # бачать УСІХ доступних робітників.
+    # 2. Вище керівництво (shift_supervisor, group_leader тощо) бачать УСІХ.
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:

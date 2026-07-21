@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
 
@@ -5,24 +6,16 @@ export default function AttendanceTab({ state, actions, computed }: any) {
     return (
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
 
-            {/* 🔥 ДИНАМІЧНІ КНОПКИ ФІЛЬТРІВ */}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '15px' }}>
-                <button
-                    onClick={() => actions.setShowPresent(!state.showPresent)}
-                    style={{ padding: '8px 14px', borderRadius: '12px', background: state.showPresent ? '#10b981' : '#18181b', color: state.showPresent ? '#000' : '#a1a1aa', border: `1px solid ${state.showPresent ? '#10b981' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}
-                >
+                <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '8px 14px', borderRadius: '12px', background: state.showPresent ? '#10b981' : '#18181b', color: state.showPresent ? '#000' : '#a1a1aa', border: `1px solid ${state.showPresent ? '#10b981' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}>
                     Присутні {state.showPresent ? '✓' : ''}
                 </button>
-                <button
-                    onClick={() => actions.setShowAbsent(!state.showAbsent)}
-                    style={{ padding: '8px 14px', borderRadius: '12px', background: state.showAbsent ? '#ef4444' : '#18181b', color: state.showAbsent ? '#fff' : '#a1a1aa', border: `1px solid ${state.showAbsent ? '#ef4444' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}
-                >
+                <button onClick={() => actions.setShowAbsent(!state.showAbsent)} style={{ padding: '8px 14px', borderRadius: '12px', background: state.showAbsent ? '#ef4444' : '#18181b', color: state.showAbsent ? '#fff' : '#a1a1aa', border: `1px solid ${state.showAbsent ? '#ef4444' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}>
                     Відсутні {state.showAbsent ? '✓' : ''}
                 </button>
 
                 <div style={{ width: '1px', background: '#3f3f46', margin: '0 5px' }}></div>
 
-                {/* Генерація кнопок на основі реальних людей */}
                 {computed.availableSpecs.map((spec: string) => (
                     <button
                         key={spec}
@@ -92,10 +85,10 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                 })}
             </div>
 
-            {/* 🔥 МОДАЛКА З ІНФОЮ ТА ВИДАЛЕННЯМ */}
-            {state.infoModalWorker && (
+            {/* 🔥 ІДЕАЛЬНЕ ЦЕНТРУВАННЯ ЗА ДОПОМОГОЮ createPortal */}
+            {state.infoModalWorker && createPortal(
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
-                    <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center' }}>
+                    <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
                         <div style={{ fontSize: '4rem', marginBottom: '15px' }}>👤</div>
                         <h2 style={{ color: '#fff', marginBottom: '10px', textTransform: 'uppercase', fontSize: '1.4rem' }}>{state.infoModalWorker.full_name}</h2>
                         <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '30px', fontWeight: 'bold' }}>ID: {state.infoModalWorker.unique_code}</p>
@@ -109,7 +102,8 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );

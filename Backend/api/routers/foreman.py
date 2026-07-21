@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, Cookie
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, Cookie, Header
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from pydantic import BaseModel
@@ -48,6 +48,10 @@ def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depen
     if not worker_code: return {"status": "error"}
     worker = db.query(Worker).filter(Worker.unique_code == worker_code).first()
     if not worker or worker.system_role not in ["sub_admin", "super_admin"]: return {"status": "error"}
+
+    # 🔥 ЖОРСТКА ПЕРЕВІРКА TELEGRAM: Якщо видалив чат, відмовляємо у вході!
+    if not worker.tg_chat_id: return {"status": "error", "detail": "Telegram не прив'язано"}
+
     return {"status": "success", "worker_id": worker.unique_code, "role": worker.system_role}
 
 @router.post("/confirm-auth/{session_id}")
@@ -56,9 +60,11 @@ def confirm_foreman_auth(session_id: str):
     return {"status": "success"}
 
 @router.get("/workers", response_model=List[WorkerResponse])
-def get_foreman_workers(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
-    if not worker_code: return []
-    foreman = db.query(Worker).filter(Worker.unique_code == worker_code).first()
+def get_foreman_workers(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
+    # 🔥 БЕРЕМО КОД З ХЕДЕРА, ЩОБ ПЛАНШЕТИ НЕ ПЛУТАЛИ БРИГАДИРІВ ЧЕРЕЗ COOKIE
+    target_code = admin_code or worker_code
+    if not target_code: return []
+    foreman = db.query(Worker).filter(Worker.unique_code == target_code).first()
     if not foreman: return []
     return foreman_service.get_allowed_workers(db, foreman)
 
@@ -67,8 +73,10 @@ def get_active_orders(db: Session = Depends(get_db)):
     return db.query(ProductionOrder).filter(ProductionOrder.status == "active").all()
 
 @router.get("/shift/current")
-def get_current_shift(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
-    return foreman_service.get_or_create_shift(worker_code, db)
+def get_current_shift(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
+    # 🔥 ІЗОЛЯЦІЯ ЧЕРНОВИКІВ: Беремо конкретного бригадира
+    target_code = admin_code or worker_code
+    return foreman_service.get_or_create_shift(target_code, db)
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
 def update_attendance(shift_id: int, worker_id: int, data: AttendanceUpdate, db: Session = Depends(get_db)):

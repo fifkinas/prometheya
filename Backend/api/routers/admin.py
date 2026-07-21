@@ -269,3 +269,37 @@ async def export_daily_shift(
         headers=headers,
         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     )
+
+@router.delete("/worker/{worker_id}")
+def delete_worker(
+        worker_id: int,
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS))
+):
+    worker = db.query(Worker).filter(Worker.id == worker_id).first()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    if worker.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
+
+    try:
+        # 🔥 БРОНЕБІЙНЕ ВИДАЛЕННЯ: Вручну зачищаємо всі сліди людини в Базі Даних,
+        # щоб обійти блокування від Foreign Key (захист бази даних).
+        db.query(Attendance).filter(Attendance.worker_id == worker.id).delete()
+        db.query(WorkLog).filter(WorkLog.worker_id == worker.id).delete()
+        db.query(PrintLog).filter(PrintLog.worker_id == worker.id).delete()
+
+        # Якщо ця людина була бригадиром, видаляємо і її зміни
+        db.query(Shift).filter(Shift.foreman_id == worker.id).delete()
+
+        # Тепер безпечно видаляємо саму людину
+        db.delete(worker)
+        db.commit()
+        return {"status": "success"}
+
+    except Exception as e:
+        db.rollback()
+        import traceback
+        traceback.print_exc() # Виведе причину в лог, якщо раптом щось піде не так
+        raise HTTPException(status_code=500, detail=str(e))
