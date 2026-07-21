@@ -1,44 +1,30 @@
 name: Deploy Prometheya to Local Server
 
-# Запускаем этот скрипт только при пуше в ветку main
 on:
   push:
     branches: [ "main" ]
 
 jobs:
   deploy:
-    # ВАЖНО: Здесь мы используем метки, которые ты задал при настройке раннера!
     runs-on: [self-hosted, Linux, X64, prod]
 
     steps:
-      # Шаг 1: GitHub скачивает последнюю версию твоего кода на сервер
-      - name: Checkout code
+      - name: 📥 Checkout code
         uses: actions/checkout@v4
         with:
           clean: false
 
-      # Шаг 2: Создаем файл .env (если он нужен твоему бэкенду)
-      # Мы можем хранить секреты в настройках GitHub и передавать их сюда безопасно.
-      # Пока закомментируем, если секретов нет.
-      - name: Create .env file securely
+      # Записуємо весь вміст секрету ENV_FILE прямо у файл .env
+      - name: 🔐 Створення .env файлу
         run: |
-            echo "POSTGRES_USER=admin" > ./Backend/.env
-            # Гитхаб подставит пароль из настроек, никто его не увидит в логах!
-            echo "POSTGRES_PASSWORD=${{ secrets.PROD_DB_PASSWORD }}" >> ./Backend/.env
-            echo "POSTGRES_DB=factory_db" >> ./Backend/.env
-            echo "DATABASE_URL=postgresql+psycopg://admin:${{ secrets.PROD_DB_PASSWORD }}@db:5432/factory_db" >> ./Backend/.env
+          echo "${{ secrets.ENV_FILE }}" > ./Backend/.env
 
-      # Шаг 3: Собираем и запускаем контейнеры через Docker Compose
-      - name: Build and Start Docker Containers
+      # Зупиняємо старі контейнери і запускаємо нову збірку
+      - name: 🚀 Build and Start Docker Containers
         run: |
-          docker rm -f prometheya_backend || true
-          docker rm -f prometheya_frontend || true  
           docker compose down --remove-orphans
-          
           docker compose up -d --build
 
-      # Шаг 4: Очистка системы от мусора (старых неиспользуемых образов)
-      - name: Prune old Docker images
+      # Очищення системи від сміття
+      - name: 🧹 Prune old Docker images
         run: docker image prune -f
-
-
