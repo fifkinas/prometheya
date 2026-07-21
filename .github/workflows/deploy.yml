@@ -14,17 +14,21 @@ jobs:
         with:
           clean: false
 
-      # Записуємо весь вміст секрету ENV_FILE прямо у файл .env
       - name: 🔐 Створення .env файлу
         run: |
           echo "${{ secrets.ENV_FILE }}" > ./Backend/.env
 
-      # Зупиняємо старі контейнери і запускаємо нову збірку
+      # 🔥 Ось магія, яка закине твій token.json на сервер
+      - name: 🔑 Створення token.json для Google Drive
+        run: |
+          cat << 'EOF' > ./Backend/token.json
+          ${{ secrets.GDRIVE_TOKEN_JSON }}
+          EOF
+
       - name: 🚀 Build and Start Docker Containers
         run: |
           docker compose down --remove-orphans
           docker compose up -d --build
 
-      # Очищення системи від сміття
       - name: 🧹 Prune old Docker images
         run: docker image prune -f
