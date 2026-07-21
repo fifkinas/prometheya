@@ -6,8 +6,19 @@ interface DashboardProps {
 }
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
+
+    // 🔥 ДОДАНО: Логіка виходу з профілю
+    const handleLogout = async () => {
+        if (!window.confirm("Ви впевнені, що хочете вийти з профілю?")) return;
+        try {
+            await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+        } finally {
+            window.location.href = '/';
+        }
+    };
+
     return (
-        <div className="dashboard-view">
+        <div className="dashboard-view" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%', boxSizing: 'border-box' }}>
             <div className="dashboard-header">
                 <p className="welcome-subtext">Особистий кабінет</p>
                 <h1 className="worker-name">{workerName}</h1>
@@ -47,9 +58,35 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 </div>
             </div>
 
-            <button className="print-now-btn" onClick={onPrintClick}>
-                РОЗДРУКУВАТИ ЗАРАЗ
-            </button>
+            {/* 🔥 МІНІМАЛІСТИЧНІ КНОПКИ ВНИЗУ (Притиснуті до низу екрана через marginTop: auto) */}
+            <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '10px', paddingTop: '30px' }}>
+                <button
+                    onClick={onPrintClick}
+                    style={{
+                        width: '100%', maxWidth: '400px', padding: '20px', borderRadius: '16px', background: '#eab308', color: '#000',
+                        border: 'none', fontSize: '1.3rem', fontWeight: '900', textTransform: 'uppercase', cursor: 'pointer',
+                        boxShadow: '0 10px 30px rgba(234, 179, 8, 0.25)', transition: 'all 0.2s', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px'
+                    }}
+                    onMouseDown={(e) => e.currentTarget.style.transform = 'scale(0.97)'}
+                    onMouseUp={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                    onMouseLeave={(e) => e.currentTarget.style.transform = 'scale(1)'}
+                >
+                    РОЗДРУКУВАТИ ЗАРАЗ
+                </button>
+
+                <button
+                    onClick={handleLogout}
+                    style={{
+                        marginTop: '25px', background: 'transparent', color: '#71717a', border: 'none', fontSize: '0.95rem',
+                        fontWeight: '700', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px', transition: 'all 0.2s',
+                        display: 'flex', alignItems: 'center', gap: '6px'
+                    }}
+                    onMouseOver={(e) => e.currentTarget.style.color = '#ef4444'}
+                    onMouseOut={(e) => e.currentTarget.style.color = '#71717a'}
+                >
+                    🚪 Вийти з профілю
+                </button>
+            </div>
         </div>
     );
 }
