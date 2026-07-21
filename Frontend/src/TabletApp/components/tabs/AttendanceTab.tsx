@@ -5,7 +5,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
     return (
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
 
-            {/* 🔥 КНОПКИ ФІЛЬТРІВ */}
+            {/* 🔥 ДИНАМІЧНІ КНОПКИ ФІЛЬТРІВ */}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '15px' }}>
                 <button
                     onClick={() => actions.setShowPresent(!state.showPresent)}
@@ -22,7 +22,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
 
                 <div style={{ width: '1px', background: '#3f3f46', margin: '0 5px' }}></div>
 
-                {/* 🔥 ДИНАМІЧНІ КНОПКИ СПЕЦІАЛЬНОСТЕЙ (Ігнорує кеш, бере з реального списку людей) */}
+                {/* Генерація кнопок на основі реальних людей */}
                 {computed.availableSpecs.map((spec: string) => (
                     <button
                         key={spec}
@@ -57,9 +57,14 @@ export default function AttendanceTab({ state, actions, computed }: any) {
 
                     return (
                         <div key={w.id} style={{ display: 'flex', flexDirection: 'column', gap: '15px', background: '#18181b', padding: '18px', borderRadius: '16px', border: `1px solid ${att.isPresent ? '#eab308' : '#3f3f46'}`, transition: 'all 0.2s' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ fontSize: '1.2rem', fontWeight: '900', color: att.isPresent ? '#fff' : '#71717a', lineHeight: '1.2' }}>{w.full_name || 'Невідомо'}</span>
-                                <span style={{ fontSize: '1rem', color: att.isPresent ? '#eab308' : '#52525b', fontWeight: 'bold', marginTop: '4px' }}>{specLabel}</span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontSize: '1.2rem', fontWeight: '900', color: att.isPresent ? '#fff' : '#71717a', lineHeight: '1.2' }}>{w.full_name || 'Невідомо'}</span>
+                                    <span style={{ fontSize: '1rem', color: att.isPresent ? '#eab308' : '#52525b', fontWeight: 'bold', marginTop: '4px' }}>{specLabel}</span>
+                                </div>
+                                <button onClick={() => actions.setInfoModalWorker(w)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', fontSize: '1.5rem', cursor: 'pointer', padding: 0 }}>
+                                    ℹ️
+                                </button>
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -86,6 +91,26 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                     );
                 })}
             </div>
+
+            {/* 🔥 МОДАЛКА З ІНФОЮ ТА ВИДАЛЕННЯМ */}
+            {state.infoModalWorker && (
+                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
+                    <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center' }}>
+                        <div style={{ fontSize: '4rem', marginBottom: '15px' }}>👤</div>
+                        <h2 style={{ color: '#fff', marginBottom: '10px', textTransform: 'uppercase', fontSize: '1.4rem' }}>{state.infoModalWorker.full_name}</h2>
+                        <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '30px', fontWeight: 'bold' }}>ID: {state.infoModalWorker.unique_code}</p>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+                            <button onClick={() => actions.deleteWorker(state.infoModalWorker.id)} style={{ padding: '16px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}>
+                                🗑️ ВИДАЛИТИ ПРАЦІВНИКА
+                            </button>
+                            <button onClick={() => actions.setInfoModalWorker(null)} style={{ padding: '16px', background: '#27272a', color: '#fff', border: 'none', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}>
+                                Закрити
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

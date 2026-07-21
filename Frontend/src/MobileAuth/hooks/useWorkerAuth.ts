@@ -52,7 +52,6 @@ export function useWorkerAuth(sessionId: string | null) {
     const register = async (full_name: string, email: string, phone: string) => {
         setIsSubmitting(true);
         try {
-            // Відправляємо без зайвих полів, щоб Pydantic не сварився
             const response = await fetch(`${API_BASE}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -60,7 +59,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone })
             });
 
-            // 🔥 Читаємо сирий текст, щоб зловити 500-ті помилки
+            // 🔥 Читаємо сирий текст, щоб зловити 500-ті помилки та 422
             const text = await response.text();
             let data;
             try {
@@ -81,8 +80,8 @@ export function useWorkerAuth(sessionId: string | null) {
                     alert(`❌ ${data.detail || data.message || 'Помилка сервера'}`);
                 }
             }
-        } catch (err) {
-            alert('🌐 Не вдалося відправити дані. Перевірте інтернет-зв\'язок.');
+        } catch (err: any) {
+            alert(`🌐 Не вдалося відправити дані: ${err.message}`);
         } finally {
             setIsSubmitting(false);
         }

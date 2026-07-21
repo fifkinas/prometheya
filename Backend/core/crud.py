@@ -9,8 +9,8 @@ logger = logging.getLogger("db_crud")
 
 def get_next_worker_code(db: Session) -> str:
     """
-    Генерує наступний унікальний код для нового співробітника (суворо інкрементно).
-    Використовує MAX() існуючого номера для запобігання колізіям (ID ніколи не використовуються повторно).
+    Генерує наступний унікальний код для нового співробітника.
+    Використовує MAX() існуючого номера для запобігання колізіям.
     """
     try:
         # Безпечно шукаємо максимальний числовий код, ігноруючи текстові домішки за допомогою Regex
@@ -25,10 +25,9 @@ def get_next_worker_code(db: Session) -> str:
 
         next_code = max_code + 1
 
-        if next_code > 999:
-            # У Big Tech системах обов'язково прописується реакція на вичерпання лімітів
-            raise ValueError("Ліміт реєстрацій (999) перевищено. Потрібне розширення формату ID.")
-
+        # 🔥 ШТУЧНИЙ ЛІМІТ У 999 ВИДАЛЕНО!
+        # Формат :03d додає нулі спереду для чисел < 1000 (напр. 005),
+        # але спокійно пропускає 1000, 1001, 15000 і т.д.
         return f"{next_code:03d}"
 
     except SQLAlchemyError as e:
@@ -56,7 +55,6 @@ def create_print_log(db: Session, worker_code: str, role: str, amount: int) -> t
     try:
         db.commit()
         db.refresh(new_log)
-        # Оскільки ми оновили спеціалізацію worker'а вище, commit() зберігає і лог, і новий фах робітника.
         return worker, new_log
     except SQLAlchemyError as e:
         db.rollback()
