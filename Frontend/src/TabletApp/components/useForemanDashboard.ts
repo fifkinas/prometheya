@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
 
+// 🔥 ПОВНИЙ СЛОВНИК СПЕЦІАЛІЗАЦІЙ
 export const ROLE_TRANSLATIONS: Record<string, string> = {
     'solderer': 'Пайщик',
     'welder': 'Сварщик',
@@ -12,6 +13,7 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'assembler': 'Оператор позиції комплектування',
     'trainee': 'Стажер',
     'student': 'Студент',
+
     'senior_solderer': 'Старший пайщик',
     'senior_welder': 'Старший сварщик',
     'group_leader': 'Груп лідер',
@@ -28,6 +30,18 @@ export const getWorkerSpec = (w: any): string => {
         return ROLE_TRANSLATIONS[spec];
     }
     return 'Різноробочий';
+};
+
+// 🔥 ФУНКЦІЯ РОЗУМНОГО СКОРОЧЕННЯ НАЗВ
+export const getShortSpecName = (spec: string): string => {
+    const words = spec.split(' ');
+    if (words.length === 2) {
+        const secondWord = words[1].charAt(0).toUpperCase() + words[1].slice(1);
+        return `${words[0][0].toUpperCase()}. ${secondWord}`;
+    } else if (words.length > 2) {
+        return words.map(w => w[0].toUpperCase()).join('');
+    }
+    return spec;
 };
 
 export function useForemanDashboard({ workersList, activeOrders, foremanCode }: any) {
@@ -55,7 +69,18 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
     const [infoModalWorker, setInfoModalWorker] = useState<WorkerInfo | null>(null);
 
-    const safeWorkers = useMemo(() => Array.isArray(localWorkers) ? localWorkers : [], [localWorkers]);
+    // 🔥 ФІКС: Жорстко вирізаємо Директорів зі списку одразу на старті
+    const safeWorkers = useMemo(() => {
+        const arr = Array.isArray(localWorkers) ? localWorkers : [];
+        return arr.filter(w => {
+            if (!w) return false;
+            const isSpecDirector = getWorkerSpec(w) === 'Директор';
+            const isRoleSuperAdmin = w.system_role === 'super_admin';
+            // Пропускаємо працівника далі, ТІЛЬКИ якщо він не директор
+            return !isSpecDirector && !isRoleSuperAdmin;
+        });
+    }, [localWorkers]);
+
     const safeOrders = useMemo(() => Array.isArray(localOrders) ? localOrders : [], [localOrders]);
 
     useEffect(() => {
@@ -68,7 +93,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     useEffect(() => {
         if (!foremanCode) return;
 
-        // 🔥 ПЕРЕДАЄМО КОД БРИГАДИРА У КОЖЕН ЗАПИТ, ЩОБ БУЛА ІЗОЛЯЦІЯ
         fetch('/api/v1/foreman/workers', { headers: { 'admin-code': foremanCode }, credentials: 'include' })
             .then(res => res.ok ? res.json() : [])
             .then(data => setLocalWorkers(Array.isArray(data) ? data : []))
@@ -215,7 +239,16 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         safeWorkers.forEach(w => {
             if (w) specs.add(getWorkerSpec(w));
         });
-        return Array.from(specs).sort();
+
+        const desiredOrder = Object.values(ROLE_TRANSLATIONS);
+
+        return Array.from(specs).sort((a, b) => {
+            const indexA = desiredOrder.indexOf(a);
+            const indexB = desiredOrder.indexOf(b);
+            const posA = indexA !== -1 ? indexA : 999;
+            const posB = indexB !== -1 ? indexB : 999;
+            return posA - posB;
+        });
     }, [safeWorkers]);
 
     const filteredWorkers = useMemo(() => {
