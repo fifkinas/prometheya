@@ -687,34 +687,51 @@ html, body, #root {
 }
 
 /* =========================================
-   АДАПТИВНІСТЬ ДЛЯ ПК ТА ВЕЛИКИХ ЕКРАНІВ
+   АДАПТИВНІСТЬ ДЛЯ ПК (PWA ІМІТАЦІЯ ТЕЛЕФОНУ)
    ========================================= */
 @media (min-width: 768px) {
   html:has(.dashboard-view),
   body:has(.dashboard-view),
   #root:has(.dashboard-view) {
-    /* На ПК фон стає трохи світлішим, щоб виділити сам телефонний інтерфейс */
+    /* На ПК фон стає нейтрально-сірим, щоб виділити "телефон" */
     background-color: #121214 !important;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
   }
 
   .mobile-container {
-    /* Робимо імітацію екрану телефону по центру екрана */
-    max-width: 480px !important;
-    margin: 40px auto !important;
-    min-height: calc(100vh - 80px) !important;
-    border-radius: 40px;
-    border: 8px solid var(--border-main, #27272a);
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
-    padding: 40px 30px !important;
+    /* Імітація екрану телефону */
+    max-width: 420px !important; /* Вузький телефонний розмір */
+    margin: 2vh auto !important;
+    min-height: 90vh !important;
+    height: 90vh !important; /* Фіксуємо висоту */
+    border-radius: 45px !important; /* Кути як в iPhone */
+    border: 10px solid #27272a !important; /* "Рамка" телефону */
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.05) !important;
+    padding: 35px 25px !important;
     position: relative;
-    overflow: hidden;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
   }
 
-  /* Кнопки, які були прибиті до низу (fixed), тепер прив'язані до "телефону" (absolute) */
+  /* Ховаємо скролбар всередині "телефону", щоб виглядав як реальний додаток */
+  .mobile-container::-webkit-scrollbar {
+    display: none;
+  }
+  .mobile-container {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  /* Кнопки, які були прибиті до низу екрана монітора, тепер прив'язані до низу "телефону" */
   .print-now-btn, .admin-btn {
     position: absolute !important;
-    bottom: 30px !important;
-    width: calc(100% - 60px) !important;
+    bottom: 35px !important;
+    width: calc(100% - 50px) !important;
+    left: 25px !important;
+    transform: none !important;
   }
 
   /* Трохи зменшуємо гігантські шрифти для комфортного читання на моніторі */
@@ -727,6 +744,6 @@ html, body, #root {
   }
 
   .print-modal-content {
-    max-width: 380px;
+    max-width: 350px;
   }
 }

@@ -115,10 +115,12 @@ export function useTabletCore() {
     }, []);
 
     // 4. Таймер бездействия (Очистка экрана, если рабочий ушел)
+    // 4. Таймер бездействия (Жорстка сек'юрність: 5 хвилин)
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
-        if (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT' && viewMode !== 'foreman_dashboard') {
-            inactivityTimerRef.current = setTimeout(resetToStart, 60000);
+
+        if (viewMode !== 'main' || (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT')) {
+            inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000); // 🔥 5 ХВИЛИН (300 000 мс)
         }
     }, [currentStep, viewMode, resetToStart]);
 

@@ -6,31 +6,43 @@ export default function AttendanceTab({ state, actions, computed }: any) {
     return (
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '15px' }}>
-                <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '8px 14px', borderRadius: '12px', background: state.showPresent ? '#10b981' : '#18181b', color: state.showPresent ? '#000' : '#a1a1aa', border: `1px solid ${state.showPresent ? '#10b981' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}>
-                    Присутні {state.showPresent ? '✓' : ''}
-                </button>
-                <button onClick={() => actions.setShowAbsent(!state.showAbsent)} style={{ padding: '8px 14px', borderRadius: '12px', background: state.showAbsent ? '#ef4444' : '#18181b', color: state.showAbsent ? '#fff' : '#a1a1aa', border: `1px solid ${state.showAbsent ? '#ef4444' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold' }}>
-                    Відсутні {state.showAbsent ? '✓' : ''}
-                </button>
-
-                <div style={{ width: '1px', background: '#3f3f46', margin: '0 5px' }}></div>
-
-                {computed.availableSpecs.map((spec: string) => (
+            {/* 🔥 ФАЗА 2: ОПТИМІЗАЦІЯ ФІЛЬТРІВ (Присутні/Відсутні на першому місці) */}
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px', alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: '8px', background: '#18181b', padding: '6px', borderRadius: '14px', border: '1px solid #3f3f46' }}>
                     <button
-                        key={spec}
-                        onClick={() => actions.toggleFilter(spec)}
-                        style={{
-                            padding: '8px 14px', borderRadius: '12px',
-                            background: state.activeFilters[spec] !== false ? '#eab308' : '#18181b',
-                            color: state.activeFilters[spec] !== false ? '#000' : '#a1a1aa',
-                            border: `1px solid ${state.activeFilters[spec] !== false ? '#eab308' : '#3f3f46'}`,
-                            cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s'
-                        }}
+                        onClick={() => actions.setShowPresent(!state.showPresent)}
+                        style={{ padding: '10px 18px', borderRadius: '10px', background: state.showPresent ? '#10b981' : 'transparent', color: state.showPresent ? '#000' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}
                     >
-                        {getShortSpecName(spec)} {state.activeFilters[spec] !== false ? '✓' : ''}
+                        ✅ Присутні
                     </button>
-                ))}
+                    <button
+                        onClick={() => actions.setShowAbsent(!state.showAbsent)}
+                        style={{ padding: '10px 18px', borderRadius: '10px', background: state.showAbsent ? '#ef4444' : 'transparent', color: state.showAbsent ? '#fff' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}
+                    >
+                        ❌ Відсутні
+                    </button>
+                </div>
+
+                <div style={{ width: '2px', height: '30px', background: '#3f3f46', margin: '0 5px' }}></div>
+
+                {/* Фільтри за посадами */}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {computed.availableSpecs.map((spec: string) => (
+                        <button
+                            key={spec}
+                            onClick={() => actions.toggleFilter(spec)}
+                            style={{
+                                padding: '8px 16px', borderRadius: '12px',
+                                background: state.activeFilters[spec] !== false ? '#eab308' : '#18181b',
+                                color: state.activeFilters[spec] !== false ? '#000' : '#a1a1aa',
+                                border: `1px solid ${state.activeFilters[spec] !== false ? '#eab308' : '#3f3f46'}`,
+                                cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s'
+                            }}
+                        >
+                            {getShortSpecName(spec)} {state.activeFilters[spec] !== false ? '✓' : ''}
+                        </button>
+                    ))}
+                </div>
             </div>
 
             <input
@@ -45,7 +57,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '20px' }}>
                 {computed.filteredWorkers.map((w: WorkerInfo) => {
                     if (!w || !w.id) return null;
-                    const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 }; // 🔥 9 ГОДИН СЮДИ ТЕЖ
+                    const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 };
                     const specLabel = getWorkerSpec(w);
 
                     return (
@@ -89,7 +101,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
 
                                 <button
                                     onClick={() => actions.toggleAttendance(w.id)}
-                                    style={{ padding: '10px 16px', fontSize: '1rem', fontWeight: '900', borderRadius: '10px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s' }}
+                                    style={{ padding: '10px 16px', fontSize: '1.1rem', fontWeight: '900', borderRadius: '10px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s' }}
                                 >
                                     {att.isPresent ? 'ПРИСУТНІЙ' : 'ВІДСУТНІЙ'}
                                 </button>
@@ -99,6 +111,7 @@ export default function AttendanceTab({ state, actions, computed }: any) {
                 })}
             </div>
 
+            {/* Інфо-модалка (залишилась без змін) */}
             {state.infoModalWorker && createPortal(
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
                     <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
