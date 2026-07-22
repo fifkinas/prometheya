@@ -1,5 +1,7 @@
 import os
 import httpx
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from core.logger import logger
 from database.config import SessionLocal
@@ -8,6 +10,7 @@ from database.models import Worker
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
     """Якщо користувач видалив бота (403), автоматично відв'язуємо його в БД"""
@@ -48,7 +51,14 @@ async def send_tg_confirmation(chat_id: str, session_id: str):
 async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
     if not BOT_TOKEN: return
     report_link = f"{FRONTEND_URL}/read-only-shift/{shift_id}"
-    time_str = submitted_at.strftime("%H:%M")
+
+    # 🔥 ЖОРСТКИЙ ФІКС ЧАСУ (Примусово Київ, навіть якщо база віддала UTC)
+    if submitted_at:
+        local_time = submitted_at.astimezone(KYIV_TZ) if submitted_at.tzinfo else submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        time_str = local_time.strftime("%H:%M")
+    else:
+        time_str = datetime.now(KYIV_TZ).strftime("%H:%M")
+
     message = f"📝 <b>Бригадир {foreman_name} щойно здав звіт!</b> (о {time_str})\n\nПереглянути відмітки можна за посиланням:"
     reply_markup = {"inline_keyboard": [[{"text": "👀 Переглянути звіт", "url": report_link}]]}
     tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"

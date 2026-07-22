@@ -5,13 +5,26 @@ type ViewState = 'register' | 'login_phone' | 'login_email';
 interface AuthFormsProps {
     isSubmitting: boolean;
     onLogin: (contactInfo: string) => void;
-    onRegister: (fullName: string, email: string, phone: string) => void;
+    onRegister: (fullName: string, email: string, phone: string, role: string) => void;
 }
+
+const SPECIALIZATIONS = [
+    { value: '', label: '-- Оберіть посаду --' },
+    { value: 'handyman', label: 'Різноробочий' },
+    { value: 'solderer', label: 'Пайщик' },
+    { value: 'welder', label: 'Сварщик' },
+    { value: 'packer', label: 'Упаковщик' },
+    { value: 'preparator', label: 'Препаратор' },
+    { value: 'feeder', label: 'Фідер' },
+    { value: 'assembler', label: 'Оператор позиції комплектування' },
+    { value: 'student', label: 'Студент' },
+    { value: 'trainee', label: 'Стажер' },
+];
 
 export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps) {
     const [view, setView] = useState<ViewState>('login_phone');
     const [contactInput, setContactInput] = useState('+380');
-    const [formData, setFormData] = useState({ full_name: '', email: '', phone: '+380' });
+    const [formData, setFormData] = useState({ full_name: '', email: '', phone: '+380', role: '' });
 
     useEffect(() => {
         if (view === 'login_phone') setContactInput('+380');
@@ -35,7 +48,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
 
     const handleRegisterSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        onRegister(formData.full_name, formData.email.trim(), formData.phone.replace(/\s+/g, ''));
+        onRegister(formData.full_name, formData.email.trim(), formData.phone.replace(/\s+/g, ''), formData.role);
     };
 
     return (
@@ -81,6 +94,11 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                     <h2 className="form-title">Новий співробітник</h2>
                     <form onSubmit={handleRegisterSubmit} className="mobile-form">
                         <input className="mobile-input" type="text" placeholder="ПІБ" required disabled={isSubmitting} value={formData.full_name} onChange={e => setFormData({...formData, full_name: e.target.value})} />
+
+                        <select className="mobile-input" required disabled={isSubmitting} value={formData.role} onChange={e => setFormData({...formData, role: e.target.value})} style={{ appearance: 'none', cursor: 'pointer' }}>
+                            {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value} disabled={s.value === ''}>{s.label}</option>)}
+                        </select>
+
                         <input className="mobile-input" type="email" placeholder="Email" required disabled={isSubmitting} value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} />
                         <input className="mobile-input" type="tel" required disabled={isSubmitting} value={formData.phone} onChange={e => setFormData({...formData, phone: formatPhoneNumber(e.target.value)})} />
 

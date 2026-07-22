@@ -19,7 +19,7 @@ class Worker(Base):
     phone = Column(String, unique=True, nullable=True)
     email = Column(String, unique=True, nullable=True)
     tg_chat_id = Column(String, nullable=True)
-    pin_code = Column(String, nullable=False, default="0000")
+    pin_code = Column(String, nullable=True)
 
     system_role = Column(String, default="worker")
     specialization = Column(String, nullable=True)

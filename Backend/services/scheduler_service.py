@@ -10,8 +10,9 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from database.config import SessionLocal
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
 from core.logger import logger
+from core.schemas import ROLE_TRANSLATIONS  # 🔥 Підтягуємо наш єдиний словник з бекенду
 from services.excel_service import generate_shift_report_buffer
 from services.gdrive_service import upload_excel_to_drive
 
@@ -70,7 +71,7 @@ async def evening_pre_check():
         try:
             target_date = date.today()
             all_shifts = db.query(Shift).filter(Shift.date == target_date).all()
-            closed_shifts = [s for s in all_shifts if s.status == "closed"]
+            closed_shifts = [s for s in all_shifts if s.status in ["closed", "exported"]]
 
             admins = db.query(Worker).filter(
                 Worker.system_role.in_(["sub_admin", "super_admin"]),
@@ -82,14 +83,14 @@ async def evening_pre_check():
             if not closed_shifts:
                 msg = f"⚠️ <b>ПОПЕРЕДНЯ ПЕРЕВІРКА (20:00)</b>\n\nЖоден бригадир ще не здав табель за {target_date}!"
             else:
-                msg = f"📊 <b>ПОПЕРЕДНІЙ ЗВІТ (20:00)</b>\n\nТабелі здали: {len(closed_shifts)} з {len(all_shifts)} бригадирів.\nУ вас є час до 00:00, щоб перевірити і закрити всі зміни!"
+                msg = f"📊 <b>ПОПЕРЕДНІЙ ЗВІТ (20:00)</b>\n\nТабелі здали: {len(closed_shifts)} з {len(all_shifts)} бригадирів.\nУ вас є час до 23:00, щоб перевірити і закрити всі зміни!"
 
             await _notify_foremen(chat_ids, msg)
         except Exception as e:
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка попередньої перевірки: {e}")
 
 async def check_and_spam_conflicts():
-    """ТОЧКОВИЙ Детектор розбіжностей. Показує хто і що поставив."""
+    """ТОЧКОВИЙ Детектор розбіжностей. Працює до 22:00."""
     now = datetime.now(KYIV_TZ)
 
     # Динамічний інтервал спаму: кожні 20 хв до 22:00
@@ -105,7 +106,6 @@ async def check_and_spam_conflicts():
 
             shift_ids = [s.id for s in closed_shifts]
 
-            # Отримуємо імена бригадирів для красивого виводу
             foreman_ids = [s.foreman_id for s in closed_shifts]
             foremen = db.query(Worker).filter(Worker.id.in_(foreman_ids)).all()
             foreman_dict = {f.id: f.full_name for f in foremen}
@@ -135,7 +135,6 @@ async def check_and_spam_conflicts():
                 marks = list(data['marks'].values())
 
                 if len(marks) > 1:
-                    # Групуємо відповіді: (True, 9, 0) -> ["Бражник", "Квич"]
                     variants = {}
                     for mark in marks:
                         val = (mark['is_present'], mark['hours'], mark['minutes'])
@@ -143,7 +142,6 @@ async def check_and_spam_conflicts():
                             variants[val] = []
                         variants[val].append(mark['foreman_name'])
 
-                    # Якщо є різні варіанти відповідей — це конфлікт
                     if len(variants) > 1:
                         details = f"👷 <b>{data['name']}</b>:\n"
                         for val, f_names in variants.items():
@@ -158,34 +156,26 @@ async def check_and_spam_conflicts():
                 foremen_to_notify = db.query(Worker).filter(Worker.id.in_(involved_foreman_ids)).all()
                 chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
 
-                # Розбиваємо повідомлення на блоки по 15 людей, щоб Telegram не заблокував довгий текст
                 chunk_size = 15
                 for i in range(0, len(conflict_messages), chunk_size):
                     chunk = conflict_messages[i:i + chunk_size]
-                    msg = "🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>\n\nВиявлено конфлікт даних. Ось хто і як проголосував:\n\n"
+                    msg = "🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>\n\nОсь хто і як проголосував:\n\n"
                     msg += "\n".join(chunk)
-                    msg += "\n\n❗️ <b>НЕГАЙНО узгодьте дані та перезапишіть табель!</b>"
+                    msg += "\n\n❗️ <b>НЕГАЙНО узгодьте дані!</b>"
                     await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка детектора конфліктів: {e}")
 
-async def daily_midnight_export():
-    """00:00 - Глобальне злиття всіх звітів (АЛГОРИТМ БІЛЬШОСТІ)"""
-    logger.info("[ПЛАНУВАЛЬНИК] Запуск фінального злиття...")
-
+# ==========================================
+# ЯДРО ЕКСПОРТУ (ДЛЯ РОЗКЛАДУ І CATCH-UP)
+# ==========================================
+async def execute_export_for_date(target_date: date, is_catchup: bool = False):
+    """Генерує Excel за конкретну дату і міняє статус на exported."""
     with SessionLocal() as db:
         try:
-            now = datetime.now(KYIV_TZ)
-            if now.hour < 2:
-                target_date = now.date() - timedelta(days=1)
-            else:
-                target_date = now.date()
-
             closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
-
             if not closed_shifts:
-                logger.info(f"[ПЛАНУВАЛЬНИК] Немає закритих звітів за {target_date}.")
                 return
 
             shift_ids = [s.id for s in closed_shifts]
@@ -209,20 +199,13 @@ async def daily_midnight_export():
 
             for wid, w_data in worker_attendances.items():
                 records = w_data["records"]
-
-                # Перевіряємо чи була розбіжність
                 if len(set(records)) > 1:
                     conflict_flag = True
 
-                # 🔥 ПРАВИЛО БІЛЬШОСТІ (Majority Rule)
                 counts = Counter(records)
                 max_count = max(counts.values())
-
-                # Знаходимо всі варіанти, які набрали максимальну кількість голосів
                 candidates = [k for k, v in counts.items() if v == max_count]
 
-                # Якщо нічия (напр. 1 каже Присутній, 1 каже Відсутній) - сортуємо на користь робітника
-                # True завжди буде вище за False, а більші години вище за менші.
                 if len(candidates) > 1:
                     candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
 
@@ -239,7 +222,8 @@ async def daily_midnight_export():
             att_data = [
                 {
                     "Працівник": data["Працівник"],
-                    "Спеціалізація": data["Спеціалізація"],
+                    # 🔥 ПЕРЕКЛАД СПЕЦІАЛІЗАЦІЙ
+                    "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
                     "Явка": "Так" if data["is_present"] else "Ні",
                     "Відпрацьовані години": f"{data['hours']} год {data['minutes']} хв" if data["is_present"] else "-"
                 }
@@ -251,7 +235,7 @@ async def daily_midnight_export():
 
             consolidated_logs = {}
             for log, worker, order in work_logs:
-                task_name = log.task_type.value if isinstance(log.task_type, TaskType) else log.task_type
+                task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
                 key = (worker.id, order.id, task_name)
 
                 if key not in consolidated_logs:
@@ -270,7 +254,7 @@ async def daily_midnight_export():
             output_buffer = generate_shift_report_buffer(att_data, log_data)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
-            # 4. ЗАВАНТАЖЕННЯ ТА РОЗСИЛКА
+            # 4. ЗАВАНТАЖЕННЯ НА ДИСК
             drive_link = None
             if GDRIVE_FOLDER_ID:
                 drive_buffer = io.BytesIO(output_buffer.getvalue())
@@ -280,32 +264,77 @@ async def daily_midnight_export():
             chat_ids = {a.tg_chat_id for a in admins}
 
             conflict_warn = "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала варіант, за який <b>проголосувала БІЛЬШІСТЬ бригадирів</b>." if conflict_flag else ""
+            catchup_warn = "🔄 <b>ВІДНОВЛЕННЯ ДАНИХ:</b> Це пропущений звіт, який не був вивантажений раніше.\n\n" if is_catchup else ""
 
+            # 5. ОНОВЛЕННЯ СТАТУСУ ТА СПОВІЩЕННЯ
             if drive_link:
-                msg = f"🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальний звіт за {target_date} вивантажено на Google Drive:{conflict_warn}\n🔗 <a href='{drive_link}'>Відкрити таблицю</a>"
+                # 🔥 ЗАХИСТ ВІД ДУБЛІВ: Міняємо статус на exported
+                for s in closed_shifts:
+                    s.status = "exported"
+                db.commit()
+
+                msg = f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальний звіт за {target_date} вивантажено на Google Drive:{conflict_warn}\n🔗 <a href='{drive_link}'>Відкрити таблицю</a>"
                 await _notify_foremen(chat_ids, msg)
             else:
-                msg = f"⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}"
+                # Навіть якщо диск впав, відмічаємо як exported, щоб не спамити постійно, але кидаємо файл в ТГ
+                for s in closed_shifts:
+                    s.status = "exported"
+                db.commit()
+
+                msg = f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}"
                 output_buffer.seek(0)
                 await _notify_foremen(chat_ids, msg, document=(file_name, output_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
 
-            # 5. ОЧИЩЕННЯ БД
-            cutoff_date = date.today() - timedelta(days=3)
-            db.query(Shift).filter(Shift.date <= cutoff_date).delete()
-            db.commit()
-            logger.info("[ПЛАНУВАЛЬНИК] Глобальне злиття та очищення бази успішно завершено.")
-
         except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка фінального злиття: {e}")
+            logger.error(f"[ЕКСПОРТ] Помилка злиття за {target_date}: {e}")
+
+async def scheduled_daily_export():
+    """Викликається о 23:00 щодня."""
+    logger.info("[ПЛАНУВАЛЬНИК] Запуск щоденного злиття (23:00)...")
+    await execute_export_for_date(datetime.now(KYIV_TZ).date(), is_catchup=False)
+
+async def catch_up_missed_exports():
+    """ЗАХИСТ: Шукає і вивантажує завислі зміни після падіння або перезавантаження сервера."""
+    await asyncio.sleep(15) # Чекаємо 15 секунд після старту сервера
+    logger.info("[СИСТЕМА] Перевірка пропущених звітів...")
+
+    with SessionLocal() as db:
+        # Шукаємо всі унікальні дати, які закриті, але ще не exported
+        unexported_dates = db.query(Shift.date).filter(Shift.status == "closed").distinct().all()
+
+        now = datetime.now(KYIV_TZ)
+        for (d,) in unexported_dates:
+            # Якщо це сьогоднішня дата і ще немає 23:00 — не чіпаємо, час ще не прийшов
+            if d == now.date() and now.hour < 23:
+                continue
+
+            logger.warning(f"[CATCH-UP] Знайдено пропущений звіт за {d}! Запускаю експорт...")
+            await execute_export_for_date(d, is_catchup=True)
+
+async def cleanup_old_shifts():
+    """03:00 - Очищення бази від старих змін (понад 3 дні)."""
+    with SessionLocal() as db:
+        cutoff_date = date.today() - timedelta(days=3)
+        db.query(Shift).filter(Shift.date <= cutoff_date).delete()
+        db.commit()
+        logger.info(f"[СИСТЕМА] База очищена від змін до {cutoff_date}.")
 
 # ==========================================
-# ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА (ОДНА ФУНКЦІЯ)
+# ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА
 # ==========================================
 def start_scheduler():
     scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-    scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0))
+
+    # Слияние теперь ровно в 23:00
+    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=23, minute=0))
+
+    # Очистка базы перенесена на 03:00 ночи
+    scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
+
+    # Запускаем защиту от падений сервера (Catch-up) единоразово при старте
+    scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")

@@ -2,6 +2,7 @@ import io
 import traceback
 import pandas as pd
 from datetime import datetime, date
+from collections import Counter
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -14,6 +15,7 @@ from core import crud
 from database.config import get_db
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
 from core.security import RequirePermission, Permission
+from core.schemas import ROLE_TRANSLATIONS  # 🔥 Підтягуємо словник
 from services.excel_service import KYIV_TZ, create_excel_response, generate_shift_report_buffer
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -28,7 +30,6 @@ class SpecUpdate(BaseModel):
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        # Беремо всіх не-адмінів ТА тих, кого додали через БД (де роль = NULL)
         workers = db.query(Worker).filter(
             or_(
                 Worker.system_role.notin_(["sub_admin", "super_admin"]),
@@ -38,7 +39,6 @@ def get_leaderboard(db: Session = Depends(get_db)):
 
         today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Рахуємо тільки сьогоднішні наклейки з безпечною перевіркою колонки
         if hasattr(PrintLog, 'timestamp'):
             today_logs = db.query(
                 PrintLog.worker_id,
@@ -56,7 +56,7 @@ def get_leaderboard(db: Session = Depends(get_db)):
                 "id": w.id,
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
-                "specialization": w.specialization or "",
+                "specialization": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "",
                 "today_total": logs_dict.get(w.id, 0)
             }
             for w in workers
@@ -100,15 +100,11 @@ def delete_worker(
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
 
     try:
-        # Бронебійне видалення: вручну зачищаємо всі сліди людини в БД
         db.query(Attendance).filter(Attendance.worker_id == worker.id).delete()
         db.query(WorkLog).filter(WorkLog.worker_id == worker.id).delete()
         db.query(PrintLog).filter(PrintLog.worker_id == worker.id).delete()
-
-        # Якщо ця людина була бригадиром, видаляємо її зміни
         db.query(Shift).filter(Shift.foreman_id == worker.id).delete()
 
-        # Безпечне видалення самого співробітника
         db.delete(worker)
         db.commit()
         return {"status": "success"}
@@ -143,7 +139,7 @@ async def export_logs(
             "Email": worker.email if worker else "-",
             "Телефон": worker.phone if worker else "-",
             "Час": local_time,
-            "Роль": log.role,
+            "Роль": ROLE_TRANSLATIONS.get(log.role, log.role),
             "Кількість етикеток": log.amount
         })
 
@@ -163,7 +159,8 @@ async def export_workers(
             "ПІБ": w.full_name,
             "Email": w.email,
             "Телефон": w.phone,
-            "Роль в системі": w.system_role
+            "Роль в системі": ROLE_TRANSLATIONS.get(w.system_role, w.system_role),
+            "Спеціалізація": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "-"
         }
         for w in workers
     ]
@@ -181,7 +178,7 @@ async def export_stats(
     raw_data = [
         {
             "worker": worker.full_name if worker else "Невідомий",
-            "role": log.role,
+            "role": ROLE_TRANSLATIONS.get(log.role, log.role),
             "amount": log.amount
         }
         for log, worker in logs
@@ -204,55 +201,79 @@ async def export_daily_shift(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
 ):
-    # 1. Шукаємо тільки закриті зміни за обраний день
-    shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == 'closed').all()
+    # 🔥 Додано підтримку 'exported', щоб можна було качати старі звіти, які вже пішли на Диск
+    shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
     if not shifts:
         raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
 
     shift_ids = [s.id for s in shifts]
 
-    # 2. Формуємо консолідовані дані по явці
+    # 🔥 ПОВНА СИНХРОНІЗАЦІЯ З ПЛАНУВАЛЬНИКОМ: Алгоритм більшості та хвилини
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
-    consolidated_att = {}
 
+    worker_attendances = {}
     for att, worker in attendances:
-        if worker.id not in consolidated_att:
-            consolidated_att[worker.id] = {
+        if worker.id not in worker_attendances:
+            worker_attendances[worker.id] = {
                 "Працівник": worker.full_name,
                 "Спеціалізація": worker.specialization or worker.system_role,
-                "is_present": att.is_present,
-                "hours": att.hours
+                "records": []
             }
-        else:
-            consolidated_att[worker.id]["is_present"] = consolidated_att[worker.id]["is_present"] or att.is_present
-            consolidated_att[worker.id]["hours"] = max(consolidated_att[worker.id]["hours"], att.hours)
+        minutes = getattr(att, "minutes", 0)
+        worker_attendances[worker.id]["records"].append((att.is_present, att.hours, minutes))
+
+    consolidated_att = {}
+    for wid, w_data in worker_attendances.items():
+        records = w_data["records"]
+        counts = Counter(records)
+        max_count = max(counts.values())
+        candidates = [k for k, v in counts.items() if v == max_count]
+
+        if len(candidates) > 1:
+            candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+
+        final_record = candidates[0]
+
+        consolidated_att[wid] = {
+            "Працівник": w_data["Працівник"],
+            "Спеціалізація": w_data["Спеціалізація"],
+            "is_present": final_record[0],
+            "hours": final_record[1],
+            "minutes": final_record[2]
+        }
 
     att_data = [
         {
             "Працівник": data["Працівник"],
-            "Спеціалізація": data["Спеціалізація"],
-            "Присутність": "Так" if data["is_present"] else "Ні",
-            "Години": data["hours"] if data["is_present"] else "-"
+            "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
+            "Явка": "Так" if data["is_present"] else "Ні",
+            "Відпрацьовані години": f"{data['hours']} год {data['minutes']} хв" if data["is_present"] else "-"
         }
         for data in consolidated_att.values()
     ]
 
-    # 3. Формуємо дані по виробітку
     work_logs = db.query(WorkLog, Worker, ProductionOrder).join(
         Worker, WorkLog.worker_id == Worker.id
     ).join(
         ProductionOrder, WorkLog.order_id == ProductionOrder.id
     ).filter(WorkLog.shift_id.in_(shift_ids)).all()
 
-    log_data = [
-        {
-            "Працівник": worker.full_name,
-            "Замовлення": order.order_number,
-            "Тип роботи": log.task_type.value if hasattr(log.task_type, "value") else log.task_type,
-            "Кількість (шт)": log.amount
-        }
-        for log, worker, order in work_logs
-    ]
+    consolidated_logs = {}
+    for log, worker, order in work_logs:
+        task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
+        key = (worker.id, order.id, task_name)
+
+        if key not in consolidated_logs:
+            consolidated_logs[key] = {
+                "Працівник": worker.full_name,
+                "Замовлення": order.order_number,
+                "Тип роботи": task_name,
+                "Кількість (шт)": log.amount
+            }
+        else:
+            consolidated_logs[key]["Кількість (шт)"] += log.amount
+
+    log_data = list(consolidated_logs.values())
 
     output = generate_shift_report_buffer(att_data, log_data)
     headers = {'Content-Disposition': f'attachment; filename="Shift_Report_{target_date}.xlsx"'}

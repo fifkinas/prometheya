@@ -49,17 +49,16 @@ export function useWorkerAuth(sessionId: string | null) {
         } catch { alert('Помилка сервера'); } finally { setIsSubmitting(false); }
     };
 
-    const register = async (full_name: string, email: string, phone: string) => {
+    const register = async (full_name: string, email: string, phone: string, role: string) => {
         setIsSubmitting(true);
         try {
             const response = await fetch(`${API_BASE}/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone })
+                body: JSON.stringify({ session_id: sessionId || '', full_name, email, phone, role })
             });
 
-            // 🔥 Читаємо сирий текст, щоб зловити 500-ті помилки та 422
             const text = await response.text();
             let data;
             try {
@@ -73,9 +72,8 @@ export function useWorkerAuth(sessionId: string | null) {
                 setStatus('success');
                 applyData(data);
             } else {
-                // Якщо помилка 422 (Validation Error від FastAPI)
                 if (data.detail && Array.isArray(data.detail)) {
-                    alert(`❌ Помилка вводу: Перевірте правильність Email та Телефону!`);
+                    alert(`❌ Помилка вводу: Перевірте правильність Email, Телефону та Посади!`);
                 } else {
                     alert(`❌ ${data.detail || data.message || 'Помилка сервера'}`);
                 }

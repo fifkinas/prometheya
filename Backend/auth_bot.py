@@ -1,8 +1,9 @@
 import sys
 import os
-import html  # 🔥 Для безпеки (захист від ламання розмітки Telegram)
+import html
 import hashlib
 from dotenv import load_dotenv
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
@@ -11,13 +12,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database.models import Worker
-from core.logger import logger  # 🔥 Використовуємо наш єдиний логер
-
-import os
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
+from core.logger import logger
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
+
+# 🔥 БЕРЕМО ПОСИЛАННЯ З .ENV
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 
 if not BOT_TOKEN:
@@ -40,11 +40,9 @@ def handle_start(message):
         chat_id = message.chat.id
         args = message.text.split()
 
-        # 🔥 СИСТЕМА АПЕЛЯЦІЙ
         if len(args) > 1 and args[1].startswith('appeal_'):
             shift_id = args[1].split('_')[1]
             user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
-
             msg = bot.send_message(
                 chat_id,
                 f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву для вирішення конфлікту:",
@@ -53,7 +51,6 @@ def handle_start(message):
             bot.register_next_step_handler(msg, process_appeal_step)
             return
 
-        # 🔥 СТАНДАРТНИЙ ВХІД (2FA)
         user_states[chat_id] = {'attempts': 0}
         msg = bot.send_message(
             chat_id,
@@ -75,21 +72,18 @@ def process_appeal_step(message):
             return
 
         shift_id = state['shift_id']
-        # 🔥 БЕЗПЕКА: Екрануємо текст, щоб символи < та > не зламали HTML-розмітку бота
         appeal_text = html.escape(message.text)
 
         with BotSessionLocal() as db:
             sender = db.query(Worker).filter(Worker.tg_chat_id == str(chat_id)).first()
             sender_name = sender.full_name if sender else "Невідомий бригадир"
 
-            # Шукаємо ВСІХ інших керівників
             admins = db.query(Worker).filter(
                 Worker.system_role.in_(["sub_admin", "super_admin"]),
                 Worker.tg_chat_id.isnot(None),
                 Worker.tg_chat_id != str(chat_id)
             ).all()
 
-            # Розсилаємо їм апеляцію
             for admin in admins:
                 try:
                     bot.send_message(
@@ -187,8 +181,9 @@ def process_pin_step(message):
 
             role_disp = worker.specialization if worker.specialization else worker.system_role
 
+            # 🔥 ОСЬ ЗМІНЕНА КНОПКА
             markup = InlineKeyboardMarkup()
-            btn = InlineKeyboardButton(text="🌐 Відкрити систему", url=FRONTEND_URL)
+            btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL)
             markup.add(btn)
 
             bot.send_message(
@@ -197,7 +192,7 @@ def process_pin_step(message):
                 f"👤 <b>Користувач:</b> {html.escape(worker.full_name)}\n"
                 f"🪪 <b>ID:</b> {worker.unique_code}\n"
                 f"🛠 <b>Посада:</b> {html.escape(role_disp)}\n\n"
-                f"🛡 Ваш Telegram успішно підключено до системи.",
+                f"🛡 Ваш Telegram успішно підключено до системи 2FA.",
                 reply_markup=markup,
                 parse_mode="HTML"
             )

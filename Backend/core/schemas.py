@@ -3,6 +3,28 @@ from typing import List
 from datetime import date
 from pydantic import BaseModel, EmailStr, Field
 
+ROLE_TRANSLATIONS = {
+    'solderer': 'Пайщик',
+    'welder': 'Сварщик',
+    'handyman': 'Різноробочий',
+    'packer': 'Упаковщик',
+    'preparator': 'Препаратор',
+    'feeder': 'Фідер',
+    'assembler': 'Оператор позиції комплектування',
+    'trainee': 'Стажер',
+    'student': 'Студент',
+    'senior_solderer': 'Старший пайщик',
+    'senior_welder': 'Старший сварщик',
+    'group_leader': 'Груп лідер',
+    'industrial_engineer': 'Індастріал інженер',
+    'product_engineer': 'Продукт інженер',
+    'shift_supervisor': 'Керівник зміни',
+    'director': 'Директор',
+    'worker': 'Різноробочий',
+    'sub_admin': 'Бригадир',
+    'super_admin': 'Керівник'
+}
+
 # ==========================================
 # ENUMS (Словники системи)
 # ==========================================
@@ -19,6 +41,7 @@ class WorkerRegistration(BaseModel):
     full_name: str
     email: EmailStr
     phone: str
+    role: str  # 🔥 ДОДАНО: Тепер обов'язково вимагаємо посаду
 
 
 # ==========================================
