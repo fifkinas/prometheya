@@ -134,8 +134,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             const newIsPresent = !current.isPresent;
-            const newHours = newIsPresent ? 9 : 1; // 🔥 9 ГОДИН
+            const newHours = newIsPresent ? 9 : 0; // 🔥 ЗАМІНИВ 1 НА 0
             const newMinutes = newIsPresent ? 0 : 0;
+
             if (currentShiftId && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
@@ -159,7 +160,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             let finalHours = current.hours;
-            if (finalHours === '' || finalHours === 0 || finalHours === '0') finalHours = 1;
+
+            // 🔥 Більше не примушуємо ставити 1. Якщо стерли - буде 0.
+            if (finalHours === '') finalHours = 0;
 
             if (currentShiftId && current.isPresent && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {

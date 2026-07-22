@@ -4,7 +4,9 @@ import traceback
 import time
 from database.config import SessionLocal
 from database.models import PrintLog
+import serial
 from core.logger import logger
+from api.websockets import ws_manager
 
 print_queue = asyncio.Queue()
 
@@ -119,6 +121,10 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
 
 
 def send_to_hardware(device_path: str, data: bytes):
+    """
+    Пряма відправка байтів у порт.
+    Викидає FileNotFoundError, якщо пристрою немає.
+    """
     if device_path == "MOCK":
         logger.info(f"[ПРИНТЕР-ЭМУЛЯТОР] Отправлено {len(data)} байт. Имитация печати...")
         time.sleep(1.5)
@@ -133,6 +139,49 @@ def send_to_hardware(device_path: str, data: bytes):
             f.write(data[i:i + chunk_size])
             f.flush()
             time.sleep(0.01)
+
+async def _attempt_print(
+        ezpl_bytes: bytes,
+        target_serial: str,
+        target_mock: str,
+        fallback_serial: str,
+        fallback_mock: str,
+        websocket,
+        task_name: str
+):
+    """
+    Спроба друку з Failover-логікою.
+    """
+    actual_port = get_printer_port_by_serial(target_serial, target_mock)
+
+    try:
+        # Спроба 1: Нормальний друк
+        await asyncio.to_thread(send_to_hardware, actual_port, ezpl_bytes)
+        return "success"
+
+    except (FileNotFoundError, OSError) as e:
+        logger.warning(f"[FAILOVER] Основний принтер {task_name} недоступний ({e}). Шукаємо резервний...")
+
+        # Спроба 2: Резервний друк
+        fallback_port = get_printer_port_by_serial(fallback_serial, fallback_mock)
+
+        try:
+            await asyncio.to_thread(send_to_hardware, fallback_port, ezpl_bytes)
+            logger.info(f"[FAILOVER] Завдання {task_name} успішно надруковано на РЕЗЕРВНОМУ принтері.")
+
+            if websocket:
+                try:
+                    await websocket.send_json({
+                        "type": "print_warning",
+                        "message": f"⚠️ Друкуємо на резервному! Основний принтер '{task_name}' відключено. Перевірте USB-кабель."
+                    })
+                except Exception:
+                    pass
+            return "failover_success"
+
+        except (FileNotFoundError, OSError) as double_fault:
+            logger.critical(f"[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні: {double_fault}")
+            raise double_fault
 
 
 async def print_worker():
@@ -166,12 +215,20 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ БАТАРЕЙ] Задание: {b_type}, Дата: {b_date}, {b_amount} шт.")
 
-                actual_port = get_printer_port_by_serial(SERIAL_BATTERIES, PRINTER_BATTERIES)
-
                 ezpl_bytes = generate_battery_ezpl_command(b_type, b_date, b_amount)
-                await asyncio.to_thread(send_to_hardware, actual_port, ezpl_bytes)
 
-                if websocket:
+                # 🔥 Викликаємо друк із Failover
+                status = await _attempt_print(
+                    ezpl_bytes=ezpl_bytes,
+                    target_serial=SERIAL_BATTERIES,
+                    target_mock=PRINTER_BATTERIES,
+                    fallback_serial=SERIAL_PEOPLE,
+                    fallback_mock=PRINTER_DEVICE,
+                    websocket=websocket,
+                    task_name="БАТАРЕЇ"
+                )
+
+                if status == "success" and websocket:
                     try:
                         await websocket.send_json(
                             {"type": "print_success", "message": f"Готово: Батареї {b_type} ({b_amount} шт.)"})
@@ -187,16 +244,24 @@ async def print_worker():
 
                 logger.info(f"[ПЕЧАТЬ ЛЮДЕЙ] Задание для: {worker_name} ({role}), {amount} шт.")
 
-                actual_port = get_printer_port_by_serial(SERIAL_PEOPLE, PRINTER_DEVICE)
-
                 ezpl_bytes, final_text = generate_ezpl_command(unique_code, role, amount, start_from)
-                await asyncio.to_thread(send_to_hardware, actual_port, ezpl_bytes)
+
+                # 🔥 Викликаємо друк із Failover
+                status = await _attempt_print(
+                    ezpl_bytes=ezpl_bytes,
+                    target_serial=SERIAL_PEOPLE,
+                    target_mock=PRINTER_DEVICE,
+                    fallback_serial=SERIAL_BATTERIES,
+                    fallback_mock=PRINTER_BATTERIES,
+                    websocket=websocket,
+                    task_name="ЛЮДИ"
+                )
 
                 if log_entry:
                     log_entry.status = "Успешно"
                     db.commit()
 
-                if websocket:
+                if status == "success" and websocket:
                     try:
                         await websocket.send_json({
                             "type": "print_success",
@@ -205,30 +270,16 @@ async def print_worker():
                     except Exception:
                         pass
 
-        except FileNotFoundError as e:
-            logger.error(f"[ОШИБКА] Принтер отключен или не найден по S/N: {e}")
+        except (FileNotFoundError, OSError) as e:
+            logger.error(f"[ОШИБКА] УСІ ПРИНТЕРИ ВІДКЛЮЧЕНІ! S/N не знайдені. {e}")
             if log_entry:
-                log_entry.status = "Ошибка оборудования (Отключен)"
+                log_entry.status = "Помилка обладнання (Відключені)"
                 db.commit()
             if websocket:
                 try:
                     await websocket.send_json({
                         "type": "print_error",
-                        "message": "Принтер отключен от USB или перепутан кабель!"
-                    })
-                except Exception:
-                    pass
-
-        except OSError as e:
-            logger.error(f"[ОШИБКА] Сбой связи с USB. Кабель отошел во время печати? {e}")
-            if log_entry:
-                log_entry.status = "Ошибка связи (Кабель)"
-                db.commit()
-            if websocket:
-                try:
-                    await websocket.send_json({
-                        "type": "print_error",
-                        "message": "Ошибка USB-кабеля. Проверьте соединение с принтером!"
+                        "message": "🚨 КРИТИЧНА ПОМИЛКА: Жоден принтер не підключено до USB!"
                     })
                 except Exception:
                     pass

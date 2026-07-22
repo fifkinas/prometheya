@@ -7,12 +7,14 @@ from dotenv import load_dotenv
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import telebot
-from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database.models import Worker
 from core.logger import logger  # 🔥 Використовуємо наш єдиний логер
+
+import os
+from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")

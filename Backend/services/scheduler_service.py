@@ -2,26 +2,23 @@ import asyncio
 import os
 import io
 import httpx
-import pandas as pd
-from typing import List, Dict, Any, Optional
+from typing import Optional
 from datetime import datetime, timedelta, date
+from collections import Counter
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from database.config import SessionLocal
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.logger import logger
 from services.excel_service import generate_shift_report_buffer
-from services.telegram_service import send_conflict_spam
 from services.gdrive_service import upload_excel_to_drive
-from datetime import datetime, timedelta
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Ініціалізуємо планувальник РІВНО ОДИН РАЗ
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
 
 # ==========================================
@@ -92,23 +89,27 @@ async def evening_pre_check():
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка попередньої перевірки: {e}")
 
 async def check_and_spam_conflicts():
-    """Детектор розбіжностей. Порівнює присутність ТА години."""
+    """ТОЧКОВИЙ Детектор розбіжностей. Показує хто і що поставив."""
     now = datetime.now(KYIV_TZ)
 
-    # Динамічний інтервал спаму:
-    # До 22:00 -> кожні 20 хвилин (на 0, 20, 40 хвилині)
-    # З 22:00 до 00:00 -> кожні 10 хвилин (пропускає цю умову)
+    # Динамічний інтервал спаму: кожні 20 хв до 22:00
     if now.hour < 22 and now.minute not in [0, 20, 40]:
         return
 
     with SessionLocal() as db:
         try:
-            target_date = date.today()
+            target_date = now.date()
             closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
             if len(closed_shifts) < 2:
                 return
 
             shift_ids = [s.id for s in closed_shifts]
+
+            # Отримуємо імена бригадирів для красивого виводу
+            foreman_ids = [s.foreman_id for s in closed_shifts]
+            foremen = db.query(Worker).filter(Worker.id.in_(foreman_ids)).all()
+            foreman_dict = {f.id: f.full_name for f in foremen}
+
             attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
             worker_records = {}
@@ -119,36 +120,68 @@ async def check_and_spam_conflicts():
                 if worker.id not in worker_records:
                     worker_records[worker.id] = {'name': worker.full_name, 'marks': {}}
 
-                # 🔥 ПРАВИЛЬНА ПЕРЕВІРКА: записуємо і присутність, і ГОДИНИ
-                worker_records[worker.id]['marks'][shift.foreman_id] = (att.is_present, att.hours)
+                minutes = getattr(att, "minutes", 0)
+                worker_records[worker.id]['marks'][shift.foreman_id] = {
+                    'is_present': att.is_present,
+                    'hours': att.hours,
+                    'minutes': minutes,
+                    'foreman_name': foreman_dict.get(shift.foreman_id, "Невідомий бригадир")
+                }
 
-            conflict_workers = []
+            conflict_messages = []
             involved_foreman_ids = set()
 
             for wid, data in worker_records.items():
                 marks = list(data['marks'].values())
-                # Якщо хоч одна пара (is_present, hours) відрізняється — це конфлікт
-                if len(marks) > 1 and len(set(marks)) > 1:
-                    conflict_workers.append(data['name'])
-                    involved_foreman_ids.update(data['marks'].keys())
 
-            if conflict_workers:
-                logger.warning(f"[КОНФЛІКТ] Знайдено розбіжності у {len(conflict_workers)} робітників. Спамимо бригадирів.")
-                foremen = db.query(Worker).filter(Worker.id.in_(involved_foreman_ids)).all()
-                for foreman in foremen:
-                    if foreman.tg_chat_id:
-                        asyncio.create_task(send_conflict_spam(foreman.tg_chat_id, conflict_workers))
+                if len(marks) > 1:
+                    # Групуємо відповіді: (True, 9, 0) -> ["Бражник", "Квич"]
+                    variants = {}
+                    for mark in marks:
+                        val = (mark['is_present'], mark['hours'], mark['minutes'])
+                        if val not in variants:
+                            variants[val] = []
+                        variants[val].append(mark['foreman_name'])
+
+                    # Якщо є різні варіанти відповідей — це конфлікт
+                    if len(variants) > 1:
+                        details = f"👷 <b>{data['name']}</b>:\n"
+                        for val, f_names in variants.items():
+                            status_str = f"Присутній ({val[1]}г {val[2]}хв)" if val[0] else "Відсутній"
+                            details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
+
+                        conflict_messages.append(details)
+                        involved_foreman_ids.update(data['marks'].keys())
+
+            if conflict_messages:
+                logger.warning(f"[КОНФЛІКТ] Знайдено розбіжності у {len(conflict_messages)} робітників.")
+                foremen_to_notify = db.query(Worker).filter(Worker.id.in_(involved_foreman_ids)).all()
+                chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
+
+                # Розбиваємо повідомлення на блоки по 15 людей, щоб Telegram не заблокував довгий текст
+                chunk_size = 15
+                for i in range(0, len(conflict_messages), chunk_size):
+                    chunk = conflict_messages[i:i + chunk_size]
+                    msg = "🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>\n\nВиявлено конфлікт даних. Ось хто і як проголосував:\n\n"
+                    msg += "\n".join(chunk)
+                    msg += "\n\n❗️ <b>НЕГАЙНО узгодьте дані та перезапишіть табель!</b>"
+                    await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка детектора конфліктів: {e}")
 
 async def daily_midnight_export():
-    """00:00 - Глобальне злиття всіх звітів в один Excel + Очищення"""
-    logger.info("[ПЛАНУВАЛЬНИК] Запуск фінального злиття (00:00)...")
+    """00:00 - Глобальне злиття всіх звітів (АЛГОРИТМ БІЛЬШОСТІ)"""
+    logger.info("[ПЛАНУВАЛЬНИК] Запуск фінального злиття...")
 
     with SessionLocal() as db:
         try:
-            target_date = date.today() - timedelta(days=1)
+            now = datetime.now(KYIV_TZ)
+            if now.hour < 2:
+                target_date = now.date() - timedelta(days=1)
+            else:
+                target_date = now.date()
+
             closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
 
             if not closed_shifts:
@@ -157,41 +190,64 @@ async def daily_midnight_export():
 
             shift_ids = [s.id for s in closed_shifts]
 
-            # 1. КОНСОЛІДАЦІЯ ЯВКИ
+            # 1. КОНСОЛІДАЦІЯ ЯВКИ (Алгоритм Більшості)
             attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+
+            worker_attendances = {}
+            for att, worker in attendances:
+                if worker.id not in worker_attendances:
+                    worker_attendances[worker.id] = {
+                        "Працівник": worker.full_name,
+                        "Спеціалізація": worker.specialization or worker.system_role,
+                        "records": []
+                    }
+                minutes = getattr(att, "minutes", 0)
+                worker_attendances[worker.id]["records"].append((att.is_present, att.hours, minutes))
+
             consolidated_att = {}
             conflict_flag = False
 
-            for att, worker in attendances:
-                if worker.id not in consolidated_att:
-                    consolidated_att[worker.id] = {
-                        "Працівник": worker.full_name,
-                        "Спеціалізація": worker.specialization or worker.system_role,
-                        "is_present": att.is_present,
-                        "hours": att.hours
-                    }
-                else:
-                    existing = consolidated_att[worker.id]
-                    if existing["is_present"] != att.is_present or existing["hours"] != att.hours:
-                        conflict_flag = True
+            for wid, w_data in worker_attendances.items():
+                records = w_data["records"]
 
-                    existing["is_present"] = existing["is_present"] or att.is_present
-                    existing["hours"] = max(existing["hours"], att.hours)
+                # Перевіряємо чи була розбіжність
+                if len(set(records)) > 1:
+                    conflict_flag = True
+
+                # 🔥 ПРАВИЛО БІЛЬШОСТІ (Majority Rule)
+                counts = Counter(records)
+                max_count = max(counts.values())
+
+                # Знаходимо всі варіанти, які набрали максимальну кількість голосів
+                candidates = [k for k, v in counts.items() if v == max_count]
+
+                # Якщо нічия (напр. 1 каже Присутній, 1 каже Відсутній) - сортуємо на користь робітника
+                # True завжди буде вище за False, а більші години вище за менші.
+                if len(candidates) > 1:
+                    candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+
+                final_record = candidates[0]
+
+                consolidated_att[wid] = {
+                    "Працівник": w_data["Працівник"],
+                    "Спеціалізація": w_data["Спеціалізація"],
+                    "is_present": final_record[0],
+                    "hours": final_record[1],
+                    "minutes": final_record[2]
+                }
 
             att_data = [
                 {
                     "Працівник": data["Працівник"],
                     "Спеціалізація": data["Спеціалізація"],
                     "Явка": "Так" if data["is_present"] else "Ні",
-                    "Відпрацьовані години": data["hours"] if data["is_present"] else "-"
+                    "Відпрацьовані години": f"{data['hours']} год {data['minutes']} хв" if data["is_present"] else "-"
                 }
                 for data in consolidated_att.values()
             ]
 
             # 2. АГРЕГАЦІЯ ВИРОБІТКУ
             work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
-
-            from database.models import TaskType
 
             consolidated_logs = {}
             for log, worker, order in work_logs:
@@ -223,7 +279,7 @@ async def daily_midnight_export():
             admins = db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.tg_chat_id.isnot(None)).all()
             chat_ids = {a.tg_chat_id for a in admins}
 
-            conflict_warn = "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Перевірте фінальний файл." if conflict_flag else ""
+            conflict_warn = "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала варіант, за який <b>проголосувала БІЛЬШІСТЬ бригадирів</b>." if conflict_flag else ""
 
             if drive_link:
                 msg = f"🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальний звіт за {target_date} вивантажено на Google Drive:{conflict_warn}\n🔗 <a href='{drive_link}'>Відкрити таблицю</a>"
@@ -246,16 +302,10 @@ async def daily_midnight_export():
 # ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА (ОДНА ФУНКЦІЯ)
 # ==========================================
 def start_scheduler():
-    # Тестовий запуск через 2 хвилини САМЕ ДЛЯ ЕКСПОРТУ
-    test_time = datetime.now() + timedelta(minutes=2)
-    scheduler.add_job(daily_midnight_export, trigger='date', run_date=test_time)
-
-    # Інші залишаємо на стандартному часі
     scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-
-    # scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0)) # На час тесту закоментували
+    scheduler.add_job(daily_midnight_export, CronTrigger(hour=0, minute=0))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")
