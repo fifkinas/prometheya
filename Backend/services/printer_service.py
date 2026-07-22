@@ -6,7 +6,6 @@ from database.config import SessionLocal
 from database.models import PrintLog
 import serial
 from core.logger import logger
-from api.websockets import ws_manager
 
 print_queue = asyncio.Queue()
 
