@@ -222,10 +222,10 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             att_data = [
                 {
                     "Працівник": data["Працівник"],
-                    # 🔥 ПЕРЕКЛАД СПЕЦІАЛІЗАЦІЙ
                     "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
                     "Явка": "Так" if data["is_present"] else "Ні",
-                    "Відпрацьовані години": f"{data['hours']} год {data['minutes']} хв" if data["is_present"] else "-"
+                    # 🔥 Умное форматирование: показываем минуты, только если они > 0
+                    "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-"
                 }
                 for data in consolidated_att.values()
             ]

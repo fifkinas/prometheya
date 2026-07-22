@@ -68,6 +68,7 @@ async def create_mobile_print_job(
         # 1. Створюємо лог на ім'я ЦІЛЬОВОГО робітника
         new_log = PrintLog(
             worker_id=target_worker.id,
+            printed_by_id=current_user.id, # 🔥 ЗАПИСУЄМО АВТОРА
             role=request.role,
             amount=request.amount
         )

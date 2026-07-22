@@ -241,15 +241,16 @@ async def export_daily_shift(
             "minutes": final_record[2]
         }
 
-    att_data = [
-        {
-            "Працівник": data["Працівник"],
-            "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-            "Явка": "Так" if data["is_present"] else "Ні",
-            "Відпрацьовані години": f"{data['hours']} год {data['minutes']} хв" if data["is_present"] else "-"
-        }
-        for data in consolidated_att.values()
-    ]
+        att_data = [
+            {
+                "Працівник": data["Працівник"],
+                "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
+                "Явка": "Так" if data["is_present"] else "Ні",
+                # 🔥 Умное форматирование: показываем минуты, только если они > 0
+                "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-"
+            }
+            for data in consolidated_att.values()
+        ]
 
     work_logs = db.query(WorkLog, Worker, ProductionOrder).join(
         Worker, WorkLog.worker_id == Worker.id

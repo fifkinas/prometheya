@@ -71,7 +71,7 @@ class PrintLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
+    printed_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True) # 🔥 Хто натиснув кнопку
     role = Column(String)
     amount = Column(Integer)
-    # 🔥 ТЕПЕР ТУТ Є ЧАС ДРУКУ І БЕКЕНД ЗНАЄ, ЗВІДКИ БРАТИ DATETIME
     timestamp = Column(DateTime(timezone=True), server_default=func.now())

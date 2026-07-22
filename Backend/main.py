@@ -14,7 +14,8 @@ from api.routers.foreman import router as foreman_router
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
-from database.config import SessionLocal # 🔥 ДОДАНО
+from database.config import SessionLocal
+from api.routers.director import router as director_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -56,6 +57,7 @@ app.include_router(admin_router)
 app.include_router(ws_router)
 app.include_router(print_router)
 app.include_router(foreman_router)
+app.include_router(director_router)
 
 @app.get("/")
 def health_check():
