@@ -18,7 +18,6 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
-# Беремо IP з .env, щоб не хардкодити
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 
 if not BOT_TOKEN:
