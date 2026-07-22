@@ -328,7 +328,7 @@ def start_scheduler():
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
 
     # Слияние теперь ровно в 23:00
-    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=23, minute=0))
+    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=18, minute=0))
 
     # Очистка базы перенесена на 03:00 ночи
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
