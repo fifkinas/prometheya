@@ -201,7 +201,6 @@ async def export_daily_shift(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
 ):
-    # 🔥 Додано підтримку 'exported', щоб можна було качати старі звіти, які вже пішли на Диск
     shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
     if not shifts:
         raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
