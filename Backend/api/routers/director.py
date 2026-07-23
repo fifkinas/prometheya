@@ -152,7 +152,6 @@ def get_live_attendance_board(
         if not shift: continue
 
         if worker.id not in worker_data:
-            # Перекладаємо на українську для сортування та гарного відображення
             spec_ua = ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization) if worker.specialization else "Різноробочий"
 
             worker_data[worker.id] = {

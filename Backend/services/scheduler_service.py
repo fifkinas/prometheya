@@ -189,7 +189,7 @@ async def aggressive_reminder_to_foremen():
                 return # Усі здали, розсилати нікому
 
             chat_ids = {f.tg_chat_id for f in slacking_foremen}
-            msg = "🤬 <b>Скоро кінець зміни, СДАЙТЕ СУКА звіти!</b>\n\nУ вас залишилося рівно 15 хвилин до автоматичного злиття бази."
+            msg = "🤬 <b>Скоро кінець зміни, не забудьте сдати звіти!</b>\n\nУ вас залишилося рівно 15 хвилин до автоматичного злиття бази."
             await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
