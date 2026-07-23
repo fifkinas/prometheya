@@ -84,7 +84,7 @@ export function useTabletCore() {
         }
     }, []);
 
-    // 3. Фоновый демон синхронизации (Background Sync)
+    // 3. Фоновий демон синхронізації (Background Sync)
     useEffect(() => {
         const syncPendingShifts = async () => {
             const queueStr = localStorage.getItem('pending_shifts');
@@ -93,7 +93,9 @@ export function useTabletCore() {
             const queue = JSON.parse(queueStr);
             if (!Array.isArray(queue) || queue.length === 0) return;
 
+            console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
             const remainingQueue = [];
+
             for (const payload of queue) {
                 try {
                     const res = await fetch('/api/v1/foreman/sync-shift', {
@@ -101,21 +103,38 @@ export function useTabletCore() {
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(payload)
                     });
-                    if (!res.ok) remainingQueue.push(payload);
+
+                    if (!res.ok) {
+                        // Якщо сервер відповів помилкою (наприклад 500), залишаємо в черзі
+                        remainingQueue.push(payload);
+                    } else {
+                        console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
+                    }
                 } catch {
+                    // Якщо інтернету досі немає, залишаємо в черзі
                     remainingQueue.push(payload);
                 }
             }
+            // Оновлюємо чергу (залишаться тільки ті, що не відправились)
             localStorage.setItem('pending_shifts', JSON.stringify(remainingQueue));
         };
 
-        syncPendingShifts();
+        // 1. Планова перевірка (раз на 30 секунд про всяк випадок)
         const intervalId = setInterval(syncPendingShifts, 30000);
-        return () => clearInterval(intervalId);
+
+        // 2. МИТТЄВИЙ ТРИГЕР: спрацьовує рівно в ту секунду, коли з'являється Wi-Fi
+        window.addEventListener('online', syncPendingShifts);
+
+        // Викликаємо один раз при запуску програми
+        syncPendingShifts();
+
+        return () => {
+            clearInterval(intervalId);
+            window.removeEventListener('online', syncPendingShifts);
+        };
     }, []);
 
     // 4. Таймер бездействия (Очистка экрана, если рабочий ушел)
-    // 4. Таймер бездействия (Жорстка сек'юрність: 5 хвилин)
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 

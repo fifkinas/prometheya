@@ -207,8 +207,13 @@ async def export_daily_shift(
 
     shift_ids = [s.id for s in shifts]
 
-    # 🔥 ПОВНА СИНХРОНІЗАЦІЯ З ПЛАНУВАЛЬНИКОМ: Алгоритм більшості та хвилини
+    # 2. Формуємо консолідовані дані по явці
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+
+    # ... (перед цим ми отримали attendances)
+
+    # Створюємо мапу часу закриття змін, щоб знати, чий звіт пізніший
+    shift_time_map = {s.id: s.submitted_at or datetime.min for s in closed_shifts}
 
     worker_attendances = {}
     for att, worker in attendances:
@@ -216,42 +221,56 @@ async def export_daily_shift(
             worker_attendances[worker.id] = {
                 "Працівник": worker.full_name,
                 "Спеціалізація": worker.specialization or worker.system_role,
+                "worker_obj": worker,
                 "records": []
             }
         minutes = getattr(att, "minutes", 0)
-        worker_attendances[worker.id]["records"].append((att.is_present, att.hours, minutes))
+        worker_attendances[worker.id]["records"].append({
+            "is_present": att.is_present,
+            "hours": att.hours,
+            "minutes": minutes,
+            "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
+        })
 
     consolidated_att = {}
+    conflict_flag = False
+
     for wid, w_data in worker_attendances.items():
         records = w_data["records"]
-        counts = Counter(records)
-        max_count = max(counts.values())
-        candidates = [k for k, v in counts.items() if v == max_count]
 
-        if len(candidates) > 1:
-            candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        # Перевірка на конфлікт (якщо хоч хтось поставив інакше)
+        if len(set((r["is_present"], r["hours"], r["minutes"]) for r in records)) > 1:
+            conflict_flag = True
 
-        final_record = candidates[0]
+        # Сортуємо записи за часом здачі (найновіші перші)
+        records.sort(key=lambda x: x["submitted_at"], reverse=True)
+
+        # 🔥 ПРАВИЛО 1: Довіряємо статусу присутності з ОСТАННЬОГО зданого звіту
+        latest_record = records[0]
+        final_is_present = latest_record["is_present"]
+
+        final_hours = 0
+        final_minutes = 0
+
+        # 🔥 ПРАВИЛО 2: Якщо людина присутня, беремо МІНІМАЛЬНІ години (щоб не переплатити)
+        if final_is_present:
+            present_records = [r for r in records if r["is_present"]]
+            if present_records:
+                min_record = min(present_records, key=lambda x: (x["hours"], x["minutes"]))
+                final_hours = min_record["hours"]
+                final_minutes = min_record["minutes"]
 
         consolidated_att[wid] = {
             "Працівник": w_data["Працівник"],
             "Спеціалізація": w_data["Спеціалізація"],
-            "is_present": final_record[0],
-            "hours": final_record[1],
-            "minutes": final_record[2]
+            "worker_obj": w_data["worker_obj"],
+            "is_present": final_is_present,
+            "hours": final_hours,
+            "minutes": final_minutes
         }
+    # ... (далі йде розрахунок зарплати, який ми писали раніше)
 
-        att_data = [
-            {
-                "Працівник": data["Працівник"],
-                "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-                "Явка": "Так" if data["is_present"] else "Ні",
-                # 🔥 Умное форматирование: показываем минуты, только если они > 0
-                "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-"
-            }
-            for data in consolidated_att.values()
-        ]
-
+    # 3. АГРЕГАЦІЯ ВИРОБІТКУ ТА РОЗРАХУНОК ЗАРПЛАТИ
     work_logs = db.query(WorkLog, Worker, ProductionOrder).join(
         Worker, WorkLog.worker_id == Worker.id
     ).join(
@@ -259,9 +278,18 @@ async def export_daily_shift(
     ).filter(WorkLog.shift_id.in_(shift_ids)).all()
 
     consolidated_logs = {}
+    salary_map = {wid: 0.0 for wid in consolidated_att.keys()}
+
     for log, worker, order in work_logs:
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         key = (worker.id, order.id, task_name)
+
+        if task_name == 'Пайка':
+            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_solder)
+        elif task_name == 'Сварка':
+            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_weld)
+        elif task_name == 'Збірка':
+            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_assemble)
 
         if key not in consolidated_logs:
             consolidated_logs[key] = {
@@ -275,11 +303,18 @@ async def export_daily_shift(
 
     log_data = list(consolidated_logs.values())
 
-    output = generate_shift_report_buffer(att_data, log_data)
-    headers = {'Content-Disposition': f'attachment; filename="Shift_Report_{target_date}.xlsx"'}
+    att_data = []
+    for wid, data in consolidated_att.items():
+        w_obj = data["worker_obj"]
 
-    return StreamingResponse(
-        output,
-        headers=headers,
-        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
+        hours_worked = data["hours"] + (data["minutes"] / 60.0) if data["is_present"] else 0
+        hourly_pay = hours_worked * w_obj.hourly_rate
+        total_salary = round(salary_map.get(wid, 0.0) + hourly_pay, 2)
+
+        att_data.append({
+            "Працівник": data["Працівник"],
+            "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
+            "Явка": "Так" if data["is_present"] else "Ні",
+            "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
+            "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
+        })

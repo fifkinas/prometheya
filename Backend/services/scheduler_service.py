@@ -10,7 +10,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from database.config import SessionLocal
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS  # 🔥 Підтягуємо наш єдиний словник з бекенду
 from services.excel_service import generate_shift_report_buffer
@@ -183,60 +183,82 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # 1. КОНСОЛІДАЦІЯ ЯВКИ (Алгоритм Більшості)
             attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
+            # ... (перед цим ми отримали attendances)
+
+            # Створюємо мапу часу закриття змін, щоб знати, чий звіт пізніший
+            shift_time_map = {s.id: s.submitted_at or datetime.min for s in closed_shifts}
+
             worker_attendances = {}
             for att, worker in attendances:
                 if worker.id not in worker_attendances:
                     worker_attendances[worker.id] = {
                         "Працівник": worker.full_name,
                         "Спеціалізація": worker.specialization or worker.system_role,
+                        "worker_obj": worker,
                         "records": []
                     }
                 minutes = getattr(att, "minutes", 0)
-                worker_attendances[worker.id]["records"].append((att.is_present, att.hours, minutes))
+                worker_attendances[worker.id]["records"].append({
+                    "is_present": att.is_present,
+                    "hours": att.hours,
+                    "minutes": minutes,
+                    "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
+                })
 
             consolidated_att = {}
             conflict_flag = False
 
             for wid, w_data in worker_attendances.items():
                 records = w_data["records"]
-                if len(set(records)) > 1:
+
+                # Перевірка на конфлікт (якщо хоч хтось поставив інакше)
+                if len(set((r["is_present"], r["hours"], r["minutes"]) for r in records)) > 1:
                     conflict_flag = True
 
-                counts = Counter(records)
-                max_count = max(counts.values())
-                candidates = [k for k, v in counts.items() if v == max_count]
+                # Сортуємо записи за часом здачі (найновіші перші)
+                records.sort(key=lambda x: x["submitted_at"], reverse=True)
 
-                if len(candidates) > 1:
-                    candidates.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+                # 🔥 ПРАВИЛО 1: Довіряємо статусу присутності з ОСТАННЬОГО зданого звіту
+                latest_record = records[0]
+                final_is_present = latest_record["is_present"]
 
-                final_record = candidates[0]
+                final_hours = 0
+                final_minutes = 0
+
+                # 🔥 ПРАВИЛО 2: Якщо людина присутня, беремо МІНІМАЛЬНІ години (щоб не переплатити)
+                if final_is_present:
+                    present_records = [r for r in records if r["is_present"]]
+                    if present_records:
+                        min_record = min(present_records, key=lambda x: (x["hours"], x["minutes"]))
+                        final_hours = min_record["hours"]
+                        final_minutes = min_record["minutes"]
 
                 consolidated_att[wid] = {
                     "Працівник": w_data["Працівник"],
                     "Спеціалізація": w_data["Спеціалізація"],
-                    "is_present": final_record[0],
-                    "hours": final_record[1],
-                    "minutes": final_record[2]
+                    "worker_obj": w_data["worker_obj"],
+                    "is_present": final_is_present,
+                    "hours": final_hours,
+                    "minutes": final_minutes
                 }
 
-            att_data = [
-                {
-                    "Працівник": data["Працівник"],
-                    "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-                    "Явка": "Так" if data["is_present"] else "Ні",
-                    # 🔥 Умное форматирование: показываем минуты, только если они > 0
-                    "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-"
-                }
-                for data in consolidated_att.values()
-            ]
-
-            # 2. АГРЕГАЦІЯ ВИРОБІТКУ
+            # 2. АГРЕГАЦІЯ ВИРОБІТКУ ТА ПІДРАХУНОК ФІНАНСІВ
             work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
 
             consolidated_logs = {}
+            salary_map = {wid: 0.0 for wid in consolidated_att.keys()}  # 🔥 Словник зарплат
+
             for log, worker, order in work_logs:
                 task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
                 key = (worker.id, order.id, task_name)
+
+                # 🔥 РАХУЄМО ГРОШІ ЗА КОЖНУ ДЕТАЛЬ
+                if task_name == 'Пайка':
+                    salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_solder)
+                elif task_name == 'Сварка':
+                    salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_weld)
+                elif task_name == 'Збірка':
+                    salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_assemble)
 
                 if key not in consolidated_logs:
                     consolidated_logs[key] = {
@@ -250,11 +272,32 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
             log_data = list(consolidated_logs.values())
 
-            # 3. ГЕНЕРАЦІЯ EXCEL
+            # 3. ФІНАЛЬНА ГЕНЕРАЦІЯ СПИСКУ (Години + Деталі) ДЛЯ EXCEL
+            att_data = []
+            for wid, data in consolidated_att.items():
+                w_obj = data["worker_obj"]
+
+                # Рахуємо гроші за відпрацьований час (Години + Хвилини)
+                hours_worked = data["hours"] + (data["minutes"] / 60.0) if data["is_present"] else 0
+                hourly_pay = hours_worked * w_obj.hourly_rate
+
+                # Сумуємо: ставка за час + зароблене на деталях
+                total_salary = round(salary_map.get(wid, 0.0) + hourly_pay, 2)
+
+                att_data.append({
+                    "Працівник": data["Працівник"],
+                    "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
+                    "Явка": "Так" if data["is_present"] else "Ні",
+                    # 🔥 Розумне форматування: хвилини показуються тільки якщо > 0
+                    "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
+                    "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
+                })
+
+            # 4. ГЕНЕРАЦІЯ EXCEL
             output_buffer = generate_shift_report_buffer(att_data, log_data)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
-            # 4. ЗАВАНТАЖЕННЯ НА ДИСК
+            # 5. ЗАВАНТАЖЕННЯ НА ДИСК
             drive_link = None
             if GDRIVE_FOLDER_ID:
                 drive_buffer = io.BytesIO(output_buffer.getvalue())
@@ -266,9 +309,8 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             conflict_warn = "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала варіант, за який <b>проголосувала БІЛЬШІСТЬ бригадирів</b>." if conflict_flag else ""
             catchup_warn = "🔄 <b>ВІДНОВЛЕННЯ ДАНИХ:</b> Це пропущений звіт, який не був вивантажений раніше.\n\n" if is_catchup else ""
 
-            # 5. ОНОВЛЕННЯ СТАТУСУ ТА СПОВІЩЕННЯ
+            # 6. ОНОВЛЕННЯ СТАТУСУ ТА СПОВІЩЕННЯ
             if drive_link:
-                # 🔥 ЗАХИСТ ВІД ДУБЛІВ: Міняємо статус на exported
                 for s in closed_shifts:
                     s.status = "exported"
                 db.commit()
@@ -276,7 +318,6 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 msg = f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальний звіт за {target_date} вивантажено на Google Drive:{conflict_warn}\n🔗 <a href='{drive_link}'>Відкрити таблицю</a>"
                 await _notify_foremen(chat_ids, msg)
             else:
-                # Навіть якщо диск впав, відмічаємо як exported, щоб не спамити постійно, але кидаємо файл в ТГ
                 for s in closed_shifts:
                     s.status = "exported"
                 db.commit()
@@ -299,12 +340,10 @@ async def catch_up_missed_exports():
     logger.info("[СИСТЕМА] Перевірка пропущених звітів...")
 
     with SessionLocal() as db:
-        # Шукаємо всі унікальні дати, які закриті, але ще не exported
         unexported_dates = db.query(Shift.date).filter(Shift.status == "closed").distinct().all()
 
         now = datetime.now(KYIV_TZ)
         for (d,) in unexported_dates:
-            # Якщо це сьогоднішня дата і ще немає 23:00 — не чіпаємо, час ще не прийшов
             if d == now.date() and now.hour < 23:
                 continue
 
@@ -326,14 +365,8 @@ def start_scheduler():
     scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=18, minute=0))
     scheduler.add_job(evening_pre_check, CronTrigger(hour=20, minute=0))
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-
-    # Слияние теперь ровно в 23:00
     scheduler.add_job(scheduled_daily_export, CronTrigger(hour=23, minute=0))
-
-    # Очистка базы перенесена на 03:00 ночи
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
-
-    # Запускаем защиту от падений сервера (Catch-up) единоразово при старте
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
 
     scheduler.start()

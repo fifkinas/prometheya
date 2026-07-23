@@ -104,3 +104,51 @@ def get_print_analytics(
         "worker_totals": worker_totals,
         "print_matrix": matrix_list # Хто і для кого старався
     }
+
+@router.get("/shifts/live-attendance")
+def get_live_attendance_board(
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    """Повертає детальну явку онлайн: хто поставив, які конфлікти."""
+    target_date = datetime.now(KYIV_TZ).date()
+
+    # Шукаємо всі зміни за сьогодні, які вже здані
+    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
+
+    if not closed_shifts:
+        return {"status": "success", "is_empty": True, "data": []}
+
+    shift_ids = [s.id for s in closed_shifts]
+    foremen_dict = {f.id: f.full_name for f in db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"])).all()}
+
+    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+
+    worker_data = {}
+    for att, worker in attendances:
+        shift = next((s for s in closed_shifts if s.id == att.shift_id), None)
+        if not shift: continue
+
+        if worker.id not in worker_data:
+            worker_data[worker.id] = {
+                "worker_name": worker.full_name,
+                "specialization": worker.specialization or "Різноробочий",
+                "marks": [],
+                "has_conflict": False
+            }
+
+        foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
+        worker_data[worker.id]["marks"].append({
+            "foreman": foreman_name,
+            "is_present": att.is_present,
+            "hours": att.hours,
+            "minutes": getattr(att, "minutes", 0)
+        })
+
+    # Визначаємо конфлікти
+    for w_id, w_info in worker_data.items():
+        unique_marks = set((m["is_present"], m["hours"], m["minutes"]) for m in w_info["marks"])
+        if len(unique_marks) > 1:
+            w_info["has_conflict"] = True
+
+    return {"status": "success", "is_empty": False, "data": list(worker_data.values())}

@@ -26,43 +26,63 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
     )
 
 # 🔥 НОВА ФУНКЦІЯ: Робить красивий звіт з Явкою та Виробітком (для всіх сервісів)
-def generate_shift_report_buffer(att_data: list, log_data: list) -> io.BytesIO:
+def generate_shift_report_buffer(att_data, log_data, target_date=None):
+    # Якщо дату не передали, беремо сьогоднішню
+    if not target_date:
+        from datetime import date
+        target_date = date.today()
+
+    date_str = target_date.strftime('%d.%m.%Y')
+
+    df_att = pd.DataFrame(att_data)
+    df_log = pd.DataFrame(log_data)
+
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        df_att = pd.DataFrame(att_data if att_data else [{"Info": "Немає даних"}])
-        df_log = pd.DataFrame(log_data if log_data else [{"Info": "Немає даних"}])
-
-        df_att.to_excel(writer, sheet_name="Явка", index=False)
-        df_log.to_excel(writer, sheet_name="Виробіток", index=False)
+        # 🔥 Записуємо таблицю з 2-го рядка (startrow=1), щоб лишити місце для дати
+        df_att.to_excel(writer, sheet_name='Явка', index=False, startrow=1)
+        if not df_log.empty:
+            df_log.to_excel(writer, sheet_name='Виробіток', index=False)
 
         workbook = writer.book
         worksheet_att = writer.sheets['Явка']
-        worksheet_log = writer.sheets['Виробіток']
 
-        # Створюємо стилі
+        # Стилі
         header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#FFC000', 'border': 1})
+        title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
-        format_yes = workbook.add_format({'bg_color': '#D4EDDA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
-        format_no = workbook.add_format({'bg_color': '#F8D7DA', 'border': 1, 'align': 'center', 'valign': 'vcenter'})
+        format_money = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1, 'bold': True, 'bg_color': '#E2EFDA'})
 
-        # Застосування до аркуша "Явка"
-        for col_num, value in enumerate(df_att.columns.values):
-            worksheet_att.write(0, col_num, value, header_format)
+        # 🔥 1. Вставляємо дату у перший рядок (А1:Е1)
+        worksheet_att.merge_range('A1:E1', f"ЯВКА ЗА {date_str}", title_format)
 
+        # Форматуємо колонки
         worksheet_att.set_column('A:A', 35, cell_left)
         worksheet_att.set_column('B:D', 20, cell_center)
+        worksheet_att.set_column('E:E', 25, format_money)
 
-        if att_data:
-            worksheet_att.conditional_format(f'C2:C{len(att_data)+1}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
-            worksheet_att.conditional_format(f'C2:C{len(att_data)+1}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
+        for col_num, value in enumerate(df_att.columns.values):
+            worksheet_att.write(1, col_num, value, header_format) # Заголовки на рядок 1
 
-        # Застосування до аркуша "Виробіток"
-        for col_num, value in enumerate(df_log.columns.values):
-            worksheet_log.write(0, col_num, value, header_format)
+        # 🔥 2. ПІДРАХУНОК СПЕЦІАЛЬНОСТЕЙ У КІНЦІ ФАЙЛУ
+        spec_counts = {}
+        for row in att_data:
+            if row['Явка'] == 'Так':
+                sp = row['Спеціалізація']
+                spec_counts[sp] = spec_counts.get(sp, 0) + 1
 
-        worksheet_log.set_column('A:B', 30, cell_left)
-        worksheet_log.set_column('C:D', 18, cell_center)
+        # Шукаємо останній рядок таблиці (2 рядки відступу)
+        current_row = len(att_data) + 4
+        worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Скільки людей було на заводі):", header_format)
+        current_row += 1
+
+        for sp, count in spec_counts.items():
+            worksheet_att.write(current_row - 1, 0, sp, cell_left)
+            worksheet_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
+            current_row += 1
+
+        # ... (Код для логів залишається)
 
     output.seek(0)
     return output

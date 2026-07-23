@@ -7,9 +7,10 @@ from sqlalchemy.orm import Session
 from fastapi import HTTPException
 from typing import List, Dict, Optional
 
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder
 from services.telegram_service import send_tg_alert, send_tg_confirmation, notify_admins_about_shift, send_complaint_to_tg
 from core.logger import logger
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
+from core.schemas import SyncShiftRequest
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -266,3 +267,58 @@ def process_complaint(shift_id: int, worker_code: str, text: str, db: Session, b
         raise HTTPException(status_code=400, detail="Автор звіту не має прив'язки до Telegram")
 
     background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
+
+def process_offline_sync(payload: SyncShiftRequest, db: Session, background_tasks):
+    foreman = db.query(Worker).filter(Worker.unique_code == payload.foreman_code).first()
+    if not foreman:
+        raise HTTPException(status_code=403, detail="Бригадира не знайдено")
+
+    # 1. Знаходимо або створюємо зміну на вказану дату
+    shift = db.query(Shift).filter(Shift.date == payload.shift_date, Shift.foreman_id == foreman.id).first()
+    if not shift:
+        shift = Shift(date=payload.shift_date, foreman_id=foreman.id, status="draft")
+        db.add(shift)
+        db.flush()
+
+    # 2. Жорстко очищаємо старі записи (щоб уникнути дублів при синхронізації)
+    db.query(Attendance).filter(Attendance.shift_id == shift.id).delete()
+    db.query(WorkLog).filter(WorkLog.shift_id == shift.id).delete()
+
+    # 3. Заливаємо нову Явку цілим масивом
+    # 3. Заливаємо нову Явку цілим масивом
+    new_atts = [
+        Attendance(
+            shift_id=shift.id,
+            worker_id=a.worker_id,
+            is_present=a.is_present,
+            # 🔥 Жорстка фіксація при масовому збереженні
+            hours=a.hours if a.is_present else 0,
+            minutes=a.minutes if a.is_present else 0
+        )
+        for a in payload.attendances
+    ]
+    if new_atts:
+        db.add_all(new_atts)
+
+    # 4. Заливаємо нові Логи виробітку цілим масивом
+    new_logs = [
+        WorkLog(shift_id=shift.id, worker_id=w.worker_id, order_id=w.order_id, task_type=TaskType(w.task_type), amount=w.amount)
+        for w in payload.work_logs
+    ]
+    if new_logs:
+        db.add_all(new_logs)
+
+    # 5. Закриваємо зміну
+    shift.status = "closed"
+    shift.submitted_at = datetime.now(KYIV_TZ)
+    db.commit()
+
+    # 6. Сповіщаємо керівництво (якщо це не нічне відновлення даних)
+    other_admins = db.query(Worker).filter(
+        Worker.system_role.in_(["sub_admin", "super_admin"]),
+        Worker.id != foreman.id,
+        Worker.tg_chat_id.isnot(None)
+    ).all()
+
+    if other_admins:
+        background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)

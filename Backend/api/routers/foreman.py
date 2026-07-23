@@ -7,6 +7,7 @@ from database.config import get_db
 from database.models import Worker, Attendance, WorkLog, ProductionOrder, TaskType
 from core.schemas import AttendanceUpdate, WorkLogCreate
 from services import foreman_service
+from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
@@ -80,12 +81,28 @@ def get_current_shift(admin_code: Optional[str] = Header(None), worker_code: Opt
     return foreman_service.get_or_create_shift(target_code, db)
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
-def update_attendance(shift_id: int, worker_id: int, data: AttendanceUpdate, db: Session = Depends(get_db)):
-    att = db.query(Attendance).filter(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id).first()
-    if not att:
-        db.add(Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=data.hours, minutes=data.minutes))
+def update_attendance(
+        shift_id: int, worker_id: int, data: AttendanceUpdate,
+        db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
+):
+    # ... (початок такий самий)
+
+    # 🔥 ЖОРСТКИЙ ФІКС ДЛЯ БУХГАЛТЕРІЇ:
+    # Якщо відсутній - примусово ставимо 0 годин 0 хвилин, щоб не було переплат!
+    final_hours = data.hours if data.is_present else 0
+    final_minutes = data.minutes if data.is_present else 0
+
+    if attendance:
+        attendance.is_present = data.is_present
+        attendance.hours = final_hours
+        attendance.minutes = final_minutes
     else:
-        att.is_present, att.hours, att.minutes = data.is_present, data.hours, data.minutes
+        new_att = Attendance(
+            shift_id=shift_id, worker_id=worker_id,
+            is_present=data.is_present, hours=final_hours, minutes=final_minutes
+        )
+        db.add(new_att)
+
     db.commit()
     return {"status": "success"}
 
@@ -120,4 +137,14 @@ async def submit_complaint(
         worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)
 ):
     foreman_service.process_complaint(shift_id, worker_code, payload.text, db, background_tasks)
+    return {"status": "success"}
+
+@router.post("/sync-shift")
+async def sync_offline_shift(
+        payload: SyncShiftRequest,
+        background_tasks: BackgroundTasks,
+        db: Session = Depends(get_db)
+):
+    """Ендпоінт для масового злиття офлайн-даних з планшета."""
+    foreman_service.process_offline_sync(payload, db, background_tasks)
     return {"status": "success"}

@@ -4,6 +4,7 @@ import MobileAuth from '@/MobileAuth/MobileAuth.tsx';
 import ForemanConfirm from '@/TabletApp/components/ForemanConfirm.tsx';
 import ReadOnlyShift from '@/TabletApp/components/ReadOnlyShift.tsx';
 import ForemanDashboardDirect from '@/TabletApp/components/ForemanDashboardDirect.tsx';
+import DirectorDashboard from '@/TabletApp/components/DirectorDashboard.tsx';
 
 export default function App() {
     return (
@@ -22,6 +23,7 @@ export default function App() {
                 <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                 <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                 <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
+                <Route path="/director" element={<DirectorDashboard />} />
             </Routes>
         </BrowserRouter>
     );

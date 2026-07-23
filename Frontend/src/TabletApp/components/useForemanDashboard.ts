@@ -43,10 +43,9 @@ export const getShortSpecName = (spec: string): string => {
 
 export function useForemanDashboard({ workersList, activeOrders, foremanCode }: any) {
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
-    const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed'>('draft');
+    const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
 
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number }>>({});
-
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
     const [localOrders, setLocalOrders] = useState<OrderInfo[]>(Array.isArray(activeOrders) ? activeOrders : []);
@@ -81,7 +80,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
-            const timer = setTimeout(() => setStatusMsg({ text: '', type: '' }), 3000);
+            const timer = setTimeout(() => setStatusMsg({ text: '', type: '' }), 4000);
             return () => clearTimeout(timer);
         }
     }, [statusMsg]);
@@ -118,7 +117,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 setAttendanceFetched(true);
             })
             .catch(e => {
-                setStatusMsg({ text: `❌ Помилка: ${e.detail || e.message || 'Збій авторизації'}`, type: 'error' });
+                setStatusMsg({ text: `❌ Помилка: ${e.detail || e.message || 'Збій мережі'}`, type: 'error' });
                 setAttendanceFetched(true);
             });
     }, [foremanCode]);
@@ -130,18 +129,19 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         }
     }, [safeWorkers, safeOrders, attendanceFetched]);
 
+    // 🔥 ТОЧКОВІ ОНОВЛЕННЯ ДАНИХ (Тепер вони пробачають відсутність інтернету)
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
             const newIsPresent = !current.isPresent;
-            const newHours = newIsPresent ? 9 : 0; // 🔥 ЗАМІНИВ 1 НА 0
-            const newMinutes = newIsPresent ? 0 : 0;
+            const newHours = newIsPresent ? 9 : 0;
+            const newMinutes = 0;
 
             if (currentShiftId && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
                     body: JSON.stringify({ is_present: newIsPresent, hours: newHours, minutes: newMinutes })
-                }).catch(e => console.error("Помилка", e));
+                }).catch(() => console.log("Офлайн: Точкове оновлення не пройшло (буде синхронізовано при закритті)"));
             }
             return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours, minutes: newMinutes } };
         });
@@ -159,16 +159,13 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const handleHoursBlur = useCallback((workerId: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
-            let finalHours = current.hours;
-
-            // 🔥 Більше не примушуємо ставити 1. Якщо стерли - буде 0.
-            if (finalHours === '') finalHours = 0;
+            let finalHours = current.hours === '' ? 0 : current.hours;
 
             if (currentShiftId && current.isPresent && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
                     body: JSON.stringify({ is_present: true, hours: finalHours, minutes: current.minutes })
-                }).catch(e => console.error("Помилка", e));
+                }).catch(() => {});
             }
             return { ...prev, [workerId]: { ...current, hours: finalHours } };
         });
@@ -181,7 +178,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
                     body: JSON.stringify({ is_present: true, hours: current.hours === '' ? 0 : current.hours, minutes: value })
-                }).catch(e => console.error("Помилка", e));
+                }).catch(() => {});
             }
             return { ...prev, [workerId]: { ...current, minutes: value } };
         });
@@ -199,31 +196,84 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
                 setTaskAmount('1');
             } else setStatusMsg({ text: `❌ Помилка: ${data.detail}`, type: 'error' });
-        } catch (e) { setStatusMsg({ text: '❌ Помилка', type: 'error' }); }
+        } catch (e) {
+            // Якщо офлайн — додаємо в локальний стейт (id буде undefined, але воно синхронізується при закритті)
+            setWorkLogs(prev => [newLogPayload, ...prev]);
+            setTaskAmount('1');
+        }
     }, [selectedWorker, selectedOrder, taskType, taskAmount, currentShiftId, foremanCode]);
 
     const removeWorkLog = useCallback((logId: number | undefined, indexToRemove: number) => {
         setWorkLogs(prev => prev.filter((_, index) => index !== indexToRemove));
         if (logId && foremanCode) {
-            fetch(`/api/v1/foreman/shift/log/${logId}`, { method: 'DELETE', headers: { 'admin-code': foremanCode }, credentials: 'include' }).catch(e => console.error(e));
+            fetch(`/api/v1/foreman/shift/log/${logId}`, { method: 'DELETE', headers: { 'admin-code': foremanCode }, credentials: 'include' }).catch(() => {});
         }
     }, [foremanCode]);
 
+
+    // 🔥 МАСИВНА СИНХРОНІЗАЦІЯ (ОФЛАЙН/ОНЛАЙН)
     const executeCloseShift = useCallback(async () => {
-        if (!currentShiftId || !foremanCode) return;
+        if (!foremanCode) return;
         setModalConfig({ show: false, type: 'initial' });
-        setStatusMsg({ text: '⏳ Зберігаємо...', type: 'warning' });
+        setStatusMsg({ text: '⏳ Формуємо звіт...', type: 'warning' });
+
+        // 1. Формуємо масив явки для пакета
+        const attPayload = Object.entries(attendance).map(([wId, data]) => ({
+            worker_id: parseInt(wId),
+            is_present: data.isPresent,
+            hours: data.hours === '' ? 0 : Number(data.hours),
+            minutes: data.minutes || 0
+        }));
+
+        // 2. Формуємо масив логів для пакета
+        const logsPayload = workLogs.map(log => ({
+            worker_id: log.worker_id,
+            order_id: log.order_id,
+            task_type: log.task_type,
+            amount: log.amount
+        }));
+
+        // 3. Створюємо глобальний JSON пакет
+        const payload = {
+            shift_date: new Date().toISOString().split('T')[0],
+            foreman_code: foremanCode,
+            attendances: attPayload,
+            work_logs: logsPayload
+        };
+
         try {
-            const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/close`, { method: 'POST', headers: { 'admin-code': foremanCode }, credentials: 'include' });
+            // 4. Спроба відправити масивний пакет на сервер
+            const res = await fetch(`/api/v1/foreman/sync-shift`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
+                credentials: 'include',
+                body: JSON.stringify(payload)
+            });
+
             const data = await res.json().catch(() => ({}));
-            if (res.ok && data.status === 'success') {
+
+            if (res.ok) {
                 setShiftStatus('closed');
                 setTaskAmount('1');
                 setSearchQuery('');
-                setStatusMsg({ text: '✅ Звіт збережено!', type: 'success' });
-            } else setStatusMsg({ text: `❌ ПОМИЛКА: ${data.detail}`, type: 'error' });
-        } catch (err) { setStatusMsg({ text: '❌ Помилка сервера.', type: 'error' }); }
-    }, [currentShiftId, foremanCode, setSearchQuery, setTaskAmount]);
+                setStatusMsg({ text: '✅ Звіт успішно збережено на сервері!', type: 'success' });
+            } else {
+                setStatusMsg({ text: `❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, type: 'error' });
+            }
+        } catch (err) {
+            // 🔥 5. ОФЛАЙН РЕЖИМ (Якщо впав Wi-Fi)
+            const queueStr = localStorage.getItem('pending_shifts');
+            const queue = queueStr ? JSON.parse(queueStr) : [];
+            queue.push(payload);
+            localStorage.setItem('pending_shifts', JSON.stringify(queue));
+
+            setShiftStatus('closed');
+            setTaskAmount('1');
+            setSearchQuery('');
+            setStatusMsg({ text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено офлайн! Він відправиться автоматично, коли з\'явиться інтернет.', type: 'warning' });
+        }
+    }, [attendance, workLogs, foremanCode, setSearchQuery, setTaskAmount]);
+
 
     const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
         if (!confirmed) return;
@@ -269,7 +319,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             const spec = getWorkerSpec(w);
             const filterMatches = activeFilters[spec] !== false;
 
-            const att = attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 }; // 🔥 9 ГОДИН
+            const att = attendance[w.id] || { isPresent: true, hours: 9, minutes: 0 };
             let attMatches = false;
             if (att.isPresent && showPresent) attMatches = true;
             if (!att.isPresent && showAbsent) attMatches = true;
