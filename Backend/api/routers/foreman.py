@@ -8,6 +8,7 @@ from database.models import Worker, Attendance, WorkLog, ProductionOrder, TaskTy
 from core.schemas import AttendanceUpdate, WorkLogCreate
 from services import foreman_service
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
+from core.security import RequirePermission, Permission
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 

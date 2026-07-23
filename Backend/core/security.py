@@ -13,26 +13,26 @@ class Permission(str, Enum):
     DOWNLOAD_EXCEL = "download_excel"
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
+    SUBMIT_REPORTS = "submit_reports" # Добавлено новое право
 
 ROLE_PERMISSIONS = {
-    "worker": [
-        Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS
-    ],
+    # ...
     "sub_admin": [
         Permission.PRINT_LABELS,
         Permission.VIEW_OWN_LOGS,
         Permission.VIEW_ALL_LOGS,
         Permission.DOWNLOAD_EXCEL,
         Permission.REGISTER_WORKERS,
-        Permission.DELETE_WORKERS
+        Permission.DELETE_WORKERS,
+        Permission.SUBMIT_REPORTS # Выдаем право бригадиру
     ],
     "super_admin": [
         Permission.PRINT_LABELS,
         Permission.VIEW_ALL_LOGS,
         Permission.DOWNLOAD_EXCEL,
         Permission.REGISTER_WORKERS,
-        Permission.DELETE_WORKERS
+        Permission.DELETE_WORKERS,
+        Permission.SUBMIT_REPORTS # Выдаем право директору/админу
     ],
 }
 
