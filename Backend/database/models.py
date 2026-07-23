@@ -24,6 +24,11 @@ class Worker(Base):
     system_role = Column(String, default="worker")
     specialization = Column(String, nullable=True)
 
+    hourly_rate = Column(Integer, default=0)
+    rate_solder = Column(Integer, default=0)
+    rate_weld = Column(Integer, default=0)
+    rate_assemble = Column(Integer, default=0)
+
 
 class ProductionOrder(Base):
     __tablename__ = "production_orders"

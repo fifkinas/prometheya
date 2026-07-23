@@ -23,6 +23,13 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 class SpecUpdate(BaseModel):
     specialization: str
 
+class SpecUpdate(BaseModel):
+    specialization: str
+    hourly_rate: float = 0.0
+    rate_solder: float = 0.0
+    rate_weld: float = 0.0
+    rate_assemble: float = 0.0
+
 # ==========================================
 # 1. ЛІДЕРБОРД ТА УПРАВЛІННЯ ПРАЦІВНИКАМИ
 # ==========================================
@@ -82,9 +89,16 @@ def update_worker_specialization(
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     worker.specialization = data.specialization if data.specialization else None
+
+    # Только super_admin может менять финансовые ставки
+    if current_user.system_role == "super_admin":
+        worker.hourly_rate = data.hourly_rate
+        worker.rate_solder = data.rate_solder
+        worker.rate_weld = data.rate_weld
+        worker.rate_assemble = data.rate_assemble
+
     db.commit()
     return {"status": "success"}
-
 
 @router.delete("/worker/{worker_id}")
 def delete_worker(
