@@ -6,7 +6,6 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'url';
 
 export default defineConfig({
-  // 🔥 Говоримо Vite, що @ означає папку src
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
@@ -19,26 +18,44 @@ export default defineConfig({
 
     // --- НАСТРОЙКИ PWA (Unbreakable Офлайн режим) ---
     VitePWA({
-      registerType: 'autoUpdate', // Планшет сам оновить кеш, коли ти викатиш нову версію
-      injectRegister: 'auto',     // Автоматично реєструє Service Worker у браузері
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
       workbox: {
-        // Кешуємо ВСЕ: скрипти, стилі, картинки, HTML, ШРИФТИ (woff2) та конфіги (json)
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
-        cleanupOutdatedCaches: true, // Знищує старий кеш при оновленні версії
+        cleanupOutdatedCaches: true,
+        // 🔥 ОПТИМІЗАЦІЯ: Кешуємо API-відповіді.
+        // Якщо інтернет зникне, бригадир все одно побачить список працівників з кешу
+        runtimeCaching: [
+          {
+            urlPattern: /^https?:\/\/.*\/(api)\/.*/i,
+            handler: 'NetworkFirst', // Спочатку ліземо на сервер, якщо впало - беремо з пам'яті
+            options: {
+              cacheName: 'api-cache',
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 60 * 60 * 24 * 7 // Зберігаємо кеш 1 тиждень
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          }
+        ]
       },
       manifest: {
-        name: 'Prometheya Factory',
+        name: 'Prometheya Factory Hub',
         short_name: 'Prometheya',
-        description: 'Панель управління виробництвом',
+        description: 'Система управління виробництвом',
         theme_color: '#09090b',
         background_color: '#09090b',
-        display: 'standalone', // Відкривається на весь екран як нативний додаток iOS/Android
-        start_url: '/',        // Завжди стартує з головної
+        display: 'standalone',
+        start_url: '/',
         icons: [
           {
             src: '/favicon.svg',
             sizes: '192x192 512x512',
-            type: 'image/svg+xml'
+            type: 'image/svg+xml',
+            purpose: 'any maskable' // Додано для правильної роботи іконки на Android
           }
         ]
       }
@@ -52,12 +69,32 @@ export default defineConfig({
   ],
 
   server: {
-    host: true, // Дозволяє доступ по локальній мережі заводу (192.168.x.x)
-    port: 5173
+    host: true,
+    port: 5173,
+    // 🔥 ОПТИМІЗАЦІЯ: Proxy для обходу CORS під час розробки
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000', // Зміни на 'http://backend:8000', якщо фронт у Docker
+        changeOrigin: true,
+      },
+      '/ws': {
+        target: 'ws://localhost:8000',
+        ws: true,
+      },
+    },
   },
 
   build: {
-    sourcemap: true, // Обов'язково для Sentry, щоб бачити зрозумілі логи помилок
-    chunkSizeWarningLimit: 1000 // Не лаятись на розмір бандлу (бо Sentry + PWA важать трохи більше)
+    sourcemap: true,
+    chunkSizeWarningLimit: 1000,
+    // 🔥 ОПТИМІЗАЦІЯ: Розбиваємо бандл, щоб UI вантажився миттєво
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['react', 'react-dom', 'react-router-dom'],
+          sentry: ['@sentry/react', '@sentry/vite-plugin']
+        }
+      }
+    }
   }
 });
