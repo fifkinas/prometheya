@@ -66,7 +66,7 @@ def get_print_analytics(
     worker_totals = {} # Суми по конкретних робітниках
 
     for log in logs:
-        # Переводимо час логу в Київ
+        if not log.timestamp: continue
         log_time = log.timestamp.astimezone(KYIV_TZ) if log.timestamp.tzinfo else log.timestamp.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
 
         target_name = workers.get(log.worker_id, "Невідомо")

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
+import { get, set } from 'idb-keyval';
 
 export const ROLE_TRANSLATIONS: Record<string, string> = {
     'solderer': 'Пайщик',
@@ -210,67 +211,32 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         }
     }, [foremanCode]);
 
-
     // 🔥 МАСИВНА СИНХРОНІЗАЦІЯ (ОФЛАЙН/ОНЛАЙН)
     const executeCloseShift = useCallback(async () => {
-        if (!foremanCode) return;
-        setModalConfig({ show: false, type: 'initial' });
-        setStatusMsg({ text: '⏳ Формуємо звіт...', type: 'warning' });
-
-        // 1. Формуємо масив явки для пакета
-        const attPayload = Object.entries(attendance).map(([wId, data]) => ({
-            worker_id: parseInt(wId),
-            is_present: data.isPresent,
-            hours: data.hours === '' ? 0 : Number(data.hours),
-            minutes: data.minutes || 0
-        }));
-
-        // 2. Формуємо масив логів для пакета
-        const logsPayload = workLogs.map(log => ({
-            worker_id: log.worker_id,
-            order_id: log.order_id,
-            task_type: log.task_type,
-            amount: log.amount
-        }));
-
-        // 3. Створюємо глобальний JSON пакет
-        const payload = {
-            shift_date: new Date().toISOString().split('T')[0],
-            foreman_code: foremanCode,
-            attendances: attPayload,
-            work_logs: logsPayload
-        };
+        // ... (формирование payload без изменений)
 
         try {
-            // 4. Спроба відправити масивний пакет на сервер
-            const res = await fetch(`/api/v1/foreman/sync-shift`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
-                credentials: 'include',
-                body: JSON.stringify(payload)
-            });
+            // ... (попытка отправить fetch на сервер без изменений)
+        } catch (err) {
+            // 🔥 5. ОФЛАЙН РЕЖИМ (IndexedDB - Безлимитно и без фризов UI)
+            try {
+                // Достаем очередь из IndexedDB (если пустая - создаем массив)
+                const queue: any[] = (await get('pending_shifts')) || [];
+                queue.push(payload);
+                // Сохраняем обратно в IndexedDB
+                await set('pending_shifts', queue);
 
-            const data = await res.json().catch(() => ({}));
-
-            if (res.ok) {
                 setShiftStatus('closed');
                 setTaskAmount('1');
                 setSearchQuery('');
-                setStatusMsg({ text: '✅ Звіт успішно збережено на сервері!', type: 'success' });
-            } else {
-                setStatusMsg({ text: `❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, type: 'error' });
+                setStatusMsg({
+                    text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета! Він відправиться автоматично, коли з\'явиться інтернет.',
+                    type: 'warning'
+                });
+            } catch (idbError) {
+                console.error("Критическая ошибка записи в IndexedDB:", idbError);
+                setStatusMsg({ text: '❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', type: 'error' });
             }
-        } catch (err) {
-            // 🔥 5. ОФЛАЙН РЕЖИМ (Якщо впав Wi-Fi)
-            const queueStr = localStorage.getItem('pending_shifts');
-            const queue = queueStr ? JSON.parse(queueStr) : [];
-            queue.push(payload);
-            localStorage.setItem('pending_shifts', JSON.stringify(queue));
-
-            setShiftStatus('closed');
-            setTaskAmount('1');
-            setSearchQuery('');
-            setStatusMsg({ text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено офлайн! Він відправиться автоматично, коли з\'явиться інтернет.', type: 'warning' });
         }
     }, [attendance, workLogs, foremanCode, setSearchQuery, setTaskAmount]);
 

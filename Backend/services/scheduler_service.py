@@ -297,7 +297,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 })
 
             # 4. ГЕНЕРАЦІЯ EXCEL
-            output_buffer = generate_shift_report_buffer(att_data, log_data)
+            output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
             # 5. ЗАВАНТАЖЕННЯ НА ДИСК

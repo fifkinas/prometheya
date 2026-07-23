@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { ServerMessage, AppStep, Role } from '../types';
+import { get, set } from 'idb-keyval';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
@@ -87,36 +88,39 @@ export function useTabletCore() {
     // 3. Фоновий демон синхронізації (Background Sync)
     useEffect(() => {
         const syncPendingShifts = async () => {
-            const queueStr = localStorage.getItem('pending_shifts');
-            if (!queueStr) return;
+            try {
+                // 🔥 Читаем из IndexedDB
+                const queue: any[] = await get('pending_shifts');
 
-            const queue = JSON.parse(queueStr);
-            if (!Array.isArray(queue) || queue.length === 0) return;
+                if (!Array.isArray(queue) || queue.length === 0) return;
 
-            console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
-            const remainingQueue = [];
+                console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
+                const remainingQueue = [];
 
-            for (const payload of queue) {
-                try {
-                    const res = await fetch('/api/v1/foreman/sync-shift', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
+                for (const payload of queue) {
+                    try {
+                        const res = await fetch('/api/v1/foreman/sync-shift', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
 
-                    if (!res.ok) {
-                        // Якщо сервер відповів помилкою (наприклад 500), залишаємо в черзі
+                        if (!res.ok) {
+                            remainingQueue.push(payload);
+                        } else {
+                            console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
+                        }
+                    } catch {
                         remainingQueue.push(payload);
-                    } else {
-                        console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
                     }
-                } catch {
-                    // Якщо інтернету досі немає, залишаємо в черзі
-                    remainingQueue.push(payload);
                 }
+
+                // 🔥 Перезаписываем остатки очереди обратно в IndexedDB
+                await set('pending_shifts', remainingQueue);
+
+            } catch (error) {
+                console.error("[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Помилка роботи з IndexedDB:", error);
             }
-            // Оновлюємо чергу (залишаться тільки ті, що не відправились)
-            localStorage.setItem('pending_shifts', JSON.stringify(remainingQueue));
         };
 
         // 1. Планова перевірка (раз на 30 секунд про всяк випадок)
@@ -125,7 +129,6 @@ export function useTabletCore() {
         // 2. МИТТЄВИЙ ТРИГЕР: спрацьовує рівно в ту секунду, коли з'являється Wi-Fi
         window.addEventListener('online', syncPendingShifts);
 
-        // Викликаємо один раз при запуску програми
         syncPendingShifts();
 
         return () => {

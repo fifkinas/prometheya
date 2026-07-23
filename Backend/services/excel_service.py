@@ -1,3 +1,5 @@
+# Backend/services/excel_service.py
+
 import asyncio
 import io
 import pandas as pd
@@ -25,8 +27,6 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
         headers=headers
     )
 
-# Backend/services/excel_service.py
-
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
     if not target_date:
         from datetime import date
@@ -34,12 +34,36 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     date_str = target_date.strftime('%d.%m.%Y')
 
+    # 🔥 СЛОВАРЬ ПРИОРИТЕТОВ (Иерархия должностей)
+    ROLE_PRIORITY = {
+        'Директор': 1,
+        'Керівник': 2,
+        'Керівник зміни': 3,
+        'Бригадир': 4,
+        'Груп лідер': 5,
+        'Продукт інженер': 6,
+        'Індастріал інженер': 7,
+        'Старший пайщик': 8,
+        'Старший сварщик': 9,
+        'Пайщик': 10,
+        'Сварщик': 11,
+        'Оператор позиції комплектування': 12,
+        'Препаратор': 13,
+        'Фідер': 14,
+        'Упаковщик': 15,
+        'Різноробочий': 16,
+        'Стажер': 17,
+        'Студент': 18
+    }
+
+    # 🔥 СОРТИРУЕМ СПИСОК ЯВКИ: сначала по приоритету должности, затем по алфавиту (имена)
+    att_data.sort(key=lambda x: (ROLE_PRIORITY.get(x.get('Спеціалізація', ''), 99), x.get('Працівник', '')))
+
     df_att = pd.DataFrame(att_data)
     df_log = pd.DataFrame(log_data)
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        # Начинаем писать таблицу со 2-й строки (индекс 1), оставляя место для заголовка
         if not df_att.empty:
             df_att.to_excel(writer, sheet_name='Явка', index=False, startrow=1)
         if not df_log.empty:
@@ -48,15 +72,17 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         workbook = writer.book
         worksheet_att = writer.sheets['Явка']
 
+        # Стилі
         header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#FFC000', 'border': 1})
         title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
         format_money = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1, 'bold': True, 'bg_color': '#E2EFDA'})
 
-        # 🔥 ПИШЕМ ДАТУ В САМЫЙ ВЕРХ
+        # Вставляємо дату
         worksheet_att.merge_range('A1:E1', f"ЯВКА ЗА {date_str}", title_format)
 
+        # Форматуємо колонки
         worksheet_att.set_column('A:A', 35, cell_left)
         worksheet_att.set_column('B:D', 20, cell_center)
         worksheet_att.set_column('E:E', 25, format_money)
@@ -64,18 +90,21 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         for col_num, value in enumerate(df_att.columns.values):
             worksheet_att.write(1, col_num, value, header_format)
 
-            # 🔥 ПОДСЧЕТ СПЕЦИАЛЬНОСТЕЙ В КОНЦЕ
+        # 🔥 ПІДРАХУНОК СПЕЦІАЛЬНОСТЕЙ У КІНЦІ ФАЙЛУ
         spec_counts = {}
         for row in att_data:
             if row['Явка'] == 'Так':
                 sp = row['Спеціалізація']
                 spec_counts[sp] = spec_counts.get(sp, 0) + 1
 
+        # 🔥 СОРТИРУЕМ ИТОГИ ТАК ЖЕ ПО ПРИОРИТЕТУ
+        sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
+
         current_row = len(att_data) + 4
         worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Скільки людей було на заводі):", header_format)
         current_row += 1
 
-        for sp, count in spec_counts.items():
+        for sp, count in sorted_spec_counts:
             worksheet_att.write(current_row - 1, 0, sp, cell_left)
             worksheet_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
             current_row += 1
