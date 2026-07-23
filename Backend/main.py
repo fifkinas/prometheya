@@ -21,14 +21,21 @@ from api.routers.director import router as director_router
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фоновых задач...")
 
-    # 🔥 АВТО-МІГРАЦІЯ: Сервер сам додасть колонку 'minutes', якщо її немає
+    # 🔥 АВТО-МІГРАЦІЯ: Сервер сам додасть нові колонки, якщо їх немає
     try:
         with SessionLocal() as db:
+            # Старая колонка
             db.execute(text("ALTER TABLE attendances ADD COLUMN minutes INTEGER DEFAULT 0;"))
+
+            # Новые финансовые колонки для зарплат
+            db.execute(text("ALTER TABLE workers ADD COLUMN hourly_rate INTEGER DEFAULT 0;"))
+            db.execute(text("ALTER TABLE workers ADD COLUMN rate_solder INTEGER DEFAULT 0;"))
+            db.execute(text("ALTER TABLE workers ADD COLUMN rate_weld INTEGER DEFAULT 0;"))
+            db.execute(text("ALTER TABLE workers ADD COLUMN rate_assemble INTEGER DEFAULT 0;"))
             db.commit()
-            logger.info("[БД] Колонку 'minutes' успішно додано!")
+            logger.info("[БД] Фінансові колонки успішно додано!")
     except Exception:
-        pass # Якщо колонка вже є, ігноруємо помилку
+        pass # Якщо колонки вже є, ігноруємо помилку
 
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
