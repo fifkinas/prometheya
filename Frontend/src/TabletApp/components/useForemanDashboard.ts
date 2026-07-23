@@ -213,10 +213,53 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     // 🔥 МАСИВНА СИНХРОНІЗАЦІЯ (ОФЛАЙН/ОНЛАЙН)
     const executeCloseShift = useCallback(async () => {
-        // ... (формирование payload без изменений)
+        if (!foremanCode) return;
+        setModalConfig({ show: false, type: 'initial' });
+        setStatusMsg({ text: '⏳ Формуємо звіт...', type: 'warning' });
+
+        // 1. Формуємо масив явки для пакета
+        const attPayload = Object.entries(attendance).map(([wId, data]) => ({
+            worker_id: parseInt(wId),
+            is_present: data.isPresent,
+            hours: data.hours === '' ? 0 : Number(data.hours),
+            minutes: data.minutes || 0
+        }));
+
+        // 2. Формуємо масив логів для пакета
+        const logsPayload = workLogs.map(log => ({
+            worker_id: log.worker_id,
+            order_id: log.order_id,
+            task_type: log.task_type,
+            amount: log.amount
+        }));
+
+        // 3. Створюємо глобальний JSON пакет
+        const payload = {
+            shift_date: new Date().toISOString().split('T')[0],
+            foreman_code: foremanCode,
+            attendances: attPayload,
+            work_logs: logsPayload
+        };
 
         try {
-            // ... (попытка отправить fetch на сервер без изменений)
+            // 4. Спроба відправити масивний пакет на сервер
+            const res = await fetch(`/api/v1/foreman/sync-shift`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
+                credentials: 'include',
+                body: JSON.stringify(payload)
+            });
+
+            const data = await res.json().catch(() => ({}));
+
+            if (res.ok) {
+                setShiftStatus('closed');
+                setTaskAmount('1');
+                setSearchQuery('');
+                setStatusMsg({ text: '✅ Звіт успішно збережено на сервері!', type: 'success' });
+            } else {
+                setStatusMsg({ text: `❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, type: 'error' });
+            }
         } catch (err) {
             // 🔥 5. ОФЛАЙН РЕЖИМ (IndexedDB - Безлимитно и без фризов UI)
             try {
@@ -229,10 +272,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 setShiftStatus('closed');
                 setTaskAmount('1');
                 setSearchQuery('');
-                setStatusMsg({
-                    text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета! Він відправиться автоматично, коли з\'явиться інтернет.',
-                    type: 'warning'
-                });
+                setStatusMsg({ text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета! Він відправиться автоматично, коли з\'явиться інтернет.', type: 'warning' });
             } catch (idbError) {
                 console.error("Критическая ошибка записи в IndexedDB:", idbError);
                 setStatusMsg({ text: '❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', type: 'error' });

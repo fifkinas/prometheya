@@ -1,12 +1,32 @@
 <!doctype html>
-<html lang="ru">
+<html lang="uk">
 <head>
   <meta charset="UTF-8" />
+
+  <!-- Оптимізований Viewport для додатків (заборона випадкового зуму пальцями) -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+
+  <!-- PWA: Основні налаштування -->
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#09090b" />
+
+  <!-- PWA: Підтримка iOS (iPhone/iPad) -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Prometheya" />
+  <!-- Якщо пізніше зробиш спеціальну PNG іконку для Apple, розкоментуй рядок нижче: -->
+  <!-- <link rel="apple-touch-icon" href="/apple-touch-icon.png" /> -->
+
+  <!-- Іконка вкладки (Favicon) -->
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>S</title>
+
+  <!-- Базове SEO та опис -->
+  <meta name="description" content="Prometheya Factory Hub - Система управління виробництвом" />
+
+  <title>Prometheya | Factory Hub</title>
 </head>
 <body>
+<noscript>Для роботи системи потрібно увімкнути JavaScript.</noscript>
 <div id="root"></div>
 <script type="module" src="/src/main.tsx"></script>
 </body>

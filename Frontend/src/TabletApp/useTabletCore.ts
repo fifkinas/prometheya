@@ -89,8 +89,8 @@ export function useTabletCore() {
     useEffect(() => {
         const syncPendingShifts = async () => {
             try {
-                // 🔥 Читаем из IndexedDB
-                const queue: any[] = await get('pending_shifts');
+                // 🔥 Читаем из IndexedDB с фолбеком на пустой массив (решает ошибку TS2322)
+                const queue: any[] = (await get('pending_shifts')) || [];
 
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
