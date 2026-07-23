@@ -22,9 +22,6 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 class SpecUpdate(BaseModel):
     specialization: str
-
-class SpecUpdate(BaseModel):
-    specialization: str
     hourly_rate: float = 0.0
     rate_solder: float = 0.0
     rate_weld: float = 0.0
