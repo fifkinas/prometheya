@@ -37,8 +37,9 @@ export interface LiveAttendanceRow {
     has_conflict: boolean;
 }
 
+// 🔥 ДОДАНО: Тепер кожна функція приймає adminCode і передає його в headers
 export const directorApi = {
-    getLiveShifts: () => api.get<{ status: string; data: ShiftLiveStatus[] }>('/api/v1/director/shifts/live'),
-    getAnalytics: () => api.get<DirectorAnalytics & { status: string }>('/api/v1/director/analytics/prints'),
-    getLiveAttendance: () => api.get<{ status: string; is_empty: boolean; data: LiveAttendanceRow[] }>('/api/v1/director/shifts/live-attendance'),
+    getLiveShifts: (adminCode: string) => api.get<{ status: string; data: ShiftLiveStatus[] }>('/api/v1/director/shifts/live', { headers: { 'admin-code': adminCode } }),
+    getAnalytics: (adminCode: string) => api.get<DirectorAnalytics & { status: string }>('/api/v1/director/analytics/prints', { headers: { 'admin-code': adminCode } }),
+    getLiveAttendance: (adminCode: string) => api.get<{ status: string; is_empty: boolean; data: LiveAttendanceRow[] }>('/api/v1/director/shifts/live-attendance', { headers: { 'admin-code': adminCode } }),
 };

@@ -4,7 +4,6 @@ import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus, DirectorAnalytics, LiveAttendanceRow } from '@/api/director.api';
 import './DirectorDashboard.scss';
 
-// Выносим чистый компонент бейджа за пределы основного, чтобы избежать лишних ререндеров
 const StatusBadge = ({ status }: { status: string }) => {
     switch (status) {
         case 'closed':
@@ -20,7 +19,11 @@ const StatusBadge = ({ status }: { status: string }) => {
 export default function DirectorDashboard() {
     const navigate = useNavigate();
 
-    // State
+    // 🔥 Auth State (АВТОРИЗАЦІЯ)
+    const [adminCode, setAdminCode] = useState<string | null>(null);
+    const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+
+    // Data State
     const [liveShifts, setLiveShifts] = useState<ShiftLiveStatus[]>([]);
     const [analytics, setAnalytics] = useState<DirectorAnalytics | null>(null);
     const [liveAttendance, setLiveAttendance] = useState<LiveAttendanceRow[]>([]);
@@ -29,39 +32,66 @@ export default function DirectorDashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
+    // 1. ПЕРЕВІРКА ДОСТУПУ
+    useEffect(() => {
+        fetch(`/api/v1/auth/check?t=${Date.now()}`, { credentials: 'include', cache: 'no-store' })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === 'success' && data.role === 'super_admin') {
+                    setAdminCode(data.worker_id); // Зберігаємо ID директора
+                } else {
+                    alert('⛔ У доступі відмовлено: Тільки для Директора.');
+                    navigate('/');
+                }
+            })
+            .catch(() => {
+                alert("Помилка з'єднання з сервером.");
+                navigate('/');
+            })
+            .finally(() => {
+                setIsCheckingAuth(false);
+            });
+    }, [navigate]);
+
+    // 2. ЗАВАНТАЖЕННЯ ДАНИХ (Використовує adminCode)
     const loadData = useCallback(async () => {
+        if (!adminCode) return;
+
         try {
-            // Запускаем все запросы параллельно для максимальной скорости
             const [shiftsRes, analyticsRes, attRes] = await Promise.all([
-                directorApi.getLiveShifts(),
-                directorApi.getAnalytics(),
-                directorApi.getLiveAttendance()
+                directorApi.getLiveShifts(adminCode),
+                directorApi.getAnalytics(adminCode),
+                directorApi.getLiveAttendance(adminCode)
             ]);
 
             if (shiftsRes.status === 'success') setLiveShifts(shiftsRes.data);
             if (analyticsRes.status === 'success') setAnalytics(analyticsRes);
             if (attRes.status === 'success') setLiveAttendance(attRes.data);
 
-            setError(null); // Очищаем ошибку при успешном ответе
+            setError(null);
         } catch (e) {
             console.error("Помилка завантаження даних директора", e);
-            setError("Втрачено зв'язок із сервером. Дані можуть бути неактуальними.");
+            setError("Втрачено зв'язок із сервером. Дані можуть бути неактуальними. Очікування відновлення мережі...");
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [adminCode]);
 
+    // 3. ІНТЕРВАЛ ОНОВЛЕННЯ
     useEffect(() => {
-        loadData();
-        const interval = setInterval(loadData, 15000); // Автооновлення кожні 15 сек
-        return () => clearInterval(interval);
-    }, [loadData]);
+        if (adminCode) {
+            setIsLoading(true);
+            loadData();
+            const interval = setInterval(loadData, 15000);
+            return () => clearInterval(interval);
+        }
+    }, [adminCode, loadData]);
 
-    if (isLoading) {
+    if (isCheckingAuth || isLoading) {
         return (
             <div className="full-screen-loader">
                 <div className="loader-spinner">⏳</div>
-                <div className="loader-text">Аналіз даних підприємства...</div>
+                <div className="loader-text">{isCheckingAuth ? "Перевірка доступу..." : "Аналіз даних підприємства..."}</div>
             </div>
         );
     }
@@ -79,10 +109,9 @@ export default function DirectorDashboard() {
                 </button>
             </header>
 
-            {/* М'ЯКА ПОМИЛКА (Якщо відпав інтернет) */}
             {error && (
                 <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#ef4444', padding: '15px', borderRadius: '12px', marginBottom: '25px', textAlign: 'center', fontWeight: 'bold' }}>
-                    ⚠️ {error} Очікування відновлення мережі...
+                    ⚠️ {error}
                 </div>
             )}
 
@@ -105,10 +134,8 @@ export default function DirectorDashboard() {
             {/* ОСНОВНИЙ КОНТЕНТ */}
             <section className="content-grid">
 
-                {/* КОЛОНКА 1: Статуси Змін */}
                 <div className="panel">
                     <h2 className="panel-title"><span>📋</span> Статуси бригадирів (Сьогодні)</h2>
-
                     <div className="shift-list">
                         {liveShifts.map((shift) => (
                             <div key={shift.foreman_id} className="list-item">
@@ -135,10 +162,8 @@ export default function DirectorDashboard() {
                     </div>
                 </div>
 
-                {/* КОЛОНКА 2: Матриця Друку */}
                 <div className="panel">
                     <h2 className="panel-title"><span>🖨️</span> Матриця друку (Сьогодні)</h2>
-
                     <div className="matrix-list">
                         {analytics?.print_matrix && analytics.print_matrix.length > 0 ? (
                             analytics.print_matrix.map((item, idx) => (
@@ -165,7 +190,6 @@ export default function DirectorDashboard() {
                     </div>
                 </div>
 
-                {/* ШИРОКА ПАНЕЛЬ: Жива Явка та Конфлікти (на всю ширину екрану) */}
                 <div className="panel" style={{ gridColumn: '1 / -1' }}>
                     <h2 className="panel-title"><span>👥</span> Жива Явка та Розбіжності</h2>
 
