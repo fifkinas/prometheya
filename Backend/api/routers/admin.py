@@ -235,30 +235,33 @@ async def export_daily_shift(
     consolidated_att = {}
     conflict_flag = False
 
+    # ... (предыдущий код без изменений)
     for wid, w_data in worker_attendances.items():
         records = w_data["records"]
 
-        # Перевірка на конфлікт (якщо хоч хтось поставив інакше)
         if len(set((r["is_present"], r["hours"], r["minutes"]) for r in records)) > 1:
             conflict_flag = True
 
-        # Сортуємо записи за часом здачі (найновіші перші)
+        # 🔥 СОРТИРУЕМ ПО ВРЕМЕНИ СДАЧИ (Свежие - первые)
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
 
-        # 🔥 ПРАВИЛО 1: Довіряємо статусу присутності з ОСТАННЬОГО зданого звіту
+        # 🔥 ПРАВИЛО 1: Берем присутствие с ПОСЛЕДНЕГО отчета
         latest_record = records[0]
         final_is_present = latest_record["is_present"]
 
-        final_hours = 0
-        final_minutes = 0
-
-        # 🔥 ПРАВИЛО 2: Якщо людина присутня, беремо МІНІМАЛЬНІ години (щоб не переплатити)
+        # 🔥 ПРАВИЛО 2: Если человек есть, берем МИНИМАЛЬНЫЕ часы из тех, кто отметил его присутствующим
         if final_is_present:
             present_records = [r for r in records if r["is_present"]]
             if present_records:
                 min_record = min(present_records, key=lambda x: (x["hours"], x["minutes"]))
                 final_hours = min_record["hours"]
                 final_minutes = min_record["minutes"]
+            else:
+                final_hours = 0
+                final_minutes = 0
+        else:
+            final_hours = 0
+            final_minutes = 0
 
         consolidated_att[wid] = {
             "Працівник": w_data["Працівник"],
@@ -268,7 +271,6 @@ async def export_daily_shift(
             "hours": final_hours,
             "minutes": final_minutes
         }
-    # ... (далі йде розрахунок зарплати, який ми писали раніше)
 
     # 3. АГРЕГАЦІЯ ВИРОБІТКУ ТА РОЗРАХУНОК ЗАРПЛАТИ
     work_logs = db.query(WorkLog, Worker, ProductionOrder).join(

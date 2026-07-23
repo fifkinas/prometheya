@@ -150,7 +150,7 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                     shift_id=shift.id,
                     worker_id=w.id,
                     is_present=is_pres,
-                    hours=9 if is_pres else 1, # 🔥 9 ГОДИН ЗА ЗАМОВЧУВАННЯМ
+                    hours=9 if is_pres else 0,
                     minutes=0
                 ))
 
