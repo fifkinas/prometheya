@@ -13,6 +13,21 @@ const ROLE_PRIORITY: Record<string, number> = {
     'Фідер': 14, 'Упаковщик': 15, 'Різноробочий': 16, 'Стажер': 17, 'Студент': 18
 };
 
+const SPECIALIZATIONS = [
+    { value: '', label: '-- Без спеціальності --' },
+    { value: 'handyman', label: 'Різноробочий' },
+    { value: 'solderer', label: 'Пайщик' },
+    { value: 'welder', label: 'Сварщик' },
+    { value: 'packer', label: 'Упаковщик' },
+    { value: 'preparator', label: 'Препаратор' },
+    { value: 'feeder', label: 'Фідер' },
+    { value: 'assembler', label: 'Оператор позиції комплектування' },
+    { value: 'student', label: 'Студент' },
+    { value: 'trainee', label: 'Стажер' },
+    { value: 'director', label: 'Директор' },
+    { value: 'sub_admin', label: 'Бригадир' }
+];
+
 const StatusBadge = ({ status }: { status: string }) => {
     switch (status) {
         case 'closed':
@@ -31,6 +46,9 @@ export default function DirectorDashboard() {
     const [analytics, setAnalytics] = useState<DirectorAnalytics | null>(null);
     const [liveAttendance, setLiveAttendance] = useState<LiveAttendanceRow[]>([]);
 
+    // 🔥 Стейт для Управления Персоналом
+    const [workers, setWorkers] = useState<any[]>([]);
+
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +61,6 @@ export default function DirectorDashboard() {
     const [salaryEnd, setSalaryEnd] = useState<string>('');
     const [isDownloading, setIsDownloading] = useState(false);
 
-    // 🔥 ГЛОБАЛЬНІ СТАВКИ ЗІ ЗБЕРЕЖЕННЯМ В БРАУЗЕРІ
     const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
     const [editRates, setEditRates] = useState(false);
@@ -68,15 +85,17 @@ export default function DirectorDashboard() {
     const loadData = useCallback(async () => {
         if (!adminCode) return;
         try {
-            const [shiftsRes, analyticsRes, attRes] = await Promise.all([
+            const [shiftsRes, analyticsRes, attRes, workersRes] = await Promise.all([
                 directorApi.getLiveShifts(adminCode),
                 directorApi.getAnalytics(adminCode),
-                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json())
+                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
+                fetch(`/api/v1/admin/leaderboard`, { headers: { 'admin-code': adminCode } }).then(r => r.json())
             ]);
 
             if (shiftsRes.status === 'success') setLiveShifts(shiftsRes.data);
             if (analyticsRes.status === 'success') setAnalytics(analyticsRes);
             if (attRes.status === 'success') setLiveAttendance(attRes.data);
+            if (workersRes.status === 'success') setWorkers(workersRes.data);
             setError(null);
         } catch (e) {
             setError("Втрачено зв'язок із сервером.");
@@ -94,11 +113,17 @@ export default function DirectorDashboard() {
         }
     }, [adminCode, loadData]);
 
+    const handleLogout = async () => {
+        if (window.confirm("🚪 Вийти з профілю Директора?")) {
+            await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+            window.location.href = '/';
+        }
+    };
+
     const downloadSalaryReport = async () => {
         if (!salaryStart || !salaryEnd) return alert("Оберіть початкову та кінцеву дати!");
         setIsDownloading(true);
         try {
-            // Передаємо ставки Директора на бекенд
             const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, {
                 headers: { 'admin-code': adminCode! }
             });
@@ -124,6 +149,30 @@ export default function DirectorDashboard() {
         setRateHigh(tempRateHigh);
         setRateLow(tempRateLow);
         setEditRates(false);
+    };
+
+    // 🔥 Видалення Працівника
+    const handleDeleteWorker = async (id: number, name: string) => {
+        if (!window.confirm(`⚠️ ВИ ВПЕВНЕНІ? Ви назавжди видалите працівника ${name} та ВСІ його звіти!`)) return;
+        try {
+            const res = await fetch(`/api/v1/admin/worker/${id}`, { method: 'DELETE', headers: { 'admin-code': adminCode! } });
+            if (res.ok) {
+                setWorkers(prev => prev.filter(w => w.id !== id));
+                alert('Працівника видалено!');
+            } else alert('Помилка видалення!');
+        } catch (e) { alert('Помилка сервера'); }
+    };
+
+    // 🔥 Зміна Спеціальності
+    const handleSpecChange = async (id: number, newSpec: string) => {
+        setWorkers(prev => prev.map(w => w.id === id ? { ...w, specialization: newSpec } : w));
+        try {
+            await fetch(`/api/v1/admin/worker/${id}/specialization`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'admin-code': adminCode! },
+                body: JSON.stringify({ specialization: newSpec, hourly_rate: 0, rate_solder: 0, rate_weld: 0, rate_assemble: 0 })
+            });
+        } catch (e) { console.error(e); }
     };
 
     const filteredAttendance = useMemo(() => {
@@ -187,7 +236,7 @@ export default function DirectorDashboard() {
                     <button className="nav-btn" style={{ background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', color: '#fff', border: 'none', boxShadow: '0 5px 15px rgba(16,185,129,0.3)' }} onClick={() => setShowSalaryModal(true)}>
                         💰 Калькулятор ЗП
                     </button>
-                    <button className="nav-btn" onClick={() => navigate('/')}>← Вийти</button>
+                    <button className="nav-btn" onClick={handleLogout}>🚪 Вийти з профілю</button>
                 </div>
             </header>
 
@@ -347,6 +396,36 @@ export default function DirectorDashboard() {
                                 <div>За місяць (20 дн): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateLow * 9 * 20} ₴</span></div>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                {/* 🔥 НОВИЙ БЛОК: УПРАВЛІННЯ ПЕРСОНАЛОМ */}
+                <div className="panel" style={{ gridColumn: '1 / -1' }}>
+                    <h2 className="panel-title"><span>👥</span> Управління персоналом</h2>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '15px' }}>
+                        {workers.map(w => (
+                            <div key={w.id} style={{ background: '#09090b', padding: '15px', borderRadius: '12px', border: '1px solid #27272a', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                <div style={{ fontWeight: '900', fontSize: '1.1rem', textTransform: 'uppercase' }}>{w.full_name}</div>
+                                <div style={{ color: '#a1a1aa', fontSize: '0.9rem', fontWeight: 'bold' }}>ID: {w.unique_code}</div>
+
+                                <select
+                                    className="kiosk-input"
+                                    style={{ width: '100%', fontSize: '1rem', padding: '10px', background: '#18181b', color: '#fff', border: '1px solid #3f3f46', outline: 'none' }}
+                                    value={w.specialization || ''}
+                                    onChange={(e) => handleSpecChange(w.id, e.target.value)}
+                                >
+                                    {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                </select>
+
+                                <button
+                                    className="action-btn"
+                                    style={{ background: '#ef4444', marginTop: '10px', width: '100%', padding: '12px' }}
+                                    onClick={() => handleDeleteWorker(w.id, w.full_name)}
+                                >
+                                    🗑️ Видалити назавжди
+                                </button>
+                            </div>
+                        ))}
                     </div>
                 </div>
 

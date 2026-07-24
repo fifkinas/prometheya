@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 from typing import List, Dict, Optional
+from sqlalchemy import or_
 
 from services.telegram_service import send_tg_alert, send_tg_confirmation, notify_admins_about_shift, send_complaint_to_tg
 from core.logger import logger
@@ -27,7 +28,14 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    base_query = db.query(Worker).filter(Worker.system_role != 'super_admin')
+    # 🔥 ЖЕСТКО ВЫРЕЗАЕМ ДИРЕКТОРОВ И РУКОВОДСТВО ИЗ СПИСКА РАБОЧИХ
+    base_query = db.query(Worker).filter(
+        Worker.system_role != 'super_admin',
+        or_(
+            Worker.specialization.is_(None),
+            ~Worker.specialization.in_(['director', 'Директор', 'Керівник', 'super_admin'])
+        )
+    )
 
     spec = foreman.specialization
     if spec == "senior_welder":
@@ -36,7 +44,6 @@ def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
         return base_query.filter(Worker.specialization == "solderer").all()
 
     return base_query.all()
-
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
     try:

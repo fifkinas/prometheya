@@ -28,9 +28,11 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 
 @router.get("/shifts/live")
 def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
-    """Тут ми показуємо статуси всіх (навіть чернетки)"""
     target_date = datetime.now(KYIV_TZ).date()
-    admins = db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"])).all()
+
+    # 🔥 БЕРЕМ ТОЛЬКО БРИГАДИРОВ (sub_admin), ДИРЕКТОРОВ ИГНОРИРУЕМ
+    admins = db.query(Worker).filter(Worker.system_role == "sub_admin").all()
+
     shifts = db.query(Shift).filter(Shift.date == target_date).all()
     shift_map = {s.foreman_id: s for s in shifts}
 
@@ -103,7 +105,7 @@ def get_live_attendance_board(
 
     shift_ids = [s.id for s in closed_shifts]
     shift_map = {s.id: s for s in closed_shifts}
-    foremen_dict = {f.id: f.full_name for f in db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"])).all()}
+    foremen_dict = {f.id: f.full_name for f in db.query(Worker).filter(Worker.system_role == "sub_admin").all()}
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
     worker_data = {}

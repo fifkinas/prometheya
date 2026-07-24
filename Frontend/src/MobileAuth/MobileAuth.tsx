@@ -1,4 +1,4 @@
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import './MobileAuth.scss';
 
 import { useWorkerAuth } from '@/MobileAuth/hooks/useWorkerAuth';
@@ -41,6 +41,11 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
+        // 🔥 ТЕЛЕПОРТАЦИЯ ДИРЕКТОРА: Никаких профилей, сразу в Центр!
+        if (role === 'super_admin') {
+            return <Navigate to="/director" replace />;
+        }
+
         return (
             <div className="mobile-container dashboard-view flex-col-gap-15">
                 {printLogic.isPrintModalOpen && (
@@ -58,7 +63,8 @@ export default function MobileAuth() {
                     />
                 )}
 
-                {(role === 'super_admin' || role === 'sub_admin') && (
+                {/* 🔥 Кнопка "Панель Бригадира" теперь только у Бригадиров */}
+                {role === 'sub_admin' && (
                     <button
                         className="btn-open-foreman fade-in-up"
                         onClick={() => navigate('/foreman-dashboard')}
@@ -67,7 +73,7 @@ export default function MobileAuth() {
                     </button>
                 )}
 
-                {role === 'super_admin' || role === 'sub_admin' ? (
+                {role === 'sub_admin' ? (
                     <AdminDashboard
                         workerName={workerName}
                         workerNumber={workerNumber}
