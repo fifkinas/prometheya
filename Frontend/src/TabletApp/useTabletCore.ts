@@ -8,8 +8,14 @@ const WS_URL = `${wsProtocol}//${location.host}/ws`;
 
 export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard';
 
+// 🔥 ГЕЙМІФІКАЦІЯ: Функція вібрації для тактильного відгуку планшета
+export const vibrate = (pattern: number | number[] = 50) => {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(pattern);
+    }
+};
+
 export function useTabletCore() {
-    // 🔥 ВОТ ЭТИ СТРОКИ ОТВЕЧАЮТ ЗА СОХРАНЕНИЕ ПРИ ПЕРЕЗАГРУЗКЕ!
     const [viewMode, setViewMode] = usePersistentState<ViewMode>('tablet_viewMode', 'main');
     const [currentStep, setCurrentStep] = usePersistentState<AppStep>('tablet_currentStep', 'QR_SCAN');
 
@@ -25,7 +31,7 @@ export function useTabletCore() {
     const [batteryAmount, setBatteryAmount] = usePersistentState<string>('tablet_batteryAmount', '1');
 
     const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
-    // НЕКЭШИРУЕМЫЕ СТАТУСЫ СЕТИ
+
     const [isConnected, setIsConnected] = useState<boolean>(false);
     const [wsSessionId, setWsSessionId] = useState<string>('loading');
     const [statusMessage, setStatusMessage] = useState<string>('');
@@ -35,7 +41,6 @@ export function useTabletCore() {
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
 
-    // Сброс при перезагрузке, если зависли на экране успешной печати
     useEffect(() => {
         if (currentStep === 'PRINTING' || currentStep === 'RESULT') {
             setCurrentStep('QR_SCAN');
@@ -54,7 +59,6 @@ export function useTabletCore() {
         setForemanCode('');
     }, []);
 
-    // 1. Аппаратные настройки (Meta тэги)
     useEffect(() => {
         const viewportMeta = document.querySelector('meta[name="viewport"]');
         if (viewportMeta) viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
@@ -76,7 +80,6 @@ export function useTabletCore() {
         };
     }, []);
 
-    // 2. Инициализация дат для батарей
     useEffect(() => {
         if (!selectedMonth || !selectedYear) {
             const now = new Date();
@@ -85,13 +88,10 @@ export function useTabletCore() {
         }
     }, []);
 
-    // 3. Фоновий демон синхронізації (Background Sync)
     useEffect(() => {
         const syncPendingShifts = async () => {
             try {
-                // 🔥 Читаем из IndexedDB с фолбеком на пустой массив (решает ошибку TS2322)
                 const queue: any[] = (await get('pending_shifts')) || [];
-
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
                 console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
@@ -115,20 +115,14 @@ export function useTabletCore() {
                     }
                 }
 
-                // 🔥 Перезаписываем остатки очереди обратно в IndexedDB
                 await set('pending_shifts', remainingQueue);
-
             } catch (error) {
                 console.error("[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Помилка роботи з IndexedDB:", error);
             }
         };
 
-        // 1. Планова перевірка (раз на 30 секунд про всяк випадок)
         const intervalId = setInterval(syncPendingShifts, 30000);
-
-        // 2. МИТТЄВИЙ ТРИГЕР: спрацьовує рівно в ту секунду, коли з'являється Wi-Fi
         window.addEventListener('online', syncPendingShifts);
-
         syncPendingShifts();
 
         return () => {
@@ -137,12 +131,11 @@ export function useTabletCore() {
         };
     }, []);
 
-    // 4. Таймер бездействия (Очистка экрана, если рабочий ушел)
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
         if (viewMode !== 'main' || (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT')) {
-            inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000); // 🔥 5 ХВИЛИН (300 000 мс)
+            inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000);
         }
     }, [currentStep, viewMode, resetToStart]);
 
@@ -152,7 +145,6 @@ export function useTabletCore() {
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
 
-    // 5. WebSocket Клиент
     useEffect(() => {
         isUnmounted.current = false;
 
@@ -176,8 +168,9 @@ export function useTabletCore() {
                         setWsSessionId(data.session_id);
                         break;
                     case 'auth_success':
+                        vibrate([100, 50, 100]); // Успішний вхід (подвійна вібрація)
                         setWorkerId(data.worker_id);
-                        setWorkerFullName(data.worker_full_name)
+                        setWorkerFullName(data.worker_full_name);
                         setCurrentStep('ROLE_SELECT');
                         break;
                     case 'print_processing':
@@ -185,6 +178,7 @@ export function useTabletCore() {
                         setStatusMessage('Друк...');
                         break;
                     case 'print_success':
+                        vibrate([200]); // Успішний друк (довга вібрація)
                         setCurrentStep('RESULT');
                         setStatusMessage('Готово!');
                         setTimeout(() => {
@@ -193,6 +187,7 @@ export function useTabletCore() {
                         }, 5000);
                         break;
                     case 'print_error':
+                        vibrate([50, 100, 50, 100, 50]); // Помилка (тремтіння)
                         setCurrentStep('RESULT');
                         setStatusMessage(`Помилка: ${data.message}`);
                         setTimeout(resetToStart, 5000);
@@ -220,8 +215,8 @@ export function useTabletCore() {
         };
     }, [resetToStart]);
 
-    // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
     const handlePrint = () => {
+        vibrate(50); // Клік по кнопці (коротка вібрація)
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !workerId || !role) return;
         wsRef.current.send(JSON.stringify({
             action: 'print',
@@ -233,6 +228,7 @@ export function useTabletCore() {
     };
 
     const handleBatteryPrint = async () => {
+        vibrate(50);
         setCurrentStep('PRINTING');
         setStatusMessage('Відправка на принтер батарей...');
         try {
@@ -270,6 +266,11 @@ export function useTabletCore() {
 
     return {
         state: { viewMode, isConnected, wsSessionId, currentStep, statusMessage, workerFullName, role, amount, startFrom, batteryType, selectedMonth, selectedYear, batteryAmount, foremanCode },
-        actions: { setViewMode, setCurrentStep, setRole, setAmount, setStartFrom, setBatteryType, setSelectedMonth, setSelectedYear, setBatteryAmount, setForemanCode, handlePrint, handleBatteryPrint, handleNumberInput, resetToStart }
+        actions: {
+            setViewMode: (mode: ViewMode) => { vibrate(30); setViewMode(mode); },
+            setCurrentStep: (step: AppStep) => { vibrate(30); setCurrentStep(step); },
+            setRole: (r: Role) => { vibrate(30); setRole(r); },
+            setAmount, setStartFrom, setBatteryType, setSelectedMonth, setSelectedYear, setBatteryAmount, setForemanCode, handlePrint, handleBatteryPrint, handleNumberInput, resetToStart
+        }
     };
 }

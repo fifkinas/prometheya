@@ -1,5 +1,3 @@
-# Backend/services/excel_service.py
-
 import asyncio
 import io
 import pandas as pd
@@ -22,9 +20,7 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
     output, final_filename = await asyncio.to_thread(_generate_excel_response, df, base_filename)
     headers = {'Content-Disposition': f'attachment; filename="{final_filename}"'}
     return StreamingResponse(
-        output,
-        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        headers=headers
+        output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers
     )
 
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
@@ -34,29 +30,14 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     date_str = target_date.strftime('%d.%m.%Y')
 
-    # 🔥 СЛОВАРЬ ПРИОРИТЕТОВ (Иерархия должностей)
     ROLE_PRIORITY = {
-        'Директор': 1,
-        'Керівник': 2,
-        'Керівник зміни': 3,
-        'Бригадир': 4,
-        'Груп лідер': 5,
-        'Продукт інженер': 6,
-        'Індастріал інженер': 7,
-        'Старший пайщик': 8,
-        'Старший сварщик': 9,
-        'Пайщик': 10,
-        'Сварщик': 11,
-        'Оператор позиції комплектування': 12,
-        'Препаратор': 13,
-        'Фідер': 14,
-        'Упаковщик': 15,
-        'Різноробочий': 16,
-        'Стажер': 17,
-        'Студент': 18
+        'Директор': 1, 'Керівник': 2, 'Керівник зміни': 3, 'Бригадир': 4,
+        'Груп лідер': 5, 'Продукт інженер': 6, 'Індастріал інженер': 7,
+        'Старший пайщик': 8, 'Старший сварщик': 9, 'Пайщик': 10,
+        'Сварщик': 11, 'Оператор позиції комплектування': 12, 'Препаратор': 13,
+        'Фідер': 14, 'Упаковщик': 15, 'Різноробочий': 16, 'Стажер': 17, 'Студент': 18
     }
 
-    # 🔥 СОРТИРУЕМ СПИСОК ЯВКИ: сначала по приоритету должности, затем по алфавиту (имена)
     att_data.sort(key=lambda x: (ROLE_PRIORITY.get(x.get('Спеціалізація', ''), 99), x.get('Працівник', '')))
 
     df_att = pd.DataFrame(att_data)
@@ -64,15 +45,12 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        if not df_att.empty:
-            df_att.to_excel(writer, sheet_name='Явка', index=False, startrow=1)
-        if not df_log.empty:
-            df_log.to_excel(writer, sheet_name='Виробіток', index=False)
+        if not df_att.empty: df_att.to_excel(writer, sheet_name='Явка', index=False, startrow=1)
+        if not df_log.empty: df_log.to_excel(writer, sheet_name='Виробіток', index=False)
 
         workbook = writer.book
         worksheet_att = writer.sheets['Явка']
 
-        # Стилі
         header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#FFC000', 'border': 1})
         title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
@@ -82,33 +60,26 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
         format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
-        # Вставляємо дату
-        worksheet_att.merge_range('A1:D1', f"ЯВКА ЗА {date_str}", title_format) # Змінили E1 на D1, бо прибрали гроші
-
-        # Форматуємо колонки
+        worksheet_att.merge_range('A1:D1', f"ЯВКА ЗА {date_str}", title_format)
         worksheet_att.set_column('A:A', 35, cell_left)
         worksheet_att.set_column('B:D', 20, cell_center)
 
         for col_num, value in enumerate(df_att.columns.values):
             worksheet_att.write(1, col_num, value, header_format)
 
-        # 🔥 ЗАСТОСОВУЄМО УМОВНЕ ФОРМАТУВАННЯ (Зелений/Червоний) ДО КОЛОНКИ "Явка" (С)
+        # ЗАСТОСОВУЄМО УМОВНЕ ФОРМАТУВАННЯ
         worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
         worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
-        # ... (далі йде підрахунок спеціальностей)
-        # 🔥 ПІДРАХУНОК СПЕЦІАЛЬНОСТЕЙ У КІНЦІ ФАЙЛУ
         spec_counts = {}
         for row in att_data:
             if row['Явка'] == 'Так':
                 sp = row['Спеціалізація']
                 spec_counts[sp] = spec_counts.get(sp, 0) + 1
 
-        # 🔥 СОРТИРУЕМ ИТОГИ ТАК ЖЕ ПО ПРИОРИТЕТУ
         sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
-
         current_row = len(att_data) + 4
-        worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Скільки людей було на заводі):", header_format)
+        worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
         current_row += 1
 
         for sp, count in sorted_spec_counts:

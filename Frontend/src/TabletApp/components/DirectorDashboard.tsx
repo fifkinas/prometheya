@@ -4,7 +4,6 @@ import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus, DirectorAnalytics, LiveAttendanceRow } from '@/api/director.api';
 import './DirectorDashboard.scss';
 
-// 🔥 Ієрархія для правильного сортування (як в Excel)
 const ROLE_PRIORITY: Record<string, number> = {
     'Директор': 1, 'Керівник': 2, 'Керівник зміни': 3, 'Бригадир': 4,
     'Груп лідер': 5, 'Продукт інженер': 6, 'Індастріал інженер': 7,
@@ -34,12 +33,10 @@ export default function DirectorDashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
-    // 🔥 Стейти для Фільтрів та Дати Явки
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
 
-    // 🔥 Стейти для Калькулятора ЗП
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
     const [salaryEnd, setSalaryEnd] = useState<string>('');
@@ -63,11 +60,11 @@ export default function DirectorDashboard() {
     const loadData = useCallback(async () => {
         if (!adminCode) return;
         try {
+            // 🔥 ТЕПЕРЬ ТУТ СТРОГО ТИПИЗИРОВАННЫЙ API КЛИЕНТ
             const [shiftsRes, analyticsRes, attRes] = await Promise.all([
                 directorApi.getLiveShifts(adminCode),
                 directorApi.getAnalytics(adminCode),
-                // Передаємо обрану дату на бекенд
-                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json())
+                directorApi.getLiveAttendance(adminCode, attDate)
             ]);
 
             if (shiftsRes.status === 'success') setLiveShifts(shiftsRes.data);
@@ -75,13 +72,12 @@ export default function DirectorDashboard() {
             if (attRes.status === 'success') setLiveAttendance(attRes.data);
             setError(null);
         } catch (e) {
-            setError("Втрачено зв'язок із сервером.");
+            setError("Втрачено зв'язок із сервером. Дані можуть бути неактуальними.");
         } finally {
             setIsLoading(false);
         }
     }, [adminCode, attDate]);
 
-    // Перезавантажуємо дані, якщо директор змінив дату
     useEffect(() => {
         if (adminCode) {
             setIsLoading(true);
@@ -91,7 +87,6 @@ export default function DirectorDashboard() {
         }
     }, [adminCode, loadData]);
 
-    // 🔥 ЗАВАНТАЖЕННЯ ЗАРПЛАТ (Викликає бекенд з минулого повідомлення)
     const downloadSalaryReport = async () => {
         if (!salaryStart || !salaryEnd) return alert("Оберіть початкову та кінцеву дати!");
         setIsDownloading(true);
@@ -117,7 +112,6 @@ export default function DirectorDashboard() {
         }
     };
 
-    // 🔥 ФІЛЬТРАЦІЯ ТА СОРТУВАННЯ ЯВКИ ПО ГРУПАХ
     const filteredAttendance = useMemo(() => {
         const filtered = liveAttendance.filter(w => {
             const matchName = w.worker_name.toLowerCase().includes(searchQuery.toLowerCase());
@@ -125,7 +119,6 @@ export default function DirectorDashboard() {
             return matchName && matchSpec;
         });
 
-        // Сортуємо: спочатку за пріоритетом ролі, потім за алфавітом
         return filtered.sort((a, b) => {
             const priorityA = ROLE_PRIORITY[a.specialization] || 99;
             const priorityB = ROLE_PRIORITY[b.specialization] || 99;
@@ -134,21 +127,13 @@ export default function DirectorDashboard() {
         });
     }, [liveAttendance, searchQuery, selectedSpec]);
 
-    // 🔥 ПІДРАХУНОК ЛЮДЕЙ ЗА СПЕЦІАЛЬНОСТЯМИ (Ті, хто присутній)
     const presentCounts = useMemo(() => {
         const counts: Record<string, number> = {};
         liveAttendance.forEach(w => {
-            // Рахуємо людину, якщо хоча б один бригадир відмітив її як "присутню"
             const isPresent = w.marks.some(m => m.is_present);
-            if (isPresent) {
-                counts[w.specialization] = (counts[w.specialization] || 0) + 1;
-            }
+            if (isPresent) counts[w.specialization] = (counts[w.specialization] || 0) + 1;
         });
-
-        // Сортуємо список підсумків за ієрархією
-        return Object.entries(counts).sort(([specA], [specB]) => {
-            return (ROLE_PRIORITY[specA] || 99) - (ROLE_PRIORITY[specB] || 99);
-        });
+        return Object.entries(counts).sort(([specA], [specB]) => (ROLE_PRIORITY[specA] || 99) - (ROLE_PRIORITY[specB] || 99));
     }, [liveAttendance]);
 
     const uniqueSpecs = useMemo(() => Array.from(new Set(liveAttendance.map(w => w.specialization))), [liveAttendance]);
@@ -157,7 +142,6 @@ export default function DirectorDashboard() {
 
     return (
         <div className="director-container">
-            {/* 🔥 МОДАЛКА КАЛЬКУЛЯТОРА ЗП */}
             {showSalaryModal && (
                 <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(5px)', zIndex: 9999, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
                     <div className="print-modal-content" style={{ background: '#18181b', padding: '30px', borderRadius: '20px', border: '2px solid #10b981', width: '90%', maxWidth: '400px', textAlign: 'center' }}>
@@ -195,9 +179,8 @@ export default function DirectorDashboard() {
                 </div>
             </header>
 
-            {error && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px' }}>⚠️ {error}</div>}
+            {error && <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#ef4444', padding: '15px', borderRadius: '12px', marginBottom: '25px', textAlign: 'center', fontWeight: 'bold' }}>⚠️ {error}</div>}
 
-            {/* МЕТРИКИ */}
             <section className="metrics-grid">
                 <div className="metric-card"><span className="metric-title">Надруковано сьогодні</span><h2 className="metric-value today">{analytics?.global_trends.today || 0} <span>шт.</span></h2></div>
                 <div className="metric-card"><span className="metric-title">За останні 3 дні</span><h2 className="metric-value days3">{analytics?.global_trends.last_3_days || 0} <span>шт.</span></h2></div>
@@ -237,7 +220,6 @@ export default function DirectorDashboard() {
                     </div>
                 </div>
 
-                {/* 🔥 ЖИВА ЯВКА З ФІЛЬТРАМИ ТА ДАТОЮ */}
                 <div className="panel" style={{ gridColumn: '1 / -1' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px', flexWrap: 'wrap', gap: '15px', borderBottom: '2px solid #27272a', paddingBottom: '20px' }}>
                         <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}><span>👥</span> Явка та Розбіжності</h2>
@@ -291,7 +273,6 @@ export default function DirectorDashboard() {
                                 ))}
                             </div>
 
-                            {/* 🔥 ПІДСУМОК (Скільки людей на заводі) */}
                             <div style={{ background: '#18181b', padding: '25px', borderRadius: '16px', border: '1px solid #3f3f46' }}>
                                 <h3 style={{ margin: '0 0 15px 0', color: '#fff', textTransform: 'uppercase', fontSize: '1.2rem' }}>📊 Підсумок за {attDate} (Присутні):</h3>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '15px' }}>
@@ -307,7 +288,6 @@ export default function DirectorDashboard() {
                         </>
                     )}
                 </div>
-
             </section>
         </div>
     );
