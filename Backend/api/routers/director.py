@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -7,6 +7,10 @@ from database.config import get_db
 from database.models import Worker, Shift, PrintLog, Attendance
 from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
+
+from fastapi.responses import StreamingResponse
+from services.excel_service import create_excel_response
+import pandas as pd
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -128,19 +132,22 @@ def get_print_analytics(
 
 @router.get("/shifts/live-attendance")
 def get_live_attendance_board(
+        target_date_str: str = Query(None, alias="date"), # Принимаем дату с фронта
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    """Повертає детальну явку онлайн: хто поставив, які конфлікти (з сортуванням за посадою)."""
-    target_date = datetime.now(KYIV_TZ).date()
+    """Повертає детальну явку онлайн: хто поставив, які конфлікти."""
+    if target_date_str:
+        target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+    else:
+        target_date = datetime.now(KYIV_TZ).date()
 
-    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
+    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported', 'draft'])).all()
 
     if not closed_shifts:
         return {"status": "success", "is_empty": True, "data": []}
 
     shift_ids = [s.id for s in closed_shifts]
-    # Оптимізація: O(1) доступ до змін замість пошуку в циклі
     shift_map = {s.id: s for s in closed_shifts}
     foremen_dict = {f.id: f.full_name for f in db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"])).all()}
 
@@ -153,13 +160,12 @@ def get_live_attendance_board(
 
         if worker.id not in worker_data:
             spec_ua = ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization) if worker.specialization else "Різноробочий"
-
             worker_data[worker.id] = {
                 "worker_name": worker.full_name,
                 "specialization": spec_ua,
                 "marks": [],
                 "has_conflict": False,
-                "_priority": ROLE_PRIORITY.get(spec_ua, 99) # Приховане поле для сортування
+                "_priority": ROLE_PRIORITY.get(spec_ua, 99)
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
@@ -170,17 +176,77 @@ def get_live_attendance_board(
             "minutes": getattr(att, "minutes", 0)
         })
 
-    # Визначаємо конфлікти
+    # 🔥 ЖЕЛЕЗОБЕТОННЫЙ ФИКС ЛОЖНЫХ КОНФЛИКТОВ
     for w_info in worker_data.values():
-        unique_marks = set((m["is_present"], m["hours"], m["minutes"]) for m in w_info["marks"])
+        unique_marks = set()
+        for m in w_info["marks"]:
+            if m["is_present"]:
+                unique_marks.add((True, m["hours"], m["minutes"]))
+            else:
+                # Если человека нет, нам плевать, какие цифры там застряли. Нормализуем в 0.
+                unique_marks.add((False, 0, 0))
+
         if len(unique_marks) > 1:
             w_info["has_conflict"] = True
 
-    # 🔥 СОРТУЄМО: спочатку за пріоритетом (керівництво вище), потім за алфавітом (ім'я)
     sorted_data = sorted(list(worker_data.values()), key=lambda x: (x["_priority"], x["worker_name"]))
 
-    # Видаляємо службове поле _priority перед відправкою на фронтенд, щоб не смітити в JSON
     for item in sorted_data:
         del item["_priority"]
 
     return {"status": "success", "is_empty": False, "data": sorted_data}
+
+@router.get("/export/salary")
+async def export_salary_report(
+        start_date: str,
+        end_date: str,
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+    e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+    shifts = db.query(Shift).filter(Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(['closed', 'exported'])).all()
+    if not shifts:
+        raise HTTPException(status_code=404, detail="Немає закритих змін за цей період")
+
+    shift_ids = [s.id for s in shifts]
+    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids), Attendance.is_present == True).all()
+
+    # Збираємо години
+    worker_hours = {}
+    worker_specs = {}
+    worker_names = {}
+
+    for att, w in attendances:
+        worker_hours[w.id] = worker_hours.get(w.id, 0.0) + att.hours + (getattr(att, "minutes", 0) / 60.0)
+        spec = ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "Різноробочий"
+        worker_specs[w.id] = spec
+        worker_names[w.id] = w.full_name
+
+    # Статичні ставки
+    data = []
+    for w_id, total_hours in worker_hours.items():
+        spec = worker_specs[w_id]
+        # Правило: Пайщики/Сварщики = 180, інші = 150
+        if "пайщик" in spec.lower() or "сварщик" in spec.lower():
+            rate = 180
+        else:
+            rate = 150
+
+        salary = round(total_hours * rate, 2)
+
+        data.append({
+            "Працівник": worker_names[w_id],
+            "Спеціалізація": spec,
+            "Всього годин": round(total_hours, 2),
+            "Ставка (грн/год)": rate,
+            "Зароблено (грн)": salary
+        })
+
+    df = pd.DataFrame(data)
+    # Сортуємо за посадою (керівництво вище) та за алфавітом
+    df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
+    df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
+
+    return await create_excel_response(df, f"Зарплати_{start_date}_до_{end_date}")

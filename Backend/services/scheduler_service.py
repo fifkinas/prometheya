@@ -312,7 +312,6 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
                     "Явка": "Так" if data["is_present"] else "Ні",
                     "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
-                    "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
                 })
 
             # 4. ГЕНЕРАЦІЯ EXCEL

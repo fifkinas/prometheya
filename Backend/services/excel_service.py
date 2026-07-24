@@ -77,19 +77,26 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
-        format_money = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1, 'bold': True, 'bg_color': '#E2EFDA'})
+
+        # 🔥 КОЛЬОРИ ДЛЯ ЯВКИ
+        format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
+        format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
         # Вставляємо дату
-        worksheet_att.merge_range('A1:E1', f"ЯВКА ЗА {date_str}", title_format)
+        worksheet_att.merge_range('A1:D1', f"ЯВКА ЗА {date_str}", title_format) # Змінили E1 на D1, бо прибрали гроші
 
         # Форматуємо колонки
         worksheet_att.set_column('A:A', 35, cell_left)
         worksheet_att.set_column('B:D', 20, cell_center)
-        worksheet_att.set_column('E:E', 25, format_money)
 
         for col_num, value in enumerate(df_att.columns.values):
             worksheet_att.write(1, col_num, value, header_format)
 
+        # 🔥 ЗАСТОСОВУЄМО УМОВНЕ ФОРМАТУВАННЯ (Зелений/Червоний) ДО КОЛОНКИ "Явка" (С)
+        worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
+        worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
+
+        # ... (далі йде підрахунок спеціальностей)
         # 🔥 ПІДРАХУНОК СПЕЦІАЛЬНОСТЕЙ У КІНЦІ ФАЙЛУ
         spec_counts = {}
         for row in att_data:
