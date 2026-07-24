@@ -1,11 +1,9 @@
 services:
-  # =====================================================
-  # 1. БАЗИ ДАНИХ (PostgreSQL + Redis)
-  # =====================================================
   db:
     image: postgres:15-alpine
     container_name: prometheya_postgres
     restart: unless-stopped
+    # Докер сам прочитает логин, пароль и имя базы из этого файла:
     env_file:
       - ./Backend/.env
     ports:
@@ -23,24 +21,23 @@ services:
       - "6379:6379"
     networks:
       - prometeya-network
-
-  # =====================================================
-  # 2. БЕКЕНД І БОТ (Бізнес-логіка)
-  # =====================================================
+  # -----------------------------------------------------
+  # Сервис Бэкенда
+  # -----------------------------------------------------
   backend:
     build:
-      context: ./Backend
+      context: ./Backend # Путь к папке с бэкендом (с учетом регистра)
       dockerfile: Dockerfile
     container_name: prometheya_backend
     ports:
-      - "8000:8000" # 🔥 ПОВЕРНУЛИ ПОРТ БЕКЕНДА
+      - "8000:8000" # Пробрасываем порт 8000 наружу
     depends_on:
       - db
-      - redis
-    restart: unless-stopped
+    restart: unless-stopped # Автоматически перезапускать при падении или перезагрузке сервера
     command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000"
     env_file:
       - ./Backend/.env
+
     privileged: true
     volumes:
       - ./Backend/logs:/app/logs
@@ -49,6 +46,7 @@ services:
     environment:
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
+
     networks:
       - prometeya-network
 
@@ -59,33 +57,28 @@ services:
     container_name: prometheya_bot
     depends_on:
       - db
-      - backend
     restart: unless-stopped
     command: python auth_bot.py
     env_file:
       - ./Backend/.env
     networks:
       - prometeya-network
-
-  # =====================================================
-  # 3. ФРОНТЕНД (Статика UI)
-  # =====================================================
+  # -----------------------------------------------------
+  # Сервис Фронтенда
+  # -----------------------------------------------------
   frontend:
     build:
-      context: ./Frontend
+      context: ./Frontend # Путь к папке с фронтендом (убедитесь в правильности регистра)
       dockerfile: Dockerfile
     container_name: prometheya_frontend
     ports:
-      - "3000:80" # 🔥 ПОВЕРНУЛИ ПОРТ ФРОНТЕНДА
+      - "3000:80" # Пробрасываем порт: на локальной машине 3000, в контейнере Nginx слушает 80
     depends_on:
-      - backend
+      - backend # Говорим Докеру: "Сначала запусти бэкенд, потом фронтенд"
     restart: unless-stopped
     networks:
       - prometeya-network
 
-# =====================================================
-# НАЛАШТУВАННЯ МЕРЕЖІ ТА ДИСКІВ
-# =====================================================
 networks:
   prometeya-network:
     driver: bridge
