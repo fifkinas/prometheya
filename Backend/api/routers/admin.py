@@ -218,13 +218,11 @@ async def export_daily_shift(
 
     shift_ids = [s.id for s in shifts]
 
-    # 2. Формуємо консолідовані дані по явці
+    # Формуємо консолідовані дані по явці
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
-    # ... (перед цим ми отримали attendances)
-
     # Створюємо мапу часу закриття змін, щоб знати, чий звіт пізніший
-    shift_time_map = {s.id: s.submitted_at or datetime.min for s in closed_shifts}
+    shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
 
     worker_attendances = {}
     for att, worker in attendances:
@@ -244,23 +242,18 @@ async def export_daily_shift(
         })
 
     consolidated_att = {}
-    conflict_flag = False
 
-    # ... (предыдущий код без изменений)
     for wid, w_data in worker_attendances.items():
         records = w_data["records"]
 
-        if len(set((r["is_present"], r["hours"], r["minutes"]) for r in records)) > 1:
-            conflict_flag = True
-
-        # 🔥 СОРТИРУЕМ ПО ВРЕМЕНИ СДАЧИ (Свежие - первые)
+        # СОРТИРУЕМ ПО ВРЕМЕНИ СДАЧИ (Свежие - первые)
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
 
-        # 🔥 ПРАВИЛО 1: Берем присутствие с ПОСЛЕДНЕГО отчета
+        # ПРАВИЛО 1: Берем присутствие с ПОСЛЕДНЕГО отчета
         latest_record = records[0]
         final_is_present = latest_record["is_present"]
 
-        # 🔥 ПРАВИЛО 2: Если человек есть, берем МИНИМАЛЬНЫЕ часы из тех, кто отметил его присутствующим
+        # ПРАВИЛО 2: Если человек есть, берем МИНИМАЛЬНЫЕ часы из тех, кто отметил его присутствующим
         if final_is_present:
             present_records = [r for r in records if r["is_present"]]
             if present_records:
@@ -283,7 +276,7 @@ async def export_daily_shift(
             "minutes": final_minutes
         }
 
-    # 3. АГРЕГАЦІЯ ВИРОБІТКУ ТА РОЗРАХУНОК ЗАРПЛАТИ
+    # АГРЕГАЦІЯ ВИРОБІТКУ ТА РОЗРАХУНОК ЗАРПЛАТИ
     work_logs = db.query(WorkLog, Worker, ProductionOrder).join(
         Worker, WorkLog.worker_id == Worker.id
     ).join(
@@ -331,3 +324,13 @@ async def export_daily_shift(
             "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
             "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
         })
+
+    output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
+    output_buffer.seek(0)
+
+    headers = {'Content-Disposition': f'attachment; filename="Звіт_виробництва_{target_date}.xlsx"'}
+    return StreamingResponse(
+        output_buffer,
+        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers=headers
+    )

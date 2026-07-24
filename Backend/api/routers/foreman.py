@@ -86,7 +86,11 @@ def update_attendance(
         shift_id: int, worker_id: int, data: AttendanceUpdate,
         db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    # ... (початок такий самий)
+    # Достаем текущую отметку из базы
+    attendance = db.query(Attendance).filter(
+        Attendance.shift_id == shift_id,
+        Attendance.worker_id == worker_id
+    ).first()
 
     # 🔥 ЖОРСТКИЙ ФІКС ДЛЯ БУХГАЛТЕРІЇ:
     # Якщо відсутній - примусово ставимо 0 годин 0 хвилин, щоб не було переплат!
