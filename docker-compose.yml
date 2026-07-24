@@ -1,6 +1,6 @@
 services:
   # =====================================================
-  # 1. БАЗЫ ДАННЫХ (PostgreSQL + Redis)
+  # 1. БАЗИ ДАНИХ (PostgreSQL + Redis)
   # =====================================================
   db:
     image: postgres:15-alpine
@@ -9,7 +9,7 @@ services:
     env_file:
       - ./Backend/.env
     ports:
-      - "5432:5432" # Оставляем для DBeaver
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -25,14 +25,15 @@ services:
       - prometeya-network
 
   # =====================================================
-  # 2. БЕКЕНД И БОТ (Бизнес-логика)
+  # 2. БЕКЕНД І БОТ (Бізнес-логіка)
   # =====================================================
   backend:
     build:
       context: ./Backend
       dockerfile: Dockerfile
     container_name: prometheya_backend
-    # ❌ Порты 8000 закрыты. Доступ только через Nginx!
+    ports:
+      - "8000:8000" # 🔥 ПОВЕРНУЛИ ПОРТ БЕКЕНДА
     depends_on:
       - db
       - redis
@@ -74,34 +75,16 @@ services:
       context: ./Frontend
       dockerfile: Dockerfile
     container_name: prometheya_frontend
-    # ❌ Порты 3000 закрыты. Доступ только через Nginx!
-    depends_on:
-      - backend
-    restart: unless-stopped
-    networks:
-      - prometeya-network
-
-  # =====================================================
-  # 4. NGINX REVERSE PROXY (Шлюз безопасности + HTTPS)
-  # =====================================================
-  nginx:
-    image: nginx:alpine
-    container_name: prometheya_nginx
-    restart: unless-stopped
     ports:
-      - "80:80"     # Для перенаправления на HTTPS
-      - "443:443"   # Защищенный HTTPS трафик
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./certs:/etc/nginx/certs:ro
+      - "3000:80" # 🔥 ПОВЕРНУЛИ ПОРТ ФРОНТЕНДА
     depends_on:
-      - frontend
       - backend
+    restart: unless-stopped
     networks:
       - prometeya-network
 
 # =====================================================
-# НАСТРОЙКИ СЕТИ И ДИСКОВ
+# НАЛАШТУВАННЯ МЕРЕЖІ ТА ДИСКІВ
 # =====================================================
 networks:
   prometeya-network:
