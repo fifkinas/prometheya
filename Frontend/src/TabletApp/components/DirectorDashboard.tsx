@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus, DirectorAnalytics, LiveAttendanceRow } from '@/api/director.api';
+import { usePersistentState } from '@/hooks/usePersistentState';
 import './DirectorDashboard.scss';
 
 const ROLE_PRIORITY: Record<string, number> = {
@@ -42,14 +43,21 @@ export default function DirectorDashboard() {
     const [salaryEnd, setSalaryEnd] = useState<string>('');
     const [isDownloading, setIsDownloading] = useState(false);
 
+    // 🔥 ГЛОБАЛЬНІ СТАВКИ ЗІ ЗБЕРЕЖЕННЯМ В БРАУЗЕРІ
+    const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
+    const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
+    const [editRates, setEditRates] = useState(false);
+    const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
+    const [tempRateLow, setTempRateLow] = useState(rateLow);
+
     useEffect(() => {
         fetch(`/api/v1/auth/check?t=${Date.now()}`, { credentials: 'include', cache: 'no-store' })
             .then(res => res.json())
             .then(data => {
-                if (data.status === 'success' && (data.role === 'super_admin' || data.role === 'sub_admin')) {
+                if (data.status === 'success' && data.role === 'super_admin') {
                     setAdminCode(data.worker_id);
                 } else {
-                    alert('⛔ У доступі відмовлено.');
+                    alert('⛔ У доступі відмовлено. Тільки для Директора.');
                     navigate('/');
                 }
             })
@@ -60,11 +68,10 @@ export default function DirectorDashboard() {
     const loadData = useCallback(async () => {
         if (!adminCode) return;
         try {
-            // 🔥 ТЕПЕРЬ ТУТ СТРОГО ТИПИЗИРОВАННЫЙ API КЛИЕНТ
             const [shiftsRes, analyticsRes, attRes] = await Promise.all([
                 directorApi.getLiveShifts(adminCode),
                 directorApi.getAnalytics(adminCode),
-                directorApi.getLiveAttendance(adminCode, attDate)
+                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json())
             ]);
 
             if (shiftsRes.status === 'success') setLiveShifts(shiftsRes.data);
@@ -72,7 +79,7 @@ export default function DirectorDashboard() {
             if (attRes.status === 'success') setLiveAttendance(attRes.data);
             setError(null);
         } catch (e) {
-            setError("Втрачено зв'язок із сервером. Дані можуть бути неактуальними.");
+            setError("Втрачено зв'язок із сервером.");
         } finally {
             setIsLoading(false);
         }
@@ -91,7 +98,8 @@ export default function DirectorDashboard() {
         if (!salaryStart || !salaryEnd) return alert("Оберіть початкову та кінцеву дати!");
         setIsDownloading(true);
         try {
-            const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}`, {
+            // Передаємо ставки Директора на бекенд
+            const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, {
                 headers: { 'admin-code': adminCode! }
             });
             if (!res.ok) throw new Error("Немає закритих змін за цей період");
@@ -112,13 +120,18 @@ export default function DirectorDashboard() {
         }
     };
 
+    const saveRates = () => {
+        setRateHigh(tempRateHigh);
+        setRateLow(tempRateLow);
+        setEditRates(false);
+    };
+
     const filteredAttendance = useMemo(() => {
         const filtered = liveAttendance.filter(w => {
             const matchName = w.worker_name.toLowerCase().includes(searchQuery.toLowerCase());
             const matchSpec = selectedSpec === '' || w.specialization === selectedSpec;
             return matchName && matchSpec;
         });
-
         return filtered.sort((a, b) => {
             const priorityA = ROLE_PRIORITY[a.specialization] || 99;
             const priorityB = ROLE_PRIORITY[b.specialization] || 99;
@@ -130,8 +143,7 @@ export default function DirectorDashboard() {
     const presentCounts = useMemo(() => {
         const counts: Record<string, number> = {};
         liveAttendance.forEach(w => {
-            const isPresent = w.marks.some(m => m.is_present);
-            if (isPresent) counts[w.specialization] = (counts[w.specialization] || 0) + 1;
+            if (w.marks.some(m => m.is_present)) counts[w.specialization] = (counts[w.specialization] || 0) + 1;
         });
         return Object.entries(counts).sort(([specA], [specB]) => (ROLE_PRIORITY[specA] || 99) - (ROLE_PRIORITY[specB] || 99));
     }, [liveAttendance]);
@@ -147,7 +159,7 @@ export default function DirectorDashboard() {
                     <div className="print-modal-content" style={{ background: '#18181b', padding: '30px', borderRadius: '20px', border: '2px solid #10b981', width: '90%', maxWidth: '400px', textAlign: 'center' }}>
                         <div style={{ fontSize: '3rem', marginBottom: '10px' }}>💰</div>
                         <h2 style={{ color: '#fff', marginTop: 0, textTransform: 'uppercase' }}>Розрахунок ЗП</h2>
-                        <p style={{ color: '#a1a1aa', marginBottom: '25px', fontSize: '0.9rem' }}>Ставки: Пайщик/Сварщик - 180₴, Інші - 150₴</p>
+                        <p style={{ color: '#a1a1aa', marginBottom: '25px', fontSize: '0.9rem' }}>Використовуються поточні глобальні ставки ({rateHigh}₴ / {rateLow}₴)</p>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '25px' }}>
                             <div style={{ textAlign: 'left' }}>
@@ -179,7 +191,7 @@ export default function DirectorDashboard() {
                 </div>
             </header>
 
-            {error && <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', color: '#ef4444', padding: '15px', borderRadius: '12px', marginBottom: '25px', textAlign: 'center', fontWeight: 'bold' }}>⚠️ {error}</div>}
+            {error && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px' }}>⚠️ {error}</div>}
 
             <section className="metrics-grid">
                 <div className="metric-card"><span className="metric-title">Надруковано сьогодні</span><h2 className="metric-value today">{analytics?.global_trends.today || 0} <span>шт.</span></h2></div>
@@ -288,6 +300,56 @@ export default function DirectorDashboard() {
                         </>
                     )}
                 </div>
+
+                {/* 🔥 НОВИЙ БЛОК: ГЛОБАЛЬНІ СТАВКИ */}
+                <div className="panel" style={{ gridColumn: '1 / -1', background: 'linear-gradient(to right, #18181b, #09090b)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                        <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}><span>💳</span> Глобальні Ставки (ЗП)</h2>
+                        {!editRates ? (
+                            <button className="action-btn" style={{ background: '#3f3f46' }} onClick={() => setEditRates(true)}>✏️ Редагувати</button>
+                        ) : (
+                            <div style={{ display: 'flex', gap: '10px' }}>
+                                <button className="action-btn" style={{ background: '#10b981' }} onClick={saveRates}>✅ Зберегти</button>
+                                <button className="action-btn" style={{ background: '#ef4444' }} onClick={() => { setEditRates(false); setTempRateHigh(rateHigh); setTempRateLow(rateLow); }}>❌ Скасувати</button>
+                            </div>
+                        )}
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px' }}>
+                        {/* Картка Пайщик/Сварщик */}
+                        <div style={{ background: '#18181b', padding: '20px', borderRadius: '16px', border: '1px solid #eab308' }}>
+                            <div style={{ color: '#eab308', fontWeight: 'bold', textTransform: 'uppercase', marginBottom: '15px' }}>Пайщики та Сварщики</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '15px' }}>
+                                <span style={{ fontSize: '2rem', fontWeight: '900' }}>
+                                    {editRates ? <input type="number" className="kiosk-input" style={{ width: '100px', fontSize: '2rem', padding: '5px' }} value={tempRateHigh} onChange={e => setTempRateHigh(Number(e.target.value))} /> : rateHigh}
+                                </span>
+                                <span style={{ color: '#a1a1aa' }}>грн / год</span>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '0.9rem', color: '#a1a1aa' }}>
+                                <div>За 1 день (9 год): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateHigh * 9} ₴</span></div>
+                                <div>За тиждень (5 дн): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateHigh * 9 * 5} ₴</span></div>
+                                <div>За місяць (20 дн): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateHigh * 9 * 20} ₴</span></div>
+                            </div>
+                        </div>
+
+                        {/* Картка Інші */}
+                        <div style={{ background: '#18181b', padding: '20px', borderRadius: '16px', border: '1px solid #3b82f6' }}>
+                            <div style={{ color: '#3b82f6', fontWeight: 'bold', textTransform: 'uppercase', marginBottom: '15px' }}>Інші спеціальності</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '15px' }}>
+                                <span style={{ fontSize: '2rem', fontWeight: '900' }}>
+                                    {editRates ? <input type="number" className="kiosk-input" style={{ width: '100px', fontSize: '2rem', padding: '5px' }} value={tempRateLow} onChange={e => setTempRateLow(Number(e.target.value))} /> : rateLow}
+                                </span>
+                                <span style={{ color: '#a1a1aa' }}>грн / год</span>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '0.9rem', color: '#a1a1aa' }}>
+                                <div>За 1 день (9 год): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateLow * 9} ₴</span></div>
+                                <div>За тиждень (5 дн): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateLow * 9 * 5} ₴</span></div>
+                                <div>За місяць (20 дн): <span style={{ color: '#fff', fontWeight: 'bold' }}>{rateLow * 9 * 20} ₴</span></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
             </section>
         </div>
     );

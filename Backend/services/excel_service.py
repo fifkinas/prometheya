@@ -19,9 +19,7 @@ def _generate_excel_response(df, base_filename) -> tuple[io.BytesIO, str]:
 async def create_excel_response(df: pd.DataFrame, base_filename: str) -> StreamingResponse:
     output, final_filename = await asyncio.to_thread(_generate_excel_response, df, base_filename)
     headers = {'Content-Disposition': f'attachment; filename="{final_filename}"'}
-    return StreamingResponse(
-        output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers
-    )
+    return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
 
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
     if not target_date:
@@ -56,7 +54,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
 
-        # 🔥 КОЛЬОРИ ДЛЯ ЯВКИ
+        # 🔥 ПОВЕРНУЛИ КОЛЬОРИ
         format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
         format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
@@ -67,7 +65,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         for col_num, value in enumerate(df_att.columns.values):
             worksheet_att.write(1, col_num, value, header_format)
 
-        # ЗАСТОСОВУЄМО УМОВНЕ ФОРМАТУВАННЯ
+        # 🔥 ЗАСТОСОВУЄМО УМОВНЕ ФОРМАТУВАННЯ
         worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
         worksheet_att.conditional_format('C3:C1000', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
@@ -79,7 +77,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
         sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
         current_row = len(att_data) + 4
-        worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
+        worksheet_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні на заводі):", header_format)
         current_row += 1
 
         for sp, count in sorted_spec_counts:

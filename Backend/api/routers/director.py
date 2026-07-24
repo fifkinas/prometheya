@@ -43,16 +43,9 @@ def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker =
             local_time = _to_kyiv_time(submitted_time)
             time_str = local_time.strftime("%H:%M")
 
-        result.append({
-            "foreman_id": admin.id,
-            "foreman_name": admin.full_name,
-            "shift_id": s.id if s else None,
-            "status": status,
-            "submitted_at": time_str
-        })
+        result.append({"foreman_id": admin.id, "foreman_name": admin.full_name, "shift_id": s.id if s else None, "status": status, "submitted_at": time_str})
     result.sort(key=lambda x: x["foreman_name"])
     return {"status": "success", "data": result}
-
 
 @router.get("/analytics/prints")
 def get_print_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
@@ -93,7 +86,6 @@ def get_print_analytics(db: Session = Depends(get_db), current_user: Worker = De
     matrix_list.sort(key=lambda x: x["total_by_author"], reverse=True)
     return {"status": "success", "global_trends": stats_global, "worker_totals": worker_totals, "print_matrix": matrix_list}
 
-
 @router.get("/shifts/live-attendance")
 def get_live_attendance_board(
         target_date_str: str = Query(None, alias="date"),
@@ -131,10 +123,8 @@ def get_live_attendance_board(
     for w_info in worker_data.values():
         unique_marks = set()
         for m in w_info["marks"]:
-            # Если человека нет, приравниваем к 0, чтобы исключить конфликт
             if m["is_present"]: unique_marks.add((True, m["hours"], m["minutes"]))
             else: unique_marks.add((False, 0, 0))
-
         if len(unique_marks) > 1: w_info["has_conflict"] = True
 
     sorted_data = sorted(list(worker_data.values()), key=lambda x: (x["_priority"], x["worker_name"]))
@@ -142,10 +132,9 @@ def get_live_attendance_board(
 
     return {"status": "success", "is_empty": False, "data": sorted_data}
 
-
 @router.get("/export/salary")
 async def export_salary_report(
-        start_date: str, end_date: str,
+        start_date: str, end_date: str, rate_high: float = Query(180), rate_low: float = Query(150),
         db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
     s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
@@ -161,17 +150,41 @@ async def export_salary_report(
     worker_specs = {}
     worker_names = {}
 
+    # Нормалізація годин (мінімальні значення)
+    # Щоб не було дублів за різні дні, збираємо всі рекорди
+    shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
+    daily_records = {}
+
     for att, w in attendances:
-        worker_hours[w.id] = worker_hours.get(w.id, 0.0) + att.hours + (getattr(att, "minutes", 0) / 60.0)
-        spec = ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "Різноробочий"
-        worker_specs[w.id] = spec
-        worker_names[w.id] = w.full_name
+        shift = next((s for s in shifts if s.id == att.shift_id), None)
+        if not shift: continue
+
+        key = f"{w.id}_{shift.date}"
+        if key not in daily_records: daily_records[key] = []
+
+        daily_records[key].append({
+            "worker_id": w.id, "hours": att.hours, "minutes": getattr(att, "minutes", 0), "submitted_at": shift_time_map.get(att.shift_id, datetime.min),
+            "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "Різноробочий",
+            "name": w.full_name
+        })
+
+    for key, records in daily_records.items():
+        records.sort(key=lambda x: x["submitted_at"], reverse=True)
+        wid = records[0]["worker_id"]
+
+        # Шукаємо мінімальні години для цього дня
+        min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
+        hours_today = min_record["hours"] + (min_record["minutes"] / 60.0)
+
+        worker_hours[wid] = worker_hours.get(wid, 0.0) + hours_today
+        worker_specs[wid] = records[0]["spec"]
+        worker_names[wid] = records[0]["name"]
 
     data = []
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
-        # 🔥 СТАТИЧНЫЕ СТАВКИ 180 / 150
-        rate = 180 if "пайщик" in spec.lower() or "сварщик" in spec.lower() else 150
+        # 🔥 ВИКОРИСТОВУЄМО ПЕРЕДАНІ СТАВКИ
+        rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
         salary = round(total_hours * rate, 2)
 
         data.append({
