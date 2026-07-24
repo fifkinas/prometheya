@@ -47,75 +47,38 @@ async def _notify_foremen(chat_ids: set, text: str, document: Optional[tuple] = 
 # ОСНОВНІ ЗАДАЧІ ПЛАНУВАЛЬНИКА
 # ==========================================
 
-async def send_reminders_to_foremen():
-    """16:50 - Нагадування про закриття зміни"""
-    with SessionLocal() as db:
-        try:
-            foremen = db.query(Worker).filter(
-                Worker.system_role.in_(["sub_admin", "super_admin"]),
-                Worker.tg_chat_id.isnot(None)
-            ).all()
-
-            if not foremen: return
-
-            chat_ids = {f.tg_chat_id for f in foremen}
-            msg = "⏰ <b>Увага! Скоро кінець робочої зміни!</b>\n\nГотуйте звіти. Час зафіксувати явку та зберегти табель у Панелі Бригадира. <b>О 18:00 система автоматично зведе звіт!</b>"
-            await _notify_foremen(chat_ids, msg)
-        except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка БД у send_reminders_to_foremen: {e}")
-
-async def evening_pre_check():
-    """17:00 - Перевірка статусу здачі табелів"""
-    logger.info("[ПЛАНУВАЛЬНИК] Запуск попередньої перевірки (17:00)...")
-    with SessionLocal() as db:
-        try:
-            target_date = date.today()
-            all_shifts = db.query(Shift).filter(Shift.date == target_date).all()
-            closed_shifts = [s for s in all_shifts if s.status in ["closed", "exported"]]
-
-            admins = db.query(Worker).filter(
-                Worker.system_role.in_(["sub_admin", "super_admin"]),
-                Worker.tg_chat_id.isnot(None)
-            ).all()
-
-            chat_ids = {a.tg_chat_id for a in admins}
-
-            if not closed_shifts:
-                msg = f"⚠️ <b>ПОПЕРЕДНЯ ПЕРЕВІРКА (17:00)</b>\n\nЖоден бригадир ще не здав табель за {target_date}!"
-            else:
-                msg = f"📊 <b>ПОПЕРЕДНІЙ ЗВІТ (17:00)</b>\n\nТабелі здали: {len(closed_shifts)} з {len(all_shifts)} бригадирів.\nУ вас є час до 18:00, щоб перевірити і закрити всі зміни!"
-
-            await _notify_foremen(chat_ids, msg)
-        except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка попередньої перевірки: {e}")
-
-async def aggressive_reminder_to_foremen():
-    """17:45 - Агресивне нагадування виключно для тих, хто ЩЕ НЕ здав звіт"""
+async def draft_reminder_to_foremen():
+    """17:30 - Нагадування ТІЛЬКИ для тих, у кого є активна чернетка (draft)"""
     with SessionLocal() as db:
         try:
             target_date = date.today()
 
-            closed_shifts = db.query(Shift).filter(
+            # Шукаємо зміни зі статусом draft за сьогодні
+            draft_shifts = db.query(Shift).filter(
                 Shift.date == target_date,
-                Shift.status.in_(["closed", "exported"])
+                Shift.status == "draft"
             ).all()
-            closed_foreman_ids = [s.foreman_id for s in closed_shifts]
 
-            slacking_foremen = db.query(Worker).filter(
-                Worker.system_role.in_(["sub_admin", "super_admin"]),
-                Worker.id.notin_(closed_foreman_ids),
+            if not draft_shifts:
+                return # Нікого не турбуємо, якщо чернеток немає
+
+            foreman_ids = [s.foreman_id for s in draft_shifts]
+
+            # Знаходимо цих бригадирів з Telegram
+            draft_foremen = db.query(Worker).filter(
+                Worker.id.in_(foreman_ids),
                 Worker.tg_chat_id.isnot(None)
             ).all()
 
-            if not slacking_foremen:
-                return # Усі здали, розсилати нікому
+            if not draft_foremen:
+                return
 
-            chat_ids = {f.tg_chat_id for f in slacking_foremen}
-            msg = "🤬 <b>Скоро кінець зміни, не забудьте здати звіти!</b>\n\nУ вас залишилося рівно 15 хвилин до автоматичного злиття бази."
+            chat_ids = {f.tg_chat_id for f in draft_foremen}
+            msg = "⏰ <b>Скоро кінець зміни, не забудьте здати звіти!</b>"
             await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка у aggressive_reminder: {e}")
+            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка у draft_reminder: {e}")
 
 async def check_and_spam_conflicts():
     """ТОЧКОВИЙ Детектор розбіжностей. Працює жорстко з 17:00 до 18:00."""
@@ -389,10 +352,8 @@ async def cleanup_old_shifts():
 # ІНІЦІАЛІЗАЦІЯ ПЛАНУВАЛЬНИКА
 # ==========================================
 def start_scheduler():
-    scheduler.add_job(send_reminders_to_foremen, CronTrigger(hour=16, minute=50))
-    scheduler.add_job(evening_pre_check, CronTrigger(hour=17, minute=0))
+    scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30)) # 🔥 Снайперське нагадування
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-    scheduler.add_job(aggressive_reminder_to_foremen, CronTrigger(hour=17, minute=45))
     scheduler.add_job(scheduled_daily_export, CronTrigger(hour=18, minute=0))
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
