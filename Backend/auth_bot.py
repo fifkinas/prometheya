@@ -11,13 +11,11 @@ import telebot
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from database.models import Worker
+from database.models import Worker, Shift
 from core.logger import logger
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
-
-# 🔥 БЕРЕМО ПОСИЛАННЯ З .ENV
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 
 if not BOT_TOKEN:
@@ -34,12 +32,16 @@ BotSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 bot = telebot.TeleBot(BOT_TOKEN)
 user_states = {}
 
+# ==========================================
+# 1. ОБРОБКА КОМАНД (/start)
+# ==========================================
 @bot.message_handler(commands=['start'])
 def handle_start(message):
     try:
         chat_id = message.chat.id
         args = message.text.split()
 
+        # Підтримка старих посилань на апеляцію (про всяк випадок)
         if len(args) > 1 and args[1].startswith('appeal_'):
             shift_id = args[1].split('_')[1]
             user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
@@ -62,7 +64,72 @@ def handle_start(message):
         logger.error(f"[BOT] Помилка ініціалізації start: {e}")
         bot.send_message(message.chat.id, "⚠️ Системна помилка. Спробуйте пізніше.")
 
+# ==========================================
+# 2. ІНТЕРАКТИВНІ КНОПКИ (CALLBACKS)
+# ==========================================
+@bot.callback_query_handler(func=lambda call: call.data.startswith('reject_shift_'))
+def callback_reject_shift(call):
+    """Директор натиснув 'Відхилити звіт'"""
+    try:
+        shift_id = int(call.data.split('_')[2])
+        admin_tg_id = str(call.message.chat.id)
 
+        with BotSessionLocal() as db:
+            admin = db.query(Worker).filter(Worker.tg_chat_id == admin_tg_id, Worker.system_role.in_(['sub_admin', 'super_admin'])).first()
+            if not admin:
+                bot.answer_callback_query(call.id, "❌ Немає прав для цієї дії!", show_alert=True)
+                return
+
+            shift = db.query(Shift).filter(Shift.id == shift_id).first()
+            if not shift or shift.status != 'closed':
+                bot.answer_callback_query(call.id, "⚠️ Звіт вже оброблено, експортовано або не знайдено.", show_alert=True)
+                return
+
+            # Змінюємо статус звіту назад на чернетку
+            shift.status = 'draft'
+            db.commit()
+
+            foreman = db.query(Worker).filter(Worker.id == shift.foreman_id).first()
+
+            # Редагуємо повідомлення директора, прибираючи кнопку
+            original_text = call.message.html_text if call.message.html_text else call.message.text
+            bot.edit_message_text(
+                chat_id=call.message.chat.id,
+                message_id=call.message.message_id,
+                text=original_text + f"\n\n❌ <b>ВІДХИЛЕНО: {admin.full_name}</b>",
+                parse_mode="HTML"
+            )
+            bot.answer_callback_query(call.id, "✅ Звіт успішно повернуто в чернетки!")
+
+            # Відправляємо сповіщення бригадиру
+            if foreman and foreman.tg_chat_id:
+                bot.send_message(
+                    foreman.tg_chat_id,
+                    f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{admin.full_name}</b>) відхилило ваш звіт за сьогодні!\nВін знову переведений у статус <b>Чернетка</b>. Будь ласка, перевірте дані та здайте його повторно у Панелі Бригадира.",
+                    parse_mode="HTML"
+                )
+    except Exception as e:
+        logger.error(f"[BOT] Помилка відхилення звіту: {e}")
+        bot.answer_callback_query(call.id, "⚠️ Виникла помилка.")
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith('appeal_'))
+def callback_appeal(call):
+    """Бригадир натиснув 'Подати апеляцію' під повідомленням про скаргу"""
+    shift_id = call.data.split('_')[1]
+    chat_id = call.message.chat.id
+    user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
+
+    msg = bot.send_message(
+        chat_id,
+        f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву:",
+        parse_mode="HTML"
+    )
+    bot.register_next_step_handler(msg, process_appeal_step)
+    bot.answer_callback_query(call.id)
+
+# ==========================================
+# 3. КРОКИ РЕЄСТРАЦІЇ ТА АПЕЛЯЦІЙ
+# ==========================================
 def process_appeal_step(message):
     try:
         chat_id = message.chat.id
@@ -181,7 +248,6 @@ def process_pin_step(message):
 
             role_disp = worker.specialization if worker.specialization else worker.system_role
 
-            # 🔥 ОСЬ ЗМІНЕНА КНОПКА
             markup = InlineKeyboardMarkup()
             btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL)
             markup.add(btn)

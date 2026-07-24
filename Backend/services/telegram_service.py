@@ -52,15 +52,22 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
     if not BOT_TOKEN: return
     report_link = f"{FRONTEND_URL}/read-only-shift/{shift_id}"
 
-    # 🔥 ЖОРСТКИЙ ФІКС ЧАСУ (Примусово Київ, навіть якщо база віддала UTC)
     if submitted_at:
         local_time = submitted_at.astimezone(KYIV_TZ) if submitted_at.tzinfo else submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
         time_str = local_time.strftime("%H:%M")
     else:
         time_str = datetime.now(KYIV_TZ).strftime("%H:%M")
 
-    message = f"📝 <b>Бригадир {foreman_name} щойно здав звіт!</b> (о {time_str})\n\nПереглянути відмітки можна за посиланням:"
-    reply_markup = {"inline_keyboard": [[{"text": "👀 Переглянути звіт", "url": report_link}]]}
+    message = f"📝 <b>Бригадир {foreman_name} щойно здав звіт!</b> (о {time_str})\n\nПереглянути відмітки або відхилити звіт можна нижче:"
+
+    # 🔥 НОВИЙ ІНТЕРАКТИВ: Додано callback_data для кнопки "Відхилити"
+    reply_markup = {
+        "inline_keyboard": [
+            [{"text": "👀 Переглянути звіт", "url": report_link}],
+            [{"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}]
+        ]
+    }
+
     tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -78,7 +85,9 @@ async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_
         f"⚠️ <b>СКАРГА НА ВАШ ЗВІТ!</b>\n\nБригадир <b>{complainer_name}</b> знайшов розбіжності у звіті №{shift_id}.\n\n"
         f"💬 <b>Причина:</b>\n<i>{text}</i>\n\nНатисніть кнопку нижче, щоб подати апеляцію."
     )
-    reply_markup = {"inline_keyboard": [[{"text": "✍️ Подати апеляцію", "url": f"https://t.me/prometeya_auth_Bot?start=appeal_{shift_id}"}]]}
+
+    # 🔥 НОВИЙ ІНТЕРАКТИВ: Замість URL тепер красивий внутрішній callback
+    reply_markup = {"inline_keyboard": [[{"text": "✍️ Подати апеляцію", "callback_data": f"appeal_{shift_id}"}]]}
     tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:

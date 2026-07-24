@@ -28,6 +28,7 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 
 @router.get("/shifts/live")
 def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    """Тут ми показуємо статуси всіх (навіть чернетки)"""
     target_date = datetime.now(KYIV_TZ).date()
     admins = db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"])).all()
     shifts = db.query(Shift).filter(Shift.date == target_date).all()
@@ -92,10 +93,12 @@ def get_live_attendance_board(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
+    """🔥 ТУТ МИ ЖОРСТКО ІГНОРУЄМО ЧЕРНЕТКИ ('draft' прибрано з in_)"""
     if target_date_str: target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
     else: target_date = datetime.now(KYIV_TZ).date()
 
-    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported', 'draft'])).all()
+    # Беремо ТІЛЬКИ здані звіти
+    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
     if not closed_shifts: return {"status": "success", "is_empty": True, "data": []}
 
     shift_ids = [s.id for s in closed_shifts]
@@ -119,7 +122,6 @@ def get_live_attendance_board(
             "foreman": foreman_name, "is_present": att.is_present, "hours": att.hours, "minutes": getattr(att, "minutes", 0)
         })
 
-    # 🔥 ЖЕЛЕЗОБЕТОННЫЙ ФИКС ЛОЖНЫХ КОНФЛИКТОВ
     for w_info in worker_data.values():
         unique_marks = set()
         for m in w_info["marks"]:
@@ -149,9 +151,6 @@ async def export_salary_report(
     worker_hours = {}
     worker_specs = {}
     worker_names = {}
-
-    # Нормалізація годин (мінімальні значення)
-    # Щоб не було дублів за різні дні, збираємо всі рекорди
     shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
     daily_records = {}
 
@@ -171,8 +170,6 @@ async def export_salary_report(
     for key, records in daily_records.items():
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
         wid = records[0]["worker_id"]
-
-        # Шукаємо мінімальні години для цього дня
         min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
         hours_today = min_record["hours"] + (min_record["minutes"] / 60.0)
 
@@ -183,7 +180,6 @@ async def export_salary_report(
     data = []
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
-        # 🔥 ВИКОРИСТОВУЄМО ПЕРЕДАНІ СТАВКИ
         rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
         salary = round(total_hours * rate, 2)
 
