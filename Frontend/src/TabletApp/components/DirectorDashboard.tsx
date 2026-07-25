@@ -59,6 +59,15 @@ const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
+// 🔥 НОВА ФУНКЦІЯ: РОЗУМНЕ СКОРОЧЕННЯ ПІБ
+const shortenName = (fullName: string) => {
+    if (!fullName) return '';
+    const parts = fullName.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0];
+    if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
+    return `${parts[0]} ${parts[1][0]}. ${parts[2][0]}.`;
+};
+
 export default function DirectorDashboard() {
     const navigate = useNavigate();
     const [adminCode, setAdminCode] = useState<string | null>(null);
@@ -280,6 +289,7 @@ export default function DirectorDashboard() {
         }
 
         const mark = record.marks[0];
+
         const now = new Date();
         const currentHour = now.getHours();
         const currentMinute = now.getMinutes();
@@ -292,6 +302,7 @@ export default function DirectorDashboard() {
             badge = <span className="badge error">ВІДСУТНІЙ</span>;
         } else {
             const timeStr = formatTime(mark.hours, mark.minutes);
+
             if (!isStandardTime) {
                 badge = <span className="badge warning" style={{color: '#fff', background: '#f59e0b'}}>{timeStr}</span>;
             } else if (isPast1730) {
@@ -304,7 +315,6 @@ export default function DirectorDashboard() {
         return { badge, marker: mark.foreman };
     };
 
-    // 🔥 РОЗРАХУНКИ ДЛЯ ДОСЬЄ (винесені з JSX для уникнення помилок рендеру)
     const activeAttRecord = selectedWorker ? liveAttendance.find(la => la.worker_name === selectedWorker.full_name) : null;
     const activeShiftStat = selectedWorker ? liveShifts.find(s => s.foreman_id === selectedWorker.id) : null;
 
@@ -313,6 +323,7 @@ export default function DirectorDashboard() {
     return (
         <div className="director-container">
 
+            {/* МОДАЛКА ЗАРПЛАТИ */}
             {showSalaryModal && (
                 <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
                     <div className="modal-content" style={{textAlign: 'center', border: '1px solid #10b981'}} onClick={e => e.stopPropagation()}>
@@ -344,6 +355,7 @@ export default function DirectorDashboard() {
                 </div>
             )}
 
+            {/* МОДАЛКА ДОСЬЄ ПРАЦІВНИКА */}
             {selectedWorker && editData && (
                 <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
                     <div className="modal-content" onClick={e => e.stopPropagation()}>
@@ -355,7 +367,7 @@ export default function DirectorDashboard() {
                         )}
 
                         <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>🕵️‍♂️ ДОСЬЄ: {selectedWorker.full_name}</span>
+                            <span>🕵️‍♂️ ДОСЬЄ: {shortenName(selectedWorker.full_name)}</span>
                             <span style={{cursor: 'pointer', color: '#71717a'}} onClick={() => setSelectedWorker(null)}>✕</span>
                         </h2>
 
@@ -381,7 +393,7 @@ export default function DirectorDashboard() {
                                 <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
                                     {activeAttRecord.marks.map((m: any, i: number) => (
                                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${m.is_present ? '#10b981' : '#ef4444'}` }}>
-                                            <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{m.foreman}</span>
+                                            <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{shortenName(m.foreman)}</span>
                                             <span style={{color: m.is_present ? '#10b981' : '#ef4444', fontWeight: 'bold', fontSize: '0.85rem'}}>
                                                 {m.is_present ? `Є (${formatTime(m.hours, m.minutes)})` : 'Відсутній'}
                                             </span>
@@ -485,7 +497,7 @@ export default function DirectorDashboard() {
                         {liveShifts.map((shift) => (
                             <div key={shift.foreman_id} className="dense-item">
                                 <div>
-                                    <div className="name">{shift.foreman_name}</div>
+                                    <div className="name">{shortenName(shift.foreman_name)}</div>
                                     <div className="subtext">{shift.submitted_at !== '-' ? `Оновлено: ${shift.submitted_at}` : 'Оновлень немає'}</div>
                                 </div>
                                 <div>
@@ -507,13 +519,13 @@ export default function DirectorDashboard() {
                         {analytics?.print_matrix && analytics.print_matrix.length > 0 ? analytics.print_matrix.map((item: any, idx: number) => (
                             <div key={idx} className="dense-item" style={{flexDirection: 'column', alignItems: 'flex-start'}}>
                                 <div style={{display:'flex', justifyContent:'space-between', width:'100%', marginBottom:'8px', borderBottom:'1px solid #18181b', paddingBottom:'5px'}}>
-                                    <span style={{fontWeight:'900', color:'#60a5fa', textTransform: 'uppercase'}}>{item.author}</span>
+                                    <span style={{fontWeight:'900', color:'#60a5fa', textTransform: 'uppercase'}}>{shortenName(item.author)}</span>
                                     <span style={{color:'#eab308', fontWeight:'900'}}>{item.total_by_author} шт.</span>
                                 </div>
                                 <div style={{fontSize:'0.85rem', color:'#a1a1aa', paddingLeft:'10px', borderLeft:'2px solid #27272a', width: '100%', boxSizing: 'border-box'}}>
                                     {item.printed_for.map((t:any, i:number) => (
                                         <div key={i} style={{display: 'flex', justifyContent: 'space-between', padding: '2px 0'}}>
-                                            <span>↳ для {t.target}</span>
+                                            <span>↳ для {shortenName(t.target)}</span>
                                             <span style={{color:'#fff', fontWeight: 'bold'}}>{t.amount}</span>
                                         </div>
                                     ))}
@@ -547,18 +559,21 @@ export default function DirectorDashboard() {
                         const { badge, marker } = getAttendanceStatus(w.full_name);
                         return (
                             <div key={w.id} className="worker-card" onClick={() => openWorkerModal(w)}>
-                                <div style={{display:'flex', justifyContent:'space-between', marginBottom:'10px'}}>
-                                    <div className="w-name" title={w.full_name}>{w.full_name}</div>
-                                </div>
-                                <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end'}}>
-                                    <div style={{display:'flex', flexDirection: 'column', gap: '4px'}}>
-                                        <span className="w-spec">{getRoleLabel(w.specialization)}</span>
-                                        {/* 🔥 НЕВИДИМИЙ КАРКАС ТРИМАЄ ВИСОТУ */}
-                                        <span style={{fontSize: '0.75rem', color: '#71717a', visibility: marker ? 'visible' : 'hidden'}}>
-                                            Відмітив: {marker || '—'}
+                                <div className="w-name" title={w.full_name}>{shortenName(w.full_name)}</div>
+
+                                <div className="w-bottom">
+                                    <div className="w-spec-wrapper">
+                                        <span className="w-spec" title={getRoleLabel(w.specialization)}>
+                                            {getRoleLabel(w.specialization)}
+                                        </span>
+                                        {/* 🔥 Невидимий каркас, щоб плашки ЗАВЖДИ були на одному рівні */}
+                                        <span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}} title={marker ? `Відмітив: ${marker}` : ''}>
+                                            Відмітив: {marker ? shortenName(marker) : '—'}
                                         </span>
                                     </div>
-                                    {badge}
+                                    <div style={{ flexShrink: 0 }}>
+                                        {badge}
+                                    </div>
                                 </div>
                             </div>
                         )}) : <div style={{ color: '#71717a', padding: '10px' }}>Співробітників не знайдено</div>}
@@ -571,14 +586,16 @@ export default function DirectorDashboard() {
                     <div className="workers-grid">
                         {hiddenWorkers.map(w => (
                             <div key={w.id} className="worker-card" style={{opacity: 0.6, borderColor: '#3f3f46'}} onClick={() => openWorkerModal(w)}>
-                                <div className="w-name" style={{color:'#a1a1aa'}}>{w.full_name}</div>
-                                <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end', marginTop: '10px'}}>
-                                    <div style={{display:'flex', flexDirection: 'column', gap: '4px'}}>
+                                <div className="w-name" style={{color:'#a1a1aa'}} title={w.full_name}>{shortenName(w.full_name)}</div>
+
+                                <div className="w-bottom">
+                                    <div className="w-spec-wrapper">
                                         <span className="w-spec">{getRoleLabel(w.specialization)}</span>
-                                        {/* 🔥 Каркас потрібен і тут, щоб сітка була ідеальною */}
-                                        <span style={{fontSize: '0.75rem', visibility: 'hidden'}}>Відмітив: —</span>
+                                        <span className="w-marker" style={{visibility: 'hidden'}}>Відмітив: —</span>
                                     </div>
-                                    <span className="badge neutral">Стелс-режим</span>
+                                    <div style={{ flexShrink: 0 }}>
+                                        <span className="badge neutral">Стелс-режим</span>
+                                    </div>
                                 </div>
                             </div>
                         ))}

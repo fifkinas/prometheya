@@ -214,7 +214,7 @@
 }
 
 /* =========================================
-   ЯВКА: СІТКА ПЕРСОНАЛУ
+   ЯВКА: СІТКА ПЕРСОНАЛУ (ІДЕАЛЬНА ВЕРСТКА)
    ========================================= */
 .workers-grid {
   display: grid;
@@ -222,34 +222,37 @@
   gap: 12px;
   max-height: 450px;
   overflow-y: auto;
-  /* 🔥 ФИКС ОБРЕЗКИ ЖЕЛТОЙ РАМКИ: Даем внутренние отступы сетке */
   padding: 10px;
-  margin: -10px; /* Компенсируем сдвиг, чтобы не съехал дизайн */
+  margin: -10px;
 
   &::-webkit-scrollbar { width: 5px; }
   &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
 }
 
 .worker-card {
-  position: relative; /* 🔥 ФИКС Z-INDEX: Базовое позиционирование */
-  z-index: 1;         /* 🔥 ФИКС Z-INDEX: Нижний слой по умолчанию */
+  position: relative;
+  z-index: 1;
   background: #09090b;
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid #27272a;
   cursor: pointer;
   transition: all 0.2s;
+
+  /* 🔥 ФІКС 1: Робимо картку Flex-контейнером на всю висоту */
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  height: 100%;
+  box-sizing: border-box;
 
   &:hover {
-    z-index: 10;      /* 🔥 ФИКС Z-INDEX: При наведении выпрыгивает НАД всеми */
+    z-index: 10;
     border-color: #eab308;
     transform: translateY(-2px);
     box-shadow: 0 5px 15px rgba(234, 179, 8, 0.1);
   }
 
+  /* ІМ'Я */
   .w-name {
     font-size: 1rem;
     font-weight: 900;
@@ -257,12 +260,44 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    margin-bottom: 15px; /* 🔥 Відступ вниз */
   }
+
+  /* 🔥 ФІКС 2: Цей блок МАГНІТИТЬСЯ до нижнього правого кута */
+  .w-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-top: auto; /* МАГНІТ ДО НИЗУ */
+    gap: 8px;
+    overflow: hidden;
+  }
+
+  /* Ліва колонка (Спеціальність + Відмітив) */
+  .w-spec-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow: hidden;
+  }
+
   .w-spec {
     font-size: 0.8rem;
     color: #a1a1aa;
     font-weight: bold;
     text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .w-marker {
+    font-size: 0.75rem;
+    color: #71717a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-height: 14px; /* 🔥 КАРКАС, щоб плашки завжди були на одній лінії */
   }
 }
 
