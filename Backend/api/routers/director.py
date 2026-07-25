@@ -184,10 +184,16 @@ async def export_salary_report(
         worker_names[wid] = records[0]["name"]
 
     data = []
+    total_hours_sum = 0
+    total_salary_sum = 0
+
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
         rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
         salary = round(total_hours * rate, 2)
+
+        total_hours_sum += total_hours
+        total_salary_sum += salary
 
         data.append({
             "Працівник": worker_names[w_id],
@@ -201,6 +207,15 @@ async def export_salary_report(
     df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
     df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
 
+    # 🔥 ДОБАВЛЯЕМ СТРОКУ "ИТОГО"
+    df.loc[len(df)] = {
+        "Працівник": "ВСЬОГО:",
+        "Спеціалізація": "-",
+        "Всього год": round(total_hours_sum, 2),
+        "Ставка (грн)": "-",
+        "Зароблено (грн)": round(total_salary_sum, 2)
+    }
+
     # 🔥 КРАСИВЫЙ ЭКСПОРТ В EXCEL
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -208,29 +223,37 @@ async def export_salary_report(
         workbook = writer.book
         worksheet = writer.sheets['Зарплата']
 
-        # Создаем стили
         title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
         header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#4CAF50', 'font_color': 'white', 'border': 1})
         money_format = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         name_format = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
 
-        # Объединяем ячейки для главного заголовка
+        # Стили для строки ИТОГО
+        total_row_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
+        total_money_format = workbook.add_format({'bold': True, 'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
+
         max_col = len(df.columns) - 1
         last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col)
         worksheet.merge_range(f'A1:{last_col_letter}1', f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format)
 
-        # Настраиваем ширину и стили колонок
-        worksheet.set_column('A:A', 35, name_format)      # Имя
-        worksheet.set_column('B:B', 25, cell_format)      # Спец
-        worksheet.set_column('C:D', 15, cell_format)      # Часы, Ставка
-        worksheet.set_column('E:E', 20, money_format)     # Сумма
+        worksheet.set_column('A:A', 35, name_format)
+        worksheet.set_column('B:B', 25, cell_format)
+        worksheet.set_column('C:D', 15, cell_format)
+        worksheet.set_column('E:E', 20, money_format)
 
-        # Раскрашиваем заголовки
         for col_num, value in enumerate(df.columns.values):
             worksheet.write(1, col_num, value, header_format)
 
-        worksheet.fit_to_pages(1, 0) # Ужимаем на 1 страницу по ширине
+        # Перекрашиваем последнюю строку в золотой цвет
+        last_row_index = len(df) + 1
+        worksheet.write(last_row_index, 0, "ВСЬОГО:", total_row_format)
+        worksheet.write(last_row_index, 1, "-", total_row_format)
+        worksheet.write(last_row_index, 2, round(total_hours_sum, 2), total_row_format)
+        worksheet.write(last_row_index, 3, "-", total_row_format)
+        worksheet.write(last_row_index, 4, round(total_salary_sum, 2), total_money_format)
+
+        worksheet.fit_to_pages(1, 0)
 
     output.seek(0)
     safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"

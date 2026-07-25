@@ -35,7 +35,6 @@ const SPECIALIZATIONS = [
     { value: 'student', label: 'Студент' }
 ];
 
-// 🔥 СУПЕР-НОРМАЛІЗАТОР (Розпізнає старі російські записи з БД та конвертує їх)
 const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (!dbVal) return '';
     const safeVal = dbVal.trim().toLowerCase();
@@ -43,7 +42,7 @@ const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (foundByValue) return foundByValue.value;
     const foundByLabel = SPECIALIZATIONS.find(s => s.label.toLowerCase() === safeVal);
     if (foundByLabel) return foundByLabel.value;
-    return dbVal; // Якщо взагалі невідома фігня, повертаємо як є, щоб не було "Без посади"
+    return dbVal;
 };
 
 const getRoleLabel = (val: string | null | undefined) => {
@@ -80,7 +79,7 @@ export default function DirectorDashboard() {
     // Досьє
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
-    const [showPersonalRates, setShowPersonalRates] = useState(false); // ЗГОРНУТО ЗА ЗАМОВЧУВАННЯМ
+    const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
 
     // ЗП Калькулятор
@@ -190,9 +189,8 @@ export default function DirectorDashboard() {
     const openWorkerModal = (w: any) => {
         setModalError(null);
         setSelectedWorker(w);
-        // Застосовуємо нормалізатор, щоб БД бачила ключ правильно
         setEditData({ ...w, specialization: normalizeRoleKey(w.specialization) });
-        setShowPersonalRates(false); // Завжди згорнуто при відкритті
+        setShowPersonalRates(false);
     };
 
     const handleSaveWorker = async () => {
@@ -239,7 +237,6 @@ export default function DirectorDashboard() {
         } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
-    // 🔥 СОРТУВАННЯ: ВІДМІЧЕНІ ВЗЛІТАЮТЬ НАВЕРХ
     const filteredActiveWorkers = useMemo(() => {
         let res = workers.filter(w => !w.is_hidden);
 
@@ -260,7 +257,6 @@ export default function DirectorDashboard() {
             const isMarkedA = recordA && recordA.marks.length > 0 ? 1 : 0;
             const isMarkedB = recordB && recordB.marks.length > 0 ? 1 : 0;
 
-            // Якщо хтось відмічений, а інший ні - відмічений йде вгору
             if (isMarkedA !== isMarkedB) return isMarkedB - isMarkedA;
 
             const priorityA = ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99;
@@ -274,7 +270,6 @@ export default function DirectorDashboard() {
     const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 ЯВКА ДЛЯ КАРТКИ В СІТЦІ (СМАРТ-ЛОГІКА ЧАСУ)
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find(la => la.worker_name === workerName);
         if (!record || record.marks.length === 0) {
@@ -285,15 +280,11 @@ export default function DirectorDashboard() {
         }
 
         const mark = record.marks[0];
-
-        // 🕒 ПЕРЕВІРЯЄМО ЧАС
         const now = new Date();
         const currentHour = now.getHours();
         const currentMinute = now.getMinutes();
-        // Рахуємо, що 17:30 і пізніше — це кінець зміни
         const isPast1730 = currentHour > 17 || (currentHour === 17 && currentMinute >= 30);
 
-        // Перевіряємо, чи стандартний час (Рівно 9 годин 0 хвилин)
         const isStandardTime = mark.hours === 9 && mark.minutes === 0;
 
         let badge;
@@ -301,17 +292,11 @@ export default function DirectorDashboard() {
             badge = <span className="badge error">ВІДСУТНІЙ</span>;
         } else {
             const timeStr = formatTime(mark.hours, mark.minutes);
-
-            // 🔥 ПРАВИЛО 1: Якщо час НЕСТАНДАРТНИЙ (хтось пішов раніше/пізніше) — ПОКАЗУВАТИ ОДРАЗУ ОРАНЖЕВИМ!
             if (!isStandardTime) {
                 badge = <span className="badge warning" style={{color: '#fff', background: '#f59e0b'}}>{timeStr}</span>;
-            }
-            // 🔥 ПРАВИЛО 2: Якщо рівно 9 годин, і час ВЖЕ 17:30 — ПОКАЗУВАТИ ЗЕЛЕНИМ ЧАС
-            else if (isPast1730) {
+            } else if (isPast1730) {
                 badge = <span className="badge success">{timeStr}</span>;
-            }
-            // 🔥 ПРАВИЛО 3: Якщо рівно 9 годин, але ЩЕ НЕМАЄ 17:30 — ПОКАЗУВАТИ "ПРИСУТНІЙ"
-            else {
+            } else {
                 badge = <span className="badge success">ПРИСУТНІЙ</span>;
             }
         }
@@ -319,12 +304,15 @@ export default function DirectorDashboard() {
         return { badge, marker: mark.foreman };
     };
 
+    // 🔥 РОЗРАХУНКИ ДЛЯ ДОСЬЄ (винесені з JSX для уникнення помилок рендеру)
+    const activeAttRecord = selectedWorker ? liveAttendance.find(la => la.worker_name === selectedWorker.full_name) : null;
+    const activeShiftStat = selectedWorker ? liveShifts.find(s => s.foreman_id === selectedWorker.id) : null;
+
     if (isCheckingAuth || isLoading) return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
 
     return (
         <div className="director-container">
 
-            {/* МОДАЛКА ЗАРПЛАТИ */}
             {showSalaryModal && (
                 <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
                     <div className="modal-content" style={{textAlign: 'center', border: '1px solid #10b981'}} onClick={e => e.stopPropagation()}>
@@ -356,122 +344,113 @@ export default function DirectorDashboard() {
                 </div>
             )}
 
-            {/* МОДАЛКА ДОСЬЄ ПРАЦІВНИКА */}
-            {selectedWorker && editData && (() => {
-                const attRecord = liveAttendance.find(la => la.worker_name === selectedWorker.full_name);
-                const shiftStat = liveShifts.find(s => s.foreman_id === selectedWorker.id);
+            {selectedWorker && editData && (
+                <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
+                    <div className="modal-content" onClick={e => e.stopPropagation()}>
 
-                return (
-                    <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
-                        <div className="modal-content" onClick={e => e.stopPropagation()}>
-
-                            {modalError && (
-                                <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontWeight: 'bold', fontSize: '0.9rem', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
-                                    {modalError}
-                                </div>
-                            )}
-
-                            <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
-                                <span>🕵️‍♂️ ДОСЬЄ: {selectedWorker.full_name}</span>
-                                <span style={{cursor: 'pointer', color: '#71717a'}} onClick={() => setSelectedWorker(null)}>✕</span>
-                            </h2>
-
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
-                                <div>
-                                    <span className="modal-label">ID-код <span style={{color:'#eab308'}}>✎</span></span>
-                                    <input className="modal-input" style={{borderColor: '#eab308', color: '#eab308', fontWeight: '900'}} value={editData.unique_code} onChange={e => setEditData({...editData, unique_code: e.target.value})} />
-                                </div>
-                                <div>
-                                    <span className="modal-label">Посада</span>
-                                    <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({...editData, specialization: e.target.value})}>
-                                        {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                                        {/* Якщо в БД якась дика назва, якої немає в списку, ми її теж малюємо, щоб не загубилась */}
-                                        {!SPECIALIZATIONS.find(s => s.value === editData.specialization) && editData.specialization && (
-                                            <option value={editData.specialization}>{editData.specialization}</option>
-                                        )}
-                                    </select>
-                                </div>
+                        {modalError && (
+                            <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontWeight: 'bold', fontSize: '0.9rem', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                                {modalError}
                             </div>
+                        )}
 
-                            {/* 🔥 ІСТОРІЯ ВІДМІТОК */}
-                            <div style={{ background: '#18181b', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid #27272a' }}>
-                                <span className="modal-label" style={{color: '#60a5fa'}}>📋 Історія відміток (Сьогодні)</span>
-                                {attRecord && attRecord.marks.length > 0 ? (
-                                    <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
-                                        {attRecord.marks.map((m: any, i: number) => (
-                                            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${m.is_present ? '#10b981' : '#ef4444'}` }}>
-                                                <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{m.foreman}</span>
-                                                <span style={{color: m.is_present ? '#10b981' : '#ef4444', fontWeight: 'bold', fontSize: '0.85rem'}}>
-                                                {m.is_present ? `Є (${formatTime(m.hours, m.minutes)})` : 'Відсутній'}
-                                            </span>
-                                            </div>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <div style={{color: '#71717a', fontSize: '0.85rem', fontStyle: 'italic'}}>Ніхто з бригадирів ще не відмітив працівника.</div>
-                                )}
+                        <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
+                            <span>🕵️‍♂️ ДОСЬЄ: {selectedWorker.full_name}</span>
+                            <span style={{cursor: 'pointer', color: '#71717a'}} onClick={() => setSelectedWorker(null)}>✕</span>
+                        </h2>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
+                            <div>
+                                <span className="modal-label">ID-код <span style={{color:'#eab308'}}>✎</span></span>
+                                <input className="modal-input" style={{borderColor: '#eab308', color: '#eab308', fontWeight: '900'}} value={editData.unique_code} onChange={e => setEditData({...editData, unique_code: e.target.value})} />
                             </div>
-
-                            {/* 🔥 ЯКЩО ЦЕ БРИГАДИР -> КНОПКА ЗВІТУ */}
-                            {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin' || selectedWorker.system_role === 'shift_supervisor') && (
-                                <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                    <div>
-                                        <strong style={{color:'#60a5fa'}}>СТАТУС ЗВІТУ СЬОГОДНІ:</strong><br/>
-                                        {shiftStat?.status === 'closed' || shiftStat?.status === 'exported'
-                                            ? <span style={{color: '#10b981', fontWeight: 'bold'}}>✅ Здано ({shiftStat.submitted_at})</span>
-                                            : shiftStat?.status === 'draft' ? <span style={{color: '#eab308', fontWeight: 'bold'}}>✍️ Чернетка (Відкрито)</span>
-                                                : <span style={{color: '#ef4444', fontWeight: 'bold'}}>🔴 Не починав</span>}
-                                    </div>
-                                    {shiftStat?.shift_id && shiftStat.status !== 'not_started' && (
-                                        <button
-                                            className="action-btn"
-                                            style={{padding: '8px 12px', fontSize: '0.85rem'}}
-                                            onClick={() => navigate(`/read-only-shift/${shiftStat.shift_id}`)}
-                                        >
-                                            👁️ ПЕРЕГЛЯНУТИ
-                                        </button>
+                            <div>
+                                <span className="modal-label">Посада</span>
+                                <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({...editData, specialization: e.target.value})}>
+                                    {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                    {!SPECIALIZATIONS.find(s => s.value === editData.specialization) && editData.specialization && (
+                                        <option value={editData.specialization}>{editData.specialization}</option>
                                     )}
-                                </div>
-                            )}
-
-                            <div style={{ background: '#09090b', padding: '12px', borderRadius: '10px', marginBottom: '20px', border: '1px solid #27272a' }}>
-                                <div
-                                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', paddingBottom: showPersonalRates ? '10px' : '0', borderBottom: showPersonalRates ? '1px solid #27272a' : 'none', marginBottom: showPersonalRates ? '10px' : '0' }}
-                                    onClick={() => setShowPersonalRates(!showPersonalRates)}
-                                >
-                                    <span className="modal-label" style={{color: '#eab308', margin: 0}}>💳 Персональні фінанси (грн)</span>
-                                    <span style={{color: '#a1a1aa', fontSize: '1.2rem'}}>{showPersonalRates ? '▲' : '▼'}</span>
-                                </div>
-
-                                {showPersonalRates && (
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', animation: 'fadeIn 0.2s ease-out' }}>
-                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>Годинна ставка:</small> <input type="number" className="modal-input" value={editData.hourly_rate ?? 0} onChange={e => setEditData({...editData, hourly_rate: Number(e.target.value)})} /></div>
-                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Пайку:</small> <input type="number" className="modal-input" value={editData.rate_solder ?? 0} onChange={e => setEditData({...editData, rate_solder: Number(e.target.value)})} /></div>
-                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Сварку:</small> <input type="number" className="modal-input" value={editData.rate_weld ?? 0} onChange={e => setEditData({...editData, rate_weld: Number(e.target.value)})} /></div>
-                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Збірку:</small> <input type="number" className="modal-input" value={editData.rate_assemble ?? 0} onChange={e => setEditData({...editData, rate_assemble: Number(e.target.value)})} /></div>
-                                    </div>
-                                )}
-                            </div>
-
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#27272a', padding: '12px', borderRadius: '10px', cursor: 'pointer', marginBottom: '25px', transition: '0.2s' }}>
-                                <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({...editData, is_hidden: e.target.checked})} style={{ width: '22px', height: '22px', accentColor: '#eab308' }}/>
-                                <div style={{display: 'flex', flexDirection: 'column'}}>
-                                    <span style={{ fontSize: '0.95rem', color: '#fff', fontWeight: 'bold' }}>👁️‍🗨️ Стелс-режим</span>
-                                    <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>Сховати людину з табелів бригадирів</span>
-                                </div>
-                            </label>
-
-                            <div style={{ display: 'flex', gap: '10px' }}>
-                                <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ</button>
-                                <button className="action-btn" disabled={selectedWorker.system_role === 'super_admin'} style={{background: selectedWorker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px', fontSize: '1rem'}} onClick={handleDeleteWorker}>
-                                    {selectedWorker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}
-                                </button>
+                                </select>
                             </div>
                         </div>
-                    </div>
-                )})}
 
-            {/* ШАПКА */}
+                        <div style={{ background: '#18181b', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid #27272a' }}>
+                            <span className="modal-label" style={{color: '#60a5fa'}}>📋 Історія відміток (Сьогодні)</span>
+                            {activeAttRecord && activeAttRecord.marks.length > 0 ? (
+                                <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
+                                    {activeAttRecord.marks.map((m: any, i: number) => (
+                                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${m.is_present ? '#10b981' : '#ef4444'}` }}>
+                                            <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{m.foreman}</span>
+                                            <span style={{color: m.is_present ? '#10b981' : '#ef4444', fontWeight: 'bold', fontSize: '0.85rem'}}>
+                                                {m.is_present ? `Є (${formatTime(m.hours, m.minutes)})` : 'Відсутній'}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div style={{color: '#71717a', fontSize: '0.85rem', fontStyle: 'italic'}}>Ніхто з бригадирів ще не відмітив працівника.</div>
+                            )}
+                        </div>
+
+                        {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin' || selectedWorker.system_role === 'shift_supervisor') && (
+                            <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <div>
+                                    <strong style={{color:'#60a5fa'}}>СТАТУС ЗВІТУ СЬОГОДНІ:</strong><br/>
+                                    {activeShiftStat?.status === 'closed' || activeShiftStat?.status === 'exported'
+                                        ? <span style={{color: '#10b981', fontWeight: 'bold'}}>✅ Здано ({activeShiftStat.submitted_at})</span>
+                                        : activeShiftStat?.status === 'draft' ? <span style={{color: '#eab308', fontWeight: 'bold'}}>✍️ Чернетка (Відкрито)</span>
+                                            : <span style={{color: '#ef4444', fontWeight: 'bold'}}>🔴 Не починав</span>}
+                                </div>
+                                {activeShiftStat?.shift_id && activeShiftStat.status !== 'not_started' && (
+                                    <button
+                                        className="action-btn"
+                                        style={{padding: '8px 12px', fontSize: '0.85rem'}}
+                                        onClick={() => navigate(`/read-only-shift/${activeShiftStat.shift_id}`)}
+                                    >
+                                        👁️ ПЕРЕГЛЯНУТИ
+                                    </button>
+                                )}
+                            </div>
+                        )}
+
+                        <div style={{ background: '#09090b', padding: '12px', borderRadius: '10px', marginBottom: '20px', border: '1px solid #27272a' }}>
+                            <div
+                                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', paddingBottom: showPersonalRates ? '10px' : '0', borderBottom: showPersonalRates ? '1px solid #27272a' : 'none', marginBottom: showPersonalRates ? '10px' : '0' }}
+                                onClick={() => setShowPersonalRates(!showPersonalRates)}
+                            >
+                                <span className="modal-label" style={{color: '#eab308', margin: 0}}>💳 Персональні фінанси (грн)</span>
+                                <span style={{color: '#a1a1aa', fontSize: '1.2rem'}}>{showPersonalRates ? '▲' : '▼'}</span>
+                            </div>
+
+                            {showPersonalRates && (
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', animation: 'fadeIn 0.2s ease-out' }}>
+                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>Годинна ставка:</small> <input type="number" className="modal-input" value={editData.hourly_rate ?? 0} onChange={e => setEditData({...editData, hourly_rate: Number(e.target.value)})} /></div>
+                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Пайку:</small> <input type="number" className="modal-input" value={editData.rate_solder ?? 0} onChange={e => setEditData({...editData, rate_solder: Number(e.target.value)})} /></div>
+                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Сварку:</small> <input type="number" className="modal-input" value={editData.rate_weld ?? 0} onChange={e => setEditData({...editData, rate_weld: Number(e.target.value)})} /></div>
+                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Збірку:</small> <input type="number" className="modal-input" value={editData.rate_assemble ?? 0} onChange={e => setEditData({...editData, rate_assemble: Number(e.target.value)})} /></div>
+                                </div>
+                            )}
+                        </div>
+
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#27272a', padding: '12px', borderRadius: '10px', cursor: 'pointer', marginBottom: '25px', transition: '0.2s' }}>
+                            <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({...editData, is_hidden: e.target.checked})} style={{ width: '22px', height: '22px', accentColor: '#eab308' }}/>
+                            <div style={{display: 'flex', flexDirection: 'column'}}>
+                                <span style={{ fontSize: '0.95rem', color: '#fff', fontWeight: 'bold' }}>👁️‍🗨️ Стелс-режим</span>
+                                <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>Сховати людину з табелів бригадирів</span>
+                            </div>
+                        </label>
+
+                        <div style={{ display: 'flex', gap: '10px' }}>
+                            <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ</button>
+                            <button className="action-btn" disabled={selectedWorker.system_role === 'super_admin'} style={{background: selectedWorker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px', fontSize: '1rem'}} onClick={handleDeleteWorker}>
+                                {selectedWorker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             <header className="director-header">
                 <div className="title-block">
                     <h1>КОМАНДНИЙ ЦЕНТР</h1>
@@ -484,7 +463,6 @@ export default function DirectorDashboard() {
 
             {error && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px', fontWeight: 'bold' }}>⚠️ {error}</div>}
 
-            {/* МЕТРИКИ */}
             <section className="metrics-grid">
                 <div className="metric-card">
                     <span className="metric-title">Друк Сьогодні</span>
@@ -500,7 +478,6 @@ export default function DirectorDashboard() {
                 </div>
             </section>
 
-            {/* СТАТУСИ ЗВІТІВ ТА МАТРИЦЯ */}
             <div className="dense-grid">
                 <div className="panel">
                     <h2 className="panel-title">📋 СТАТУСИ БРИГАДИРІВ</h2>
@@ -513,7 +490,7 @@ export default function DirectorDashboard() {
                                 </div>
                                 <div>
                                     {shift.status === 'closed' || shift.status === 'exported' ? <span className="badge success">✅ Здано</span> :
-                                        shift.status === 'draft' ? <span className="badge warning">✍️ Чернетка</span> :
+                                        shift.status === 'draft' ? <span className="badge warning">✍️ Чернетка (Відкрито)</span> :
                                             <span className="badge neutral">🔴 Не починав</span>}
 
                                     {shift.shift_id && shift.status !== 'not_started' && <button className="action-btn" style={{marginLeft: '10px'}} onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}>👁️</button>}
@@ -547,7 +524,6 @@ export default function DirectorDashboard() {
                 </div>
             </div>
 
-            {/* ПЕРСОНАЛ ТА ЯВКА */}
             <div className="panel">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
@@ -577,7 +553,10 @@ export default function DirectorDashboard() {
                                 <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end'}}>
                                     <div style={{display:'flex', flexDirection: 'column', gap: '4px'}}>
                                         <span className="w-spec">{getRoleLabel(w.specialization)}</span>
-                                        {marker && <span style={{fontSize: '0.75rem', color: '#71717a'}}>Відмітив: {marker}</span>}
+                                        {/* 🔥 НЕВИДИМИЙ КАРКАС ТРИМАЄ ВИСОТУ */}
+                                        <span style={{fontSize: '0.75rem', color: '#71717a', visibility: marker ? 'visible' : 'hidden'}}>
+                                            Відмітив: {marker || '—'}
+                                        </span>
                                     </div>
                                     {badge}
                                 </div>
@@ -586,7 +565,6 @@ export default function DirectorDashboard() {
                 </div>
             </div>
 
-            {/* ВИНЯТКИ (СТЕЛС-РЕЖИМ) */}
             {hiddenWorkers.length > 0 && (
                 <div className="panel hidden-list-panel">
                     <h2 className="panel-title">👁️‍🗨️ ВИНЯТКИ (ПРИХОВАНІ З ТАБЕЛІВ)</h2>
@@ -594,8 +572,12 @@ export default function DirectorDashboard() {
                         {hiddenWorkers.map(w => (
                             <div key={w.id} className="worker-card" style={{opacity: 0.6, borderColor: '#3f3f46'}} onClick={() => openWorkerModal(w)}>
                                 <div className="w-name" style={{color:'#a1a1aa'}}>{w.full_name}</div>
-                                <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginTop: '10px'}}>
-                                    <span className="w-spec">{getRoleLabel(w.specialization)}</span>
+                                <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end', marginTop: '10px'}}>
+                                    <div style={{display:'flex', flexDirection: 'column', gap: '4px'}}>
+                                        <span className="w-spec">{getRoleLabel(w.specialization)}</span>
+                                        {/* 🔥 Каркас потрібен і тут, щоб сітка була ідеальною */}
+                                        <span style={{fontSize: '0.75rem', visibility: 'hidden'}}>Відмітив: —</span>
+                                    </div>
                                     <span className="badge neutral">Стелс-режим</span>
                                 </div>
                             </div>
@@ -604,7 +586,6 @@ export default function DirectorDashboard() {
                 </div>
             )}
 
-            {/* ГЛОБАЛЬНІ СТАВКИ */}
             <div className="panel" style={{ marginTop: '25px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>💳 ГЛОБАЛЬНІ СТАВКИ (БАЗА ЗП)</h2>
