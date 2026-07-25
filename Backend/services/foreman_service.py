@@ -28,14 +28,8 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    # 🔥 ЖЕСТКО ВЫРЕЗАЕМ ДИРЕКТОРОВ И РУКОВОДСТВО ИЗ СПИСКА РАБОЧИХ
-    base_query = db.query(Worker).filter(
-        Worker.system_role != 'super_admin',
-        or_(
-            Worker.specialization.is_(None),
-            ~Worker.specialization.in_(['director', 'Директор', 'Керівник', 'super_admin'])
-        )
-    )
+
+    base_query = db.query(Worker).filter(Worker.is_hidden == False)
 
     spec = foreman.specialization
     if spec == "senior_welder":

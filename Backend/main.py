@@ -28,7 +28,8 @@ async def lifespan(app: FastAPI):
         "ALTER TABLE workers ADD COLUMN hourly_rate INTEGER DEFAULT 0;",
         "ALTER TABLE workers ADD COLUMN rate_solder INTEGER DEFAULT 0;",
         "ALTER TABLE workers ADD COLUMN rate_weld INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN rate_assemble INTEGER DEFAULT 0;"
+        "ALTER TABLE workers ADD COLUMN rate_assemble INTEGER DEFAULT 0;",
+        "ALTER TABLE workers ADD COLUMN is_hidden BOOLEAN DEFAULT FALSE;"
     ]
 
     with SessionLocal() as db:

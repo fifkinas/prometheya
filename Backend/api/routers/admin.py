@@ -26,6 +26,7 @@ class SpecUpdate(BaseModel):
     rate_solder: float = 0.0
     rate_weld: float = 0.0
     rate_assemble: float = 0.0
+    is_hidden: bool = False
 
 # ==========================================
 # 1. ЛІДЕРБОРД ТА УПРАВЛІННЯ ПРАЦІВНИКАМИ
@@ -34,12 +35,8 @@ class SpecUpdate(BaseModel):
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        workers = db.query(Worker).filter(
-            or_(
-                Worker.system_role.notin_(["sub_admin", "super_admin"]),
-                Worker.system_role.is_(None)
-            )
-        ).all()
+        # Виводимо взагалі ВСІХ (щоб ти теж був у своєму ж списку персоналу)
+        workers = db.query(Worker).all()
 
         today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -61,6 +58,8 @@ def get_leaderboard(db: Session = Depends(get_db)):
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
                 "specialization": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "",
+                "system_role": w.system_role,
+                "is_hidden": getattr(w, "is_hidden", False), # 🔥 ДОБАВИЛИ
                 "today_total": logs_dict.get(w.id, 0)
             }
             for w in workers
@@ -87,12 +86,13 @@ def update_worker_specialization(
 
     worker.specialization = data.specialization if data.specialization else None
 
-    # Только super_admin может менять финансовые ставки
+    # Только super_admin может менять финансовые ставки и скрывать людей
     if current_user.system_role == "super_admin":
         worker.hourly_rate = data.hourly_rate
         worker.rate_solder = data.rate_solder
         worker.rate_weld = data.rate_weld
         worker.rate_assemble = data.rate_assemble
+        worker.is_hidden = data.is_hidden
 
     db.commit()
     return {"status": "success"}
@@ -110,6 +110,10 @@ def delete_worker(
     if worker.id == current_user.id:
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
 
+    # 🔥 БРОНЯ СОЗДАТЕЛЯ: СЕРВЕР ВІДХИЛИТЬ ЗАПИТ
+    if worker.system_role == "super_admin":
+        raise HTTPException(status_code=403, detail="Неможливо видалити Головного Адміністратора (творця)!")
+
     try:
         db.query(Attendance).filter(Attendance.worker_id == worker.id).delete()
         db.query(WorkLog).filter(WorkLog.worker_id == worker.id).delete()
@@ -123,7 +127,7 @@ def delete_worker(
     except Exception as e:
         db.rollback()
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника. Деталі в логах сервера.")
+        raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
 
 # ==========================================
 # 2. ЕКСПОРТ В EXCEL (ДЛЯ ЗАВАНТАЖЕННЯ ЗВІТІВ)

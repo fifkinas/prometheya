@@ -71,10 +71,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
     const safeWorkers = useMemo(() => {
         const arr = Array.isArray(localWorkers) ? localWorkers : [];
-        return arr.filter(w => {
-            if (!w) return false;
-            return getWorkerSpec(w) !== 'Директор' && w.system_role !== 'super_admin';
-        });
+        return arr;
     }, [localWorkers]);
 
     const safeOrders = useMemo(() => Array.isArray(localOrders) ? localOrders : [], [localOrders]);

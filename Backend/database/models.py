@@ -28,6 +28,7 @@ class Worker(Base):
     rate_solder = Column(Integer, default=0)
     rate_weld = Column(Integer, default=0)
     rate_assemble = Column(Integer, default=0)
+    is_hidden = Column(Boolean, default=False)
 
 
 class ProductionOrder(Base):
