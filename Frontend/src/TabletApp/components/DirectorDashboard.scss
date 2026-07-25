@@ -5,7 +5,7 @@
   min-height: 100vh;
   background-color: var(--bg-base, #09090b);
   color: var(--text-main, #ffffff);
-  padding: 25px 35px; /* Було 40px 50px - стиснули для вміщення */
+  padding: 25px 35px;
   font-family: 'Inter', system-ui, sans-serif;
   box-sizing: border-box;
 
@@ -33,7 +33,7 @@
 
   .title-block {
     h1 {
-      font-size: 2rem; /* Було 2.8rem - зробили акуратніше */
+      font-size: 2rem;
       font-weight: 900;
       margin: 0;
       background: linear-gradient(135deg, #eab308 0%, #facc15 100%);
@@ -50,7 +50,7 @@
     background: var(--bg-card, #18181b);
     color: var(--text-main, #fff);
     border: 1px solid var(--border-main, #3f3f46);
-    padding: 10px 20px; /* Стиснуто */
+    padding: 10px 20px;
     border-radius: 10px;
     font-weight: bold;
     font-size: 0.95rem;
@@ -82,7 +82,7 @@
   background: var(--bg-card, #18181b);
   border: 1px solid var(--border-main, #27272a);
   border-radius: 16px;
-  padding: 15px 25px; /* Стиснуто */
+  padding: 15px 25px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -104,7 +104,7 @@
   }
 
   .metric-value {
-    font-size: 2.5rem; /* Було 4rem */
+    font-size: 2.5rem;
     font-weight: 900;
     line-height: 1;
     margin: 0;
@@ -162,7 +162,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 280px; /* Жорстке обмеження висоти зі скролом */
+  max-height: 280px;
   overflow-y: auto;
   padding-right: 8px;
 
@@ -175,7 +175,7 @@
   justify-content: space-between;
   align-items: center;
   background: var(--bg-base, #09090b);
-  padding: 12px 18px; /* Стиснуто */
+  padding: 12px 18px;
   border-radius: 12px;
   border: 1px solid var(--border-main, #27272a);
   transition: background 0.2s, border-color 0.2s;
@@ -277,7 +277,7 @@
 
 .modal-content {
   background: #18181b;
-  border: 1px solid #eab308; /* Золота рамка для акценту */
+  border: 1px solid #eab308;
   border-radius: 20px;
   padding: 25px;
   width: 100%;
@@ -314,7 +314,7 @@
 }
 
 /* =========================================
-   АНІМАЦІЇ
+   АНІМАЦІЇ ТА ФІКСИ ІНПУТІВ
    ========================================= */
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(20px); }
@@ -331,4 +331,14 @@
 @keyframes modalScale {
   0% { opacity: 0; transform: scale(0.9) translateY(10px); }
   100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+/* 🔥 ФІКС УРОДЛИВИХ СТРІЛОЧОК В ІНПУТАХ */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
 }

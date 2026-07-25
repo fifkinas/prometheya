@@ -6,29 +6,59 @@ import { usePersistentState } from '@/hooks/usePersistentState';
 import './DirectorDashboard.scss';
 
 const ROLE_PRIORITY: Record<string, number> = {
-    'director': 1, 'super_admin': 2, 'sub_admin': 3, 'shift_supervisor': 4,
+    'director': 1, 'super_admin': 2, 'shift_supervisor': 3, 'sub_admin': 4,
     'group_leader': 5, 'product_engineer': 6, 'industrial_engineer': 7,
     'senior_solderer': 8, 'senior_welder': 9, 'solderer': 10,
     'welder': 11, 'assembler': 12, 'preparator': 13,
     'feeder': 14, 'packer': 15, 'handyman': 16, 'trainee': 17, 'student': 18
 };
 
+// 🔥 ДОБАВЛЕНЫ АБСОЛЮТНО ВСЕ РОЛИ
 const SPECIALIZATIONS = [
-    { value: '', label: '-- Без спеціальності --' },
-    { value: 'handyman', label: 'Різноробочий' },
+    { value: '', label: 'Без посади' },
+    { value: 'director', label: 'Директор' },
+    { value: 'super_admin', label: 'Керівник' },
+    { value: 'shift_supervisor', label: 'Керівник зміни' },
+    { value: 'sub_admin', label: 'Бригадир' },
+    { value: 'group_leader', label: 'Груп лідер' },
+    { value: 'product_engineer', label: 'Продукт інженер' },
+    { value: 'industrial_engineer', label: 'Індастріал інженер' },
+    { value: 'senior_solderer', label: 'Старший пайщик' },
+    { value: 'senior_welder', label: 'Старший сварщик' },
     { value: 'solderer', label: 'Пайщик' },
     { value: 'welder', label: 'Сварщик' },
-    { value: 'packer', label: 'Упаковщик' },
+    { value: 'assembler', label: 'Оператор позиції комплектування' },
     { value: 'preparator', label: 'Препаратор' },
     { value: 'feeder', label: 'Фідер' },
-    { value: 'assembler', label: 'Оператор позиції комплектування' },
-    { value: 'student', label: 'Студент' },
+    { value: 'packer', label: 'Упаковщик' },
+    { value: 'handyman', label: 'Різноробочий' },
     { value: 'trainee', label: 'Стажер' },
-    { value: 'director', label: 'Директор' },
-    { value: 'sub_admin', label: 'Бригадир' }
+    { value: 'student', label: 'Студент' }
 ];
 
-const getRoleLabel = (val: string) => SPECIALIZATIONS.find(s => s.value === val)?.label || 'Без посади';
+// 🔥 УМНЫЙ НОРМАЛИЗАТОР (Понимает и русские, и английские слова из БД)
+const normalizeRoleKey = (dbVal: string | null | undefined) => {
+    if (!dbVal) return '';
+    const safeVal = dbVal.trim().toLowerCase();
+    const foundByValue = SPECIALIZATIONS.find(s => s.value.toLowerCase() === safeVal);
+    if (foundByValue) return foundByValue.value;
+    const foundByLabel = SPECIALIZATIONS.find(s => s.label.toLowerCase() === safeVal);
+    if (foundByLabel) return foundByLabel.value;
+    return '';
+};
+
+const getRoleLabel = (val: string | null | undefined) => {
+    const key = normalizeRoleKey(val);
+    return SPECIALIZATIONS.find(s => s.value === key)?.label || 'Без посади';
+};
+
+// 🔥 ФОРМАТТЕР ВРЕМЕНИ (Если ровно 9 часов, то пишет "9г" без "0хв")
+const formatTime = (h: number, m: number) => {
+    if (h > 0 && m > 0) return `${h}г ${m}хв`;
+    if (h > 0) return `${h}г`;
+    if (m > 0) return `${m}хв`;
+    return '0г';
+};
 
 export default function DirectorDashboard() {
     const navigate = useNavigate();
@@ -45,16 +75,20 @@ export default function DirectorDashboard() {
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
-    const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false); // 🔥 НОВЫЙ ФИЛЬТР
+    const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
 
+    // Досье
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
-    const [showPersonalRates, setShowPersonalRates] = useState(false); // 🔥 СВОРАЧИВАНИЕ ФИНАНСОВ
+    const [showPersonalRates, setShowPersonalRates] = useState(false);
+    const [modalError, setModalError] = useState<string | null>(null);
 
+    // ЗП Калькулятор
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
     const [salaryEnd, setSalaryEnd] = useState<string>('');
     const [isDownloading, setIsDownloading] = useState(false);
+    const [salaryError, setSalaryError] = useState<string | null>(null);
 
     const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
@@ -69,7 +103,6 @@ export default function DirectorDashboard() {
                 if (data.status === 'success' && data.role === 'super_admin') {
                     setAdminCode(data.worker_id);
                 } else {
-                    alert('⛔ У доступі відмовлено. Тільки для Директора.');
                     navigate('/');
                 }
             })
@@ -116,8 +149,9 @@ export default function DirectorDashboard() {
     };
 
     const downloadSalaryReport = async () => {
+        setSalaryError(null);
         if (!salaryStart || !salaryEnd) {
-            alert("Оберіть початкову та кінцеву дати!");
+            setSalaryError("Оберіть початкову та кінцеву дати!");
             return;
         }
         setIsDownloading(true);
@@ -128,8 +162,7 @@ export default function DirectorDashboard() {
 
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
-                alert(`❌ Помилка: ${errData.detail || "Немає закритих змін за цей період"}`);
-                return;
+                throw new Error(errData.detail || `Немає закритих змін саме за обрані дати (${salaryStart} — ${salaryEnd}).`);
             }
 
             const blob = await res.blob();
@@ -142,7 +175,7 @@ export default function DirectorDashboard() {
             link.remove();
             setShowSalaryModal(false);
         } catch (e: any) {
-            alert(`Помилка: ${e.message}`);
+            setSalaryError(`❌ Помилка: ${e.message}`);
         } finally {
             setIsDownloading(false);
         }
@@ -155,17 +188,20 @@ export default function DirectorDashboard() {
     };
 
     const openWorkerModal = (w: any) => {
+        setModalError(null);
         setSelectedWorker(w);
-        setEditData(w);
-        setShowPersonalRates(false); // Сбрасываем спойлер при открытии нового досье
+        // Применяем нормализатор, чтобы выпадающий список сразу видел правильный ключ
+        setEditData({ ...w, specialization: normalizeRoleKey(w.specialization) });
+        setShowPersonalRates(false);
     };
 
     const handleSaveWorker = async () => {
+        setModalError(null);
         try {
             const res = await fetch(`/api/v1/admin/worker/${editData.id}/specialization`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': adminCode! },
                 body: JSON.stringify({
-                    unique_code: editData.unique_code, // 🔥 ТЕПЕРЬ СОХРАНЯЕМ ID
+                    unique_code: editData.unique_code,
                     specialization: editData.specialization || '',
                     hourly_rate: editData.hourly_rate || 0,
                     rate_solder: editData.rate_solder || 0,
@@ -179,14 +215,15 @@ export default function DirectorDashboard() {
                 loadData();
             } else {
                 const errData = await res.json();
-                alert(`❌ Помилка: ${errData.detail}`);
+                setModalError(`❌ Помилка: ${errData.detail}`);
             }
-        } catch (e) { alert("Помилка з'єднання"); }
+        } catch (e) { setModalError("Помилка з'єднання з сервером"); }
     };
 
     const handleDeleteWorker = async () => {
+        setModalError(null);
         if (selectedWorker.system_role === 'super_admin') {
-            alert("🛡️ Системна відмова: Неможливо видалити Творця.");
+            setModalError("🛡️ Системна відмова: Неможливо видалити Творця.");
             return;
         }
         if (!window.confirm(`⚠️ ВИ ВПЕВНЕНІ? Ви назавжди видалите працівника ${selectedWorker.full_name}?`)) return;
@@ -196,11 +233,13 @@ export default function DirectorDashboard() {
             if (res.ok) {
                 setSelectedWorker(null);
                 loadData();
-            } else alert('Помилка видалення!');
-        } catch (e) { alert('Помилка сервера'); }
+            } else {
+                setModalError('❌ Помилка видалення!');
+            }
+        } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
-    // ФІЛЬТРАЦІЯ
+    // 🔥 СУПЕР-СОРТИРОВКА: ОТМЕЧЕННЫЕ ВЗЛЕТАЮТ НАВЕРХ
     const filteredActiveWorkers = useMemo(() => {
         let res = workers.filter(w => !w.is_hidden);
 
@@ -209,31 +248,49 @@ export default function DirectorDashboard() {
             res = res.filter(w => w.full_name.toLowerCase().includes(query) || w.unique_code.includes(query));
         }
         if (selectedSpec) {
-            res = res.filter(w => w.specialization === selectedSpec);
+            res = res.filter(w => normalizeRoleKey(w.specialization) === selectedSpec);
         }
-        // 🔥 ФИЛЬТР ПО ПЕРСОНАЛЬНОЙ СТАВКЕ
         if (onlyWithPersonalRate) {
             res = res.filter(w => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
         }
 
         return res.sort((a, b) => {
-            const priorityA = ROLE_PRIORITY[a.specialization] || 99;
-            const priorityB = ROLE_PRIORITY[b.specialization] || 99;
+            const recordA = liveAttendance.find(la => la.worker_name === a.full_name);
+            const recordB = liveAttendance.find(la => la.worker_name === b.full_name);
+            const isMarkedA = recordA && recordA.marks.length > 0 ? 1 : 0;
+            const isMarkedB = recordB && recordB.marks.length > 0 ? 1 : 0;
+
+            // Отмеченные поднимаются наверх
+            if (isMarkedA !== isMarkedB) return isMarkedB - isMarkedA;
+
+            const priorityA = ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99;
+            const priorityB = ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99;
             if (priorityA !== priorityB) return priorityA - priorityB;
+
             return a.full_name.localeCompare(b.full_name);
         });
-    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate]);
+    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, liveAttendance]);
 
     const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
-    const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => w.specialization).filter(Boolean))), [workers]);
+    const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
+    // 🔥 СТАТУС В КАРТОЧКЕ И ИМЯ БРИГАДИРА
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find(la => la.worker_name === workerName);
-        if (!record) return <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>;
-        if (record.has_conflict) return <span className="badge error">⚠️ КОНФЛІКТ</span>;
+        if (!record || record.marks.length === 0) {
+            return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
+        }
+        if (record.has_conflict) {
+            return { badge: <span className="badge error">⚠️ КОНФЛІКТ</span>, marker: 'Декілька бригадирів' };
+        }
 
         const mark = record.marks[0];
-        return mark.is_present ? <span className="badge success">{mark.hours}г {mark.minutes}хв</span> : <span className="badge error">ВІДСУТНІЙ</span>;
+        const timeStr = formatTime(mark.hours, mark.minutes);
+        const badge = mark.is_present
+            ? <span className="badge success">{timeStr}</span>
+            : <span className="badge error">ВІДСУТНІЙ</span>;
+
+        return { badge, marker: mark.foreman };
     };
 
     if (isCheckingAuth || isLoading) return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
@@ -249,14 +306,20 @@ export default function DirectorDashboard() {
                         <h2 style={{ color: '#fff', marginTop: 0, textTransform: 'uppercase' }}>Розрахунок ЗП</h2>
                         <p style={{ color: '#a1a1aa', marginBottom: '25px', fontSize: '0.9rem' }}>Використовуються глобальні ставки ({rateHigh}₴ / {rateLow}₴)</p>
 
+                        {salaryError && (
+                            <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '20px', fontWeight: 'bold', fontSize: '0.9rem', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                                {salaryError}
+                            </div>
+                        )}
+
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '25px' }}>
                             <div style={{ textAlign: 'left' }}>
                                 <span className="modal-label">ПОЧАТКОВА ДАТА:</span>
-                                <input type="date" className="modal-input" value={salaryStart} onChange={e => setSalaryStart(e.target.value)} />
+                                <input type="date" className="modal-input" value={salaryStart} onChange={e => { setSalaryStart(e.target.value); setSalaryError(null); }} />
                             </div>
                             <div style={{ textAlign: 'left' }}>
                                 <span className="modal-label">КІНЦЕВА ДАТА:</span>
-                                <input type="date" className="modal-input" value={salaryEnd} onChange={e => setSalaryEnd(e.target.value)} />
+                                <input type="date" className="modal-input" value={salaryEnd} onChange={e => { setSalaryEnd(e.target.value); setSalaryError(null); }} />
                             </div>
                         </div>
                         <button onClick={downloadSalaryReport} disabled={isDownloading} className="action-btn" style={{ background: '#10b981', width: '100%', padding: '15px', marginBottom: '10px' }}>
@@ -268,77 +331,115 @@ export default function DirectorDashboard() {
             )}
 
             {/* МОДАЛКА ДОСЬЄ ПРАЦІВНИКА */}
-            {selectedWorker && editData && (
-                <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
-                    <div className="modal-content" onClick={e => e.stopPropagation()}>
-                        <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>🕵️‍♂️ ДОСЬЄ: {selectedWorker.full_name}</span>
-                            <span style={{cursor: 'pointer', color: '#71717a'}} onClick={() => setSelectedWorker(null)}>✕</span>
-                        </h2>
+            {selectedWorker && editData && (() => {
+                const attRecord = liveAttendance.find(la => la.worker_name === selectedWorker.full_name);
+                const shiftStat = liveShifts.find(s => s.foreman_id === selectedWorker.id);
 
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
-                            <div>
-                                {/* 🔥 РЕДАКТИРУЕМЫЙ ID С КАРАНДАШОМ */}
-                                <span className="modal-label">ID-код ✎</span>
-                                <input className="modal-input" style={{borderColor: '#eab308', color: '#eab308', fontWeight: '900'}} value={editData.unique_code} onChange={e => setEditData({...editData, unique_code: e.target.value})} />
-                            </div>
-                            <div>
-                                <span className="modal-label">Посада</span>
-                                <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({...editData, specialization: e.target.value})}>
-                                    {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                                </select>
-                            </div>
-                        </div>
+                return (
+                    <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
+                        <div className="modal-content" onClick={e => e.stopPropagation()}>
 
-                        {selectedWorker.system_role === 'sub_admin' && (
-                            <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)' }}>
-                                <strong style={{color:'#60a5fa'}}>СТАТУС ЗВІТУ НА СЬОГОДНІ:</strong><br/>
-                                {(() => {
-                                    const shiftStat = liveShifts.find(s => s.foreman_id === selectedWorker.id)?.status;
-                                    if (shiftStat === 'closed' || shiftStat === 'exported') return <span style={{color: '#10b981', fontWeight: 'bold'}}>✅ Успішно здано</span>;
-                                    if (shiftStat === 'draft') return <span style={{color: '#eab308', fontWeight: 'bold'}}>⏳ Чернетка (Відкрито)</span>;
-                                    return <span style={{color: '#ef4444', fontWeight: 'bold'}}>🔴 Не починав</span>;
-                                })()}
-                            </div>
-                        )}
-
-                        {/* 🔥 СВОРАЧИВАЕМЫЙ БЛОК ПЕРСОНАЛЬНОЙ ЗП */}
-                        <div style={{ background: '#09090b', padding: '12px', borderRadius: '10px', marginBottom: '20px', border: '1px solid #27272a' }}>
-                            <div
-                                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', paddingBottom: showPersonalRates ? '10px' : '0', borderBottom: showPersonalRates ? '1px solid #27272a' : 'none', marginBottom: showPersonalRates ? '10px' : '0' }}
-                                onClick={() => setShowPersonalRates(!showPersonalRates)}
-                            >
-                                <span className="modal-label" style={{color: '#eab308', margin: 0}}>💳 Персональні фінанси (грн)</span>
-                                <span style={{color: '#a1a1aa', fontSize: '1.2rem'}}>{showPersonalRates ? '▲' : '▼'}</span>
-                            </div>
-
-                            {showPersonalRates && (
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>Годинна ставка:</small> <input type="number" className="modal-input" value={editData.hourly_rate ?? 0} onChange={e => setEditData({...editData, hourly_rate: Number(e.target.value)})} /></div>
-                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Пайку:</small> <input type="number" className="modal-input" value={editData.rate_solder ?? 0} onChange={e => setEditData({...editData, rate_solder: Number(e.target.value)})} /></div>
-                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Сварку:</small> <input type="number" className="modal-input" value={editData.rate_weld ?? 0} onChange={e => setEditData({...editData, rate_weld: Number(e.target.value)})} /></div>
-                                    <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Збірку:</small> <input type="number" className="modal-input" value={editData.rate_assemble ?? 0} onChange={e => setEditData({...editData, rate_assemble: Number(e.target.value)})} /></div>
+                            {modalError && (
+                                <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontWeight: 'bold', fontSize: '0.9rem', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
+                                    {modalError}
                                 </div>
                             )}
-                        </div>
 
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#27272a', padding: '12px', borderRadius: '10px', cursor: 'pointer', marginBottom: '25px', transition: '0.2s' }}>
-                            <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({...editData, is_hidden: e.target.checked})} style={{ width: '22px', height: '22px', accentColor: '#eab308' }}/>
-                            <div style={{display: 'flex', flexDirection: 'column'}}>
-                                <span style={{ fontSize: '0.95rem', color: '#fff', fontWeight: 'bold' }}>👁️‍🗨️ Стелс-режим</span>
-                                <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>Сховати людину з табелів бригадирів</span>
+                            <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
+                                <span>🕵️‍♂️ ДОСЬЄ: {selectedWorker.full_name}</span>
+                                <span style={{cursor: 'pointer', color: '#71717a'}} onClick={() => setSelectedWorker(null)}>✕</span>
+                            </h2>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
+                                <div>
+                                    <span className="modal-label">ID-код <span style={{color:'#eab308'}}>✎</span></span>
+                                    <input className="modal-input" style={{borderColor: '#eab308', color: '#eab308', fontWeight: '900'}} value={editData.unique_code} onChange={e => setEditData({...editData, unique_code: e.target.value})} />
+                                </div>
+                                <div>
+                                    <span className="modal-label">Посада</span>
+                                    <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({...editData, specialization: e.target.value})}>
+                                        {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                    </select>
+                                </div>
                             </div>
-                        </label>
 
-                        <div style={{ display: 'flex', gap: '10px' }}>
-                            <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ</button>
-                            <button className="action-btn" disabled={selectedWorker.system_role === 'super_admin'} style={{background: selectedWorker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px', fontSize: '1rem'}} onClick={handleDeleteWorker}>
-                                {selectedWorker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}
-                            </button>
+                            {/* 🔥 БЛОК 1: ІСТОРІЯ ВІДМІТОК */}
+                            <div style={{ background: '#18181b', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid #27272a' }}>
+                                <span className="modal-label" style={{color: '#60a5fa'}}>📋 Історія відміток (Сьогодні)</span>
+                                {attRecord && attRecord.marks.length > 0 ? (
+                                    <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
+                                        {attRecord.marks.map((m: any, i: number) => (
+                                            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${m.is_present ? '#10b981' : '#ef4444'}` }}>
+                                                <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{m.foreman}</span>
+                                                <span style={{color: m.is_present ? '#10b981' : '#ef4444', fontWeight: 'bold', fontSize: '0.85rem'}}>
+                                                {m.is_present ? `Є (${formatTime(m.hours, m.minutes)})` : 'Відсутній'}
+                                            </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div style={{color: '#71717a', fontSize: '0.85rem', fontStyle: 'italic'}}>Ніхто з бригадирів ще не відмітив працівника.</div>
+                                )}
+                            </div>
+
+                            {/* 🔥 БЛОК 2: ЯКЩО ЦЕ БРИГАДИР -> КНОПКА ЗВІТУ */}
+                            {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin') && (
+                                <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div>
+                                        <strong style={{color:'#60a5fa'}}>СТАТУС ЗВІТУ СЬОГОДНІ:</strong><br/>
+                                        {shiftStat?.status === 'closed' || shiftStat?.status === 'exported'
+                                            ? <span style={{color: '#10b981', fontWeight: 'bold'}}>✅ Здано ({shiftStat.submitted_at})</span>
+                                            : shiftStat?.status === 'draft' ? <span style={{color: '#eab308', fontWeight: 'bold'}}>✍️ Чернетка (В роботі)</span>
+                                                : <span style={{color: '#ef4444', fontWeight: 'bold'}}>🔴 Не починав</span>}
+                                    </div>
+                                    {shiftStat?.shift_id && shiftStat.status !== 'not_started' && (
+                                        <button
+                                            className="action-btn"
+                                            style={{padding: '8px 12px', fontSize: '0.85rem'}}
+                                            onClick={() => navigate(`/read-only-shift/${shiftStat.shift_id}`)}
+                                        >
+                                            👁️ ПЕРЕГЛЯНУТИ
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            <div style={{ background: '#09090b', padding: '12px', borderRadius: '10px', marginBottom: '20px', border: '1px solid #27272a' }}>
+                                <div
+                                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', paddingBottom: showPersonalRates ? '10px' : '0', borderBottom: showPersonalRates ? '1px solid #27272a' : 'none', marginBottom: showPersonalRates ? '10px' : '0' }}
+                                    onClick={() => setShowPersonalRates(!showPersonalRates)}
+                                >
+                                    <span className="modal-label" style={{color: '#eab308', margin: 0}}>💳 Персональні фінанси (грн)</span>
+                                    <span style={{color: '#a1a1aa', fontSize: '1.2rem'}}>{showPersonalRates ? '▲' : '▼'}</span>
+                                </div>
+
+                                {showPersonalRates && (
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', animation: 'fadeIn 0.2s ease-out' }}>
+                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>Годинна ставка:</small> <input type="number" className="modal-input" value={editData.hourly_rate ?? 0} onChange={e => setEditData({...editData, hourly_rate: Number(e.target.value)})} /></div>
+                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Пайку:</small> <input type="number" className="modal-input" value={editData.rate_solder ?? 0} onChange={e => setEditData({...editData, rate_solder: Number(e.target.value)})} /></div>
+                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Сварку:</small> <input type="number" className="modal-input" value={editData.rate_weld ?? 0} onChange={e => setEditData({...editData, rate_weld: Number(e.target.value)})} /></div>
+                                        <div><small style={{color:'#71717a', fontWeight: 'bold'}}>За 1 Збірку:</small> <input type="number" className="modal-input" value={editData.rate_assemble ?? 0} onChange={e => setEditData({...editData, rate_assemble: Number(e.target.value)})} /></div>
+                                    </div>
+                                )}
+                            </div>
+
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#27272a', padding: '12px', borderRadius: '10px', cursor: 'pointer', marginBottom: '25px', transition: '0.2s' }}>
+                                <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({...editData, is_hidden: e.target.checked})} style={{ width: '22px', height: '22px', accentColor: '#eab308' }}/>
+                                <div style={{display: 'flex', flexDirection: 'column'}}>
+                                    <span style={{ fontSize: '0.95rem', color: '#fff', fontWeight: 'bold' }}>👁️‍🗨️ Стелс-режим</span>
+                                    <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>Сховати людину з табелів бригадирів</span>
+                                </div>
+                            </label>
+
+                            <div style={{ display: 'flex', gap: '10px' }}>
+                                <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ</button>
+                                <button className="action-btn" disabled={selectedWorker.system_role === 'super_admin'} style={{background: selectedWorker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px', fontSize: '1rem'}} onClick={handleDeleteWorker}>
+                                    {selectedWorker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
-            )}
+                )})}
 
             {/* ШАПКА */}
             <header className="director-header">
@@ -378,15 +479,14 @@ export default function DirectorDashboard() {
                             <div key={shift.foreman_id} className="dense-item">
                                 <div>
                                     <div className="name">{shift.foreman_name}</div>
-                                    <div className="subtext">{shift.submitted_at !== '-' ? `Оновлено: ${shift.submitted_at}` : 'Не здано'}</div>
+                                    <div className="subtext">{shift.submitted_at !== '-' ? `Оновлено: ${shift.submitted_at}` : 'Оновлень немає'}</div>
                                 </div>
                                 <div>
-                                    {/* 🔥 ИСПРАВЛЕНЫ СТАТУСЫ */}
                                     {shift.status === 'closed' || shift.status === 'exported' ? <span className="badge success">✅ Здано</span> :
-                                        shift.status === 'draft' ? <span className="badge warning">⏳ Чернетка</span> :
+                                        shift.status === 'draft' ? <span className="badge warning">✍️ Чернетка (Відкрито)</span> :
                                             <span className="badge neutral">🔴 Не починав</span>}
 
-                                    {shift.shift_id && <button className="action-btn" style={{marginLeft: '10px'}} onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}>👁️</button>}
+                                    {shift.shift_id && shift.status !== 'not_started' && <button className="action-btn" style={{marginLeft: '10px'}} onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}>👁️</button>}
                                 </div>
                             </div>
                         ))}
@@ -417,19 +517,16 @@ export default function DirectorDashboard() {
                 </div>
             </div>
 
-            {/* ПЕРСОНАЛ ТА ЯВКА (ЄДИНА СІТКА) */}
+            {/* ПЕРСОНАЛ ТА ЯВКА */}
             <div className="panel">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
 
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-
-                        {/* 🔥 НОВЫЙ ФИЛЬТР ПО ПЕРСОНАЛЬНОЙ СТАВКЕ */}
                         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#eab308', fontWeight: 'bold', fontSize: '0.85rem', cursor: 'pointer', marginRight: '10px' }}>
-                            <input type="checkbox" checked={onlyWithPersonalRate} onChange={e => setOnlyWithPersonalRate(e.target.checked)} style={{accentColor: '#eab308'}}/>
-                            💰 Тільки з перс. ставкою
+                            <input type="checkbox" checked={onlyWithPersonalRate} onChange={e => setOnlyWithPersonalRate(e.target.checked)} style={{accentColor: '#eab308', width: '18px', height: '18px'}}/>
+                            💰 З перс. ставкою
                         </label>
-
                         <input type="date" value={attDate} onChange={e => setAttDate(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46', outline: 'none', fontWeight: 'bold' }} />
                         <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46', outline: 'none', fontWeight: 'bold' }}>
                             <option value="">Всі посади</option>
@@ -440,18 +537,22 @@ export default function DirectorDashboard() {
                 </div>
 
                 <div className="workers-grid">
-                    {filteredActiveWorkers.length > 0 ? filteredActiveWorkers.map(w => (
-                        <div key={w.id} className="worker-card" onClick={() => openWorkerModal(w)}>
-                            <div style={{display:'flex', justifyContent:'space-between', marginBottom:'10px'}}>
-                                <div className="w-name" title={w.full_name}>{w.full_name}</div>
+                    {filteredActiveWorkers.length > 0 ? filteredActiveWorkers.map(w => {
+                        const { badge, marker } = getAttendanceStatus(w.full_name);
+                        return (
+                            <div key={w.id} className="worker-card" onClick={() => openWorkerModal(w)}>
+                                <div style={{display:'flex', justifyContent:'space-between', marginBottom:'10px'}}>
+                                    <div className="w-name" title={w.full_name}>{w.full_name}</div>
+                                </div>
+                                <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end'}}>
+                                    <div style={{display:'flex', flexDirection: 'column', gap: '4px'}}>
+                                        <span className="w-spec">{getRoleLabel(w.specialization)}</span>
+                                        {marker && <span style={{fontSize: '0.75rem', color: '#71717a'}}>Відмітив: {marker}</span>}
+                                    </div>
+                                    {badge}
+                                </div>
                             </div>
-                            <div style={{display:'flex', justifyContent:'space-between', alignItems:'center'}}>
-                                {/* 🔥 КРАСИВЫЙ ПЕРЕВОД СПЕЦИАЛЬНОСТИ */}
-                                <span className="w-spec">{getRoleLabel(w.specialization)}</span>
-                                {getAttendanceStatus(w.full_name)}
-                            </div>
-                        </div>
-                    )) : <div style={{ color: '#71717a', padding: '10px' }}>Співробітників не знайдено</div>}
+                        )}) : <div style={{ color: '#71717a', padding: '10px' }}>Співробітників не знайдено</div>}
                 </div>
             </div>
 
@@ -473,7 +574,7 @@ export default function DirectorDashboard() {
                 </div>
             )}
 
-            {/* 🔥 ГЛОБАЛЬНІ СТАВКИ ПЕРЕНЕСЕНЫ В САМЫЙ НИЗ */}
+            {/* ГЛОБАЛЬНІ СТАВКИ */}
             <div className="panel" style={{ marginTop: '25px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>💳 ГЛОБАЛЬНІ СТАВКИ (БАЗА ЗП)</h2>
