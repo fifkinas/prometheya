@@ -21,6 +21,7 @@ from services.excel_service import KYIV_TZ, create_excel_response, generate_shif
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 class SpecUpdate(BaseModel):
+    unique_code: str
     specialization: str
     hourly_rate: float = 0.0
     rate_solder: float = 0.0
@@ -57,9 +58,13 @@ def get_leaderboard(db: Session = Depends(get_db)):
                 "id": w.id,
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
-                "specialization": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "",
+                "specialization": w.specialization if w.specialization else "", # 🔥 ТЕПЕРЬ СЫРОЙ КЛЮЧ
                 "system_role": w.system_role,
-                "is_hidden": getattr(w, "is_hidden", False), # 🔥 ДОБАВИЛИ
+                "is_hidden": getattr(w, "is_hidden", False),
+                "hourly_rate": getattr(w, "hourly_rate", 0),
+                "rate_solder": getattr(w, "rate_solder", 0),
+                "rate_weld": getattr(w, "rate_weld", 0),
+                "rate_assemble": getattr(w, "rate_assemble", 0),
                 "today_total": logs_dict.get(w.id, 0)
             }
             for w in workers
@@ -86,8 +91,16 @@ def update_worker_specialization(
 
     worker.specialization = data.specialization if data.specialization else None
 
-    # Только super_admin может менять финансовые ставки и скрывать людей
+    # Только super_admin может менять финансовые ставки, скрывать людей и менять ID
     if current_user.system_role == "super_admin":
+
+        # Проверка: если директор меняет ID, проверяем, не занят ли он
+        if data.unique_code and data.unique_code != worker.unique_code:
+            conflict = db.query(Worker).filter(Worker.unique_code == data.unique_code).first()
+            if conflict:
+                raise HTTPException(status_code=400, detail=f"ID {data.unique_code} вже зайнятий!")
+            worker.unique_code = data.unique_code
+
         worker.hourly_rate = data.hourly_rate
         worker.rate_solder = data.rate_solder
         worker.rate_weld = data.rate_weld
@@ -96,7 +109,6 @@ def update_worker_specialization(
 
     db.commit()
     return {"status": "success"}
-
 @router.delete("/worker/{worker_id}")
 def delete_worker(
         worker_id: int,
