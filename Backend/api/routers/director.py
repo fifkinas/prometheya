@@ -197,4 +197,5 @@ async def export_salary_report(
     df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
     df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
 
-    return await create_excel_response(df, f"Зарплати_{start_date}_до_{end_date}")
+    safe_filename = f"Salary_Report_{start_date}_to_{end_date}"
+    return await create_excel_response(df, safe_filename)

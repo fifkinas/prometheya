@@ -13,7 +13,6 @@ const ROLE_PRIORITY: Record<string, number> = {
     'feeder': 14, 'packer': 15, 'handyman': 16, 'trainee': 17, 'student': 18
 };
 
-// 🔥 ДОБАВЛЕНЫ АБСОЛЮТНО ВСЕ РОЛИ
 const SPECIALIZATIONS = [
     { value: '', label: 'Без посади' },
     { value: 'director', label: 'Директор' },
@@ -36,7 +35,7 @@ const SPECIALIZATIONS = [
     { value: 'student', label: 'Студент' }
 ];
 
-// 🔥 УМНЫЙ НОРМАЛИЗАТОР (Понимает и русские, и английские слова из БД)
+// 🔥 СУПЕР-НОРМАЛІЗАТОР (Розпізнає старі російські записи з БД та конвертує їх)
 const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (!dbVal) return '';
     const safeVal = dbVal.trim().toLowerCase();
@@ -44,15 +43,17 @@ const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (foundByValue) return foundByValue.value;
     const foundByLabel = SPECIALIZATIONS.find(s => s.label.toLowerCase() === safeVal);
     if (foundByLabel) return foundByLabel.value;
-    return '';
+    return dbVal; // Якщо взагалі невідома фігня, повертаємо як є, щоб не було "Без посади"
 };
 
 const getRoleLabel = (val: string | null | undefined) => {
+    if (!val) return 'Без посади';
     const key = normalizeRoleKey(val);
-    return SPECIALIZATIONS.find(s => s.value === key)?.label || 'Без посади';
+    const spec = SPECIALIZATIONS.find(s => s.value === key);
+    return spec ? spec.label : val;
 };
 
-// 🔥 ФОРМАТТЕР ВРЕМЕНИ (Если ровно 9 часов, то пишет "9г" без "0хв")
+// 🔥 УМНИЙ ФОРМАТТЕР ЧАСУ (Ніяких "9г 0хв")
 const formatTime = (h: number, m: number) => {
     if (h > 0 && m > 0) return `${h}г ${m}хв`;
     if (h > 0) return `${h}г`;
@@ -77,10 +78,10 @@ export default function DirectorDashboard() {
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
 
-    // Досье
+    // Досьє
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
-    const [showPersonalRates, setShowPersonalRates] = useState(false);
+    const [showPersonalRates, setShowPersonalRates] = useState(false); // ЗГОРНУТО ЗА ЗАМОВЧУВАННЯМ
     const [modalError, setModalError] = useState<string | null>(null);
 
     // ЗП Калькулятор
@@ -169,7 +170,7 @@ export default function DirectorDashboard() {
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `Зарплати_${salaryStart}_до_${salaryEnd}.xlsx`;
+            link.download = `Salary_${salaryStart}_to_${salaryEnd}.xlsx`;
             document.body.appendChild(link);
             link.click();
             link.remove();
@@ -190,9 +191,9 @@ export default function DirectorDashboard() {
     const openWorkerModal = (w: any) => {
         setModalError(null);
         setSelectedWorker(w);
-        // Применяем нормализатор, чтобы выпадающий список сразу видел правильный ключ
+        // Застосовуємо нормалізатор, щоб БД бачила ключ правильно
         setEditData({ ...w, specialization: normalizeRoleKey(w.specialization) });
-        setShowPersonalRates(false);
+        setShowPersonalRates(false); // Завжди згорнуто при відкритті
     };
 
     const handleSaveWorker = async () => {
@@ -239,13 +240,13 @@ export default function DirectorDashboard() {
         } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
-    // 🔥 СУПЕР-СОРТИРОВКА: ОТМЕЧЕННЫЕ ВЗЛЕТАЮТ НАВЕРХ
+    // 🔥 СОРТУВАННЯ: ВІДМІЧЕНІ ВЗЛІТАЮТЬ НАВЕРХ
     const filteredActiveWorkers = useMemo(() => {
         let res = workers.filter(w => !w.is_hidden);
 
         if (searchQuery) {
             const query = searchQuery.toLowerCase();
-            res = res.filter(w => w.full_name.toLowerCase().includes(query) || w.unique_code.includes(query));
+            res = res.filter(w => w.full_name.toLowerCase().includes(query) || String(w.unique_code).includes(query));
         }
         if (selectedSpec) {
             res = res.filter(w => normalizeRoleKey(w.specialization) === selectedSpec);
@@ -260,7 +261,7 @@ export default function DirectorDashboard() {
             const isMarkedA = recordA && recordA.marks.length > 0 ? 1 : 0;
             const isMarkedB = recordB && recordB.marks.length > 0 ? 1 : 0;
 
-            // Отмеченные поднимаются наверх
+            // Якщо хтось відмічений, а інший ні - відмічений йде вгору
             if (isMarkedA !== isMarkedB) return isMarkedB - isMarkedA;
 
             const priorityA = ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99;
@@ -274,7 +275,7 @@ export default function DirectorDashboard() {
     const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 СТАТУС В КАРТОЧКЕ И ИМЯ БРИГАДИРА
+    // 🔥 ЯВКА ДЛЯ КАРТКИ В СІТЦІ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find(la => la.worker_name === workerName);
         if (!record || record.marks.length === 0) {
@@ -359,11 +360,15 @@ export default function DirectorDashboard() {
                                     <span className="modal-label">Посада</span>
                                     <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({...editData, specialization: e.target.value})}>
                                         {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                                        {/* Якщо в БД якась дика назва, якої немає в списку, ми її теж малюємо, щоб не загубилась */}
+                                        {!SPECIALIZATIONS.find(s => s.value === editData.specialization) && editData.specialization && (
+                                            <option value={editData.specialization}>{editData.specialization}</option>
+                                        )}
                                     </select>
                                 </div>
                             </div>
 
-                            {/* 🔥 БЛОК 1: ІСТОРІЯ ВІДМІТОК */}
+                            {/* 🔥 ІСТОРІЯ ВІДМІТОК */}
                             <div style={{ background: '#18181b', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid #27272a' }}>
                                 <span className="modal-label" style={{color: '#60a5fa'}}>📋 Історія відміток (Сьогодні)</span>
                                 {attRecord && attRecord.marks.length > 0 ? (
@@ -382,14 +387,14 @@ export default function DirectorDashboard() {
                                 )}
                             </div>
 
-                            {/* 🔥 БЛОК 2: ЯКЩО ЦЕ БРИГАДИР -> КНОПКА ЗВІТУ */}
-                            {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin') && (
+                            {/* 🔥 ЯКЩО ЦЕ БРИГАДИР -> КНОПКА ЗВІТУ */}
+                            {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin' || selectedWorker.system_role === 'shift_supervisor') && (
                                 <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                     <div>
                                         <strong style={{color:'#60a5fa'}}>СТАТУС ЗВІТУ СЬОГОДНІ:</strong><br/>
                                         {shiftStat?.status === 'closed' || shiftStat?.status === 'exported'
                                             ? <span style={{color: '#10b981', fontWeight: 'bold'}}>✅ Здано ({shiftStat.submitted_at})</span>
-                                            : shiftStat?.status === 'draft' ? <span style={{color: '#eab308', fontWeight: 'bold'}}>✍️ Чернетка (В роботі)</span>
+                                            : shiftStat?.status === 'draft' ? <span style={{color: '#eab308', fontWeight: 'bold'}}>✍️ Чернетка (Відкрито)</span>
                                                 : <span style={{color: '#ef4444', fontWeight: 'bold'}}>🔴 Не починав</span>}
                                     </div>
                                     {shiftStat?.shift_id && shiftStat.status !== 'not_started' && (
@@ -483,7 +488,7 @@ export default function DirectorDashboard() {
                                 </div>
                                 <div>
                                     {shift.status === 'closed' || shift.status === 'exported' ? <span className="badge success">✅ Здано</span> :
-                                        shift.status === 'draft' ? <span className="badge warning">✍️ Чернетка (Відкрито)</span> :
+                                        shift.status === 'draft' ? <span className="badge warning">✍️ Чернетка</span> :
                                             <span className="badge neutral">🔴 Не починав</span>}
 
                                     {shift.shift_id && shift.status !== 'not_started' && <button className="action-btn" style={{marginLeft: '10px'}} onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}>👁️</button>}
