@@ -53,7 +53,6 @@ const getRoleLabel = (val: string | null | undefined) => {
     return spec ? spec.label : val;
 };
 
-// 🔥 УМНИЙ ФОРМАТТЕР ЧАСУ (Ніяких "9г 0хв")
 const formatTime = (h: number, m: number) => {
     if (h > 0 && m > 0) return `${h}г ${m}хв`;
     if (h > 0) return `${h}г`;
@@ -275,7 +274,7 @@ export default function DirectorDashboard() {
     const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 ЯВКА ДЛЯ КАРТКИ В СІТЦІ
+    // 🔥 ЯВКА ДЛЯ КАРТКИ В СІТЦІ (СМАРТ-ЛОГІКА ЧАСУ)
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find(la => la.worker_name === workerName);
         if (!record || record.marks.length === 0) {
@@ -286,10 +285,36 @@ export default function DirectorDashboard() {
         }
 
         const mark = record.marks[0];
-        const timeStr = formatTime(mark.hours, mark.minutes);
-        const badge = mark.is_present
-            ? <span className="badge success">{timeStr}</span>
-            : <span className="badge error">ВІДСУТНІЙ</span>;
+
+        // 🕒 ПЕРЕВІРЯЄМО ЧАС
+        const now = new Date();
+        const currentHour = now.getHours();
+        const currentMinute = now.getMinutes();
+        // Рахуємо, що 17:30 і пізніше — це кінець зміни
+        const isPast1730 = currentHour > 17 || (currentHour === 17 && currentMinute >= 30);
+
+        // Перевіряємо, чи стандартний час (Рівно 9 годин 0 хвилин)
+        const isStandardTime = mark.hours === 9 && mark.minutes === 0;
+
+        let badge;
+        if (!mark.is_present) {
+            badge = <span className="badge error">ВІДСУТНІЙ</span>;
+        } else {
+            const timeStr = formatTime(mark.hours, mark.minutes);
+
+            // 🔥 ПРАВИЛО 1: Якщо час НЕСТАНДАРТНИЙ (хтось пішов раніше/пізніше) — ПОКАЗУВАТИ ОДРАЗУ ОРАНЖЕВИМ!
+            if (!isStandardTime) {
+                badge = <span className="badge warning" style={{color: '#fff', background: '#f59e0b'}}>{timeStr}</span>;
+            }
+            // 🔥 ПРАВИЛО 2: Якщо рівно 9 годин, і час ВЖЕ 17:30 — ПОКАЗУВАТИ ЗЕЛЕНИМ ЧАС
+            else if (isPast1730) {
+                badge = <span className="badge success">{timeStr}</span>;
+            }
+            // 🔥 ПРАВИЛО 3: Якщо рівно 9 годин, але ЩЕ НЕМАЄ 17:30 — ПОКАЗУВАТИ "ПРИСУТНІЙ"
+            else {
+                badge = <span className="badge success">ПРИСУТНІЙ</span>;
+            }
+        }
 
         return { badge, marker: mark.foreman };
     };

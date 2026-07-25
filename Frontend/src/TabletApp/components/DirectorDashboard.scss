@@ -222,14 +222,17 @@
   gap: 12px;
   max-height: 450px;
   overflow-y: auto;
-  padding-right: 5px;
-  padding-bottom: 10px;
+  /* 🔥 ФИКС ОБРЕЗКИ ЖЕЛТОЙ РАМКИ: Даем внутренние отступы сетке */
+  padding: 10px;
+  margin: -10px; /* Компенсируем сдвиг, чтобы не съехал дизайн */
 
   &::-webkit-scrollbar { width: 5px; }
   &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
 }
 
 .worker-card {
+  position: relative; /* 🔥 ФИКС Z-INDEX: Базовое позиционирование */
+  z-index: 1;         /* 🔥 ФИКС Z-INDEX: Нижний слой по умолчанию */
   background: #09090b;
   padding: 14px 16px;
   border-radius: 12px;
@@ -241,6 +244,7 @@
   gap: 10px;
 
   &:hover {
+    z-index: 10;      /* 🔥 ФИКС Z-INDEX: При наведении выпрыгивает НАД всеми */
     border-color: #eab308;
     transform: translateY(-2px);
     box-shadow: 0 5px 15px rgba(234, 179, 8, 0.1);

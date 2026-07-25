@@ -11,6 +11,10 @@ from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import create_excel_response
 
+import io
+import xlsxwriter.utility
+from fastapi.responses import StreamingResponse
+
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -188,8 +192,8 @@ async def export_salary_report(
         data.append({
             "Працівник": worker_names[w_id],
             "Спеціалізація": spec,
-            "Всього годин": round(total_hours, 2),
-            "Ставка (грн/год)": rate,
+            "Всього год": round(total_hours, 2),
+            "Ставка (грн)": rate,
             "Зароблено (грн)": salary
         })
 
@@ -197,5 +201,38 @@ async def export_salary_report(
     df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
     df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
 
-    safe_filename = f"Salary_Report_{start_date}_to_{end_date}"
-    return await create_excel_response(df, safe_filename)
+    # 🔥 КРАСИВЫЙ ЭКСПОРТ В EXCEL
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+        df.to_excel(writer, index=False, startrow=1, sheet_name='Зарплата')
+        workbook = writer.book
+        worksheet = writer.sheets['Зарплата']
+
+        # Создаем стили
+        title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
+        header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#4CAF50', 'font_color': 'white', 'border': 1})
+        money_format = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1})
+        cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
+        name_format = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
+
+        # Объединяем ячейки для главного заголовка
+        max_col = len(df.columns) - 1
+        last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col)
+        worksheet.merge_range(f'A1:{last_col_letter}1', f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format)
+
+        # Настраиваем ширину и стили колонок
+        worksheet.set_column('A:A', 35, name_format)      # Имя
+        worksheet.set_column('B:B', 25, cell_format)      # Спец
+        worksheet.set_column('C:D', 15, cell_format)      # Часы, Ставка
+        worksheet.set_column('E:E', 20, money_format)     # Сумма
+
+        # Раскрашиваем заголовки
+        for col_num, value in enumerate(df.columns.values):
+            worksheet.write(1, col_num, value, header_format)
+
+        worksheet.fit_to_pages(1, 0) # Ужимаем на 1 страницу по ширине
+
+    output.seek(0)
+    safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"
+    headers = {'Content-Disposition': f'attachment; filename="{safe_filename}"'}
+    return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
