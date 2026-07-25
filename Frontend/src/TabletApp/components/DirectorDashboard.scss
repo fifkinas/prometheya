@@ -218,9 +218,9 @@
    ========================================= */
 .workers-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 12px;
-  max-height: 450px;
+  max-height: 480px;
   overflow-y: auto;
   padding: 10px;
   margin: -10px;
@@ -239,10 +239,11 @@
   cursor: pointer;
   transition: all 0.2s;
 
-  /* 🔥 ФІКС 1: Робимо картку Flex-контейнером на всю висоту */
+  /* 🔥 ФІКС ЗРІЗАНОГО НИЗУ: Гнучкий контейнер з мінімальною висотою */
   display: flex;
   flex-direction: column;
-  height: 100%;
+  justify-content: space-between;
+  min-height: 95px;
   box-sizing: border-box;
 
   &:hover {
@@ -254,50 +255,41 @@
 
   /* ІМ'Я */
   .w-name {
-    font-size: 1rem;
+    font-size: 0.95rem; /* Трохи менше, щоб "Прізвище Ім'я" влазило */
     font-weight: 900;
     color: #fff;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-bottom: 15px; /* 🔥 Відступ вниз */
+    line-height: 1.2;
+    margin-bottom: 12px;
   }
 
-  /* 🔥 ФІКС 2: Цей блок МАГНІТИТЬСЯ до нижнього правого кута */
+  /* 🔥 АБСОЛЮТНИЙ МАГНІТ ДО НИЗУ (БЕЗ OVERFLOW:HIDDEN) */
   .w-bottom {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    margin-top: auto; /* МАГНІТ ДО НИЗУ */
+    margin-top: auto;
     gap: 8px;
-    overflow: hidden;
   }
 
-  /* Ліва колонка (Спеціальність + Відмітив) */
   .w-spec-wrapper {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    overflow: hidden;
   }
 
   .w-spec {
-    font-size: 0.8rem;
+    font-size: 0.65rem; /* Робимо текст дрібнішим */
     color: #a1a1aa;
     font-weight: bold;
     text-transform: uppercase;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.2;
+    /* Більше ніяких крапок. Текст переноситься або влазить */
   }
 
   .w-marker {
-    font-size: 0.75rem;
+    font-size: 0.65rem;
     color: #71717a;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-height: 14px; /* 🔥 КАРКАС, щоб плашки завжди були на одній лінії */
+    min-height: 12px; /* Каркас для рівних плашок */
   }
 }
 

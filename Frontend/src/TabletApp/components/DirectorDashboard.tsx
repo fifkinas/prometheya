@@ -59,13 +59,14 @@ const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
-// 🔥 НОВА ФУНКЦІЯ: РОЗУМНЕ СКОРОЧЕННЯ ПІБ
+// 🔥 НОВА ФУНКЦІЯ: ПРІЗВИЩЕ + ІМ'Я + О.
 const shortenName = (fullName: string) => {
     if (!fullName) return '';
     const parts = fullName.trim().split(/\s+/);
     if (parts.length === 1) return parts[0];
-    if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
-    return `${parts[0]} ${parts[1][0]}. ${parts[2][0]}.`;
+    if (parts.length === 2) return `${parts[0]} ${parts[1]}`; // Якщо тільки Ім'я та Прізвище
+    // Якщо є По-батькові (3 слова і більше)
+    return `${parts[0]} ${parts[1]} ${parts[2][0]}.`;
 };
 
 export default function DirectorDashboard() {
