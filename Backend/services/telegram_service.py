@@ -60,7 +60,6 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
 
     message = f"📝 <b>Бригадир {foreman_name} щойно здав звіт!</b> (о {time_str})\n\nПереглянути відмітки або відхилити звіт можна нижче:"
 
-    # 🔥 НОВИЙ ІНТЕРАКТИВ: Додано callback_data для кнопки "Відхилити"
     reply_markup = {
         "inline_keyboard": [
             [{"text": "👀 Переглянути звіт", "url": report_link}],
@@ -70,9 +69,13 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
 
     tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
+    # 🔥 ФИЛЬТР ДУБЛИКАТОВ: Запоминаем, кому уже отправили
+    sent_chats = set()
+
     async with httpx.AsyncClient(timeout=10.0) as client:
         for admin in other_admins:
-            if admin.tg_chat_id:
+            if admin.tg_chat_id and admin.tg_chat_id not in sent_chats:
+                sent_chats.add(admin.tg_chat_id) # Отмечаем, что этому ID уже ушло
                 try:
                     res = await client.post(tg_api_url, json={"chat_id": admin.tg_chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
                     res.raise_for_status()

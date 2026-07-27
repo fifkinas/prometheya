@@ -1,6 +1,44 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 
+const SPECIALIZATIONS = [
+    { value: '', label: 'Без посади' },
+    { value: 'director', label: 'Директор' },
+    { value: 'super_admin', label: 'Керівник' },
+    { value: 'shift_supervisor', label: 'Керівник зміни' },
+    { value: 'sub_admin', label: 'Бригадир' },
+    { value: 'group_leader', label: 'Груп лідер' },
+    { value: 'product_engineer', label: 'Продукт інженер' },
+    { value: 'industrial_engineer', label: 'Індастріал інженер' },
+    { value: 'senior_solderer', label: 'Старший пайщик' },
+    { value: 'senior_welder', label: 'Старший сварщик' },
+    { value: 'solderer', label: 'Пайщик' },
+    { value: 'welder', label: 'Сварщик' },
+    { value: 'assembler', label: 'Оператор позиції комплектування' },
+    { value: 'preparator', label: 'Препаратор' },
+    { value: 'feeder', label: 'Фідер' },
+    { value: 'packer', label: 'Упаковщик' },
+    { value: 'handyman', label: 'Різноробочий' },
+    { value: 'trainee', label: 'Стажер' },
+    { value: 'student', label: 'Студент' }
+];
+
+// 🔥 РОЗУМНИЙ ПЕРЕКЛАДАЧ ПОСАД
+const getRoleLabel = (dbVal: string | null | undefined) => {
+    if (!dbVal) return 'Без посади';
+    const safeVal = dbVal.trim().toLowerCase();
+    const found = SPECIALIZATIONS.find(s => s.value.toLowerCase() === safeVal || s.label.toLowerCase() === safeVal);
+    return found ? found.label : dbVal;
+};
+
+// 🔥 ФОРМАТТЕР ЧАСУ (Без нулів)
+const formatTime = (h: number, m: number) => {
+    if (h > 0 && m > 0) return `${h}г ${m}хв`;
+    if (h > 0) return `${h}г`;
+    if (m > 0) return `${m}хв`;
+    return '0г';
+};
+
 export default function ReadOnlyShift() {
     const { shiftId } = useParams();
     const navigate = useNavigate();
@@ -48,8 +86,18 @@ export default function ReadOnlyShift() {
         }
     };
 
+    // 🔥 РОЗУМНА КНОПКА ЗАКРИТТЯ (Для Telegram)
+    const handleClose = () => {
+        if (window.history.length > 2) {
+            navigate(-1); // Якщо є куди вертатись
+        } else {
+            window.close(); // Намагаємось закрити вкладку (працює в ТГ)
+            navigate('/'); // Якщо браузер заблокував закриття - кидаємо на головну
+        }
+    };
+
     if (loading) return <div className="screen"><div className="loader-spinner">⏳</div><div className="loader-text">Завантаження звіту...</div></div>;
-    if (!data) return <div className="screen"><h1 className="screen-title" style={{color: '#ef4444'}}>Звіт не знайдено</h1><button className="btn-secondary" onClick={() => navigate(-1)}>Повернутися</button></div>;
+    if (!data) return <div className="screen"><h1 className="screen-title" style={{color: '#ef4444'}}>Звіт не знайдено</h1><button className="btn-secondary" onClick={handleClose}>Повернутися</button></div>;
 
     const dateObj = data.submitted_at ? new Date(data.submitted_at) : null;
     const timeString = dateObj ? dateObj.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' }) : 'Невідомо';
@@ -57,7 +105,6 @@ export default function ReadOnlyShift() {
     return (
         <div className="mobile-container dashboard-view" style={{ padding: '20px', margin: '0 auto', maxWidth: '600px', width: '100%', boxSizing: 'border-box' }}>
 
-            {/* 🔥 МОДАЛКА СКАРГИ (Пункт 9) */}
             {showComplaint && (
                 <div className="print-modal-overlay">
                     <div className="print-modal-content" style={{ borderColor: '#ef4444', boxShadow: '0 25px 50px -12px rgba(239, 68, 68, 0.25)' }}>
@@ -94,12 +141,11 @@ export default function ReadOnlyShift() {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px', width: '100%' }}>
                 <h1 className="screen-title" style={{ margin: 0, fontSize: '1.8rem', textAlign: 'left' }}>ЗВІТ #{shiftId}</h1>
-                <button style={{ background: 'transparent', border: 'none', color: '#a1a1aa', fontSize: '1.2rem', fontWeight: 'bold', cursor: 'pointer' }} onClick={() => navigate(-1)}>
+                <button style={{ background: 'transparent', border: 'none', color: '#a1a1aa', fontSize: '1.2rem', fontWeight: 'bold', cursor: 'pointer' }} onClick={handleClose}>
                     ✕ ЗАКРИТИ
                 </button>
             </div>
 
-            {/* 🔥 ПЛАШКА АВТОРА З ТРИКУТНИКОМ (Пункт 8) */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '20px', borderRadius: '20px', marginBottom: '30px', width: '100%', boxSizing: 'border-box' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                     <span style={{ fontSize: '0.9rem', color: '#60a5fa', textTransform: 'uppercase', fontWeight: 'bold' }}>Автор звіту</span>
@@ -131,10 +177,12 @@ export default function ReadOnlyShift() {
                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#18181b', padding: '15px 20px', borderRadius: '16px', borderLeft: `4px solid ${a.is_present ? '#10b981' : '#ef4444'}` }}>
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
                                 <span style={{ fontSize: '1.1rem', color: '#fff', fontWeight: 'bold' }}>{a.worker_name}</span>
-                                <span style={{ color: '#71717a', fontSize: '0.9rem', marginTop: '2px' }}>{a.role}</span>
+                                {/* 🔥 КРАСИВИЙ ПЕРЕКЛАД ПОСАДИ */}
+                                <span style={{ color: '#71717a', fontSize: '0.9rem', marginTop: '2px', textTransform: 'uppercase' }}>{getRoleLabel(a.role)}</span>
                             </div>
                             <span style={{ fontSize: '1.2rem', fontWeight: '900', color: a.is_present ? '#10b981' : '#ef4444' }}>
-                                {a.is_present ? `${a.hours}г ${a.minutes}хв` : 'Відсутній'}
+                                {/* 🔥 РОЗУМНИЙ ФОРМАТ ЧАСУ */}
+                                {a.is_present ? formatTime(a.hours, a.minutes) : 'Відсутній'}
                             </span>
                         </div>
                     ))}
