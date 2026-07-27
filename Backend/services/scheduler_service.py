@@ -271,7 +271,7 @@ def start_scheduler():
     # 🔥 ОСЬ ВАШ ПЛАНУВАЛЬНИК: тільки 17:30, спам про конфлікти та експорт о 18:00
     scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=17, minute=45))
+    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=17, minute=40))
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
 
