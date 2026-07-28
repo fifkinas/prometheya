@@ -190,7 +190,13 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     }, [currentShiftId, foremanCode]);
 
     // 🔥 НОВА ФУНКЦІЯ ДОДАВАННЯ ВИРОБІТКУ (З ФАЗАМИ ДНЯ)
-    const handleAddLog = useCallback(async (workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: string) => {
+    const handleAddLog = useCallback(async (
+        workerId: number,
+        orderId: number,
+        taskType: TaskType,
+        amount: number,
+        timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING' // 🔥 ВИПРАВЛЕНО ТУТ: жорсткий тип замість string
+    ) => {
         if (!currentShiftId || !foremanCode) return;
 
         const newLogPayload = {
@@ -198,7 +204,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             order_id: orderId,
             task_type: taskType,
             amount: amount,
-            time_period: timePeriod // Записуємо фазу (MORNING, AFTERNOON, EVENING)
+            time_period: timePeriod
         };
 
         try {
@@ -216,7 +222,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 showStatus(`❌ Помилка: ${data.detail}`, 'error');
             }
         } catch (e) {
-            // Офлайн: створюємо тимчасовий негативний ID, щоб можна було видалити до злиття
             const tempId = -Date.now();
             setWorkLogs(prev => [{ ...newLogPayload, id: tempId }, ...prev]);
             showStatus('✅ Додано локально (офлайн)', 'success');

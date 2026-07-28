@@ -35,7 +35,6 @@ const SPECIALIZATIONS = [
     { value: 'student', label: 'Студент' }
 ];
 
-// 🔥 СЛОВНИК ПРИЧИН ВІДСУТНОСТІ (HR-МОДУЛЬ)
 const REASON_LABELS: Record<string, string> = {
     'sick': '🏥 Лікарняний',
     'vacation': '🌴 Відпустка',
@@ -92,13 +91,17 @@ export default function DirectorDashboard() {
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
 
-    // Досьє та Базові налаштування
+    // Досьє
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
 
-    // 🔥 СТЕЙТИ ДЛЯ HR-РЕДАГУВАННЯ (Зміна минулого)
+    // Система Оповіщень (Smart Broadcast)
+    const [broadcastText, setBroadcastText] = useState('');
+    const [isBroadcasting, setIsBroadcasting] = useState(false);
+
+    // Корекція явки (HR Модуль)
     const [overrideData, setOverrideData] = useState<{att_id: number, is_present: boolean, hours: number, minutes: number, absence_reason: string} | null>(null);
     const [isOverriding, setIsOverriding] = useState(false);
 
@@ -220,7 +223,6 @@ export default function DirectorDashboard() {
         setEditData({ ...w, specialization: normalizeRoleKey(w.specialization) });
         setShowPersonalRates(false);
 
-        // 🔥 ХАПАЄМО НАЙСВІЖІШУ ВІДМІТКУ ДЛЯ РЕДАГУВАННЯ
         const record = liveAttendance.find(la => la.worker_name === w.full_name);
         if (record && record.marks.length > 0) {
             const mainMark = record.marks[0];
@@ -280,12 +282,12 @@ export default function DirectorDashboard() {
         } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
+    // 🔥 ФУНКЦІЯ ПЕРЕЗАПИСУ ТАБЕЛЯ ІЗ ЗАХИСТОМ ВІД 422
     const handleOverrideSubmit = async () => {
         if (!overrideData || !adminCode) return;
 
-        // 🔥 ЗАХИСТ 1: Перевірка чи передав бекенд att_id
         if (!overrideData.att_id) {
-            setModalError("❌ Критична помилка: Бекенд не віддав att_id. Ви точно додали 'att_id': att.id у director.py і перезапустили сервер?");
+            setModalError("❌ Критична помилка: Бекенд не віддав att_id. Перевірте оновлення сервера.");
             return;
         }
 
@@ -297,13 +299,12 @@ export default function DirectorDashboard() {
                 is_present: overrideData.is_present,
                 hours: overrideData.hours,
                 minutes: overrideData.minutes,
-                absence_reason: overrideData.absence_reason || "" // 🔥 ЗАХИСТ 2: Передаємо порожню строку замість null, щоб бекенд не падав
+                absence_reason: overrideData.absence_reason || ""
             });
             alert("✅ Табель успішно перезаписано!");
-            loadData(); // Миттєво оновлюємо дані на екрані
-            setSelectedWorker(null); // Закриваємо модалку
+            loadData();
+            setSelectedWorker(null);
         } catch (e: any) {
-            // 🔥 ЗАХИСТ 3: Перехоплення масивів (щоб React не вмирав від 422 помилок)
             const errDetail = e.data?.detail;
             if (Array.isArray(errDetail)) {
                 setModalError("❌ Помилка валідації на сервері (422). Відкрийте консоль браузера (F12) для деталей.");
@@ -313,6 +314,33 @@ export default function DirectorDashboard() {
             }
         } finally {
             setIsOverriding(false);
+        }
+    };
+
+    // 🔥 ВІДПРАВКА ОПОВІЩЕНЬ
+    const handleBroadcast = async (target: 'telegram' | 'audio') => {
+        if (!broadcastText.trim()) {
+            alert('❌ Введіть текст повідомлення!');
+            return;
+        }
+        setIsBroadcasting(true);
+        try {
+            const res = await fetch('/api/v1/director/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'admin-code': adminCode! },
+                body: JSON.stringify({ text: broadcastText, target })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                alert(`✅ ${data.message}`);
+                setBroadcastText('');
+            } else {
+                alert(`❌ Помилка: ${data.detail}`);
+            }
+        } catch (e) {
+            alert("❌ Помилка з'єднання з сервером");
+        } finally {
+            setIsBroadcasting(false);
         }
     };
 
@@ -359,7 +387,6 @@ export default function DirectorDashboard() {
         }
 
         const mark = record.marks[0];
-
         const now = new Date();
         const currentHour = now.getHours();
         const currentMinute = now.getMinutes();
@@ -660,7 +687,46 @@ export default function DirectorDashboard() {
                 </div>
             </div>
 
-            <div className="panel">
+            {/* 🔥 СИСТЕМА ОПОВІЩЕНЬ */}
+            <div className="panel" style={{ marginTop: '25px', borderColor: '#3b82f6' }}>
+                <h2 className="panel-title" style={{ color: '#60a5fa', borderBottomColor: 'rgba(59, 130, 246, 0.3)' }}>
+                    📢 СИСТЕМА ОПОВІЩЕНЬ
+                </h2>
+
+                <textarea
+                    style={{
+                        width: '100%', height: '100px', padding: '15px', borderRadius: '12px',
+                        background: '#09090b', color: '#fff', border: '1px solid #3f3f46',
+                        fontSize: '1.1rem', resize: 'none', marginBottom: '15px', outline: 'none',
+                        boxSizing: 'border-box'
+                    }}
+                    placeholder="Напишіть текст оголошення тут..."
+                    value={broadcastText}
+                    onChange={e => setBroadcastText(e.target.value)}
+                    disabled={isBroadcasting}
+                />
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+                    <button
+                        className="action-btn"
+                        style={{ background: '#3b82f6', padding: '15px', fontSize: '1.1rem' }}
+                        onClick={() => handleBroadcast('telegram')}
+                        disabled={isBroadcasting}
+                    >
+                        {isBroadcasting ? '⏳...' : '📨 ВІДПРАВИТИ В ТЕЛЕГРАМ'}
+                    </button>
+                    <button
+                        className="action-btn"
+                        style={{ background: '#8b5cf6', padding: '15px', fontSize: '1.1rem' }}
+                        onClick={() => handleBroadcast('audio')}
+                        disabled={isBroadcasting}
+                    >
+                        {isBroadcasting ? '⏳...' : '🔊 ОГОЛОСИТИ В ЦЕХУ'}
+                    </button>
+                </div>
+            </div>
+
+            <div className="panel" style={{ marginTop: '25px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
 

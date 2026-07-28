@@ -13,6 +13,9 @@ from services.excel_service import create_excel_response
 from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit
 from pydantic import BaseModel
 
+from fastapi import BackgroundTasks
+from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
+
 import io
 import xlsxwriter.utility
 from fastapi.responses import StreamingResponse
@@ -329,3 +332,29 @@ def override_attendance(
 
     db.commit()
     return {"status": "success", "message": "Дані успішно перезаписано та збережено в аудит."}
+
+class BroadcastRequest(BaseModel):
+    text: str
+    target: str # 'telegram' або 'audio'
+
+@router.post("/broadcast")
+async def send_broadcast(
+        payload: BroadcastRequest,
+        background_tasks: BackgroundTasks,
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    if not payload.text.strip():
+        raise HTTPException(status_code=400, detail="Текст повідомлення не може бути порожнім")
+
+    if payload.target == "telegram":
+        # Розсилка в ТГ працює асинхронно
+        background_tasks.add_task(send_telegram_broadcast, current_user.full_name, payload.text, db)
+        return {"status": "success", "message": "Розсилку відправлено бригадирам!"}
+
+    elif payload.target == "audio":
+        # Аудіо програється локально на Linux-сервері
+        background_tasks.add_task(play_factory_announcement, payload.text)
+        return {"status": "success", "message": "Озвучується в цеху!"}
+
+    raise HTTPException(status_code=400, detail="Невідома ціль розсилки")
