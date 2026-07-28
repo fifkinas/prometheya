@@ -10,30 +10,43 @@ from core.logger import logger
 # 🔥 ФУНКЦІЯ ОЗВУЧКИ В ЦЕХУ
 def play_factory_announcement(text: str):
     try:
-        # 1. Приглушуємо фонову музику до 20% (через amixer для Linux Mint)
+        # 1. Приглушуємо фонову музику до 20% (працює через ALSA на Linux Mint)
         os.system("amixer -D pulse sset Master 20% > /dev/null 2>&1")
 
-        # 2. Граємо звук уваги (якщо файл існує)
-        ding_dong_path = os.path.join(os.getcwd(), "ding_dong.mp3")
+        # 🔥 Отримуємо абсолютний шлях до кореня папки Backend
+        # __file__ вказує на broadcast_service.py, піднімаємось на рівень вище
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+        # 2. Граємо звук уваги з папки public/sounds
+        ding_dong_path = os.path.join(base_dir, "public", "sounds", "ding_dong.mp3")
+
         if os.path.exists(ding_dong_path):
             os.system(f"mpg123 -q {ding_dong_path}")
+        else:
+            logger.warning(f"[AUDIO] Звуковий файл не знайдено за шляхом: {ding_dong_path}")
 
         # 3. Генеруємо голос (українською)
         tts = gTTS(text=text, lang='uk')
-        speech_path = os.path.join(os.getcwd(), "announcement.mp3")
+
+        # Зберігаємо згенеровану мову туди ж, у public/sounds
+        speech_path = os.path.join(base_dir, "public", "sounds", "announcement.mp3")
+
+        # Створюємо папку, якщо її раптом немає
+        os.makedirs(os.path.dirname(speech_path), exist_ok=True)
+
         tts.save(speech_path)
 
         # 4. Програємо згенерований голос
         os.system(f"mpg123 -q {speech_path}")
 
-        # Видаляємо тимчасовий файл
+        # Видаляємо тимчасовий файл, щоб не забивати диск
         if os.path.exists(speech_path):
             os.remove(speech_path)
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
     finally:
-        # 5. Повертаємо гучність фонової музики на 100%
+        # 5. Повертаємо гучність фонової музики назад на 100%
         os.system("amixer -D pulse sset Master 100% > /dev/null 2>&1")
 
 
