@@ -186,7 +186,8 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                 "worker_id": l.worker_id,
                 "order_id": l.order_id,
                 "task_type": l.task_type.value if hasattr(l.task_type, "value") else l.task_type,
-                "amount": l.amount
+                "amount": l.amount,
+                "time_period": getattr(l, "time_period", "MORNING") # 🔥 ТУТ
             } for l in work_logs
         ]
     }
@@ -258,7 +259,8 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
                 "worker_name": worker_map.get(wl.worker_id, {}).get("name", "Невідомо"),
                 "order_number": order_map.get(wl.order_id, "Невідомо"),
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
-                "amount": wl.amount
+                "amount": wl.amount,
+                "time_period": getattr(wl, "time_period", "MORNING") # 🔥 ТУТ
             } for wl in work_logs
         ]
     }
@@ -311,9 +313,15 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     if new_atts:
         db.add_all(new_atts)
 
-    # 4. Заливаємо нові Логи виробітку цілим масивом
     new_logs = [
-        WorkLog(shift_id=shift.id, worker_id=w.worker_id, order_id=w.order_id, task_type=TaskType(w.task_type), amount=w.amount)
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=w.worker_id,
+            order_id=w.order_id,
+            task_type=TaskType(w.task_type),
+            amount=w.amount,
+            time_period=getattr(w, "time_period", "MORNING") # 🔥 ТУТ
+        )
         for w in payload.work_logs
     ]
     if new_logs:

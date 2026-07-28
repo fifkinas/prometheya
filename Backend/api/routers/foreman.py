@@ -113,7 +113,14 @@ def update_attendance(
 
 @router.post("/shift/{shift_id}/log")
 def add_work_log(shift_id: int, data: WorkLogCreate, db: Session = Depends(get_db)):
-    new_log = WorkLog(shift_id=shift_id, worker_id=data.worker_id, order_id=data.order_id, task_type=TaskType(data.task_type), amount=data.amount)
+    new_log = WorkLog(
+        shift_id=shift_id,
+        worker_id=data.worker_id,
+        order_id=data.order_id,
+        task_type=TaskType(data.task_type),
+        amount=data.amount,
+        time_period=data.time_period # 🔥 ЗБЕРІГАЄМО ПЕРІОД
+    )
     db.add(new_log)
     db.commit()
     db.refresh(new_log)

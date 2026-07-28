@@ -280,23 +280,37 @@ export default function DirectorDashboard() {
         } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
-    // 🔥 ФУНКЦІЯ ПЕРЕЗАПИСУ ТАБЕЛЯ (HR-МОДУЛЬ)
     const handleOverrideSubmit = async () => {
         if (!overrideData || !adminCode) return;
+
+        // 🔥 ЗАХИСТ 1: Перевірка чи передав бекенд att_id
+        if (!overrideData.att_id) {
+            setModalError("❌ Критична помилка: Бекенд не віддав att_id. Ви точно додали 'att_id': att.id у director.py і перезапустили сервер?");
+            return;
+        }
+
         setIsOverriding(true);
         setModalError(null);
+
         try {
             await directorApi.overrideAttendance(adminCode, overrideData.att_id, {
                 is_present: overrideData.is_present,
                 hours: overrideData.hours,
                 minutes: overrideData.minutes,
-                absence_reason: overrideData.absence_reason || null
+                absence_reason: overrideData.absence_reason || "" // 🔥 ЗАХИСТ 2: Передаємо порожню строку замість null, щоб бекенд не падав
             });
             alert("✅ Табель успішно перезаписано!");
             loadData(); // Миттєво оновлюємо дані на екрані
             setSelectedWorker(null); // Закриваємо модалку
         } catch (e: any) {
-            setModalError(e.data?.detail || "Помилка перезапису табеля. Перевірте з'єднання.");
+            // 🔥 ЗАХИСТ 3: Перехоплення масивів (щоб React не вмирав від 422 помилок)
+            const errDetail = e.data?.detail;
+            if (Array.isArray(errDetail)) {
+                setModalError("❌ Помилка валідації на сервері (422). Відкрийте консоль браузера (F12) для деталей.");
+                console.error("FastAPI Validation Error:", errDetail);
+            } else {
+                setModalError(errDetail || "Помилка перезапису табеля. Перевірте з'єднання.");
+            }
         } finally {
             setIsOverriding(false);
         }

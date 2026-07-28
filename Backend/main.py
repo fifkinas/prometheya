@@ -24,14 +24,6 @@ async def lifespan(app: FastAPI):
     # 🔥 БРОНЬОВАНА АВТО-МІГРАЦІЯ
     # Кожну колонку додаємо окремо, щоб помилка однієї не блокувала інші.
     migration_queries = [
-        "ALTER TABLE attendances ADD COLUMN minutes INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN hourly_rate INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN rate_solder INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN rate_weld INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN rate_assemble INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN is_hidden BOOLEAN DEFAULT FALSE;",
-        # 🔥 НОВІ МІГРАЦІЇ ДЛЯ HR-МОДУЛЯ:
-        "ALTER TABLE attendances ADD COLUMN absence_reason VARCHAR;",
         "ALTER TABLE attendances ADD COLUMN edited_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
         """CREATE TABLE IF NOT EXISTS attendance_audit (
                                                            id SERIAL PRIMARY KEY,
@@ -44,7 +36,8 @@ async def lifespan(app: FastAPI):
             old_reason VARCHAR,
             new_reason VARCHAR,
             changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-                                                                                                                );"""
+                                                                                                                );""",
+        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';"
     ]
 
     with SessionLocal() as db:

@@ -29,8 +29,10 @@ export interface OrderInfo {
 }
 
 export interface WorkLogItem {
+    id?: number; // Може бути відсутнім до синхронізації
     worker_id: number;
     order_id: number;
     task_type: TaskType;
     amount: number;
+    time_period: 'MORNING' | 'AFTERNOON' | 'EVENING'; // 🔥 НОВЕ ПОЛЕ
 }

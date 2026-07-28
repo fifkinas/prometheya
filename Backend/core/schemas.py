@@ -76,7 +76,8 @@ class WorkLogCreate(BaseModel):
     worker_id: int
     order_id: int
     task_type: str
-    amount: int = Field(gt=0)  # Захист: не можна зробити 0 або від'ємну кількість деталей
+    amount: int = Field(gt=0)
+    time_period: str = "MORNING"
 
 # Оскільки WorkLogItem (для масового бекапу) повністю ідентичний WorkLogCreate,
 # просто робимо аліас (наслідування), щоб не ламати старі імпорти в інших файлах.

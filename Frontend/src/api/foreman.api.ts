@@ -19,12 +19,14 @@ export const foremanApi = {
         }),
 
     // Логи работы (выработка)
-    addWorkLog: (shiftId: number, workerId: number, orderId: number, taskType: TaskType, amount: number) =>
+    // Логи роботи (виробіток)
+    addWorkLog: (shiftId: number, workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: string) =>
         api.post<{ status: string, log_id: number }>(`/api/v1/foreman/shift/${shiftId}/log`, {
             worker_id: workerId,
             order_id: orderId,
             task_type: taskType,
-            amount: amount
+            amount: amount,
+            time_period: timePeriod // 🔥 ПЕРЕДАЄМО ФАЗУ ДНЯ
         }),
 
     deleteWorkLog: (logId: number) =>

@@ -69,12 +69,13 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const [infoModalWorker, setInfoModalWorker] = useState<WorkerInfo | null>(null);
     const [deleteConfirmWorkerId, setDeleteConfirmWorkerId] = useState<number | null>(null);
 
-    const safeWorkers = useMemo(() => {
-        const arr = Array.isArray(localWorkers) ? localWorkers : [];
-        return arr;
-    }, [localWorkers]);
-
+    const safeWorkers = useMemo(() => Array.isArray(localWorkers) ? localWorkers : [], [localWorkers]);
     const safeOrders = useMemo(() => Array.isArray(localOrders) ? localOrders : [], [localOrders]);
+
+    // 🔥 Утиліта для показу сповіщень
+    const showStatus = useCallback((text: string, type: 'success' | 'error' | 'warning' | '') => {
+        setStatusMsg({ text, type });
+    }, []);
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
@@ -105,20 +106,27 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 if (data && data.status === 'success') {
                     setCurrentShiftId(data.shift_id);
                     setShiftStatus(data.shift_status || 'draft');
+
                     const cloudAtt: Record<number, { isPresent: boolean, hours: number | string, minutes: number }> = {};
                     if (Array.isArray(data.attendances)) {
                         data.attendances.forEach((a: any) => { cloudAtt[a.worker_id] = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0 }; });
                     }
                     setAttendance(cloudAtt);
-                    if (Array.isArray(data.work_logs)) setWorkLogs(data.work_logs);
+
+                    if (Array.isArray(data.work_logs)) {
+                        setWorkLogs(data.work_logs.map((l: any) => ({
+                            ...l,
+                            time_period: l.time_period || 'MORNING' // Безпечний фолбек
+                        })));
+                    }
                 }
                 setAttendanceFetched(true);
             })
             .catch(e => {
-                setStatusMsg({ text: `❌ Помилка: ${e.detail || e.message || 'Збій мережі'}`, type: 'error' });
+                showStatus(`❌ Помилка: ${e.detail || e.message || 'Збій мережі'}`, 'error');
                 setAttendanceFetched(true);
             });
-    }, [foremanCode]);
+    }, [foremanCode, showStatus]);
 
     useEffect(() => {
         if (safeWorkers.length > 0 && attendanceFetched) {
@@ -127,7 +135,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         }
     }, [safeWorkers, safeOrders, attendanceFetched]);
 
-    // 🔥 ТОЧКОВІ ОНОВЛЕННЯ ДАНИХ (Тепер вони пробачають відсутність інтернету)
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
@@ -139,7 +146,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
                     body: JSON.stringify({ is_present: newIsPresent, hours: newHours, minutes: newMinutes })
-                }).catch(() => console.log("Офлайн: Точкове оновлення не пройшло (буде синхронізовано при закритті)"));
+                }).catch(() => console.log("Офлайн: Точкове оновлення не пройшло"));
             }
             return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours, minutes: newMinutes } };
         });
@@ -182,29 +189,50 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         });
     }, [currentShiftId, foremanCode]);
 
-    const addWorkLog = useCallback(async () => {
-        if (!selectedWorker || !selectedOrder || !taskAmount || !currentShiftId || !foremanCode) return;
-        const newLogPayload = { worker_id: parseInt(selectedWorker), order_id: parseInt(selectedOrder), task_type: taskType, amount: parseInt(taskAmount) };
+    // 🔥 НОВА ФУНКЦІЯ ДОДАВАННЯ ВИРОБІТКУ (З ФАЗАМИ ДНЯ)
+    const handleAddLog = useCallback(async (workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: string) => {
+        if (!currentShiftId || !foremanCode) return;
+
+        const newLogPayload = {
+            worker_id: workerId,
+            order_id: orderId,
+            task_type: taskType,
+            amount: amount,
+            time_period: timePeriod // Записуємо фазу (MORNING, AFTERNOON, EVENING)
+        };
+
         try {
             const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/log`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include', body: JSON.stringify(newLogPayload)
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
+                credentials: 'include',
+                body: JSON.stringify(newLogPayload)
             });
             const data = await res.json();
             if (data.status === 'success') {
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
-                setTaskAmount('1');
-            } else setStatusMsg({ text: `❌ Помилка: ${data.detail}`, type: 'error' });
+                showStatus('✅ Виробіток додано', 'success');
+            } else {
+                showStatus(`❌ Помилка: ${data.detail}`, 'error');
+            }
         } catch (e) {
-            // Якщо офлайн — додаємо в локальний стейт (id буде undefined, але воно синхронізується при закритті)
-            setWorkLogs(prev => [newLogPayload, ...prev]);
-            setTaskAmount('1');
+            // Офлайн: створюємо тимчасовий негативний ID, щоб можна було видалити до злиття
+            const tempId = -Date.now();
+            setWorkLogs(prev => [{ ...newLogPayload, id: tempId }, ...prev]);
+            showStatus('✅ Додано локально (офлайн)', 'success');
         }
-    }, [selectedWorker, selectedOrder, taskType, taskAmount, currentShiftId, foremanCode]);
+    }, [currentShiftId, foremanCode, showStatus]);
 
-    const removeWorkLog = useCallback((logId: number | undefined, indexToRemove: number) => {
-        setWorkLogs(prev => prev.filter((_, index) => index !== indexToRemove));
-        if (logId && foremanCode) {
-            fetch(`/api/v1/foreman/shift/log/${logId}`, { method: 'DELETE', headers: { 'admin-code': foremanCode }, credentials: 'include' }).catch(() => {});
+    // 🔥 НОВА ФУНКЦІЯ ВИДАЛЕННЯ ВИРОБІТКУ
+    const handleDeleteLog = useCallback((logId: number) => {
+        setWorkLogs(prev => prev.filter(log => log.id !== logId));
+        // Якщо ID додатний, значить він збережений на бекенді і його треба там теж видалити
+        if (logId > 0 && foremanCode) {
+            fetch(`/api/v1/foreman/shift/log/${logId}`, {
+                method: 'DELETE',
+                headers: { 'admin-code': foremanCode },
+                credentials: 'include'
+            }).catch(() => {});
         }
     }, [foremanCode]);
 
@@ -212,9 +240,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
         setModalConfig({ show: false, type: 'initial' });
-        setStatusMsg({ text: '⏳ Формуємо звіт...', type: 'warning' });
+        showStatus('⏳ Формуємо звіт...', 'warning');
 
-        // 1. Формуємо масив явки для пакета
         const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId),
             is_present: data.isPresent,
@@ -222,15 +249,15 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             minutes: data.minutes || 0
         }));
 
-        // 2. Формуємо масив логів для пакета
+        // 🔥 ДОДАЄМО time_period ДО ПАЙЛОАДУ ЗЛИТТЯ
         const logsPayload = workLogs.map(log => ({
             worker_id: log.worker_id,
             order_id: log.order_id,
             task_type: log.task_type,
-            amount: log.amount
+            amount: log.amount,
+            time_period: log.time_period || 'MORNING'
         }));
 
-        // 3. Створюємо глобальний JSON пакет
         const payload = {
             shift_date: new Date().toISOString().split('T')[0],
             foreman_code: foremanCode,
@@ -239,7 +266,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         };
 
         try {
-            // 4. Спроба відправити масивний пакет на сервер
             const res = await fetch(`/api/v1/foreman/sync-shift`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
@@ -253,29 +279,26 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 setShiftStatus('closed');
                 setTaskAmount('1');
                 setSearchQuery('');
-                setStatusMsg({ text: '✅ Звіт успішно збережено на сервері!', type: 'success' });
+                showStatus('✅ Звіт успішно збережено на сервері!', 'success');
             } else {
-                setStatusMsg({ text: `❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, type: 'error' });
+                showStatus(`❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, 'error');
             }
         } catch (err) {
-            // 🔥 5. ОФЛАЙН РЕЖИМ (IndexedDB - Безлимитно и без фризов UI)
             try {
-                // Достаем очередь из IndexedDB (если пустая - создаем массив)
                 const queue: any[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
-                // Сохраняем обратно в IndexedDB
                 await set('pending_shifts', queue);
 
                 setShiftStatus('closed');
                 setTaskAmount('1');
                 setSearchQuery('');
-                setStatusMsg({ text: '📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета! Він відправиться автоматично, коли з\'явиться інтернет.', type: 'warning' });
+                showStatus('📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета!', 'warning');
             } catch (idbError) {
                 console.error("Критическая ошибка записи в IndexedDB:", idbError);
-                setStatusMsg({ text: '❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', type: 'error' });
+                showStatus('❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', 'error');
             }
         }
-    }, [attendance, workLogs, foremanCode, setSearchQuery, setTaskAmount]);
+    }, [attendance, workLogs, foremanCode, setSearchQuery, setTaskAmount, showStatus]);
 
 
     const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
@@ -286,17 +309,17 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 setLocalWorkers(prev => prev.filter(w => w.id !== workerId));
                 setInfoModalWorker(null);
                 setDeleteConfirmWorkerId(null);
-                setStatusMsg({ text: '✅ Працівника успішно видалено', type: 'success' });
+                showStatus('✅ Працівника успішно видалено', 'success');
             } else {
                 const data = await res.json();
                 setInfoModalWorker(null);
                 setDeleteConfirmWorkerId(null);
-                setStatusMsg({ text: `❌ Помилка: ${data.detail}`, type: 'error' });
+                showStatus(`❌ Помилка: ${data.detail}`, 'error');
             }
         } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            setStatusMsg({ text: '❌ Помилка з\'єднання', type: 'error' });
+            showStatus('❌ Помилка з\'єднання', 'error');
         }
     };
 
@@ -309,9 +332,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         return Array.from(specs).sort((a, b) => {
             const indexA = desiredOrder.indexOf(a);
             const indexB = desiredOrder.indexOf(b);
-            const posA = indexA !== -1 ? indexA : 999;
-            const posB = indexB !== -1 ? indexB : 999;
-            return posA - posB;
+            return (indexA !== -1 ? indexA : 999) - (indexB !== -1 ? indexB : 999);
         });
     }, [safeWorkers]);
 
@@ -340,7 +361,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         actions: {
             setModalConfig, setForemanStep, setSearchQuery, setShowPresent, setShowAbsent,
             setActiveFilters, setSelectedWorker, setSelectedOrder, setTaskType, setTaskAmount,
-            toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, addWorkLog, removeWorkLog, executeCloseShift,
+            toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange,
+            handleAddLog, handleDeleteLog, showStatus, executeCloseShift,
             setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
             toggleFilter: useCallback((spec: string) => setActiveFilters((prev: Record<string, boolean>) => {
                 const isCurrentlyActive = prev[spec] !== false;

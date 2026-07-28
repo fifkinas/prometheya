@@ -91,6 +91,7 @@ class WorkLog(Base):
     order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="CASCADE"))
     task_type = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
+    time_period = Column(String, default="MORNING")
 
 
 class PrintLog(Base):
