@@ -197,8 +197,19 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
     if not shift:
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
+    now = datetime.now(KYIV_TZ)
+
+    # 🔥 АНТИ-СПАМ: Захист від подвійних кліків (Button Mashing)
+    if shift.status in ["closed", "exported"] and shift.submitted_at:
+        local_sub = shift.submitted_at.astimezone(KYIV_TZ) if shift.submitted_at.tzinfo else shift.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        if (now - local_sub).total_seconds() < 30:
+            # Якщо пройшло менше 30 секунд - просто зберігаємо, але в ТГ не спамимо
+            shift.submitted_at = now
+            db.commit()
+            return
+
     shift.status = "closed"
-    shift.submitted_at = datetime.now(KYIV_TZ)
+    shift.submitted_at = now
     db.commit()
 
     foreman = db.query(Worker).filter(Worker.id == shift.foreman_id).first()
@@ -211,7 +222,6 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
 
     if other_admins and foreman:
         background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)
-
 
 def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
     shift = db.query(Shift).filter(Shift.id == shift_id).first()

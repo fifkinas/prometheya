@@ -110,6 +110,15 @@ export default function DirectorDashboard() {
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'success' && data.role === 'super_admin') {
+                    // 🔥 ЖОРСТКА ПЕРЕВІРКА TELEGRAM ДЛЯ ДИРЕКТОРА
+                    if (!data.has_tg) {
+                        if (window.confirm("⛔ У доступі відмовлено: Профіль Директора ОБОВ'ЯЗКОВО має бути прив'язаний до Telegram.\n\nБажаєте відкрити бота для швидкої прив'язки?")) {
+                            window.location.href = "https://t.me/prometeya_auth_Bot";
+                        } else {
+                            navigate('/');
+                        }
+                        return;
+                    }
                     setAdminCode(data.worker_id);
                 } else {
                     navigate('/');

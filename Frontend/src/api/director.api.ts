@@ -21,14 +21,31 @@ export interface DirectorAnalytics {
 }
 
 export interface LiveAttendanceMark {
-    foreman: string; is_present: boolean; hours: number; minutes: number;
+    att_id: number;
+    foreman: string;
+    is_present: boolean;
+    hours: number;
+    minutes: number;
+    absence_reason?: string | null;
+    submitted_at?: number;
 }
+
 export interface LiveAttendanceRow {
     worker_name: string; specialization: string; marks: LiveAttendanceMark[]; has_conflict: boolean;
+}
+
+export interface DirectorAttendanceUpdate {
+    is_present: boolean;
+    hours: number;
+    minutes: number;
+    absence_reason: string | null;
 }
 
 export const directorApi = {
     getLiveShifts: (adminCode: string) => api.get<{ status: string; data: ShiftLiveStatus[] }>('/api/v1/director/shifts/live', { headers: { 'admin-code': adminCode } }),
     getAnalytics: (adminCode: string) => api.get<DirectorAnalytics & { status: string }>('/api/v1/director/analytics/prints', { headers: { 'admin-code': adminCode } }),
     getLiveAttendance: (adminCode: string, dateStr: string) => api.get<{ status: string; is_empty: boolean; data: LiveAttendanceRow[] }>(`/api/v1/director/shifts/live-attendance?date=${dateStr}`, { headers: { 'admin-code': adminCode } }),
+
+    overrideAttendance: (adminCode: string, attId: number, data: DirectorAttendanceUpdate) =>
+        api.put<{status: string, message: string}>(`/api/v1/director/attendance/${attId}/override`, data, { headers: { 'admin-code': adminCode } }),
 };

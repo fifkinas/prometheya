@@ -60,6 +60,27 @@ class Attendance(Base):
     hours = Column(Integer, default=0)
     minutes = Column(Integer, default=0)
 
+    # 🔥 НОВІ ПОЛЯ ДЛЯ HR-МОДУЛЯ
+    absence_reason = Column(String, nullable=True) # 'sick' (лікарняний), 'personal' (за свій рахунок), 'truancy' (прогул)
+    edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
+# 🔥 НОВА ТАБЛИЦЯ: Журнал аудиту (Слідкуємо за Директорами)
+class AttendanceAudit(Base):
+    __tablename__ = "attendance_audit"
+
+    id = Column(Integer, primary_key=True, index=True)
+    attendance_id = Column(Integer, ForeignKey("attendances.id", ondelete="CASCADE"))
+    director_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL")) # Хто змінив
+
+    old_is_present = Column(Boolean)
+    new_is_present = Column(Boolean)
+    old_hours = Column(Integer)
+    new_hours = Column(Integer)
+    old_reason = Column(String, nullable=True)
+    new_reason = Column(String, nullable=True)
+
+    changed_at = Column(DateTime(timezone=True), server_default=func.now())
+
 
 class WorkLog(Base):
     __tablename__ = "work_logs"

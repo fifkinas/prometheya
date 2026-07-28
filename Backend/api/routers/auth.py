@@ -94,7 +94,8 @@ async def check_session(
             "status": "success",
             "worker_name": worker.full_name,
             "worker_id": worker.unique_code,
-            "role": worker.system_role
+            "role": worker.system_role,
+            "has_tg": bool(worker.tg_chat_id)
         }
     else:
         # Якщо кука є, але юзера немає в БД (видалили) — чистимо "хвіст"

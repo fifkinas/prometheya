@@ -263,7 +263,7 @@ async def catch_up_missed_exports():
 
 async def cleanup_old_shifts():
     with SessionLocal() as db:
-        cutoff_date = date.today() - timedelta(days=3)
+        cutoff_date = date.today() - timedelta(days=60)
         db.query(Shift).filter(Shift.date <= cutoff_date).delete()
         db.commit()
 

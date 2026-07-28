@@ -6,10 +6,12 @@ from fastapi.responses import StreamingResponse
 import pandas as pd
 
 from database.config import get_db
-from database.models import Worker, Shift, PrintLog, Attendance
 from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import create_excel_response
+
+from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit
+from pydantic import BaseModel
 
 import io
 import xlsxwriter.utility
@@ -120,15 +122,32 @@ def get_live_attendance_board(
         if worker.id not in worker_data:
             spec_ua = ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization) if worker.specialization else "Різноробочий"
             worker_data[worker.id] = {
-                "worker_name": worker.full_name, "specialization": spec_ua, "marks": [], "has_conflict": False, "_priority": ROLE_PRIORITY.get(spec_ua, 99)
+                "worker_name": worker.full_name,
+                "specialization": spec_ua,
+                "marks": [],
+                "has_conflict": False,
+                "_priority": ROLE_PRIORITY.get(spec_ua, 99)
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
+
+        # 🔥 ДОДАЄМО ЧАС ЗДАЧІ ЗВІТУ ДЛЯ СОРТУВАННЯ
+        submitted_timestamp = shift.submitted_at.timestamp() if shift.submitted_at else 0
+
         worker_data[worker.id]["marks"].append({
-            "foreman": foreman_name, "is_present": att.is_present, "hours": att.hours, "minutes": getattr(att, "minutes", 0)
+            "att_id": att.id, # <--- ДОДАЙ ЦЕЙ РЯДОК
+            "foreman": foreman_name,
+            "is_present": att.is_present,
+            "hours": att.hours,
+            "minutes": getattr(att, "minutes", 0),
+            "absence_reason": getattr(att, "absence_reason", None), # <--- І ЦЕЙ РЯДОК
+            "submitted_at": submitted_timestamp
         })
 
     for w_info in worker_data.values():
+        # 🔥 СОРТУЄМО: Найсвіжіший звіт (найбільший timestamp) стає ПЕРШИМ у списку
+        w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
+
         unique_marks = set()
         for m in w_info["marks"]:
             if m["is_present"]: unique_marks.add((True, m["hours"], m["minutes"]))
@@ -259,3 +278,54 @@ async def export_salary_report(
     safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"
     headers = {'Content-Disposition': f'attachment; filename="{safe_filename}"'}
     return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
+
+class DirectorAttendanceUpdate(BaseModel):
+    is_present: bool
+    hours: int
+    minutes: int
+    absence_reason: str = None # 'sick', 'personal', 'truancy', None
+
+@router.put("/attendance/{att_id}/override")
+def override_attendance(
+        att_id: int,
+        data: DirectorAttendanceUpdate,
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    # Тільки директор/супер-адмін має право змінювати минуле
+    if current_user.system_role != "super_admin":
+        raise HTTPException(status_code=403, detail="Тільки Головний Керівник може змінювати табель!")
+
+    att = db.query(Attendance).filter(Attendance.id == att_id).first()
+    if not att:
+        raise HTTPException(status_code=404, detail="Запис не знайдено")
+
+    shift = db.query(Shift).filter(Shift.id == att.shift_id).first()
+
+    # Перевірка: не можна змінювати дані старші за 30 днів (захист від випадкових змін старих періодів)
+    cutoff_date = datetime.now(KYIV_TZ).date() - timedelta(days=30)
+    if shift and shift.date < cutoff_date:
+        raise HTTPException(status_code=400, detail="Неможливо редагувати табелі, яким більше 30 днів!")
+
+    # 1. Записуємо історію в Аудит
+    audit_log = AttendanceAudit(
+        attendance_id=att.id,
+        director_id=current_user.id,
+        old_is_present=att.is_present,
+        new_is_present=data.is_present,
+        old_hours=att.hours,
+        new_hours=data.hours,
+        old_reason=att.absence_reason,
+        new_reason=data.absence_reason if not data.is_present else None
+    )
+    db.add(audit_log)
+
+    # 2. Оновлюємо сам запис
+    att.is_present = data.is_present
+    att.hours = data.hours if data.is_present else 0
+    att.minutes = data.minutes if data.is_present else 0
+    att.absence_reason = data.absence_reason if not data.is_present else None
+    att.edited_by_id = current_user.id
+
+    db.commit()
+    return {"status": "success", "message": "Дані успішно перезаписано та збережено в аудит."}

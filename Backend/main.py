@@ -29,7 +29,22 @@ async def lifespan(app: FastAPI):
         "ALTER TABLE workers ADD COLUMN rate_solder INTEGER DEFAULT 0;",
         "ALTER TABLE workers ADD COLUMN rate_weld INTEGER DEFAULT 0;",
         "ALTER TABLE workers ADD COLUMN rate_assemble INTEGER DEFAULT 0;",
-        "ALTER TABLE workers ADD COLUMN is_hidden BOOLEAN DEFAULT FALSE;"
+        "ALTER TABLE workers ADD COLUMN is_hidden BOOLEAN DEFAULT FALSE;",
+        # 🔥 НОВІ МІГРАЦІЇ ДЛЯ HR-МОДУЛЯ:
+        "ALTER TABLE attendances ADD COLUMN absence_reason VARCHAR;",
+        "ALTER TABLE attendances ADD COLUMN edited_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
+        """CREATE TABLE IF NOT EXISTS attendance_audit (
+                                                           id SERIAL PRIMARY KEY,
+                                                           attendance_id INTEGER REFERENCES attendances(id) ON DELETE CASCADE,
+            director_id INTEGER REFERENCES workers(id) ON DELETE SET NULL,
+            old_is_present BOOLEAN,
+            new_is_present BOOLEAN,
+            old_hours INTEGER,
+            new_hours INTEGER,
+            old_reason VARCHAR,
+            new_reason VARCHAR,
+            changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                                                                                                                );"""
     ]
 
     with SessionLocal() as db:
