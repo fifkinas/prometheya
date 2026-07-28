@@ -92,6 +92,7 @@ class WorkLog(Base):
     task_type = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
     time_period = Column(String, default="MORNING")
+    is_defect = Column(Boolean, default=False)
 
 
 class PrintLog(Base):

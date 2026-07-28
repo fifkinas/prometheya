@@ -24,6 +24,8 @@ import asyncio
 from sqlalchemy import func
 from database.models import WorkLog, ProductionOrder
 
+from database.models import WorkLog, Shift
+
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -371,17 +373,19 @@ async def send_broadcast(
 @router.get("/analytics/phases")
 def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     now = datetime.now(KYIV_TZ)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today_date = now.date() # Отримуємо саме ДАТУ (YYYY-MM-DD)
 
-    # Групуємо виробіток за сьогодні по time_period
+    # 🔥 ПРАВИЛЬНИЙ ЗАПИТ: Джойнимо з таблицею Shifts, щоб точно взяти сьогоднішню зміну
     logs = db.query(
         WorkLog.time_period,
         func.sum(WorkLog.amount).label('total')
+    ).join(
+        Shift, WorkLog.shift_id == Shift.id
     ).filter(
-        WorkLog.timestamp >= today_start if hasattr(WorkLog, 'timestamp') else True # Безпечний фільтр
+        Shift.date == today_date,
+        WorkLog.is_defect == False # На графік виводимо тільки норму, без браку!
     ).group_by(WorkLog.time_period).all()
 
-    # Мапимо у зручний для фронтенда формат
     phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
     result = {"Ранок": 0, "День": 0, "Вечір": 0}
 

@@ -190,13 +190,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     }, [currentShiftId, foremanCode]);
 
     // 🔥 НОВА ФУНКЦІЯ ДОДАВАННЯ ВИРОБІТКУ (З ФАЗАМИ ДНЯ)
-    const handleAddLog = useCallback(async (
-        workerId: number,
-        orderId: number,
-        taskType: TaskType,
-        amount: number,
-        timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING' // 🔥 ВИПРАВЛЕНО ТУТ: жорсткий тип замість string
-    ) => {
+    const handleAddLog = useCallback(async (workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
         if (!currentShiftId || !foremanCode) return;
 
         const newLogPayload = {
@@ -204,7 +198,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             order_id: orderId,
             task_type: taskType,
             amount: amount,
-            time_period: timePeriod
+            time_period: timePeriod,
+            is_defect: isDefect // 🔥 Передаємо на бекенд
         };
 
         try {
@@ -217,7 +212,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             const data = await res.json();
             if (data.status === 'success') {
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
-                showStatus('✅ Виробіток додано', 'success');
+                showStatus(isDefect ? '❌ Брак зафіксовано' : '✅ Виробіток додано', isDefect ? 'error' : 'success');
             } else {
                 showStatus(`❌ Помилка: ${data.detail}`, 'error');
             }
@@ -254,13 +249,14 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             minutes: data.minutes || 0
         }));
 
-        // 🔥 ДОДАЄМО time_period ДО ПАЙЛОАДУ ЗЛИТТЯ
+        // 🔥 ДОДАЄМО time_period ТА is_defect ДО ПАЙЛОАДУ ЗЛИТТЯ
         const logsPayload = workLogs.map(log => ({
             worker_id: log.worker_id,
             order_id: log.order_id,
             task_type: log.task_type,
             amount: log.amount,
-            time_period: log.time_period || 'MORNING'
+            time_period: log.time_period || 'MORNING',
+            is_defect: log.is_defect || false // 🔥 ТУТ
         }));
 
         const payload = {

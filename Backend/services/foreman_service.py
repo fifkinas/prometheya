@@ -187,7 +187,8 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                 "order_id": l.order_id,
                 "task_type": l.task_type.value if hasattr(l.task_type, "value") else l.task_type,
                 "amount": l.amount,
-                "time_period": getattr(l, "time_period", "MORNING") # 🔥 ТУТ
+                "time_period": getattr(l, "time_period", "MORNING"),
+                "is_defect": getattr(l, "is_defect", False) # 🔥 ТУТ
             } for l in work_logs
         ]
     }
@@ -260,7 +261,8 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
                 "order_number": order_map.get(wl.order_id, "Невідомо"),
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
                 "amount": wl.amount,
-                "time_period": getattr(wl, "time_period", "MORNING") # 🔥 ТУТ
+                "time_period": getattr(wl, "time_period", "MORNING"),
+                "is_defect": getattr(wl, "is_defect", False) # 🔥 ТУТ
             } for wl in work_logs
         ]
     }
@@ -298,7 +300,6 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     db.query(WorkLog).filter(WorkLog.shift_id == shift.id).delete()
 
     # 3. Заливаємо нову Явку цілим масивом
-    # 3. Заливаємо нову Явку цілим масивом
     new_atts = [
         Attendance(
             shift_id=shift.id,
@@ -313,6 +314,7 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     if new_atts:
         db.add_all(new_atts)
 
+    # 4. Заливаємо нові Логи виробітку цілим масивом
     new_logs = [
         WorkLog(
             shift_id=shift.id,
@@ -320,7 +322,8 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
             order_id=w.order_id,
             task_type=TaskType(w.task_type),
             amount=w.amount,
-            time_period=getattr(w, "time_period", "MORNING") # 🔥 ТУТ
+            time_period=getattr(w, "time_period", "MORNING"),
+            is_defect=getattr(w, "is_defect", False) # 🔥 ТУТ
         )
         for w in payload.work_logs
     ]

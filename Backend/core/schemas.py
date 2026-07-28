@@ -78,6 +78,7 @@ class WorkLogCreate(BaseModel):
     task_type: str
     amount: int = Field(gt=0)
     time_period: str = "MORNING"
+    is_defect: bool = False
 
 # Оскільки WorkLogItem (для масового бекапу) повністю ідентичний WorkLogCreate,
 # просто робимо аліас (наслідування), щоб не ламати старі імпорти в інших файлах.

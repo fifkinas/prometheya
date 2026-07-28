@@ -37,7 +37,8 @@ async def lifespan(app: FastAPI):
             new_reason VARCHAR,
             changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                                                                                                                 );""",
-        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';"
+        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
+        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;"
     ]
 
     with SessionLocal() as db:
