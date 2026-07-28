@@ -20,6 +20,8 @@ import io
 import xlsxwriter.utility
 from fastapi.responses import StreamingResponse
 
+import asyncio
+
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -39,8 +41,11 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     target_date = datetime.now(KYIV_TZ).date()
 
-    # 🔥 БЕРЕМ ТОЛЬКО БРИГАДИРОВ (sub_admin), ДИРЕКТОРОВ ИГНОРИРУЕМ
-    admins = db.query(Worker).filter(Worker.system_role == "sub_admin").all()
+    # 🔥 ТЕПЕР ІГНОРУЄМО ТИХ, ХТО В СТЕЛС-РЕЖИМІ
+    admins = db.query(Worker).filter(
+        Worker.system_role.in_(["sub_admin", "super_admin", "shift_supervisor"]),
+        Worker.is_hidden == False
+    ).all()
 
     shifts = db.query(Shift).filter(Shift.date == target_date).all()
     shift_map = {s.foreman_id: s for s in shifts}
@@ -348,13 +353,15 @@ async def send_broadcast(
         raise HTTPException(status_code=400, detail="Текст повідомлення не може бути порожнім")
 
     if payload.target == "telegram":
-        # Розсилка в ТГ працює асинхронно
         background_tasks.add_task(send_telegram_broadcast, current_user.full_name, payload.text, db)
         return {"status": "success", "message": "Розсилку відправлено бригадирам!"}
 
     elif payload.target == "audio":
-        # Аудіо програється локально на Linux-сервері
-        background_tasks.add_task(play_factory_announcement, payload.text)
-        return {"status": "success", "message": "Озвучується в цеху!"}
+        try:
+            # 🔥 ТЕПЕР МИ ЧЕКАЄМО, ПОКИ АУДІО НЕ ВІДПРАЦЮЄ ПОВНІСТЮ
+            await asyncio.to_thread(play_factory_announcement, payload.text)
+            return {"status": "success", "message": "Оголошення успішно озвучено в цеху!"}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Апаратна помилка аудіо: {str(e)}")
 
     raise HTTPException(status_code=400, detail="Невідома ціль розсилки")

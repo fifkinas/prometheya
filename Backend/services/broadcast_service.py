@@ -10,56 +10,52 @@ from core.logger import logger
 # 🔥 ФУНКЦІЯ ОЗВУЧКИ В ЦЕХУ
 def play_factory_announcement(text: str):
     try:
-        # 1. Приглушуємо фонову музику до 20% (працює через ALSA на Linux Mint)
+        # 1. Приглушуємо фонову музику (amixer працює тільки на Linux)
         os.system("amixer -D pulse sset Master 20% > /dev/null 2>&1")
 
-        # 🔥 Отримуємо абсолютний шлях до кореня папки Backend
-        # __file__ вказує на broadcast_service.py, піднімаємось на рівень вище
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-        # 2. Граємо звук уваги з папки public/sounds
+        # 2. Граємо звук уваги
         ding_dong_path = os.path.join(base_dir, "public", "sounds", "ding_dong.mp3")
-
         if os.path.exists(ding_dong_path):
-            os.system(f"mpg123 -q {ding_dong_path}")
+            res = os.system(f'mpg123 -q "{ding_dong_path}"')
+            if res != 0:
+                raise RuntimeError("Утиліта mpg123 не встановлена або сталася апаратна помилка.")
         else:
-            logger.warning(f"[AUDIO] Звуковий файл не знайдено за шляхом: {ding_dong_path}")
+            logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
-        # 3. Генеруємо голос (українською)
+        # 3. Генеруємо голос
         tts = gTTS(text=text, lang='uk')
-
-        # Зберігаємо згенеровану мову туди ж, у public/sounds
         speech_path = os.path.join(base_dir, "public", "sounds", "announcement.mp3")
-
-        # Створюємо папку, якщо її раптом немає
         os.makedirs(os.path.dirname(speech_path), exist_ok=True)
-
         tts.save(speech_path)
 
         # 4. Програємо згенерований голос
-        os.system(f"mpg123 -q {speech_path}")
+        res = os.system(f'mpg123 -q "{speech_path}"')
+        if res != 0:
+            raise RuntimeError("Не вдалося озвучити текст. Перевірте аудіосистему сервера.")
 
-        # Видаляємо тимчасовий файл, щоб не забивати диск
+        # Видаляємо тимчасовий файл
         if os.path.exists(speech_path):
             os.remove(speech_path)
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
+        raise Exception(str(e)) # 🔥 Прокидаємо помилку вище!
     finally:
-        # 5. Повертаємо гучність фонової музики назад на 100%
         os.system("amixer -D pulse sset Master 100% > /dev/null 2>&1")
 
 
-# 🔥 ФУНКЦІЯ РОЗСИЛКИ В ТЕЛЕГРАМ БРИГАДИРАМ
+# 🔥 ФУНКЦІЯ РОЗСИЛКИ В ТЕЛЕГРАМ
 async def send_telegram_broadcast(sender_name: str, text: str, db: Session):
     BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
     if not BOT_TOKEN:
         return
 
-    # Шукаємо всіх бригадирів (і керівників), у яких прив'язаний Telegram
     foremen = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "shift_supervisor", "super_admin"]),
-        Worker.tg_chat_id.isnot(None)
+        Worker.tg_chat_id.isnot(None),
+        Worker.is_hidden == False # Теж не спамимо тим, хто в стелс-режимі
     ).all()
 
     message = f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\nВідправник: <b>{sender_name}</b>\n\n💬 <i>{text}</i>"
@@ -70,4 +66,4 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: Session):
             try:
                 await client.post(tg_api_url, json={"chat_id": foreman.tg_chat_id, "text": message, "parse_mode": "HTML"})
             except Exception as e:
-                logger.error(f"[TG BROADCAST] Помилка відправки для {foreman.full_name}: {e}")
+                logger.error(f"[TG BROADCAST] Помилка: {e}")

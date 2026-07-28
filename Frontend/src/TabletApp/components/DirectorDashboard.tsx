@@ -91,21 +91,18 @@ export default function DirectorDashboard() {
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
 
-    // Досьє
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
 
-    // Система Оповіщень (Smart Broadcast)
+    // Система Оповіщень
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
 
-    // Корекція явки (HR Модуль)
     const [overrideData, setOverrideData] = useState<{att_id: number, is_present: boolean, hours: number, minutes: number, absence_reason: string} | null>(null);
     const [isOverriding, setIsOverriding] = useState(false);
 
-    // ЗП Калькулятор
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
     const [salaryEnd, setSalaryEnd] = useState<string>('');
@@ -282,7 +279,6 @@ export default function DirectorDashboard() {
         } catch (e) { setModalError('❌ Помилка сервера'); }
     };
 
-    // 🔥 ФУНКЦІЯ ПЕРЕЗАПИСУ ТАБЕЛЯ ІЗ ЗАХИСТОМ ВІД 422
     const handleOverrideSubmit = async () => {
         if (!overrideData || !adminCode) return;
 
@@ -307,8 +303,7 @@ export default function DirectorDashboard() {
         } catch (e: any) {
             const errDetail = e.data?.detail;
             if (Array.isArray(errDetail)) {
-                setModalError("❌ Помилка валідації на сервері (422). Відкрийте консоль браузера (F12) для деталей.");
-                console.error("FastAPI Validation Error:", errDetail);
+                setModalError("❌ Помилка валідації на сервері (422).");
             } else {
                 setModalError(errDetail || "Помилка перезапису табеля. Перевірте з'єднання.");
             }
@@ -317,12 +312,19 @@ export default function DirectorDashboard() {
         }
     };
 
-    // 🔥 ВІДПРАВКА ОПОВІЩЕНЬ
+    // 🔥 ВІДПРАВКА ОПОВІЩЕНЬ З ПІДТВЕРДЖЕННЯМ
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
         if (!broadcastText.trim()) {
             alert('❌ Введіть текст повідомлення!');
             return;
         }
+
+        const confirmMsg = target === 'telegram'
+            ? "Відправити це повідомлення всім бригадирам у Telegram?"
+            : "Оголосити це повідомлення через гучномовці в цеху?";
+
+        if (!window.confirm(confirmMsg)) return;
+
         setIsBroadcasting(true);
         try {
             const res = await fetch('/api/v1/director/broadcast', {
@@ -338,11 +340,18 @@ export default function DirectorDashboard() {
                 alert(`❌ Помилка: ${data.detail}`);
             }
         } catch (e) {
-            alert("❌ Помилка з'єднання з сервером");
+            alert("❌ Помилка з'єднання з сервером. Перевірте мережу.");
         } finally {
             setIsBroadcasting(false);
         }
     };
+
+    const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
+
+    // 🔥 ФІЛЬТРУЄМО СТАТУСИ БРИГАДИРІВ ВІД СТЕЛС-РЕЖИМУ (Подвійний захист)
+    const visibleLiveShifts = useMemo(() => {
+        return liveShifts.filter(shift => !hiddenWorkers.some(hw => hw.id === shift.foreman_id));
+    }, [liveShifts, hiddenWorkers]);
 
     const filteredActiveWorkers = useMemo(() => {
         let res = workers.filter(w => !w.is_hidden);
@@ -374,7 +383,6 @@ export default function DirectorDashboard() {
         });
     }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, liveAttendance]);
 
-    const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map(w => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
     const getAttendanceStatus = (workerName: string) => {
@@ -509,7 +517,6 @@ export default function DirectorDashboard() {
                             )}
                         </div>
 
-                        {/* 🔥 HR-МОДУЛЬ: ПРИМУСОВЕ РЕДАГУВАННЯ ТАБЕЛЯ */}
                         {overrideData && (
                             <div style={{ background: 'rgba(234, 179, 8, 0.05)', padding: '15px', borderRadius: '10px', marginBottom: '15px', border: '1px solid rgba(234, 179, 8, 0.3)' }}>
                                 <span className="modal-label" style={{color: '#eab308'}}>🔧 Корекція явки (Директор)</span>
@@ -645,7 +652,7 @@ export default function DirectorDashboard() {
                 <div className="panel">
                     <h2 className="panel-title">📋 СТАТУСИ БРИГАДИРІВ</h2>
                     <div className="shift-list">
-                        {liveShifts.map((shift) => (
+                        {visibleLiveShifts.map((shift) => (
                             <div key={shift.foreman_id} className="dense-item">
                                 <div>
                                     <div className="name">{shortenName(shift.foreman_name)}</div>
@@ -660,7 +667,7 @@ export default function DirectorDashboard() {
                                 </div>
                             </div>
                         ))}
-                        {liveShifts.length === 0 && <div style={{color: '#71717a', textAlign: 'center', padding: '10px'}}>Немає бригадирів.</div>}
+                        {visibleLiveShifts.length === 0 && <div style={{color: '#71717a', textAlign: 'center', padding: '10px'}}>Немає бригадирів.</div>}
                     </div>
                 </div>
 
@@ -687,46 +694,7 @@ export default function DirectorDashboard() {
                 </div>
             </div>
 
-            {/* 🔥 СИСТЕМА ОПОВІЩЕНЬ */}
-            <div className="panel" style={{ marginTop: '25px', borderColor: '#3b82f6' }}>
-                <h2 className="panel-title" style={{ color: '#60a5fa', borderBottomColor: 'rgba(59, 130, 246, 0.3)' }}>
-                    📢 СИСТЕМА ОПОВІЩЕНЬ
-                </h2>
-
-                <textarea
-                    style={{
-                        width: '100%', height: '100px', padding: '15px', borderRadius: '12px',
-                        background: '#09090b', color: '#fff', border: '1px solid #3f3f46',
-                        fontSize: '1.1rem', resize: 'none', marginBottom: '15px', outline: 'none',
-                        boxSizing: 'border-box'
-                    }}
-                    placeholder="Напишіть текст оголошення тут..."
-                    value={broadcastText}
-                    onChange={e => setBroadcastText(e.target.value)}
-                    disabled={isBroadcasting}
-                />
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
-                    <button
-                        className="action-btn"
-                        style={{ background: '#3b82f6', padding: '15px', fontSize: '1.1rem' }}
-                        onClick={() => handleBroadcast('telegram')}
-                        disabled={isBroadcasting}
-                    >
-                        {isBroadcasting ? '⏳...' : '📨 ВІДПРАВИТИ В ТЕЛЕГРАМ'}
-                    </button>
-                    <button
-                        className="action-btn"
-                        style={{ background: '#8b5cf6', padding: '15px', fontSize: '1.1rem' }}
-                        onClick={() => handleBroadcast('audio')}
-                        disabled={isBroadcasting}
-                    >
-                        {isBroadcasting ? '⏳...' : '🔊 ОГОЛОСИТИ В ЦЕХУ'}
-                    </button>
-                </div>
-            </div>
-
-            <div className="panel" style={{ marginTop: '25px' }}>
+            <div className="panel">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
 
@@ -823,6 +791,46 @@ export default function DirectorDashboard() {
                             </span>
                             <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>грн / год</span>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* 🔥 СИСТЕМА ОПОВІЩЕНЬ (МІНІМАЛІСТИЧНА) ВНИЗУ */}
+            <div className="panel" style={{ marginTop: '25px', borderColor: '#3f3f46', background: '#121214' }}>
+                <h2 className="panel-title" style={{ color: '#a1a1aa', borderBottomColor: '#27272a', fontSize: '1rem', margin: '0 0 15px 0', paddingBottom: '10px' }}>
+                    📢 СИСТЕМА ОПОВІЩЕНЬ
+                </h2>
+
+                <div style={{ display: 'flex', gap: '15px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <textarea
+                        style={{
+                            flex: '1 1 300px', height: '50px', padding: '12px 15px', borderRadius: '10px',
+                            background: '#09090b', color: '#fff', border: '1px solid #3f3f46',
+                            fontSize: '1rem', resize: 'none', outline: 'none', boxSizing: 'border-box'
+                        }}
+                        placeholder="Напишіть текст оголошення..."
+                        value={broadcastText}
+                        onChange={e => setBroadcastText(e.target.value)}
+                        disabled={isBroadcasting}
+                    />
+
+                    <div style={{ display: 'flex', gap: '10px', flex: '1 1 auto' }}>
+                        <button
+                            className="action-btn"
+                            style={{ flex: 1, background: '#3b82f6', padding: '12px', fontSize: '0.95rem', whiteSpace: 'nowrap' }}
+                            onClick={() => handleBroadcast('telegram')}
+                            disabled={isBroadcasting}
+                        >
+                            {isBroadcasting ? '⏳ ВІДПРАВКА...' : '📨 В ТЕЛЕГРАМ'}
+                        </button>
+                        <button
+                            className="action-btn"
+                            style={{ flex: 1, background: '#8b5cf6', padding: '12px', fontSize: '0.95rem', whiteSpace: 'nowrap' }}
+                            onClick={() => handleBroadcast('audio')}
+                            disabled={isBroadcasting}
+                        >
+                            {isBroadcasting ? '🔊 ОЗВУЧЕННЯ...' : '🔊 В ЦЕХ'}
+                        </button>
                     </div>
                 </div>
             </div>
