@@ -35,6 +35,14 @@ const SPECIALIZATIONS = [
     { value: 'student', label: 'Студент' }
 ];
 
+// 🔥 СЛОВНИК ПРИЧИН ВІДСУТНОСТІ (HR-МОДУЛЬ)
+const REASON_LABELS: Record<string, string> = {
+    'sick': '🏥 Лікарняний',
+    'vacation': '🌴 Відпустка',
+    'personal': '🏠 За свій рахунок',
+    'truancy': '🚫 Прогул'
+};
+
 const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (!dbVal) return '';
     const safeVal = dbVal.trim().toLowerCase();
@@ -59,13 +67,11 @@ const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
-// 🔥 НОВА ФУНКЦІЯ: ПРІЗВИЩЕ + ІМ'Я + О.
 const shortenName = (fullName: string) => {
     if (!fullName) return '';
     const parts = fullName.trim().split(/\s+/);
     if (parts.length === 1) return parts[0];
-    if (parts.length === 2) return `${parts[0]} ${parts[1]}`; // Якщо тільки Ім'я та Прізвище
-    // Якщо є По-батькові (3 слова і більше)
+    if (parts.length === 2) return `${parts[0]} ${parts[1]}`;
     return `${parts[0]} ${parts[1]} ${parts[2][0]}.`;
 };
 
@@ -86,11 +92,15 @@ export default function DirectorDashboard() {
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
 
-    // Досьє
+    // Досьє та Базові налаштування
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [editData, setEditData] = useState<any>(null);
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
+
+    // 🔥 СТЕЙТИ ДЛЯ HR-РЕДАГУВАННЯ (Зміна минулого)
+    const [overrideData, setOverrideData] = useState<{att_id: number, is_present: boolean, hours: number, minutes: number, absence_reason: string} | null>(null);
+    const [isOverriding, setIsOverriding] = useState(false);
 
     // ЗП Калькулятор
     const [showSalaryModal, setShowSalaryModal] = useState(false);
@@ -110,7 +120,6 @@ export default function DirectorDashboard() {
             .then(res => res.json())
             .then(data => {
                 if (data.status === 'success' && data.role === 'super_admin') {
-                    // 🔥 ЖОРСТКА ПЕРЕВІРКА TELEGRAM ДЛЯ ДИРЕКТОРА
                     if (!data.has_tg) {
                         if (window.confirm("⛔ У доступі відмовлено: Профіль Директора ОБОВ'ЯЗКОВО має бути прив'язаний до Telegram.\n\nБажаєте відкрити бота для швидкої прив'язки?")) {
                             window.location.href = "https://t.me/prometeya_auth_Bot";
@@ -210,6 +219,21 @@ export default function DirectorDashboard() {
         setSelectedWorker(w);
         setEditData({ ...w, specialization: normalizeRoleKey(w.specialization) });
         setShowPersonalRates(false);
+
+        // 🔥 ХАПАЄМО НАЙСВІЖІШУ ВІДМІТКУ ДЛЯ РЕДАГУВАННЯ
+        const record = liveAttendance.find(la => la.worker_name === w.full_name);
+        if (record && record.marks.length > 0) {
+            const mainMark = record.marks[0];
+            setOverrideData({
+                att_id: mainMark.att_id,
+                is_present: mainMark.is_present,
+                hours: mainMark.hours,
+                minutes: mainMark.minutes,
+                absence_reason: mainMark.absence_reason || ''
+            });
+        } else {
+            setOverrideData(null);
+        }
     };
 
     const handleSaveWorker = async () => {
@@ -254,6 +278,28 @@ export default function DirectorDashboard() {
                 setModalError('❌ Помилка видалення!');
             }
         } catch (e) { setModalError('❌ Помилка сервера'); }
+    };
+
+    // 🔥 ФУНКЦІЯ ПЕРЕЗАПИСУ ТАБЕЛЯ (HR-МОДУЛЬ)
+    const handleOverrideSubmit = async () => {
+        if (!overrideData || !adminCode) return;
+        setIsOverriding(true);
+        setModalError(null);
+        try {
+            await directorApi.overrideAttendance(adminCode, overrideData.att_id, {
+                is_present: overrideData.is_present,
+                hours: overrideData.hours,
+                minutes: overrideData.minutes,
+                absence_reason: overrideData.absence_reason || null
+            });
+            alert("✅ Табель успішно перезаписано!");
+            loadData(); // Миттєво оновлюємо дані на екрані
+            setSelectedWorker(null); // Закриваємо модалку
+        } catch (e: any) {
+            setModalError(e.data?.detail || "Помилка перезапису табеля. Перевірте з'єднання.");
+        } finally {
+            setIsOverriding(false);
+        }
     };
 
     const filteredActiveWorkers = useMemo(() => {
@@ -304,15 +350,17 @@ export default function DirectorDashboard() {
         const currentHour = now.getHours();
         const currentMinute = now.getMinutes();
         const isPast1730 = currentHour > 17 || (currentHour === 17 && currentMinute >= 30);
-
         const isStandardTime = mark.hours === 9 && mark.minutes === 0;
 
         let badge;
         if (!mark.is_present) {
-            badge = <span className="badge error">ВІДСУТНІЙ</span>;
+            if (mark.absence_reason) {
+                badge = <span className="badge" style={{background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa'}}>{REASON_LABELS[mark.absence_reason] || 'ВІДСУТНІЙ'}</span>;
+            } else {
+                badge = <span className="badge error">ВІДСУТНІЙ</span>;
+            }
         } else {
             const timeStr = formatTime(mark.hours, mark.minutes);
-
             if (!isStandardTime) {
                 badge = <span className="badge warning" style={{color: '#fff', background: '#f59e0b'}}>{timeStr}</span>;
             } else if (isPast1730) {
@@ -368,7 +416,7 @@ export default function DirectorDashboard() {
             {/* МОДАЛКА ДОСЬЄ ПРАЦІВНИКА */}
             {selectedWorker && editData && (
                 <div className="modal-overlay" onClick={() => setSelectedWorker(null)}>
-                    <div className="modal-content" onClick={e => e.stopPropagation()}>
+                    <div className="modal-content" onClick={e => e.stopPropagation()} style={{maxHeight: '90vh', overflowY: 'auto'}}>
 
                         {modalError && (
                             <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontWeight: 'bold', fontSize: '0.9rem', border: '1px solid rgba(239, 68, 68, 0.3)' }}>
@@ -401,19 +449,71 @@ export default function DirectorDashboard() {
                             <span className="modal-label" style={{color: '#60a5fa'}}>📋 Історія відміток (Сьогодні)</span>
                             {activeAttRecord && activeAttRecord.marks.length > 0 ? (
                                 <div style={{display: 'flex', flexDirection: 'column', gap: '8px'}}>
-                                    {activeAttRecord.marks.map((m: any, i: number) => (
-                                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${m.is_present ? '#10b981' : '#ef4444'}` }}>
-                                            <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{shortenName(m.foreman)}</span>
-                                            <span style={{color: m.is_present ? '#10b981' : '#ef4444', fontWeight: 'bold', fontSize: '0.85rem'}}>
-                                                {m.is_present ? `Є (${formatTime(m.hours, m.minutes)})` : 'Відсутній'}
-                                            </span>
-                                        </div>
-                                    ))}
+                                    {activeAttRecord.marks.map((m: any, i: number) => {
+                                        const badgeStyle = m.is_present ? { color: '#10b981', text: `Є (${formatTime(m.hours, m.minutes)})` }
+                                            : { color: m.absence_reason ? '#60a5fa' : '#ef4444', text: m.absence_reason ? REASON_LABELS[m.absence_reason] : 'Відсутній' };
+
+                                        return (
+                                            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${badgeStyle.color}` }}>
+                                                <span style={{color: '#a1a1aa', fontSize: '0.85rem'}}>{shortenName(m.foreman)}</span>
+                                                <span style={{color: badgeStyle.color, fontWeight: 'bold', fontSize: '0.85rem'}}>
+                                                    {badgeStyle.text}
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             ) : (
                                 <div style={{color: '#71717a', fontSize: '0.85rem', fontStyle: 'italic'}}>Ніхто з бригадирів ще не відмітив працівника.</div>
                             )}
                         </div>
+
+                        {/* 🔥 HR-МОДУЛЬ: ПРИМУСОВЕ РЕДАГУВАННЯ ТАБЕЛЯ */}
+                        {overrideData && (
+                            <div style={{ background: 'rgba(234, 179, 8, 0.05)', padding: '15px', borderRadius: '10px', marginBottom: '15px', border: '1px solid rgba(234, 179, 8, 0.3)' }}>
+                                <span className="modal-label" style={{color: '#eab308'}}>🔧 Корекція явки (Директор)</span>
+
+                                <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
+                                    <button
+                                        className="action-btn"
+                                        style={{ flex: 1, background: overrideData.is_present ? '#10b981' : '#27272a', opacity: overrideData.is_present ? 1 : 0.6 }}
+                                        onClick={() => setOverrideData({...overrideData, is_present: true, absence_reason: ''})}
+                                    >Присутній</button>
+                                    <button
+                                        className="action-btn"
+                                        style={{ flex: 1, background: !overrideData.is_present ? '#ef4444' : '#27272a', opacity: !overrideData.is_present ? 1 : 0.6 }}
+                                        onClick={() => setOverrideData({...overrideData, is_present: false, hours: 0, minutes: 0})}
+                                    >Відсутній</button>
+                                </div>
+
+                                {overrideData.is_present ? (
+                                    <div style={{ display: 'flex', gap: '10px' }}>
+                                        <div style={{flex: 1}}><small style={{color:'#a1a1aa', fontWeight: 'bold'}}>Годин:</small> <input type="number" className="modal-input" value={overrideData.hours === 0 ? '' : overrideData.hours} onChange={e => setOverrideData({...overrideData, hours: Number(e.target.value)})} /></div>
+                                        <div style={{flex: 1}}><small style={{color:'#a1a1aa', fontWeight: 'bold'}}>Хвилин:</small> <input type="number" className="modal-input" value={overrideData.minutes === 0 ? '' : overrideData.minutes} onChange={e => setOverrideData({...overrideData, minutes: Number(e.target.value)})} /></div>
+                                    </div>
+                                ) : (
+                                    <div style={{ marginTop: '10px' }}>
+                                        <small style={{color:'#a1a1aa', display: 'block', marginBottom: '5px', fontWeight: 'bold'}}>Причина відсутності:</small>
+                                        <select className="modal-input" value={overrideData.absence_reason} onChange={e => setOverrideData({...overrideData, absence_reason: e.target.value})}>
+                                            <option value="">Не вказано (Просто відсутній)</option>
+                                            <option value="sick">{REASON_LABELS['sick']}</option>
+                                            <option value="vacation">{REASON_LABELS['vacation']}</option>
+                                            <option value="personal">{REASON_LABELS['personal']}</option>
+                                            <option value="truancy">{REASON_LABELS['truancy']}</option>
+                                        </select>
+                                    </div>
+                                )}
+
+                                <button
+                                    className="action-btn"
+                                    style={{ width: '100%', marginTop: '15px', background: 'transparent', border: '1px solid #eab308', color: '#eab308' }}
+                                    onClick={handleOverrideSubmit}
+                                    disabled={isOverriding}
+                                >
+                                    {isOverriding ? '⏳ ЗАПИС...' : 'ПЕРЕЗАПИСАТИ ТАБЕЛЬ'}
+                                </button>
+                            </div>
+                        )}
 
                         {(selectedWorker.system_role === 'sub_admin' || selectedWorker.system_role === 'super_admin' || selectedWorker.system_role === 'shift_supervisor') && (
                             <div style={{ background: 'rgba(59,130,246,0.1)', padding: '12px', borderRadius: '8px', marginBottom: '15px', fontSize: '0.9rem', border: '1px solid rgba(59,130,246,0.2)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -464,7 +564,7 @@ export default function DirectorDashboard() {
                         </label>
 
                         <div style={{ display: 'flex', gap: '10px' }}>
-                            <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ</button>
+                            <button className="action-btn" style={{flex: 1, background: '#10b981', padding: '14px', fontSize: '1rem'}} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ ДАНІ</button>
                             <button className="action-btn" disabled={selectedWorker.system_role === 'super_admin'} style={{background: selectedWorker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px', fontSize: '1rem'}} onClick={handleDeleteWorker}>
                                 {selectedWorker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}
                             </button>
@@ -576,7 +676,6 @@ export default function DirectorDashboard() {
                                         <span className="w-spec" title={getRoleLabel(w.specialization)}>
                                             {getRoleLabel(w.specialization)}
                                         </span>
-                                        {/* 🔥 Невидимий каркас, щоб плашки ЗАВЖДИ були на одному рівні */}
                                         <span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}} title={marker ? `Відмітив: ${marker}` : ''}>
                                             Відмітив: {marker ? shortenName(marker) : '—'}
                                         </span>
