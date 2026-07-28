@@ -12,6 +12,8 @@ from core.schemas import WorkerRegistration
 from services.auth_service import process_registration, process_login
 from services.ws_manager import manager
 
+from services.auth_service import process_registration, process_login, get_today_prints
+
 logger = logging.getLogger("auth_router")
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -86,7 +88,8 @@ async def check_session(
         # Безпечне надсилання по WebSocket
         if session_id:
             try:
-                await manager.send_auth_success(session_id, worker.unique_code, worker.full_name)
+                today_prints = get_today_prints(db, worker.id) # 🔥 Рахуємо
+                await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints)
             except Exception as e:
                 logger.warning(f"Не вдалося відправити WS повідомлення: {e}")
 

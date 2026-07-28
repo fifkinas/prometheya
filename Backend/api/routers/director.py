@@ -21,6 +21,8 @@ import xlsxwriter.utility
 from fastapi.responses import StreamingResponse
 
 import asyncio
+from sqlalchemy import func
+from database.models import WorkLog, ProductionOrder
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -365,3 +367,32 @@ async def send_broadcast(
             raise HTTPException(status_code=500, detail=f"Апаратна помилка аудіо: {str(e)}")
 
     raise HTTPException(status_code=400, detail="Невідома ціль розсилки")
+
+@router.get("/analytics/phases")
+def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    now = datetime.now(KYIV_TZ)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    # Групуємо виробіток за сьогодні по time_period
+    logs = db.query(
+        WorkLog.time_period,
+        func.sum(WorkLog.amount).label('total')
+    ).filter(
+        WorkLog.timestamp >= today_start if hasattr(WorkLog, 'timestamp') else True # Безпечний фільтр
+    ).group_by(WorkLog.time_period).all()
+
+    # Мапимо у зручний для фронтенда формат
+    phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
+    result = {"Ранок": 0, "День": 0, "Вечір": 0}
+
+    for period, total in logs:
+        key = phases_map.get(period, "Ранок")
+        result[key] = total or 0
+
+    chart_data = [
+        {"name": "Ранок (до обіду)", "Кількість": result["Ранок"]},
+        {"name": "День (після обіду)", "Кількість": result["День"]},
+        {"name": "Вечір (додатково)", "Кількість": result["Вечір"]}
+    ]
+
+    return {"status": "success", "data": chart_data}

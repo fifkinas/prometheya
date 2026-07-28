@@ -16,26 +16,33 @@ export const vibrate = (pattern: number | number[] = 50) => {
 };
 
 export function useTabletCore() {
+    // Базові стани екранів
     const [viewMode, setViewMode] = usePersistentState<ViewMode>('tablet_viewMode', 'main');
     const [currentStep, setCurrentStep] = usePersistentState<AppStep>('tablet_currentStep', 'QR_SCAN');
 
+    // Стани робітника (Друк людей)
     const [workerId, setWorkerId] = usePersistentState<string>('tablet_workerId', '');
     const [workerFullName, setWorkerFullName] = usePersistentState<string>('tablet_workerFullName', '');
     const [role, setRole] = usePersistentState<Role>('tablet_role', null);
     const [amount, setAmount] = usePersistentState<string>('tablet_amount', '1');
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
 
+    // Стани друку батарей
     const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>('tablet_batteryType', '6s3p');
     const [selectedMonth, setSelectedMonth] = usePersistentState<string>('tablet_selectedMonth', '');
     const [selectedYear, setSelectedYear] = usePersistentState<string>('tablet_selectedYear', '');
     const [batteryAmount, setBatteryAmount] = usePersistentState<string>('tablet_batteryAmount', '1');
 
+    // Стани Бригадира
     const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
 
+    // Системні стани (не зберігаються в LocalStorage)
     const [isConnected, setIsConnected] = useState<boolean>(false);
     const [wsSessionId, setWsSessionId] = useState<string>('loading');
     const [statusMessage, setStatusMessage] = useState<string>('');
+    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 СТАТИСТИКА ЗА СЬОГОДНІ
 
+    // Рефи для таймерів та сокета
     const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -54,11 +61,13 @@ export function useTabletCore() {
         setRole(null);
         setAmount('1');
         setStartFrom('1');
+        setTodayPrints({}); // Очищаємо статистику при скиданні
         setStatusMessage('');
         setBatteryAmount('1');
         setForemanCode('');
     }, []);
 
+    // Налаштування Viewport для PWA
     useEffect(() => {
         const viewportMeta = document.querySelector('meta[name="viewport"]');
         if (viewportMeta) viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
@@ -80,6 +89,7 @@ export function useTabletCore() {
         };
     }, []);
 
+    // Дефолтні дати для батарей
     useEffect(() => {
         if (!selectedMonth || !selectedYear) {
             const now = new Date();
@@ -88,6 +98,7 @@ export function useTabletCore() {
         }
     }, []);
 
+    // Офлайн синхронізація
     useEffect(() => {
         const syncPendingShifts = async () => {
             try {
@@ -131,6 +142,7 @@ export function useTabletCore() {
         };
     }, []);
 
+    // Таймер неактивності
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
@@ -145,6 +157,7 @@ export function useTabletCore() {
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
 
+    // WebSocket Підключення
     useEffect(() => {
         isUnmounted.current = false;
 
@@ -168,9 +181,10 @@ export function useTabletCore() {
                         setWsSessionId(data.session_id);
                         break;
                     case 'auth_success':
-                        vibrate([100, 50, 100]); // Успішний вхід (подвійна вібрація)
+                        vibrate([100, 50, 100]);
                         setWorkerId(data.worker_id);
                         setWorkerFullName(data.worker_full_name);
+                        setTodayPrints(data.today_prints || {}); // 🔥 Зберігаємо статистику з бекенду
                         setCurrentStep('ROLE_SELECT');
                         break;
                     case 'print_processing':
@@ -178,7 +192,7 @@ export function useTabletCore() {
                         setStatusMessage('Друк...');
                         break;
                     case 'print_success':
-                        vibrate([200]); // Успішний друк (довга вібрація)
+                        vibrate([200]);
                         setCurrentStep('RESULT');
                         setStatusMessage('Готово!');
                         setTimeout(() => {
@@ -187,7 +201,7 @@ export function useTabletCore() {
                         }, 5000);
                         break;
                     case 'print_error':
-                        vibrate([50, 100, 50, 100, 50]); // Помилка (тремтіння)
+                        vibrate([50, 100, 50, 100, 50]);
                         setCurrentStep('RESULT');
                         setStatusMessage(`Помилка: ${data.message}`);
                         setTimeout(resetToStart, 5000);
@@ -215,8 +229,9 @@ export function useTabletCore() {
         };
     }, [resetToStart]);
 
+    // Екшени
     const handlePrint = () => {
-        vibrate(50); // Клік по кнопці (коротка вібрація)
+        vibrate(50);
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !workerId || !role) return;
         wsRef.current.send(JSON.stringify({
             action: 'print',
@@ -265,11 +280,26 @@ export function useTabletCore() {
     };
 
     return {
-        state: { viewMode, isConnected, wsSessionId, currentStep, statusMessage, workerFullName, role, amount, startFrom, batteryType, selectedMonth, selectedYear, batteryAmount, foremanCode },
+        state: {
+            viewMode, isConnected, wsSessionId, currentStep, statusMessage,
+            workerFullName, role, amount, startFrom,
+            batteryType, selectedMonth, selectedYear, batteryAmount,
+            foremanCode
+        },
         actions: {
             setViewMode: (mode: ViewMode) => { vibrate(30); setViewMode(mode); },
             setCurrentStep: (step: AppStep) => { vibrate(30); setCurrentStep(step); },
-            setRole: (r: Role) => { vibrate(30); setRole(r); },
+
+            // 🔥 РОЗУМНИЙ ДРУК: Встановлює роль та автоматично підраховує наступний номер
+            setRole: (r: Role) => {
+                vibrate(30);
+                setRole(r);
+                if (r) {
+                    const printed = todayPrints[r] || 0;
+                    setStartFrom(String(printed + 1));
+                }
+            },
+
             setAmount, setStartFrom, setBatteryType, setSelectedMonth, setSelectedYear, setBatteryAmount, setForemanCode, handlePrint, handleBatteryPrint, handleNumberInput, resetToStart
         }
     };

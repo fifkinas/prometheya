@@ -34,7 +34,11 @@ class ConnectionManager:
         self.ws_to_session[websocket] = session_id
         print(f"[СЕТЬ] QR-сессия {session_id} привязана к планшету.")
 
-    async def send_auth_success(self, session_id: str, worker_id: str, worker_full_name: str):
+    # 🔥 Додаємо аргумент today_prints
+    async def send_auth_success(self, session_id: str, worker_id: str, worker_full_name: str, today_prints: dict = None):
+        if today_prints is None:
+            today_prints = {}
+
         websocket = self.sessions.get(session_id)
 
         if websocket:
@@ -42,7 +46,8 @@ class ConnectionManager:
                 await websocket.send_json({
                     "type": "auth_success",
                     "worker_id": worker_id,
-                    "worker_full_name": worker_full_name
+                    "worker_full_name": worker_full_name,
+                    "today_prints": today_prints # 🔥 Передаємо на фронтенд
                 })
                 print(f"[СЕТЬ] Успех авторизации отправлен рабочему {worker_id}")
             except Exception as e:

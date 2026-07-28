@@ -4,6 +4,7 @@ import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus, DirectorAnalytics, LiveAttendanceRow } from '@/api/director.api';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import './DirectorDashboard.scss';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 
 const ROLE_PRIORITY: Record<string, number> = {
     'director': 1, 'super_admin': 2, 'shift_supervisor': 3, 'sub_admin': 4,
@@ -85,6 +86,7 @@ export default function DirectorDashboard() {
     const [analytics, setAnalytics] = useState<DirectorAnalytics | null>(null);
     const [liveAttendance, setLiveAttendance] = useState<LiveAttendanceRow[]>([]);
     const [workers, setWorkers] = useState<any[]>([]);
+    const [phasesData, setPhasesData] = useState<{ name: string; Кількість: number }[]>([]); // 🔥 Стейт для графіка
 
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -140,17 +142,21 @@ export default function DirectorDashboard() {
     const loadData = useCallback(async () => {
         if (!adminCode) return;
         try {
-            const [shiftsRes, analyticsRes, attRes, workersRes] = await Promise.all([
+            // 🔥 Завантажуємо дані паралельно, включаючи новий ендпоінт для графіка
+            const [shiftsRes, analyticsRes, attRes, workersRes, phasesRes] = await Promise.all([
                 directorApi.getLiveShifts(adminCode),
                 directorApi.getAnalytics(adminCode),
                 fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
-                fetch(`/api/v1/admin/leaderboard`, { headers: { 'admin-code': adminCode } }).then(r => r.json())
+                fetch(`/api/v1/admin/leaderboard`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
+                directorApi.getPhasesAnalytics ? directorApi.getPhasesAnalytics(adminCode).catch(() => ({ status: 'error', data: [] })) : Promise.resolve({status: 'error', data: []}) // Захист, якщо API ще не оновлено
             ]);
 
             if (shiftsRes.status === 'success') setLiveShifts(shiftsRes.data);
             if (analyticsRes.status === 'success') setAnalytics(analyticsRes);
             if (attRes.status === 'success') setLiveAttendance(attRes.data || []);
             if (workersRes.status === 'success') setWorkers(workersRes.data || []);
+            if (phasesRes.status === 'success') setPhasesData(phasesRes.data || []);
+
             setError(null);
         } catch (e) {
             setError("Втрачено зв'язок із сервером.");
@@ -312,7 +318,6 @@ export default function DirectorDashboard() {
         }
     };
 
-    // 🔥 ВІДПРАВКА ОПОВІЩЕНЬ З ПІДТВЕРДЖЕННЯМ
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
         if (!broadcastText.trim()) {
             alert('❌ Введіть текст повідомлення!');
@@ -348,7 +353,6 @@ export default function DirectorDashboard() {
 
     const hiddenWorkers = useMemo(() => workers.filter(w => w.is_hidden), [workers]);
 
-    // 🔥 ФІЛЬТРУЄМО СТАТУСИ БРИГАДИРІВ ВІД СТЕЛС-РЕЖИМУ (Подвійний захист)
     const visibleLiveShifts = useMemo(() => {
         return liveShifts.filter(shift => !hiddenWorkers.some(hw => hw.id === shift.foreman_id));
     }, [liveShifts, hiddenWorkers]);
@@ -647,6 +651,28 @@ export default function DirectorDashboard() {
                     <h2 className="metric-value days7">{analytics?.global_trends.last_7_days || 0}<span>шт.</span></h2>
                 </div>
             </section>
+
+            {/* 🔥 ГРАФІК ПРОДУКТИВНОСТІ ПО ФАЗАХ ДНЯ */}
+            <div className="panel" style={{ marginBottom: '25px' }}>
+                <h2 className="panel-title" style={{ color: '#eab308' }}>
+                    📈 Динаміка виробництва по фазах (Сьогодні)
+                </h2>
+                <div style={{ width: '100%', height: 260, marginTop: '15px' }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={phasesData}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+                            <XAxis dataKey="name" stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} />
+                            <YAxis stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} />
+                            <Tooltip
+                                contentStyle={{ backgroundColor: '#18181b', borderColor: '#3f3f46', borderRadius: '10px', color: '#fff' }}
+                                itemStyle={{ color: '#eab308', fontWeight: 'bold' }}
+                                cursor={{fill: '#27272a'}}
+                            />
+                            <Bar dataKey="Кількість" fill="#eab308" radius={[8, 8, 0, 0]} maxBarSize={60} />
+                        </BarChart>
+                    </ResponsiveContainer>
+                </div>
+            </div>
 
             <div className="dense-grid">
                 <div className="panel">
