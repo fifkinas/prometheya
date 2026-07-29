@@ -148,13 +148,13 @@ export default function TabletApp() {
                     <div className="role-grid">
                         <button className="role-square role-solder" onClick={() => {
                             actions.setRole('solderer');
-                            actions.setCurrentStep('AMOUNT_SELECT');
+                            actions.setCurrentStep('AMOUNT_INPUT');
                         }}>
                             Пайщик
                         </button>
                         <button className="role-square role-welder" onClick={() => {
                             actions.setRole('welder');
-                            actions.setCurrentStep('AMOUNT_SELECT');
+                            actions.setCurrentStep('AMOUNT_INPUT');
                         }}>
                             Зварщик
                         </button>
@@ -166,7 +166,7 @@ export default function TabletApp() {
                 </div>
             )}
 
-            {state.viewMode === 'main' && state.currentStep === 'AMOUNT_SELECT' && (
+            {state.viewMode === 'main' && state.currentStep === 'AMOUNT_INPUT' && (
                 <div className="screen">
                     <h1 className="screen-title">Параметри друку</h1>
 
