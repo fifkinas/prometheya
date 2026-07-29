@@ -5,15 +5,15 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
 
-SCOPES = ['https://www.googleapis.com/auth/drive.file']
-TOKEN_FILE = 'token.json' # 🔥 ТЕПЕР ШУКАЄМО ПРАВИЛЬНИЙ ФАЙЛ
+SCOPES = ['https://www.googleapis.com/auth/drive']
+TOKEN_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "token.json"))
 
 def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str):
+    """Завантажує файл у конкретну папку на Google Drive прямісінько з пам'яті"""
     if not folder_id:
-        logger.error("[GDRIVE] Не вказано GOOGLE_DRIVE_FOLDER_ID в .env!")
+        logger.error("[GDRIVE] Не вказано ID папки!")
         return None
 
-    # 🔥 ТЕПЕР ПЕРЕВІРЯЄМО НАЯВНІСТЬ token.json
     if not os.path.exists(TOKEN_FILE):
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
@@ -41,8 +41,9 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
         ).execute()
 
         link = file.get('webViewLink')
-        logger.info(f"[GDRIVE] Файл успішно завантажено. Посилання: {link}")
+        logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
 
+        # Робимо файл доступним для читання за посиланням
         try:
             service.permissions().create(
                 fileId=file.get('id'),
