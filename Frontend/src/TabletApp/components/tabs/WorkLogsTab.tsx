@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { TaskType } from '@/types';
 import { TASK_TYPES } from '@/types';
-import { BATTERY_TYPES } from '@/config/batteries'; // 🔥 Підключаємо нашу базу батарей
+import { BATTERY_TYPES } from '@/config/batteries';
 
 interface WorkLogsTabProps {
     state: any;
@@ -12,23 +12,33 @@ const PERIODS = [
     { id: 'MORNING', label: '🌅 Ранок (до обіду)', color: '#3b82f6' },
     { id: 'AFTERNOON', label: '☀️ День (після обіду)', color: '#eab308' },
     { id: 'EVENING', label: '🌙 Вечір (додатково)', color: '#8b5cf6' }
-];
+] as const;
 
 export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
-    const [workerId, setWorkerId] = useState('');
-    const [batteryId, setBatteryId] = useState(''); // 🔥 Тепер це батарея
-    const [taskType, setTaskType] = useState<TaskType | ''>('');
-    const [amount, setAmount] = useState('');
 
-    // 🔥 АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА (БЕЗПЕЧНИЙ ВАРІАНТ)
+    // 🔥 ГЛОБАЛЬНА БАТАРЕЯ ЗМІНИ (для авто-підстановки)
+    const [globalBatteryId, setGlobalBatteryId] = useState<string>('');
+
+    // Стейти форми
+    const [workerId, setWorkerId] = useState<number | ''>('');
+    const [batteryId, setBatteryId] = useState<string>('');
+    const [taskType, setTaskType] = useState<TaskType | ''>('');
+    const [amount, setAmount] = useState<string>('');
+
+    // 1. АВТОПІДСТАНОВКА ГЛОБАЛЬНОЇ БАТАРЕЇ
+    useEffect(() => {
+        if (globalBatteryId) {
+            setBatteryId(globalBatteryId);
+        }
+    }, [globalBatteryId]);
+
+    // 2. АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА
     useEffect(() => {
         if (workerId) {
             const worker = state.safeWorkers.find((w: any) => w.id === Number(workerId));
             if (worker) {
-                // 🔥 Якщо спеціальності немає, ставимо пустий рядок, щоб React не крашився
                 const spec = worker.specialization || '';
-
                 if (spec.includes('solderer')) setTaskType('Пайка');
                 else if (spec.includes('welder')) setTaskType('Сварка');
                 else if (spec.includes('assembler')) setTaskType('Збірка');
@@ -36,7 +46,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         }
     }, [workerId, state.safeWorkers]);
 
-    // 🔥 АВТОЗАПОВНЕННЯ НОРМИ ПРИ ВИБОРІ БАТАРЕЇ
+    // 3. АВТОЗАПОВНЕННЯ НОРМИ ПРИ ВИБОРІ БАТАРЕЇ У ФОРМІ
     useEffect(() => {
         if (batteryId) {
             const bat = BATTERY_TYPES.find(b => b.id === batteryId);
@@ -44,6 +54,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         }
     }, [batteryId]);
 
+    // 4. ОБРОБНИК ДОДАВАННЯ
     const handleAdd = (isDefect: boolean) => {
         if (!workerId || !batteryId || !taskType || !amount) {
             actions.showStatus('⚠️ Заповніть всі поля!', 'error');
@@ -53,9 +64,11 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         const batName = BATTERY_TYPES.find(b => b.id === batteryId)?.name || 'Невідома батарея';
 
         actions.handleAddLog(Number(workerId), batName, taskType as TaskType, Number(amount), activePeriod, isDefect);
+
+        // 🔥 СЕНЙОР-ОПТИМІЗАЦІЯ UX: Скидаємо ТІЛЬКИ працівника і кількість.
+        // Батарея залишається зафіксованою, щоб бригадир міг швидко набити норму для наступного!
         setAmount('');
-        // Скидаємо батарею, щоб бригадир випадково не набив ту саму
-        setBatteryId('');
+        setWorkerId('');
     };
 
     const handleDelete = (logId: number) => {
@@ -64,7 +77,39 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         }
     };
 
-    const filteredLogs = state.workLogs.filter((log: any) => (log.time_period || 'MORNING') === activePeriod);
+    // 🔥 СЕНЙОР-АЛГОРИТМ: Дворівневе групування логів (Посада -> Ім'я працівника)
+    const groupedLogs = useMemo(() => {
+        if (!state.workLogs) return [];
+
+        const phaseLogs = state.workLogs.filter((log: any) => (log.time_period || 'MORNING') === activePeriod);
+
+        // 1-й рівень: Групуємо за ФАКТИЧНОЮ роботою (Пайка, Сварка, Збірка)
+        const byTask: Record<string, Record<number, { worker: any, logs: any[] }>> = {
+            'Пайка': {}, 'Сварка': {}, 'Збірка': {}, 'Інше': {}
+        };
+
+        phaseLogs.forEach((log: any) => {
+            const task = log.task_type;
+            const category = byTask[task] ? task : 'Інше';
+
+            // 2-й рівень: Стакаємо логи під одне ім'я працівника
+            if (!byTask[category][log.worker_id]) {
+                const worker = state.safeWorkers?.find((w: any) => w.id === log.worker_id) || { id: log.worker_id, full_name: 'Невідомий працівник' };
+                byTask[category][log.worker_id] = { worker, logs: [] };
+            }
+            byTask[category][log.worker_id].logs.push(log);
+        });
+
+        // Конвертуємо у масив для рендеру і сортуємо імена за алфавітом
+        return [
+            { category: 'Пайка', color: '#3b82f6', workers: Object.values(byTask['Пайка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Сварка', color: '#eab308', workers: Object.values(byTask['Сварка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Збірка', color: '#10b981', workers: Object.values(byTask['Збірка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Інше', color: '#a1a1aa', workers: Object.values(byTask['Інше']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) }
+        ].filter(g => g.workers.length > 0); // Прибираємо пусті категорії
+
+    }, [state.workLogs, state.safeWorkers, activePeriod]);
+
     const activeColor = PERIODS.find(p => p.id === activePeriod)?.color || '#eab308';
 
     return (
@@ -89,12 +134,30 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                 ))}
             </div>
 
+            {/* 🔥 ПОЛЕ: ПОТОЧНА БАТАРЕЯ ЗМІНИ */}
+            <div style={{ background: '#18181b', padding: '15px 20px', borderRadius: '16px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.9rem', textTransform: 'uppercase' }}>
+                    🔋 Поточна батарея (для авто-підстановки):
+                </span>
+                <select
+                    className="kiosk-input"
+                    value={globalBatteryId}
+                    onChange={(e) => setGlobalBatteryId(e.target.value)}
+                    style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: `1px solid ${globalBatteryId ? '#10b981' : '#3f3f46'}`, color: globalBatteryId ? '#10b981' : '#fff' }}
+                >
+                    <option value="">-- Без поточної батареї --</option>
+                    {BATTERY_TYPES.map((b: any) => (
+                        <option key={`global-${b.id}`} value={b.id}>{b.name}</option>
+                    ))}
+                </select>
+            </div>
+
             {/* ✍️ ФОРМА ДОДАВАННЯ */}
             <div style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: `1px solid ${activeColor}40`, transition: '0.3s' }}>
                 <h3 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: activeColor, textTransform: 'uppercase' }}>➕ Додати виробіток</h3>
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '15px' }}>
-                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: '1px solid #3f3f46' }} value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: '1px solid #3f3f46' }} value={workerId} onChange={(e) => setWorkerId(Number(e.target.value))}>
                         <option value="" disabled>1. Оберіть працівника</option>
                         {state.safeWorkers.map((w: any) => (
                             <option key={w.id} value={w.id}>{w.full_name}</option>
@@ -109,7 +172,6 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                     </select>
                 </div>
 
-                {/* 🔥 РОЗУМНІ КНОПКИ ТИПУ РОБОТИ (Замість select) */}
                 <div style={{ display: 'flex', gap: '10px', marginBottom: '15px', background: '#09090b', padding: '6px', borderRadius: '12px', border: '1px solid #27272a' }}>
                     {TASK_TYPES.map(t => (
                         <button
@@ -138,63 +200,68 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                         <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>шт.</span>
                     </div>
 
-                    <button
-                        onClick={() => handleAdd(false)}
-                        style={{ background: '#10b981', color: '#fff', border: 'none', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}
-                    >✅ Додати Норму</button>
-
-                    <button
-                        onClick={() => handleAdd(true)}
-                        style={{ background: 'transparent', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}
-                    >❌ Брак</button>
+                    <button onClick={() => handleAdd(false)} style={{ background: '#10b981', color: '#fff', border: 'none', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}>
+                        ✅ Додати
+                    </button>
+                    <button onClick={() => handleAdd(true)} style={{ background: 'transparent', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}>
+                        ❌ Брак
+                    </button>
                 </div>
             </div>
 
-            {/* 📋 СПИСОК ЛОГІВ */}
+            {/* 📋 ІДЕАЛЬНО ЗГРУПОВАНИЙ СПИСОК ЛОГІВ */}
             <div style={{ background: '#18181b', borderRadius: '20px', padding: '20px', border: '1px solid #27272a' }}>
                 <h3 style={{ margin: '0 0 15px 0', fontSize: '1.1rem', color: '#a1a1aa', textTransform: 'uppercase' }}>
                     Записи ({PERIODS.find(p => p.id === activePeriod)?.label})
                 </h3>
 
-                {filteredLogs.length === 0 ? (
+                {groupedLogs.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '20px', color: '#71717a', fontStyle: 'italic' }}>
                         У цій фазі ще немає записів.
                     </div>
                 ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                        {filteredLogs.map((log: any, idx: number) => {
-                            const worker = state.safeWorkers.find((w: any) => w.id === log.worker_id);
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '25px' }}>
+                        {groupedLogs.map(group => (
+                            <div key={group.category} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
 
-                            return (
-                                <div key={log.id || `temp-${idx}`} style={{
-                                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                                    background: log.is_defect ? 'rgba(239, 68, 68, 0.05)' : '#09090b',
-                                    padding: '12px 16px', borderRadius: '12px',
-                                    borderLeft: `4px solid ${log.is_defect ? '#ef4444' : PERIODS.find(p => p.id === activePeriod)?.color}`
-                                }}>
-                                    <div>
-                                        <div style={{ fontWeight: '900', fontSize: '1.1rem', color: log.is_defect ? '#ef4444' : '#fff', marginBottom: '4px' }}>
-                                            {worker ? worker.full_name : 'Невідомо'} {log.is_defect && '(БРАК)'}
-                                        </div>
-                                        <div style={{ fontSize: '0.9rem', color: '#a1a1aa' }}>
-                                            <span style={{ color: log.is_defect ? '#ef4444' : PERIODS.find(p => p.id === activePeriod)?.color, fontWeight: 'bold' }}>{log.task_type}</span> • <span style={{color: '#eab308'}}>{log.battery_name}</span>
-                                        </div>
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                                        <div style={{ background: '#27272a', padding: '6px 12px', borderRadius: '8px', fontSize: '1.2rem', fontWeight: '900', color: log.is_defect ? '#ef4444' : '#fff' }}>
-                                            {log.amount} шт
-                                        </div>
-                                        <button
-                                            onClick={() => handleDelete(log.id)}
-                                            style={{
-                                                background: 'transparent', color: '#71717a', border: '1px solid #3f3f46',
-                                                borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', fontWeight: 'bold'
-                                            }}
-                                        >✕</button>
-                                    </div>
+                                {/* 🔥 Заголовок категорії (Пайка, Сварка) */}
+                                <div style={{ color: group.color, fontWeight: '900', fontSize: '1.2rem', textTransform: 'uppercase', borderBottom: `2px solid ${group.color}40`, paddingBottom: '8px', marginBottom: '5px' }}>
+                                    🛠️ {group.category}
                                 </div>
-                            );
-                        })}
+
+                                {/* 🔥 Працівники в цій категорії */}
+                                {group.workers.map(wGroup => (
+                                    <div key={wGroup.worker.id} style={{ background: '#09090b', borderRadius: '16px', border: '1px solid #27272a', overflow: 'hidden' }}>
+
+                                        {/* Ім'я працівника (Злите) */}
+                                        <div style={{ background: '#18181b', padding: '12px 16px', fontWeight: '900', color: '#fff', fontSize: '1.1rem', borderBottom: '1px solid #27272a' }}>
+                                            👤 {wGroup.worker.full_name}
+                                        </div>
+
+                                        {/* Всі його батареї в цій категорії */}
+                                        <div style={{ padding: '0 16px' }}>
+                                            {wGroup.logs.map((log: any, idx: number) => (
+                                                <div key={log.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', borderBottom: idx === wGroup.logs.length - 1 ? 'none' : '1px solid #27272a' }}>
+                                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                                        <span style={{ color: '#eab308', fontWeight: 'bold', fontSize: '1rem' }}>{log.battery_name}</span>
+                                                        {log.is_defect && <span style={{ color: '#ef4444', fontSize: '0.8rem', fontWeight: 'bold' }}>❌ БРАК</span>}
+                                                    </div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                                                        <div style={{ background: '#27272a', padding: '6px 12px', borderRadius: '8px', fontSize: '1.2rem', fontWeight: '900', color: log.is_defect ? '#ef4444' : '#fff' }}>
+                                                            {log.amount} шт
+                                                        </div>
+                                                        <button
+                                                            onClick={() => handleDelete(log.id)}
+                                                            style={{ background: 'transparent', color: '#71717a', border: '1px solid #3f3f46', borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', fontWeight: 'bold' }}
+                                                        >✕</button>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        ))}
                     </div>
                 )}
             </div>
