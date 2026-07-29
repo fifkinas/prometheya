@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import type { WorkerInfo, OrderInfo, WorkLogItem, TaskType } from '@/types';
+import type { WorkerInfo, WorkLogItem, TaskType } from '@/types';
 import { get, set } from 'idb-keyval';
 
 export const ROLE_TRANSLATIONS: Record<string, string> = {
@@ -42,14 +42,15 @@ export const getShortSpecName = (spec: string): string => {
     return spec;
 };
 
-export function useForemanDashboard({ workersList, activeOrders, foremanCode }: any) {
+// Зберігаємо сигнатуру пропсів, щоб не зламати батьківські компоненти, але activeOrders більше не використовуємо
+export function useForemanDashboard({ workersList, foremanCode }: any) {
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
 
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number }>>({});
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
+
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
-    const [localOrders, setLocalOrders] = useState<OrderInfo[]>(Array.isArray(activeOrders) ? activeOrders : []);
     const [attendanceFetched, setAttendanceFetched] = useState(false);
 
     const [foremanStep, setForemanStep] = usePersistentState<'ATTENDANCE' | 'WORK_LOGS'>('foreman_step', 'ATTENDANCE');
@@ -59,10 +60,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const [activeFilters, setActiveFilters] = usePersistentState<Record<string, boolean>>('foreman_filters', {});
 
     const [selectedWorker, setSelectedWorker] = usePersistentState<string>('foreman_selected_worker', '');
-    const [selectedOrder, setSelectedOrder] = usePersistentState<string>('foreman_selected_order', '');
-    const [taskType, setTaskType] = usePersistentState<TaskType>('foreman_task_type', 'Пайка');
-    const [taskAmount, setTaskAmount] = usePersistentState<string>('foreman_task_amount', '1');
 
+    // Стейт для модалок
     const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
@@ -70,9 +69,7 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     const [deleteConfirmWorkerId, setDeleteConfirmWorkerId] = useState<number | null>(null);
 
     const safeWorkers = useMemo(() => Array.isArray(localWorkers) ? localWorkers : [], [localWorkers]);
-    const safeOrders = useMemo(() => Array.isArray(localOrders) ? localOrders : [], [localOrders]);
 
-    // 🔥 Утиліта для показу сповіщень
     const showStatus = useCallback((text: string, type: 'success' | 'error' | 'warning' | '') => {
         setStatusMsg({ text, type });
     }, []);
@@ -91,11 +88,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             .then(res => res.ok ? res.json() : [])
             .then(data => setLocalWorkers(Array.isArray(data) ? data : []))
             .catch(() => setLocalWorkers([]));
-
-        fetch('/api/v1/foreman/orders/active', { headers: { 'admin-code': foremanCode }, credentials: 'include' })
-            .then(res => res.ok ? res.json() : [])
-            .then(data => setLocalOrders(Array.isArray(data) ? data : []))
-            .catch(() => setLocalOrders([]));
 
         fetch(`/api/v1/foreman/shift/current?t=${Date.now()}`, { headers: { 'admin-code': foremanCode }, credentials: 'include' })
             .then(async res => {
@@ -116,7 +108,9 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                     if (Array.isArray(data.work_logs)) {
                         setWorkLogs(data.work_logs.map((l: any) => ({
                             ...l,
-                            time_period: l.time_period || 'MORNING' // Безпечний фолбек
+                            battery_name: l.battery_name || 'Невідомо', // 🔥 Тепер батарея
+                            time_period: l.time_period || 'MORNING',
+                            is_defect: l.is_defect || false
                         })));
                     }
                 }
@@ -131,9 +125,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     useEffect(() => {
         if (safeWorkers.length > 0 && attendanceFetched) {
             if (safeWorkers[0]?.id && !selectedWorker) setSelectedWorker(String(safeWorkers[0].id));
-            if (safeOrders[0]?.id && !selectedOrder) setSelectedOrder(String(safeOrders[0].id));
         }
-    }, [safeWorkers, safeOrders, attendanceFetched]);
+    }, [safeWorkers, attendanceFetched]);
 
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
@@ -189,17 +182,17 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         });
     }, [currentShiftId, foremanCode]);
 
-    // 🔥 НОВА ФУНКЦІЯ ДОДАВАННЯ ВИРОБІТКУ (З ФАЗАМИ ДНЯ)
-    const handleAddLog = useCallback(async (workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
+    // 🔥 ФУНКЦІЯ ДОДАВАННЯ ЛОГУ: Приймає batteryName
+    const handleAddLog = useCallback(async (workerId: number, batteryName: string, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
         if (!currentShiftId || !foremanCode) return;
 
         const newLogPayload = {
             worker_id: workerId,
-            order_id: orderId,
+            battery_name: batteryName, // 🔥 Надсилаємо назву
             task_type: taskType,
             amount: amount,
             time_period: timePeriod,
-            is_defect: isDefect // 🔥 Передаємо на бекенд
+            is_defect: isDefect
         };
 
         try {
@@ -223,10 +216,8 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         }
     }, [currentShiftId, foremanCode, showStatus]);
 
-    // 🔥 НОВА ФУНКЦІЯ ВИДАЛЕННЯ ВИРОБІТКУ
     const handleDeleteLog = useCallback((logId: number) => {
         setWorkLogs(prev => prev.filter(log => log.id !== logId));
-        // Якщо ID додатний, значить він збережений на бекенді і його треба там теж видалити
         if (logId > 0 && foremanCode) {
             fetch(`/api/v1/foreman/shift/log/${logId}`, {
                 method: 'DELETE',
@@ -236,7 +227,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
         }
     }, [foremanCode]);
 
-    // 🔥 МАСИВНА СИНХРОНІЗАЦІЯ (ОФЛАЙН/ОНЛАЙН)
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
         setModalConfig({ show: false, type: 'initial' });
@@ -249,14 +239,14 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
             minutes: data.minutes || 0
         }));
 
-        // 🔥 ДОДАЄМО time_period ТА is_defect ДО ПАЙЛОАДУ ЗЛИТТЯ
+        // 🔥 ФОРМУЄМО МАСИВ З БАТАРЕЯМИ ТА БРАКОМ
         const logsPayload = workLogs.map(log => ({
             worker_id: log.worker_id,
-            order_id: log.order_id,
+            battery_name: log.battery_name,
             task_type: log.task_type,
             amount: log.amount,
             time_period: log.time_period || 'MORNING',
-            is_defect: log.is_defect || false // 🔥 ТУТ
+            is_defect: Boolean(log.is_defect)
         }));
 
         const payload = {
@@ -278,7 +268,6 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
 
             if (res.ok) {
                 setShiftStatus('closed');
-                setTaskAmount('1');
                 setSearchQuery('');
                 showStatus('✅ Звіт успішно збережено на сервері!', 'success');
             } else {
@@ -291,16 +280,13 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
                 await set('pending_shifts', queue);
 
                 setShiftStatus('closed');
-                setTaskAmount('1');
                 setSearchQuery('');
                 showStatus('📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета!', 'warning');
             } catch (idbError) {
-                console.error("Критическая ошибка записи в IndexedDB:", idbError);
                 showStatus('❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', 'error');
             }
         }
-    }, [attendance, workLogs, foremanCode, setSearchQuery, setTaskAmount, showStatus]);
-
+    }, [attendance, workLogs, foremanCode, setSearchQuery, showStatus]);
 
     const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
         if (!confirmed) return;
@@ -356,15 +342,14 @@ export function useForemanDashboard({ workersList, activeOrders, foremanCode }: 
     return {
         state: {
             shiftStatus, modalConfig, statusMsg, foremanStep, searchQuery, showPresent, showAbsent,
-            activeFilters, selectedWorker, selectedOrder, taskType, taskAmount, workLogs, attendance,
-            safeWorkers, safeOrders, currentShiftId, infoModalWorker, deleteConfirmWorkerId
+            activeFilters, selectedWorker, workLogs, attendance, safeWorkers, currentShiftId,
+            infoModalWorker, deleteConfirmWorkerId
         },
         actions: {
             setModalConfig, setForemanStep, setSearchQuery, setShowPresent, setShowAbsent,
-            setActiveFilters, setSelectedWorker, setSelectedOrder, setTaskType, setTaskAmount,
-            toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange,
-            handleAddLog, handleDeleteLog, showStatus, executeCloseShift,
-            setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
+            setActiveFilters, setSelectedWorker, toggleAttendance, handleHoursChange,
+            handleHoursBlur, handleMinutesChange, handleAddLog, handleDeleteLog,
+            showStatus, executeCloseShift, setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
             toggleFilter: useCallback((spec: string) => setActiveFilters((prev: Record<string, boolean>) => {
                 const isCurrentlyActive = prev[spec] !== false;
                 return { ...prev, [spec]: !isCurrentlyActive };

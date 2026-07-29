@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { TaskType } from '@/types';
 import { TASK_TYPES } from '@/types';
+import { BATTERY_TYPES } from '@/config/batteries'; // 🔥 Підключаємо нашу базу батарей
 
 interface WorkLogsTabProps {
     state: any;
@@ -16,19 +17,43 @@ const PERIODS = [
 export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
     const [workerId, setWorkerId] = useState('');
-    const [orderId, setOrderId] = useState('');
+    const [batteryId, setBatteryId] = useState(''); // 🔥 Тепер це батарея
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState('');
-    const [isDefect, setIsDefect] = useState(false); // 🔥 СТЕЙТ ДЛЯ БРАКУ
 
-    const handleAdd = () => {
-        if (!workerId || !orderId || !taskType || !amount) {
+    // 🔥 АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА
+    useEffect(() => {
+        if (workerId) {
+            const worker = state.safeWorkers.find((w: any) => w.id === Number(workerId));
+            if (worker) {
+                const spec = worker.specialization;
+                if (spec.includes('solderer')) setTaskType('Пайка');
+                else if (spec.includes('welder')) setTaskType('Сварка');
+                else if (spec.includes('assembler')) setTaskType('Збірка');
+            }
+        }
+    }, [workerId, state.safeWorkers]);
+
+    // 🔥 АВТОЗАПОВНЕННЯ НОРМИ ПРИ ВИБОРІ БАТАРЕЇ
+    useEffect(() => {
+        if (batteryId) {
+            const bat = BATTERY_TYPES.find(b => b.id === batteryId);
+            if (bat) setAmount(String(bat.norm));
+        }
+    }, [batteryId]);
+
+    const handleAdd = (isDefect: boolean) => {
+        if (!workerId || !batteryId || !taskType || !amount) {
             actions.showStatus('⚠️ Заповніть всі поля!', 'error');
             return;
         }
-        // 🔥 Передаємо isDefect у хук
-        actions.handleAddLog(Number(workerId), Number(orderId), taskType as TaskType, Number(amount), activePeriod, isDefect);
+
+        const batName = BATTERY_TYPES.find(b => b.id === batteryId)?.name || 'Невідома батарея';
+
+        actions.handleAddLog(Number(workerId), batName, taskType as TaskType, Number(amount), activePeriod, isDefect);
         setAmount('');
+        // Скидаємо батарею, щоб бригадир випадково не набив ту саму
+        setBatteryId('');
     };
 
     const handleDelete = (logId: number) => {
@@ -38,7 +63,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     };
 
     const filteredLogs = state.workLogs.filter((log: any) => (log.time_period || 'MORNING') === activePeriod);
-    const activeColor = isDefect ? '#ef4444' : (PERIODS.find(p => p.id === activePeriod)?.color || '#eab308');
+    const activeColor = PERIODS.find(p => p.id === activePeriod)?.color || '#eab308';
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%', animation: 'fadeUp 0.3s ease-out' }}>
@@ -64,65 +89,62 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
 
             {/* ✍️ ФОРМА ДОДАВАННЯ */}
             <div style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: `1px solid ${activeColor}40`, transition: '0.3s' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-                    <h3 style={{ margin: 0, fontSize: '1.2rem', color: activeColor, textTransform: 'uppercase' }}>➕ Додати виробіток</h3>
+                <h3 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: activeColor, textTransform: 'uppercase' }}>➕ Додати виробіток</h3>
 
-                    {/* 🔥 ПЕРЕМИКАЧ: НОРМА / БРАК */}
-                    <div style={{ display: 'flex', gap: '5px', background: '#09090b', padding: '4px', borderRadius: '8px', border: '1px solid #27272a' }}>
-                        <button
-                            onClick={() => setIsDefect(false)}
-                            style={{ background: !isDefect ? '#10b981' : 'transparent', color: !isDefect ? '#fff' : '#71717a', border: 'none', borderRadius: '6px', padding: '6px 12px', fontWeight: 'bold', cursor: 'pointer' }}
-                        >✅ Норма</button>
-                        <button
-                            onClick={() => setIsDefect(true)}
-                            style={{ background: isDefect ? '#ef4444' : 'transparent', color: isDefect ? '#fff' : '#71717a', border: 'none', borderRadius: '6px', padding: '6px 12px', fontWeight: 'bold', cursor: 'pointer' }}
-                        >❌ Брак</button>
-                    </div>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '15px' }}>
-                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '12px', borderColor: isDefect ? '#ef4444' : '#3f3f46' }} value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
-                        <option value="" disabled>Оберіть працівника</option>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px', marginBottom: '15px' }}>
+                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: '1px solid #3f3f46' }} value={workerId} onChange={(e) => setWorkerId(e.target.value)}>
+                        <option value="" disabled>1. Оберіть працівника</option>
                         {state.safeWorkers.map((w: any) => (
                             <option key={w.id} value={w.id}>{w.full_name}</option>
                         ))}
                     </select>
 
-                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '12px', borderColor: isDefect ? '#ef4444' : '#3f3f46' }} value={orderId} onChange={(e) => setOrderId(e.target.value)}>
-                        <option value="" disabled>Номер замовлення</option>
-                        {state.safeOrders.map((o: any) => (
-                            <option key={o.id} value={o.id}>{o.order_number}</option>
+                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: '1px solid #3f3f46', color: '#eab308' }} value={batteryId} onChange={(e) => setBatteryId(e.target.value)}>
+                        <option value="" disabled>2. Оберіть батарею</option>
+                        {BATTERY_TYPES.map((b: any) => (
+                            <option key={b.id} value={b.id}>{b.name} (Норма: {b.norm})</option>
                         ))}
                     </select>
+                </div>
 
-                    <select className="kiosk-input" style={{ width: '100%', fontSize: '1.1rem', padding: '12px', borderColor: isDefect ? '#ef4444' : '#3f3f46' }} value={taskType} onChange={(e) => setTaskType(e.target.value as TaskType)}>
-                        <option value="" disabled>Тип роботи</option>
-                        {TASK_TYPES.map(t => (
-                            <option key={t} value={t}>{t}</option>
-                        ))}
-                    </select>
+                {/* 🔥 РОЗУМНІ КНОПКИ ТИПУ РОБОТИ (Замість select) */}
+                <div style={{ display: 'flex', gap: '10px', marginBottom: '15px', background: '#09090b', padding: '6px', borderRadius: '12px', border: '1px solid #27272a' }}>
+                    {TASK_TYPES.map(t => (
+                        <button
+                            key={t}
+                            onClick={() => setTaskType(t)}
+                            style={{
+                                flex: 1, padding: '10px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold', fontSize: '1rem', transition: '0.2s',
+                                background: taskType === t ? '#60a5fa' : 'transparent',
+                                color: taskType === t ? '#fff' : '#71717a'
+                            }}
+                        >
+                            {t}
+                        </button>
+                    ))}
+                </div>
 
-                    <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', background: '#09090b', borderRadius: '12px', border: '1px solid #3f3f46', flex: 1, padding: '0 15px' }}>
+                        <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>К-сть:</span>
                         <input
                             type="number"
-                            className="kiosk-input"
-                            style={{ flex: 1, width: 'auto', fontSize: '1.2rem', padding: '12px', borderColor: isDefect ? '#ef4444' : '#3f3f46', color: isDefect ? '#ef4444' : '#fff' }}
-                            placeholder="Кількість"
+                            style={{ flex: 1, width: '100%', background: 'transparent', border: 'none', color: '#fff', fontSize: '1.4rem', fontWeight: '900', padding: '12px', outline: 'none', textAlign: 'center' }}
                             value={amount}
                             onChange={(e) => setAmount(e.target.value)}
                         />
-                        <button
-                            onClick={handleAdd}
-                            style={{
-                                background: activeColor, color: '#fff', border: 'none', borderRadius: '12px',
-                                padding: '0 20px', fontSize: '1.3rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s'
-                            }}
-                            onMouseDown={e => e.currentTarget.style.transform = 'scale(0.95)'}
-                            onMouseUp={e => e.currentTarget.style.transform = 'scale(1)'}
-                        >
-                            ДОДАТИ
-                        </button>
+                        <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>шт.</span>
                     </div>
+
+                    <button
+                        onClick={() => handleAdd(false)}
+                        style={{ background: '#10b981', color: '#fff', border: 'none', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}
+                    >✅ Додати Норму</button>
+
+                    <button
+                        onClick={() => handleAdd(true)}
+                        style={{ background: 'transparent', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '12px', padding: '0 20px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}
+                    >❌ Брак</button>
                 </div>
             </div>
 
@@ -140,7 +162,6 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                         {filteredLogs.map((log: any, idx: number) => {
                             const worker = state.safeWorkers.find((w: any) => w.id === log.worker_id);
-                            const order = state.safeOrders.find((o: any) => o.id === log.order_id);
 
                             return (
                                 <div key={log.id || `temp-${idx}`} style={{
@@ -154,7 +175,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                                             {worker ? worker.full_name : 'Невідомо'} {log.is_defect && '(БРАК)'}
                                         </div>
                                         <div style={{ fontSize: '0.9rem', color: '#a1a1aa' }}>
-                                            <span style={{ color: log.is_defect ? '#ef4444' : PERIODS.find(p => p.id === activePeriod)?.color, fontWeight: 'bold' }}>{log.task_type}</span> • {order ? order.order_number : 'Замовлення ?'}
+                                            <span style={{ color: log.is_defect ? '#ef4444' : PERIODS.find(p => p.id === activePeriod)?.color, fontWeight: 'bold' }}>{log.task_type}</span> • <span style={{color: '#eab308'}}>{log.battery_name}</span>
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
@@ -167,9 +188,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                                                 background: 'transparent', color: '#71717a', border: '1px solid #3f3f46',
                                                 borderRadius: '8px', padding: '8px 12px', cursor: 'pointer', fontWeight: 'bold'
                                             }}
-                                        >
-                                            ✕
-                                        </button>
+                                        >✕</button>
                                     </div>
                                 </div>
                             );
