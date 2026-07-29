@@ -48,39 +48,92 @@ async def send_tg_confirmation(chat_id: str, session_id: str):
         except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
         except Exception as e: logger.error(f"[TG ERROR] {e}")
 
-async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
-    if not BOT_TOKEN: return
-    report_link = f"{FRONTEND_URL}/read-only-shift/{shift_id}"
+import os
+from datetime import datetime
+from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
+from services.drive_service import upload_to_drive
+from database.database import SessionLocal
+from database.models import Shift, Worker, Attendance, WorkLog
 
-    if submitted_at:
-        local_time = submitted_at.astimezone(KYIV_TZ) if submitted_at.tzinfo else submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
-        time_str = local_time.strftime("%H:%M")
-    else:
-        time_str = datetime.now(KYIV_TZ).strftime("%H:%M")
+# 🔥 ТВІЙ FOLDER ID
+WORKLOGS_DRIVE_FOLDER_ID = "1fy1buFw2BJmz8hb_rUqMZX3Ng48Z1_dm"
 
-    message = f"📝 <b>Бригадир {foreman_name} щойно здав звіт!</b> (о {time_str})\n\nПереглянути відмітки або відхилити звіт можна нижче:"
+def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at: datetime, admins: list):
+    db = SessionLocal()
+    try:
+        # Збираємо дані для звітів (так само, як раніше)
+        attendances = db.query(Attendance).filter(Attendance.shift_id == shift_id).all()
+        work_logs = db.query(WorkLog).filter(WorkLog.shift_id == shift_id).all()
 
-    reply_markup = {
-        "inline_keyboard": [
-            [{"text": "👀 Переглянути звіт", "url": report_link}],
-            [{"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}]
-        ]
-    }
+        worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
+        workers = db.query(Worker).filter(Worker.id.in_(worker_ids)).all()
+        worker_map = {w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers}
 
-    tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+        att_data = []
+        for a in attendances:
+            w_info = worker_map.get(a.worker_id, {})
+            att_data.append({
+                "Працівник": w_info.get("name", "Невідомо"),
+                "Спеціалізація": w_info.get("role", "Невідомо"),
+                "Явка": "Так" if a.is_present else "Ні",
+                "Години": a.hours,
+                "Хвилини": getattr(a, "minutes", 0)
+            })
 
-    # 🔥 ФИЛЬТР ДУБЛИКАТОВ: Запоминаем, кому уже отправили
-    sent_chats = set()
+        log_data = []
+        for wl in work_logs:
+            w_info = worker_map.get(wl.worker_id, {})
+            log_data.append({
+                "Працівник": w_info.get("name", "Невідомо"),
+                "Батарея": getattr(wl, "battery_name", "Невідомо"),
+                "Фаза": getattr(wl, "time_period", "MORNING"),
+                "Тип роботи": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
+                "Кількість": wl.amount,
+                "Брак": getattr(wl, "is_defect", False)
+            })
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        for admin in other_admins:
-            if admin.tg_chat_id and admin.tg_chat_id not in sent_chats:
-                sent_chats.add(admin.tg_chat_id) # Отмечаем, что этому ID уже ушло
-                try:
-                    res = await client.post(tg_api_url, json={"chat_id": admin.tg_chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
-                    res.raise_for_status()
-                except httpx.HTTPStatusError as e: handle_tg_error(e, admin.tg_chat_id)
-                except: pass
+        date_str = submitted_at.strftime('%Y-%m-%d')
+
+        # 1. Формуємо буфер для Telegram
+        tg_buffer = generate_shift_report_buffer(att_data, log_data, submitted_at.date())
+
+        # 2. Формуємо буфер КОРПОРАТИВНОГО звіту
+        corp_buffer = generate_corporate_worklog_buffer(log_data, submitted_at.date(), foreman_name)
+
+        # 3. Зберігаємо корпоративний звіт тимчасово на диск, щоб відправити в Google Drive
+        corp_file_name = f"Виробіток | {foreman_name} | {date_str}.xlsx"
+        corp_file_path = f"/tmp/{corp_file_name}"
+
+        with open(corp_file_path, "wb") as f:
+            f.write(corp_buffer.getbuffer())
+
+        # Відправляємо на Google Drive
+        drive_success = upload_to_drive(corp_file_path, corp_file_name, WORKLOGS_DRIVE_FOLDER_ID)
+
+        # Видаляємо тимчасовий файл
+        if os.path.exists(corp_file_path):
+            os.remove(corp_file_path)
+
+        # 4. Відправляємо сповіщення в Телеграм
+        for admin in admins:
+            try:
+                caption = f"📝 Бригадир <b>{foreman_name}</b> щойно здав звіт!\n"
+                if not drive_success:
+                    caption += "\n⚠️ <i>Помилка завантаження виробітку на Google Drive. Перевірте логі.</i>"
+
+                # Надсилаємо загальний звіт (з буфера)
+                tg_buffer.seek(0)
+                bot.send_document(
+                    admin.tg_chat_id,
+                    document=(f"Звіт_{foreman_name}_{date_str}.xlsx", tg_buffer),
+                    caption=caption,
+                    parse_mode='HTML'
+                )
+            except Exception as e:
+                logger.error(f"Помилка відправки звіту адміну {admin.tg_chat_id}: {e}")
+
+    finally:
+        db.close()
 
 async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_id: int, text: str):
     if not BOT_TOKEN: return

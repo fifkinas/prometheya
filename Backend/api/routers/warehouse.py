@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from database.database import get_db
+
+# 🔥 ВИПРАВЛЕНО: Правильні шляхи імпорту
+from database.config import get_db
 from database.models import Material, MaterialTransaction, BatterySpec, Worker
 from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
-from core.security import RequirePermission
-from core.auth import Permission
+from core.security import RequirePermission, Permission
 
 router = APIRouter(tags=["Warehouse"])
 
@@ -15,7 +16,7 @@ def get_materials(db: Session = Depends(get_db), current_user: Worker = Depends(
     return db.query(Material).all()
 
 @router.post("/materials")
-def create_material(data: MaterialCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))):
+def create_material(data: MaterialCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     existing = db.query(Material).filter(Material.name == data.name).first()
     if existing:
         raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
@@ -29,7 +30,7 @@ def create_material(data: MaterialCreate, db: Session = Depends(get_db), current
 # --- ПРИХІД / РУЧНЕ СПИСАННЯ ---
 
 @router.post("/transaction")
-def add_transaction(data: MaterialTxCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))):
+def add_transaction(data: MaterialTxCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     mat = db.query(Material).filter(Material.id == data.material_id).first()
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
@@ -65,7 +66,7 @@ def get_specs(db: Session = Depends(get_db), current_user: Worker = Depends(Requ
     return {"status": "success", "data": result}
 
 @router.post("/specs")
-def add_spec(data: BatterySpecCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))):
+def add_spec(data: BatterySpecCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     # Перевіряємо чи немає вже такої специфікації для цієї батареї
     existing = db.query(BatterySpec).filter(
         BatterySpec.battery_name == data.battery_name,
