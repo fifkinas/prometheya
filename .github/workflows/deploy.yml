@@ -36,14 +36,14 @@ jobs:
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
           
-          # Апаратні конфігурації для USB-принтерів
-          echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
-          echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
+          # Апаратні конфігурації для Wi-Fi принтера Epson
+          echo "PRINTER_DEVICE=192.168.0.99" >> ./Backend/.env
+          echo "PRINTER_BATTERIES=192.168.0.99" >> ./Backend/.env
           
           # Захищаємо файл на рівні ОС Linux
           chmod 600 ./Backend/.env
 
-      - name: 🔑 Inject Google Drive Tokens (token.json)
+      - name: 🔑 Inject Google Drive Tokens (token.json & credentials.json)
         run: |
           echo "================================================="
           echo "Відновлюємо ключі доступу до Google Диску..."
@@ -60,19 +60,25 @@ jobs:
           EOF
           chmod 600 ./Backend/credentials.json
 
-      - name: 🔄 Smart Build & Deploy (Zero-Downtime approach)
+      - name: 🔄 Build & Deploy (Stable approach)
         run: |
           echo "================================================="
-          echo "М'яке оновлення контейнерів (без повного даунтайму)..."
+          echo "Очищення старих контейнерів та запуск нових..."
           echo "================================================="
-          # Ми НЕ робимо docker compose down. 
-          # Docker сам перезбере нові образи у фоні і швидко замінить тільки те, що змінилося.
-          docker compose up -d --build --remove-orphans
+          
+          # 1. Зупиняємо поточні контейнери для уникнення помилки Conflict Name
+          docker compose down --remove-orphans
+          
+          # 2. Примусове видалення "привидів" (сміттєзбирач на випадок мертвого зависання)
+          docker rm -f prometheya_postgres prometheya_backend prometheya_bot prometheya_frontend prometheya_redis 2>/dev/null || true
+          
+          # 3. Збираємо і піднімаємо свіжі контейнери
+          docker compose up -d --build
 
       - name: 🩺 Health Check (Перевірка здоров'я)
         run: |
-          echo "Чекаємо 5 секунд на запуск сервісів..."
-          sleep 5
+          echo "Чекаємо 10 секунд на запуск сервісів..."
+          sleep 10
           
           # Перевіряємо, чи не впав бекенд після деплою
           if [ $(docker inspect -f '{{.State.Running}}' prometheya_backend) = "true" ]; then
