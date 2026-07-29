@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { directorApi } from '@/api/director.api';
 import { SPECIALIZATIONS, REASON_LABELS, normalizeRoleKey, formatTime, shortenName } from '@/TabletApp/components/director/director.utils';
 
-export default function WorkerDossierModal({ worker, onClose, adminCode, loadData, liveAttendance, liveShifts }: any) {
+export default function WorkerDossierModal({ worker, onClose, adminCode, loadData, liveAttendance }: any) {
     const [editData, setEditData] = useState({ ...worker, specialization: normalizeRoleKey(worker.specialization) });
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
