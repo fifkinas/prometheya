@@ -17,6 +17,8 @@ from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
 from database.config import SessionLocal
 
+from api.routers import auth, admin, tablet, print_service, director, foreman, logs, auth_bot, auto_print, system, warehouse
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фоновых задач...")
@@ -38,7 +40,13 @@ async def lifespan(app: FastAPI):
             changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                                                                                                                 );""",
         "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
-        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;"
+        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;",
+        "CREATE TABLE IF NOT EXISTS materials (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR UNIQUE NOT NULL, unit VARCHAR NOT NULL, current_stock FLOAT DEFAULT 0.0);",
+        "CREATE TABLE IF NOT EXISTS material_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, material_id INTEGER REFERENCES materials(id), amount FLOAT NOT NULL, tx_type VARCHAR NOT NULL, comment VARCHAR, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP);",
+        "CREATE TABLE IF NOT EXISTS battery_specs (id INTEGER PRIMARY KEY AUTOINCREMENT, battery_name VARCHAR NOT NULL, material_id INTEGER REFERENCES materials(id), quantity_per_unit FLOAT NOT NULL);",
+        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
+        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;",
+        "ALTER TABLE work_logs ADD COLUMN battery_name VARCHAR DEFAULT 'Невідомо';",
     ]
 
     with SessionLocal() as db:
@@ -79,6 +87,7 @@ app.include_router(ws_router)
 app.include_router(print_router)
 app.include_router(foreman_router)
 app.include_router(director_router)
+app.include_router(warehouse.router, prefix="/api/v1/director")
 
 @app.get("/")
 def health_check():

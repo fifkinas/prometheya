@@ -12,6 +12,7 @@ from services.telegram_service import send_tg_alert, send_tg_confirmation, notif
 from core.logger import logger
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.schemas import SyncShiftRequest
+from database.models import Material, MaterialTransaction, BatterySpec
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -28,15 +29,12 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-
     base_query = db.query(Worker).filter(Worker.is_hidden == False)
-
     spec = foreman.specialization
     if spec == "senior_welder":
         return base_query.filter(Worker.specialization == "welder").all()
     if spec == "senior_solderer":
         return base_query.filter(Worker.specialization == "solderer").all()
-
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
@@ -184,11 +182,12 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
             {
                 "id": l.id,
                 "worker_id": l.worker_id,
-                "order_id": l.order_id,
+                "order_id": l.order_id, # Опціонально, для старих версій
+                "battery_name": getattr(l, "battery_name", "Невідомо"), # 🔥 Оновлено на battery_name
                 "task_type": l.task_type.value if hasattr(l.task_type, "value") else l.task_type,
                 "amount": l.amount,
                 "time_period": getattr(l, "time_period", "MORNING"),
-                "is_defect": getattr(l, "is_defect", False) # 🔥 ТУТ
+                "is_defect": getattr(l, "is_defect", False)
             } for l in work_logs
         ]
     }
@@ -201,11 +200,9 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
 
     now = datetime.now(KYIV_TZ)
 
-    # 🔥 АНТИ-СПАМ: Захист від подвійних кліків (Button Mashing)
     if shift.status in ["closed", "exported"] and shift.submitted_at:
         local_sub = shift.submitted_at.astimezone(KYIV_TZ) if shift.submitted_at.tzinfo else shift.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
         if (now - local_sub).total_seconds() < 30:
-            # Якщо пройшло менше 30 секунд - просто зберігаємо, але в ТГ не спамимо
             shift.submitted_at = now
             db.commit()
             return
@@ -215,7 +212,6 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
     db.commit()
 
     foreman = db.query(Worker).filter(Worker.id == shift.foreman_id).first()
-
     other_admins = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "super_admin"]),
         Worker.id != foreman.id,
@@ -224,6 +220,7 @@ def close_shift_and_notify(shift_id: int, db: Session, background_tasks):
 
     if other_admins and foreman:
         background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)
+
 
 def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
@@ -237,10 +234,6 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
     worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
     workers = db.query(Worker).filter(Worker.id.in_(worker_ids)).all()
     worker_map = {w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers}
-
-    order_ids = {wl.order_id for wl in work_logs}
-    orders = db.query(ProductionOrder).filter(ProductionOrder.id.in_(order_ids)).all()
-    order_map = {o.id: o.order_number for o in orders}
 
     return {
         "status": "success",
@@ -258,11 +251,11 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
         "work_logs": [
             {
                 "worker_name": worker_map.get(wl.worker_id, {}).get("name", "Невідомо"),
-                "order_number": order_map.get(wl.order_id, "Невідомо"),
+                "battery_name": getattr(wl, "battery_name", "Невідомо"), # 🔥 Оновлено (замість order_id)
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
                 "amount": wl.amount,
                 "time_period": getattr(wl, "time_period", "MORNING"),
-                "is_defect": getattr(wl, "is_defect", False) # 🔥 ТУТ
+                "is_defect": getattr(wl, "is_defect", False)
             } for wl in work_logs
         ]
     }
@@ -283,12 +276,13 @@ def process_complaint(shift_id: int, worker_code: str, text: str, db: Session, b
 
     background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
 
+
 def process_offline_sync(payload: SyncShiftRequest, db: Session, background_tasks):
     foreman = db.query(Worker).filter(Worker.unique_code == payload.foreman_code).first()
     if not foreman:
         raise HTTPException(status_code=403, detail="Бригадира не знайдено")
 
-    # 1. Знаходимо або створюємо зміну на вказану дату
+    # 1. Знаходимо або створюємо зміну
     shift = db.query(Shift).filter(Shift.date == payload.shift_date, Shift.foreman_id == foreman.id).first()
     if not shift:
         shift = Shift(date=payload.shift_date, foreman_id=foreman.id, status="draft")
@@ -299,13 +293,12 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     db.query(Attendance).filter(Attendance.shift_id == shift.id).delete()
     db.query(WorkLog).filter(WorkLog.shift_id == shift.id).delete()
 
-    # 3. Заливаємо нову Явку цілим масивом
+    # 3. Заливаємо нову Явку
     new_atts = [
         Attendance(
             shift_id=shift.id,
             worker_id=a.worker_id,
             is_present=a.is_present,
-            # 🔥 Жорстка фіксація при масовому збереженні
             hours=a.hours if a.is_present else 0,
             minutes=a.minutes if a.is_present else 0
         )
@@ -314,28 +307,53 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     if new_atts:
         db.add_all(new_atts)
 
-    # 4. Заливаємо нові Логи виробітку цілим масивом
+    # 4. Заливаємо нові Логи виробітку
     new_logs = [
         WorkLog(
             shift_id=shift.id,
             worker_id=w.worker_id,
-            order_id=w.order_id,
-            task_type=TaskType(w.task_type),
+            battery_name=getattr(w, "battery_name", "Невідомо"),
+            order_id=getattr(w, "order_id", None), # Зберігаємо для зворотної сумісності (якщо прилетить)
+            task_type=w.task_type,
             amount=w.amount,
             time_period=getattr(w, "time_period", "MORNING"),
-            is_defect=getattr(w, "is_defect", False) # 🔥 ТУТ
+            is_defect=getattr(w, "is_defect", False)
         )
         for w in payload.work_logs
     ]
     if new_logs:
         db.add_all(new_logs)
 
-    # 5. Закриваємо зміну
+    # 🔥 5. МАГІЯ СКЛАДУ: Авто-списання матеріалів по специфікаціях (BOM)
+    if new_logs:
+        for log in payload.work_logs:
+            bat_name = getattr(log, "battery_name", None)
+            if bat_name and bat_name != "Невідомо":
+                # Шукаємо всі специфікації (компоненти) для цієї конкретної батареї
+                specs = db.query(BatterySpec).filter(BatterySpec.battery_name == bat_name).all()
+
+                for spec in specs:
+                    material = db.query(Material).filter(Material.id == spec.material_id).first()
+                    if material:
+                        # Рахуємо, скільки матеріалу витрачено на вказану кількість батарей (і на норму, і на брак)
+                        spent_amount = spec.quantity_per_unit * log.amount
+                        material.current_stock -= spent_amount # Списуємо зі складу
+
+                        # Робимо запис в історію транзакцій
+                        tx = MaterialTransaction(
+                            material_id=material.id,
+                            amount=-spent_amount, # Від'ємне значення, бо це розхід
+                            tx_type="AUTO_SPEND",
+                            comment=f"Авто-списання ({log.task_type}). Бригадир: {foreman.full_name}, Батарея: {bat_name}, {log.amount} шт."
+                        )
+                        db.add(tx)
+
+    # 6. Закриваємо зміну і фіксуємо зміни в БД
     shift.status = "closed"
     shift.submitted_at = datetime.now(KYIV_TZ)
     db.commit()
 
-    # 6. Сповіщаємо керівництво (якщо це не нічне відновлення даних)
+    # 7. Сповіщаємо керівництво
     other_admins = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "super_admin"]),
         Worker.id != foreman.id,
@@ -344,3 +362,5 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
 
     if other_admins:
         background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)
+
+    return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}

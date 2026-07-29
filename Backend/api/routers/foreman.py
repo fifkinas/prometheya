@@ -116,11 +116,11 @@ def add_work_log(shift_id: int, data: WorkLogCreate, db: Session = Depends(get_d
     new_log = WorkLog(
         shift_id=shift_id,
         worker_id=data.worker_id,
-        order_id=data.order_id,
+        battery_name=data.battery_name, # 🔥 ТУТ
         task_type=TaskType(data.task_type),
         amount=data.amount,
         time_period=data.time_period,
-        is_defect=data.is_defect # 🔥 ЗБЕРІГАЄМО БРАК
+        is_defect=data.is_defect
     )
     db.add(new_log)
     db.commit()

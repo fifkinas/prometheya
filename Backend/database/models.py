@@ -84,11 +84,11 @@ class AttendanceAudit(Base):
 
 class WorkLog(Base):
     __tablename__ = "work_logs"
-
     id = Column(Integer, primary_key=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
-    order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="CASCADE"))
+    shift_id = Column(Integer, ForeignKey("shifts.id"))
+    worker_id = Column(Integer, nullable=False)
+    order_id = Column(Integer, nullable=True) # 🔥 Зробили nullable=True
+    battery_name = Column(String, default="Невідомо") # 🔥 НОВЕ ПОЛЕ
     task_type = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
     time_period = Column(String, default="MORNING")
@@ -104,3 +104,35 @@ class PrintLog(Base):
     role = Column(String)
     amount = Column(Integer)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
+
+# ... твої старі моделі ...
+
+# 🔥 СУТНІСТЬ 1: Матеріали на складі
+class Material(Base):
+    __tablename__ = "materials"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, index=True, nullable=False) # "Елементи 18650"
+    unit = Column(String, nullable=False) # "шт", "метри", "кг"
+    current_stock = Column(Float, default=0.0) # Поточний залишок
+
+# 🔥 СУТНІСТЬ 2: Історія рухів (Прихід / Розхід)
+class MaterialTransaction(Base):
+    __tablename__ = "material_transactions"
+    id = Column(Integer, primary_key=True, index=True)
+    material_id = Column(Integer, ForeignKey("materials.id"))
+    amount = Column(Float, nullable=False) # Може бути + (прихід) або - (розхід/списання)
+    tx_type = Column(String, nullable=False) # 'IN' (Прихід), 'OUT' (Ручний розхід), 'AUTO_SPEND' (Авто-списання за виробіток)
+    comment = Column(String, nullable=True) # Наприклад: "Списано за зміну 2026-07-28" або "Приїхало від постачальника"
+    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+
+    material = relationship("Material")
+
+# 🔥 СУТНІСТЬ 3: Специфікації (Скільки матеріалу йде на 1 батарею)
+class BatterySpec(Base):
+    __tablename__ = "battery_specs"
+    id = Column(Integer, primary_key=True, index=True)
+    battery_name = Column(String, index=True, nullable=False) # Назва батареї з фронтенду (напр. "🔋 Батарея 6s3p")
+    material_id = Column(Integer, ForeignKey("materials.id"))
+    quantity_per_unit = Column(Float, nullable=False) # Скільки треба матеріалу на 1 таку батарею
+
+    material = relationship("Material")
