@@ -21,12 +21,14 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState('');
 
-    // 🔥 АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА
+    // 🔥 АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА (БЕЗПЕЧНИЙ ВАРІАНТ)
     useEffect(() => {
         if (workerId) {
             const worker = state.safeWorkers.find((w: any) => w.id === Number(workerId));
             if (worker) {
-                const spec = worker.specialization;
+                // 🔥 Якщо спеціальності немає, ставимо пустий рядок, щоб React не крашився
+                const spec = worker.specialization || '';
+
                 if (spec.includes('solderer')) setTaskType('Пайка');
                 else if (spec.includes('welder')) setTaskType('Сварка');
                 else if (spec.includes('assembler')) setTaskType('Збірка');

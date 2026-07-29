@@ -1,10 +1,8 @@
 from enum import Enum
 from fastapi import HTTPException, Header, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy.orm import relationship
 from database.config import get_db
 from database.models import Worker
-
 
 class Permission(str, Enum):
     PRINT_LABELS = "print_labels"
@@ -13,10 +11,13 @@ class Permission(str, Enum):
     DOWNLOAD_EXCEL = "download_excel"
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
-    SUBMIT_REPORTS = "submit_reports" # Добавлено новое право
+    SUBMIT_REPORTS = "submit_reports"
+    MANAGE_SYSTEM = "manage_system" # 🔥 Додали відсутнє право для складу/директора
 
 ROLE_PERMISSIONS = {
-    # ...
+    "worker": [
+        Permission.PRINT_LABELS
+    ],
     "sub_admin": [
         Permission.PRINT_LABELS,
         Permission.VIEW_OWN_LOGS,
@@ -24,7 +25,7 @@ ROLE_PERMISSIONS = {
         Permission.DOWNLOAD_EXCEL,
         Permission.REGISTER_WORKERS,
         Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS # Выдаем право бригадиру
+        Permission.SUBMIT_REPORTS
     ],
     "super_admin": [
         Permission.PRINT_LABELS,
@@ -32,35 +33,45 @@ ROLE_PERMISSIONS = {
         Permission.DOWNLOAD_EXCEL,
         Permission.REGISTER_WORKERS,
         Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS # Выдаем право директору/админу
+        Permission.SUBMIT_REPORTS,
+        Permission.MANAGE_SYSTEM
     ],
+    "shift_supervisor": [
+        Permission.PRINT_LABELS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.SUBMIT_REPORTS
+    ]
 }
 
-
-# 3. Базовая функция проверки: кто к нам пришел?
 def get_current_user(admin_code: str = Header(None), db: Session = Depends(get_db)):
     if not admin_code:
-        raise HTTPException(status_code=401, detail="Код доступа не предоставлен")
+        raise HTTPException(status_code=401, detail="Код доступу не надано")
 
     user = db.query(Worker).filter(Worker.unique_code == admin_code).first()
     if not user:
-        raise HTTPException(status_code=401, detail="Неверный код доступа")
+        raise HTTPException(status_code=401, detail="Невірний код доступу")
+
+    # 🔥 ГЛОБАЛЬНИЙ ЗАХИСТ: Керівництво БЕЗ Телеграму летить у бан на рівні API
+    if user.system_role in ["sub_admin", "super_admin", "shift_supervisor"]:
+        if not user.tg_chat_id:
+            raise HTTPException(
+                status_code=403,
+                detail="БЕЗПЕКА: Профіль керівника ОБОВ'ЯЗКОВО має бути прив'язаний до Telegram-бота!"
+            )
+
     return user
 
-
-# 4. УМНЫЙ ОХРАННИК: Проверяет наличие конкретного права
 class RequirePermission:
     def __init__(self, required_permission: Permission):
         self.required_permission = required_permission
 
     def __call__(self, user: Worker = Depends(get_current_user)):
-        # Берем список прав текущего пользователя (если роли нет, даем пустой список)
         user_permissions = ROLE_PERMISSIONS.get(user.system_role, [])
 
-        # Если нужного права нет в списке — выгоняем
         if self.required_permission not in user_permissions:
             raise HTTPException(
                 status_code=403,
-                detail=f"Отказ в доступе. Требуется право: {self.required_permission.value}"
+                detail=f"Відмова в доступі. Потрібне право: {self.required_permission.value}"
             )
         return user
