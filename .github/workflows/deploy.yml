@@ -1,34 +1,90 @@
-name: Deploy Prometheya to Local Server
+name: 🚀 Deploy Prometheya ERP (Prod)
 
 on:
   push:
     branches: [ "main" ]
+  workflow_dispatch: # Дозволяє запускати деплой вручну кнопкою з інтерфейсу GitHub
+
+# Захист від подвійних деплоїв (якщо запушити двічі підряд)
+concurrency:
+  group: prod-deployment
+  cancel-in-progress: true
 
 jobs:
   deploy:
+    name: 🏭 Build & Deploy
     runs-on: [self-hosted, Linux, X64, prod]
 
     steps:
-      - name: 📥 Checkout code
+      - name: 📥 Checkout repository
         uses: actions/checkout@v4
         with:
-          clean: false
+          clean: false # Для self-hosted runner'ов це економить час
 
-      - name: 🔐 Створення .env файлу
+      - name: 🔐 Generate .env configuration
         run: |
-          echo "${{ secrets.ENV_FILE }}" > ./Backend/.env
+          echo "================================================="
+          echo "Збираємо бойовий .env із секретів GitHub..."
+          echo "================================================="
+          
+          # Динамічно створюємо .env файл, щоб паролі не світилися в коді
+          echo "POSTGRES_USER=${{ secrets.POSTGRES_USER }}" > ./Backend/.env
+          echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" >> ./Backend/.env
+          echo "POSTGRES_DB=${{ secrets.POSTGRES_DB }}" >> ./Backend/.env
+          echo "DATABASE_URL=${{ secrets.DATABASE_URL }}" >> ./Backend/.env
+          echo "AUTH_BOT_TOKEN=${{ secrets.AUTH_BOT_TOKEN }}" >> ./Backend/.env
+          echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
+          echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
+          
+          # Апаратні конфігурації для USB-принтерів
+          echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
+          echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
+          
+          # Захищаємо файл на рівні ОС Linux
+          chmod 600 ./Backend/.env
 
-      # 🔥 Ось магія, яка закине твій token.json на сервер
-      - name: 🔑 Створення token.json для Google Drive
+      - name: 🔑 Inject Google Drive Tokens (token.json)
         run: |
+          echo "================================================="
+          echo "Відновлюємо ключі доступу до Google Диску..."
+          echo "================================================="
+          
+          # Використовуємо EOF, щоб JSON не поламався через лапки чи переноси рядків
           cat << 'EOF' > ./Backend/token.json
           ${{ secrets.GDRIVE_TOKEN_JSON }}
           EOF
+          chmod 600 ./Backend/token.json
+          
+          cat << 'EOF' > ./Backend/credentials.json
+          ${{ secrets.GDRIVE_CREDENTIALS_JSON }}
+          EOF
+          chmod 600 ./Backend/credentials.json
 
-      - name: 🚀 Build and Start Docker Containers
+      - name: 🔄 Smart Build & Deploy (Zero-Downtime approach)
         run: |
-          docker compose down --remove-orphans
-          docker compose up -d --build
+          echo "================================================="
+          echo "М'яке оновлення контейнерів (без повного даунтайму)..."
+          echo "================================================="
+          # Ми НЕ робимо docker-compose down. 
+          # Docker сам перезбере нові образи у фоні і швидко замінить тільки те, що змінилося.
+          docker-compose up -d --build --remove-orphans
 
-      - name: 🧹 Prune old Docker images
-        run: docker image prune -f
+      - name: 🩺 Health Check (Перевірка здоров'я)
+        run: |
+          echo "Чекаємо 5 секунд на запуск сервісів..."
+          sleep 5
+          
+          # Перевіряємо, чи не впав бекенд після деплою
+          if [ $(docker inspect -f '{{.State.Running}}' prometheya_backend) = "true" ]; then
+            echo "✅ Backend працює стабільно!"
+          else
+            echo "❌ ФАТАЛЬНО: Backend впав після оновлення!"
+            echo "Ось останні 50 рядків логів для дебагу:"
+            docker logs prometheya_backend --tail 50
+            exit 1 # Змушує GitHub Actions показати червоний хрестик
+          fi
+
+      - name: 🧹 Clean up Docker space
+        run: |
+          echo "Видаляємо старі завислі образи (щоб не забивати пам'ять)..."
+          docker image prune -f

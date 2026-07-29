@@ -12,10 +12,11 @@ export const foremanApi = {
     closeShift: (shiftId: number) => api.post<{ status: string, detail?: string, error?: string }>(`/api/v1/foreman/shift/${shiftId}/close`),
 
     // Явка
-    updateAttendance: (shiftId: number, workerId: number, isPresent: boolean, hours: number | string) =>
+    updateAttendance: (shiftId: number, workerId: number, isPresent: boolean, hours: number | string, absenceReason?: string | null) =>
         api.put(`/api/v1/foreman/shift/${shiftId}/attendance/${workerId}`, {
             is_present: isPresent,
-            hours
+            hours: Number(hours),
+            absence_reason: absenceReason || null // 🔥 Передаємо на сервер
         }),
 
     // Логи работы (выработка)

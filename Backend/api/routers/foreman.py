@@ -86,25 +86,28 @@ def update_attendance(
         shift_id: int, worker_id: int, data: AttendanceUpdate,
         db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    # Достаем текущую отметку из базы
+    # Дістаємо поточну відмітку з бази
     attendance = db.query(Attendance).filter(
         Attendance.shift_id == shift_id,
         Attendance.worker_id == worker_id
     ).first()
 
     # 🔥 ЖОРСТКИЙ ФІКС ДЛЯ БУХГАЛТЕРІЇ:
-    # Якщо відсутній - примусово ставимо 0 годин 0 хвилин, щоб не було переплат!
+    # Якщо відсутній - примусово ставимо 0 годин і записуємо причину!
     final_hours = data.hours if data.is_present else 0
     final_minutes = data.minutes if data.is_present else 0
+    final_reason = data.absence_reason if not data.is_present else None
 
     if attendance:
         attendance.is_present = data.is_present
         attendance.hours = final_hours
         attendance.minutes = final_minutes
+        attendance.absence_reason = final_reason # 🔥 Зберігаємо причину
     else:
         new_att = Attendance(
             shift_id=shift_id, worker_id=worker_id,
-            is_present=data.is_present, hours=final_hours, minutes=final_minutes
+            is_present=data.is_present, hours=final_hours, minutes=final_minutes,
+            absence_reason=final_reason # 🔥 Зберігаємо причину
         )
         db.add(new_att)
 

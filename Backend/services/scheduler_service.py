@@ -217,15 +217,50 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
             att_data = []
             for wid, data in consolidated_att.items():
+                # Об'єднуємо години та хвилини в одну красиву строку
+                time_str = f"{data['hours']} год"
+                if data['minutes'] > 0:
+                    time_str += f" {data['minutes']} хв"
+                if not data["is_present"]:
+                    time_str = "-"
+
+                # Підставляємо українську причину відсутності
+                reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 За свій рахунок', 'truancy': '🚫 Прогул'}
+                if data["is_present"]:
+                    presence_status = "Так"
+                else:
+                    db_reason = getattr(data["worker_obj"], "absence_reason", None)
+                    presence_status = reason_map.get(db_reason, "Ні")
+
                 att_data.append({
                     "Працівник": data["Працівник"],
                     "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-                    "Явка": "Так" if data["is_present"] else "Ні",
-                    "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
+                    "Явка": presence_status,
+                    "Відпрацьований час": time_str # 🔥 ОДНА КОЛОНКА
                 })
 
             output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
+
+            # =========================================================
+            # 🔥 МАГІЯ: ВІДПРАВКА НА WINDOWS ДЛЯ ДРУКУ НА EPSON
+            # =========================================================
+            if not is_catchup: # Не друкуємо старі звіти, якщо це відновлення
+                try:
+                    # IP-адреса твого комп'ютера з Windows (192.168.0.99)
+                    WINDOWS_AGENT_URL = "http://192.168.0.99:8001/print_excel"
+
+                    output_buffer.seek(0)
+                    async with httpx.AsyncClient() as client:
+                        files = {'file': (file_name, output_buffer.read(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}
+
+                        # Відправляємо запит. Timeout 20 сек, бо рендеринг Excel займає час
+                        await client.post(WINDOWS_AGENT_URL, files=files, timeout=20.0)
+
+                    logger.info(f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.99)!")
+                except Exception as e:
+                    logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}. Перевірте чи запущено Print Agent.")
+            # =========================================================
 
             drive_link = None
             if GDRIVE_FOLDER_ID:
@@ -267,6 +302,54 @@ async def cleanup_old_shifts():
         db.query(Shift).filter(Shift.date <= cutoff_date).delete()
         db.commit()
 
+async def analyze_stock_and_predict():
+    """🤖 AI-Аналітика: Рахує, на скільки днів вистачить матеріалів, і попереджає Директора."""
+    from database.models import Material, MaterialTransaction
+    from sqlalchemy import func
+
+    with SessionLocal() as db:
+        try:
+            materials = db.query(Material).all()
+            if not materials: return
+
+            alerts = []
+            for mat in materials:
+                # Рахуємо витрати за останні 7 днів
+                seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
+                usage = db.query(func.sum(MaterialTransaction.amount)).filter(
+                    MaterialTransaction.material_id == mat.id,
+                    MaterialTransaction.amount < 0, # Беремо тільки витрати (від'ємні значення)
+                    MaterialTransaction.timestamp >= seven_days_ago
+                ).scalar() or 0
+
+                usage = abs(usage)
+                avg_daily_usage = usage / 7.0 # Швидкість спалювання матеріалу в день
+
+                if avg_daily_usage > 0:
+                    days_left = mat.current_stock / avg_daily_usage
+                    # Якщо матеріалу вистачить менше ніж на 3 дні — б'ємо на сполох
+                    if days_left <= 3.0:
+                        alerts.append(
+                            f"⚠️ <b>{mat.name}</b>: Залишок {mat.current_stock:.1f} {mat.unit}.\n"
+                            f"📉 Вистачить на <b>{days_left:.1f} днів</b> (Витрата: {avg_daily_usage:.1f} {mat.unit}/день)."
+                        )
+                elif mat.current_stock <= 0:
+                    alerts.append(f"🚨 <b>{mat.name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
+
+            if alerts:
+                # Знаходимо директорів (super_admin)
+                directors = db.query(Worker).filter(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)).all()
+                chat_ids = {d.tg_chat_id for d in directors}
+
+                msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
+                msg += "\n\n".join(alerts)
+                msg += "\n\n<i>Згенеровано автоматично на основі аналізу витрат за останні 7 днів.</i>"
+
+                await _notify_foremen(chat_ids, msg)
+
+        except Exception as e:
+            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
+
 def start_scheduler():
     # 🔥 ОСЬ ВАШ ПЛАНУВАЛЬНИК: тільки 17:30, спам про конфлікти та експорт о 18:00
     scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
@@ -274,6 +357,7 @@ def start_scheduler():
     scheduler.add_job(scheduled_daily_export, CronTrigger(hour=17, minute=40))
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
+    scheduler.add_job(analyze_stock_and_predict, CronTrigger(hour=8, minute=45))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")
