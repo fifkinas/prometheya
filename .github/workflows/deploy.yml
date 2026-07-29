@@ -65,9 +65,9 @@ jobs:
           echo "================================================="
           echo "М'яке оновлення контейнерів (без повного даунтайму)..."
           echo "================================================="
-          # Ми НЕ робимо docker-compose down. 
+          # Ми НЕ робимо docker compose down. 
           # Docker сам перезбере нові образи у фоні і швидко замінить тільки те, що змінилося.
-          docker-compose up -d --build --remove-orphans
+          docker compose up -d --build --remove-orphans
 
       - name: 🩺 Health Check (Перевірка здоров'я)
         run: |
