@@ -6,6 +6,7 @@ import { BATTERY_TYPES } from '@/config/batteries';
 interface WorkLogsTabProps {
     state: any;
     actions: any;
+    globalBattery: string; // 🔥 ФІКС ПОМИЛКИ TYPESCRIPT
 }
 
 const PERIODS = [
@@ -14,11 +15,8 @@ const PERIODS = [
     { id: 'EVENING', label: '🌙 Вечір (додатково)', color: '#8b5cf6' }
 ] as const;
 
-export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
+export default function WorkLogsTab({ state, actions, globalBattery }: WorkLogsTabProps) {
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
-
-    // 🔥 ГЛОБАЛЬНА БАТАРЕЯ ЗМІНИ (для авто-підстановки)
-    const [globalBatteryId, setGlobalBatteryId] = useState<string>('');
 
     // Стейти форми
     const [workerId, setWorkerId] = useState<number | ''>('');
@@ -26,12 +24,12 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState<string>('');
 
-    // 1. АВТОПІДСТАНОВКА ГЛОБАЛЬНОЇ БАТАРЕЇ
+    // 1. АВТОПІДСТАНОВКА ГЛОБАЛЬНОЇ БАТАРЕЇ З ПРОПСІВ (ForemanDashboard)
     useEffect(() => {
-        if (globalBatteryId) {
-            setBatteryId(globalBatteryId);
+        if (globalBattery) {
+            setBatteryId(globalBattery);
         }
-    }, [globalBatteryId]);
+    }, [globalBattery]);
 
     // 2. АВТОЗАПОВНЕННЯ ТИПУ РОБОТИ ПРИ ВИБОРІ ПРАЦІВНИКА
     useEffect(() => {
@@ -102,10 +100,10 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
 
         // Конвертуємо у масив для рендеру і сортуємо імена за алфавітом
         return [
-            { category: 'Пайка', color: '#3b82f6', workers: Object.values(byTask['Пайка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
-            { category: 'Сварка', color: '#eab308', workers: Object.values(byTask['Сварка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
-            { category: 'Збірка', color: '#10b981', workers: Object.values(byTask['Збірка']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) },
-            { category: 'Інше', color: '#a1a1aa', workers: Object.values(byTask['Інше']).sort((a,b) => a.worker.full_name.localeCompare(b.worker.full_name)) }
+            { category: 'Пайка', color: '#3b82f6', workers: Object.values(byTask['Пайка']).sort((a: any, b: any) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Сварка', color: '#eab308', workers: Object.values(byTask['Сварка']).sort((a: any, b: any) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Збірка', color: '#10b981', workers: Object.values(byTask['Збірка']).sort((a: any, b: any) => a.worker.full_name.localeCompare(b.worker.full_name)) },
+            { category: 'Інше', color: '#a1a1aa', workers: Object.values(byTask['Інше']).sort((a: any, b: any) => a.worker.full_name.localeCompare(b.worker.full_name)) }
         ].filter(g => g.workers.length > 0); // Прибираємо пусті категорії
 
     }, [state.workLogs, state.safeWorkers, activePeriod]);
@@ -132,24 +130,6 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                         {p.label}
                     </button>
                 ))}
-            </div>
-
-            {/* 🔥 ПОЛЕ: ПОТОЧНА БАТАРЕЯ ЗМІНИ */}
-            <div style={{ background: '#18181b', padding: '15px 20px', borderRadius: '16px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.9rem', textTransform: 'uppercase' }}>
-                    🔋 Поточна батарея (для авто-підстановки):
-                </span>
-                <select
-                    className="kiosk-input"
-                    value={globalBatteryId}
-                    onChange={(e) => setGlobalBatteryId(e.target.value)}
-                    style={{ width: '100%', fontSize: '1.1rem', padding: '14px', border: `1px solid ${globalBatteryId ? '#10b981' : '#3f3f46'}`, color: globalBatteryId ? '#10b981' : '#fff' }}
-                >
-                    <option value="">-- Без поточної батареї --</option>
-                    {BATTERY_TYPES.map((b: any) => (
-                        <option key={`global-${b.id}`} value={b.id}>{b.name}</option>
-                    ))}
-                </select>
             </div>
 
             {/* ✍️ ФОРМА ДОДАВАННЯ */}
