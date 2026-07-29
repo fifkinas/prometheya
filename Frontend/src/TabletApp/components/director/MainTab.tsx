@@ -14,40 +14,84 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
+
+    // Редагування ставок
     const [editRates, setEditRates] = useState(false);
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
+    // Фільтрація
     const hiddenWorkers = useMemo(() => workers.filter((w: any) => w.is_hidden), [workers]);
     const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, hiddenWorkers]);
 
     const filteredActiveWorkers = useMemo(() => {
         let res = workers.filter((w: any) => !w.is_hidden);
-        if (searchQuery) res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
-        if (selectedSpec) res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
-        if (onlyWithPersonalRate) res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
+
+        if (searchQuery) {
+            res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
+        }
+        if (selectedSpec) {
+            res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
+        }
+        if (onlyWithPersonalRate) {
+            res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
+        }
+
         return res.sort((a: any, b: any) => (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99));
     }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
+    // 🔥 АДАПТАЦІЯ ДЛЯ "ЖИВОГО" ЧАСУ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
-        if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
+        if (!record || record.marks.length === 0) {
+            return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
+        }
+
         const mark = record.marks[0];
-        const isStandard = mark.hours === 9 && mark.minutes === 0;
-        if (!mark.is_present) return { badge: <span className="badge error">{mark.absence_reason ? REASON_LABELS[mark.absence_reason] : 'ВІДСУТНІЙ'}</span>, marker: mark.foreman };
-        return { badge: <span className={`badge ${isStandard ? 'success' : 'warning'}`}>{formatTime(mark.hours, mark.minutes)}</span>, marker: mark.foreman };
+
+        // Використовуємо live_hours/live_minutes, якщо вони є. Інакше беремо звичайні (для сумісності)
+        const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
+        const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
+
+        const isStandard = displayHours === 9 && displayMinutes === 0;
+
+        if (!mark.is_present) {
+            return {
+                badge: <span className="badge error">{mark.absence_reason ? REASON_LABELS[mark.absence_reason] : 'ВІДСУТНІЙ'}</span>,
+                marker: mark.foreman
+            };
+        }
+
+        return {
+            badge: <span className={`badge ${isStandard ? 'success' : 'warning'}`}>{formatTime(displayHours, displayMinutes)}</span>,
+            marker: mark.foreman
+        };
     };
 
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
         if (!broadcastText.trim()) return alert('Введіть текст!');
         if (!window.confirm("Відправити оповіщення?")) return;
+
         setIsBroadcasting(true);
         try {
-            const res = await fetch('/api/v1/director/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': adminCode }, body: JSON.stringify({ text: broadcastText, target }) });
-            if (res.ok) { alert(`✅ Відправлено`); setBroadcastText(''); } else alert(`❌ Помилка`);
-        } catch (e) { alert("❌ Помилка мережі"); } finally { setIsBroadcasting(false); }
+            const res = await fetch('/api/v1/director/broadcast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'admin-code': adminCode },
+                body: JSON.stringify({ text: broadcastText, target })
+            });
+            if (res.ok) {
+                alert(`✅ Відправлено`);
+                setBroadcastText('');
+            } else {
+                alert(`❌ Помилка відправки`);
+            }
+        } catch (e) {
+            alert("❌ Помилка мережі");
+        } finally {
+            setIsBroadcasting(false);
+        }
     };
 
     return (
@@ -64,7 +108,13 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 <h2 className="panel-title" style={{ color: '#eab308' }}>📈 Динаміка виробництва по фазах (Сьогодні)</h2>
                 <div style={{ width: '100%', height: 260, marginTop: '15px' }}>
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={phasesData}><CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} /><XAxis dataKey="name" stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} /><YAxis stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} /><Tooltip contentStyle={{ backgroundColor: '#18181b', borderColor: '#3f3f46', borderRadius: '10px', color: '#fff' }} itemStyle={{ color: '#eab308', fontWeight: 'bold' }} cursor={{fill: '#27272a'}} /><Bar dataKey="Кількість" fill="#eab308" radius={[8, 8, 0, 0]} maxBarSize={60} /></BarChart>
+                        <BarChart data={phasesData}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
+                            <XAxis dataKey="name" stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} />
+                            <YAxis stroke="#a1a1aa" fontSize={12} tickLine={false} axisLine={false} />
+                            <Tooltip contentStyle={{ backgroundColor: '#18181b', borderColor: '#3f3f46', borderRadius: '10px', color: '#fff' }} itemStyle={{ color: '#eab308', fontWeight: 'bold' }} cursor={{fill: '#27272a'}} />
+                            <Bar dataKey="Кількість" fill="#eab308" radius={[8, 8, 0, 0]} maxBarSize={60} />
+                        </BarChart>
                     </ResponsiveContainer>
                 </div>
             </div>
@@ -130,7 +180,10 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>💳 ГЛОБАЛЬНІ СТАВКИ (БАЗА ЗП)</h2>
                     {!editRates ? <button className="action-btn" style={{ background: '#3f3f46' }} onClick={() => setEditRates(true)}>✏️ Редагувати</button> : (
-                        <div style={{ display: 'flex', gap: '8px' }}><button className="action-btn" style={{ background: '#10b981' }} onClick={() => { setRateHigh(tempRateHigh); setRateLow(tempRateLow); setEditRates(false); }}>✅ Зберегти</button><button className="action-btn" style={{ background: '#ef4444' }} onClick={() => { setEditRates(false); setTempRateHigh(rateHigh); setTempRateLow(rateLow); }}>❌</button></div>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button className="action-btn" style={{ background: '#10b981' }} onClick={() => { setRateHigh(tempRateHigh); setRateLow(tempRateLow); setEditRates(false); }}>✅ Зберегти</button>
+                            <button className="action-btn" style={{ background: '#ef4444' }} onClick={() => { setEditRates(false); setTempRateHigh(rateHigh); setTempRateLow(rateLow); }}>❌</button>
+                        </div>
                     )}
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px' }}>

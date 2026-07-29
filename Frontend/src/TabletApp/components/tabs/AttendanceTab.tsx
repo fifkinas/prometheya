@@ -3,16 +3,10 @@ import type { WorkerInfo } from '@/types';
 import { getWorkerSpec, getShortSpecName } from '@/TabletApp/components/useForemanDashboard';
 
 export default function AttendanceTab({ state, actions, computed, onRequireAbsenceReason }: any) {
-
-    // 🔥 Залізобетонна перевірка часу
-    const isPast1730 = () => {
-        const now = new Date();
-        return now.getHours() > 17 || (now.getHours() === 17 && now.getMinutes() >= 30);
-    };
-
     return (
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
 
+            {/* Фільтри (Присутні/Відсутні) */}
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px', alignItems: 'center' }}>
                 <div style={{ display: 'flex', gap: '8px', background: '#18181b', padding: '6px', borderRadius: '14px', border: '1px solid #3f3f46' }}>
                     <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showPresent ? '#10b981' : 'transparent', color: state.showPresent ? '#000' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>✅ Присутні</button>
@@ -21,6 +15,7 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
 
                 <div style={{ width: '2px', height: '30px', background: '#3f3f46', margin: '0 5px' }}></div>
 
+                {/* Фільтри за посадами */}
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     {computed.availableSpecs.map((spec: string) => (
                         <button key={spec} onClick={() => actions.toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '12px', background: state.activeFilters[spec] !== false ? '#eab308' : '#18181b', color: state.activeFilters[spec] !== false ? '#000' : '#a1a1aa', border: `1px solid ${state.activeFilters[spec] !== false ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s' }}>
@@ -49,28 +44,23 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                             </div>
 
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+
+                                {/* 🔥 ІНПУТИ ГОДИН ВИДНІ ЗАВЖДИ (Якщо присутній) */}
                                 <div style={{ visibility: att.isPresent ? 'visible' : 'hidden', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    {isPast1730() ? (
-                                        <>
-                                            <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
-                                            <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => actions.handleHoursChange(w.id, e.target.value)} onBlur={() => actions.handleHoursBlur(w.id)} style={{ width: '45px', height: '40px', fontSize: '1.2rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff' }} />
-                                            <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ХВ:</span>
-                                            <select value={att.minutes || 0} onChange={(e) => actions.handleMinutesChange(w.id, parseInt(e.target.value))} style={{ width: '60px', height: '40px', fontSize: '1.1rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', appearance: 'none', cursor: 'pointer', paddingLeft: '8px' }}>
-                                                <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
-                                            </select>
-                                        </>
-                                    ) : (
-                                        <span style={{ color: '#52525b', fontSize: '0.9rem', fontStyle: 'italic' }}>Години вказуються після 17:30</span>
-                                    )}
+                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
+                                    <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => actions.handleHoursChange(w.id, e.target.value)} onBlur={() => actions.handleHoursBlur(w.id)} style={{ width: '45px', height: '40px', fontSize: '1.2rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff' }} />
+                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ХВ:</span>
+                                    <select value={att.minutes || 0} onChange={(e) => actions.handleMinutesChange(w.id, parseInt(e.target.value))} style={{ width: '60px', height: '40px', fontSize: '1.1rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', appearance: 'none', cursor: 'pointer', paddingLeft: '8px' }}>
+                                        <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
+                                    </select>
                                 </div>
 
-                                {/* 🔥 КНОПКА З МОДАЛКОЮ */}
                                 <button
                                     onClick={() => {
                                         if (att.isPresent && onRequireAbsenceReason) {
-                                            onRequireAbsenceReason(w); // Викликаємо модалку!
+                                            onRequireAbsenceReason(w);
                                         } else {
-                                            actions.toggleAttendance(w.id); // Робимо присутнім
+                                            actions.toggleAttendance(w.id);
                                         }
                                     }}
                                     style={{ padding: '10px 16px', fontSize: '1.1rem', fontWeight: '900', borderRadius: '10px', border: 'none', cursor: 'pointer', background: att.isPresent ? '#10b981' : '#27272a', color: att.isPresent ? '#fff' : '#a1a1aa', transition: 'background 0.2s' }}

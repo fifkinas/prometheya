@@ -113,11 +113,9 @@ def get_live_attendance_board(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    """🔥 ТУТ МИ ЖОРСТКО ІГНОРУЄМО ЧЕРНЕТКИ ('draft' прибрано з in_)"""
     if target_date_str: target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
     else: target_date = datetime.now(KYIV_TZ).date()
 
-    # Беремо ТІЛЬКИ здані звіти
     closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
     if not closed_shifts: return {"status": "success", "is_empty": True, "data": []}
 
@@ -127,6 +125,12 @@ def get_live_attendance_board(
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
     worker_data = {}
+    now = datetime.now(KYIV_TZ)
+    is_today = (target_date == now.date())
+
+    # Робочий день починається о 08:45
+    shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
+
     for att, worker in attendances:
         shift = shift_map.get(att.shift_id)
         if not shift: continue
@@ -142,24 +146,38 @@ def get_live_attendance_board(
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
-
-        # 🔥 ДОДАЄМО ЧАС ЗДАЧІ ЗВІТУ ДЛЯ СОРТУВАННЯ
         submitted_timestamp = shift.submitted_at.timestamp() if shift.submitted_at else 0
 
+        # 🔥 РОЗРАХУНОК "ЖИВИХ" ГОДИН (Округлення в меншу сторону до годин)
+        live_hours = att.hours
+        live_minutes = getattr(att, "minutes", 0)
+
+        if is_today and att.is_present:
+            if now < shift_start:
+                live_hours, live_minutes = 0, 0
+            else:
+                elapsed_seconds = (now - shift_start).total_seconds()
+                elapsed_h = int(elapsed_seconds // 3600) # Округлюємо в меншу сторону
+
+                # Якщо бригадир поставив БІЛЬШЕ, ніж реально пройшло часу - обрізаємо
+                if att.hours > elapsed_h or (att.hours == elapsed_h and live_minutes > 0):
+                    live_hours = elapsed_h
+                    live_minutes = 0
+
         worker_data[worker.id]["marks"].append({
-            "att_id": att.id, # <--- ДОДАЙ ЦЕЙ РЯДОК
+            "att_id": att.id,
             "foreman": foreman_name,
             "is_present": att.is_present,
-            "hours": att.hours,
+            "hours": att.hours, # Залишаємо справжні години для редагування Директором
             "minutes": getattr(att, "minutes", 0),
-            "absence_reason": getattr(att, "absence_reason", None), # <--- І ЦЕЙ РЯДОК
+            "live_hours": live_hours, # 🔥 Для красивого відображення
+            "live_minutes": live_minutes, # 🔥 Для красивого відображення
+            "absence_reason": getattr(att, "absence_reason", None),
             "submitted_at": submitted_timestamp
         })
 
     for w_info in worker_data.values():
-        # 🔥 СОРТУЄМО: Найсвіжіший звіт (найбільший timestamp) стає ПЕРШИМ у списку
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
-
         unique_marks = set()
         for m in w_info["marks"]:
             if m["is_present"]: unique_marks.add((True, m["hours"], m["minutes"]))
