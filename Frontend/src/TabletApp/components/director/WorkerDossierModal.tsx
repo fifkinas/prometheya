@@ -1,17 +1,14 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { directorApi } from '@/api/director.api';
 import { SPECIALIZATIONS, REASON_LABELS, normalizeRoleKey, formatTime, shortenName } from '@/TabletApp/components/director/director.utils';
 
 export default function WorkerDossierModal({ worker, onClose, adminCode, loadData, liveAttendance, liveShifts }: any) {
-    const navigate = useNavigate();
     const [editData, setEditData] = useState({ ...worker, specialization: normalizeRoleKey(worker.specialization) });
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     const [isOverriding, setIsOverriding] = useState(false);
 
     const activeAttRecord = liveAttendance.find((la: any) => la.worker_name === worker.full_name);
-    const activeShiftStat = liveShifts.find((s: any) => s.foreman_id === worker.id);
 
     const [overrideData, setOverrideData] = useState<any>(null);
 

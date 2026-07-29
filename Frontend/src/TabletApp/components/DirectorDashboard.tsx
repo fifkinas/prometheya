@@ -18,7 +18,7 @@ export default function DirectorDashboard() {
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
     // Всі дані лежать тут, щоб не робити 100 стейтів
-    const [dashboardData, setDashboardData] = useState({
+    const [dashboardData, setDashboardData] = useState<any>({
         liveShifts: [], analytics: null, liveAttendance: [], workers: [], phasesData: [], materials: [], specs: []
     });
 

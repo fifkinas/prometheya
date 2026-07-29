@@ -10,7 +10,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
 
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
-    const [onlyWithPersonalRate, setOnlyWithPersonalRate] = useState(false);
+    const [onlyWithPersonalRate] = useState(false);
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
