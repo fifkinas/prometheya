@@ -18,8 +18,19 @@ export default function DirectorDashboard() {
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
     // Всі дані лежать тут, щоб не робити 100 стейтів
+    // 🔥 ФИКС ТИПОВ ДЛЯ TYPESCRIPT
     const [dashboardData, setDashboardData] = useState<any>({
-        liveShifts: [], analytics: null, liveAttendance: [], workers: [], phasesData: [], materials: [], specs: []
+        liveShifts: [],
+        analytics: {
+            global_trends: { today: 0, last_3_days: 0, last_7_days: 0 },
+            worker_totals: {},
+            print_matrix: []
+        },
+        liveAttendance: [],
+        workers: [],
+        phasesData: [],
+        materials: [],
+        specs: []
     });
 
     const [showSalaryModal, setShowSalaryModal] = useState(false);

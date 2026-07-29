@@ -5,26 +5,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-from api.routers.auth import router as auth_router
-from api.routers.admin import router as admin_router
-from api.routers.websocket import router as ws_router
-from api.routers.print import router as print_router
-from api.routers.foreman import router as foreman_router
-from api.routers.director import router as director_router
+# 🔥 ИМПОРТЫ ТОЛЬКО СУЩЕСТВУЮЩИХ РОУТЕРОВ
+from api.routers import auth, admin, websocket, print as print_router, foreman, director, warehouse
 
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
 from database.config import SessionLocal
 
-from api.routers import auth, admin, tablet, print_service, director, foreman, logs, auth_bot, auto_print, system, warehouse
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фоновых задач...")
 
     # 🔥 БРОНЬОВАНА АВТО-МІГРАЦІЯ
-    # Кожну колонку додаємо окремо, щоб помилка однієї не блокувала інші.
     migration_queries = [
         "ALTER TABLE attendances ADD COLUMN edited_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
         """CREATE TABLE IF NOT EXISTS attendance_audit (
@@ -44,9 +37,7 @@ async def lifespan(app: FastAPI):
         "CREATE TABLE IF NOT EXISTS materials (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR UNIQUE NOT NULL, unit VARCHAR NOT NULL, current_stock FLOAT DEFAULT 0.0);",
         "CREATE TABLE IF NOT EXISTS material_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, material_id INTEGER REFERENCES materials(id), amount FLOAT NOT NULL, tx_type VARCHAR NOT NULL, comment VARCHAR, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP);",
         "CREATE TABLE IF NOT EXISTS battery_specs (id INTEGER PRIMARY KEY AUTOINCREMENT, battery_name VARCHAR NOT NULL, material_id INTEGER REFERENCES materials(id), quantity_per_unit FLOAT NOT NULL);",
-        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
-        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;",
-        "ALTER TABLE work_logs ADD COLUMN battery_name VARCHAR DEFAULT 'Невідомо';",
+        "ALTER TABLE work_logs ADD COLUMN battery_name VARCHAR DEFAULT 'Невідомо';"
     ]
 
     with SessionLocal() as db:
@@ -55,7 +46,7 @@ async def lifespan(app: FastAPI):
                 db.execute(text(query))
                 db.commit()
             except Exception:
-                db.rollback() # Відкочуємо транзакцію, якщо колонка вже є, і йдемо далі
+                db.rollback()
 
     logger.info("[БД] Перевірка фінансових колонок завершена!")
 
@@ -81,12 +72,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(auth_router)
-app.include_router(admin_router)
-app.include_router(ws_router)
-app.include_router(print_router)
-app.include_router(foreman_router)
-app.include_router(director_router)
+app.include_router(auth.router)
+app.include_router(admin.router)
+app.include_router(websocket.router)
+app.include_router(print_router.router)
+app.include_router(foreman.router)
+app.include_router(director.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 
 @app.get("/")
