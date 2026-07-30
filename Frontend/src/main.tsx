@@ -17,7 +17,16 @@ const queryClient = new QueryClient({
     },
 })
 
-const updateSW = registerSW({ /* ... твій код ... */ })
+const updateSW = registerSW({
+    onNeedRefresh() {
+        if (confirm('Доступно оновлення системи. Оновити зараз?')) {
+            updateSW(true)
+        }
+    },
+    onOfflineReady() {
+        console.log('Система готова до роботи в ОФЛАЙН-режимі!')
+    },
+})
 
 const rootElement = document.getElementById('root')
 
