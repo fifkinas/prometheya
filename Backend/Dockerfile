@@ -1,6 +1,8 @@
 # Используем официальный легкий образ Python
 FROM python:3.11-slim
 
+RUN apt-get update && apt-get install -y postgresql-client && rm -rf /var/lib/apt/lists/*
+
 # Устанавливаем системные зависимости (tzdata нужен для правильной работы ZoneInfo/времени)
 RUN apt-get update && apt-get install -y tzdata && rm -rf /var/lib/apt/lists/*
 ENV TZ=Europe/Kyiv

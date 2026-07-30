@@ -21,10 +21,11 @@ class ComplainRequest(BaseModel):
 
 class WorkerResponse(BaseModel):
     id: int
-    unique_code: str  # 🔥 ДОДАНО: Тепер фронтенд отримуватиме ID
+    unique_code: str
     full_name: str
     system_role: str
     specialization: Optional[str] = None
+    is_hidden: bool = False
     model_config = {"from_attributes": True}
 
 class OrderResponse(BaseModel):

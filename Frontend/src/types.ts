@@ -24,6 +24,7 @@ export interface WorkerInfo {
     full_name: string;
     system_role: string;
     specialization?: string;
+    is_hidden?: boolean;
 }
 
 export interface OrderInfo {

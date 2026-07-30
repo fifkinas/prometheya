@@ -1,29 +1,34 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-
-// @ts-ignore: Ігноруємо відсутність типів для віртуального модуля PWA, щоб білд не падав
 import { registerSW } from 'virtual:pwa-register'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 
 import '@/App/App.scss'
 import App from '@/App/App.tsx'
 
-const updateSW = registerSW({
-    onNeedRefresh() {
-        if (confirm('Доступно оновлення системи. Оновити зараз?')) {
-            updateSW(true)
-        }
-    },
-    onOfflineReady() {
-        console.log('Система готова до роботи в ОФЛАЙН-режимі!')
+// Створюємо клієнт із розумним кешуванням
+const queryClient = new QueryClient({
+    defaultOptions: {
+        queries: {
+            refetchOnWindowFocus: true,
+            staleTime: 1000 * 30, // Дані вважаються свіжими 30 секунд
+        },
     },
 })
+
+const updateSW = registerSW({ /* ... твій код ... */ })
 
 const rootElement = document.getElementById('root')
 
 if(rootElement) {
     createRoot(rootElement).render(
         <StrictMode>
-            <App />
+            <ErrorBoundary>
+                <QueryClientProvider client={queryClient}>
+                    <App />
+                </QueryClientProvider>
+            </ErrorBoundary>
         </StrictMode>,
     )
 }

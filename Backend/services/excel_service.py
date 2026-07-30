@@ -68,6 +68,9 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
             format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
             format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
+            # 🔥 НОВЕ: М'який жовтий формат для нестандартних годин
+            format_warn_time = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C6500', 'bg_color': '#FFF2CC', 'bold': True})
+
             max_col_idx = len(df_att.columns) - 1
             last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col_idx)
             ws_att.merge_range(f'A1:{last_col_letter}1', f"ЯВКА ЗА {date_str}", title_format)
@@ -79,28 +82,17 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
                 ws_att.write(1, col_num, value, header_format)
 
             last_row_idx = len(att_data) + 2
+
+            # Підсвітка ТАК / НІ
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
-            spec_counts = {}
-            for row in att_data:
-                if row.get('Явка') == 'Так':
-                    sp = row.get('Спеціалізація', '')
-                    spec_counts[sp] = spec_counts.get(sp, 0) + 1
+            ws_att.conditional_format(f'D3:D{last_row_idx}', {
+                'type': 'formula',
+                'criteria': '=AND(D3<>"9 год", D3<>"-", D3<>"")',
+                'format': format_warn_time
+            })
 
-            sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
-            current_row = len(att_data) + 4
-            ws_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
-            current_row += 1
-
-            for sp, count in sorted_spec_counts:
-                ws_att.write(current_row - 1, 0, sp, cell_left)
-                ws_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
-                current_row += 1
-
-            ws_att.print_area(0, 0, current_row - 1, max_col_idx)
-
-            # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ ЯВКИ (ЯК НА СКРІНШОТІ)
             ws_att.set_paper(1) # Letter (1)
             ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25) # Custom Margins 0.25"
             ws_att.center_horizontally() # Відступи по центру

@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 :root {
   /* Базовые цвета (с улучшенным контрастом для текста) */
   --text: #374151;     /* Плотный темно-серый для отличной читаемости */

@@ -348,6 +348,64 @@ async def analyze_stock_and_predict():
         except Exception as e:
             logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
 
+import subprocess
+
+async def auto_backup_database():
+    """Автоматичний бекап PostgreSQL о 04:00"""
+    logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
+    try:
+        db_url = os.getenv("DATABASE_URL")
+        if not db_url:
+            logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
+            return
+
+        # 1. Формуємо імена та шляхи
+        date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
+        file_name = f"prometheya_db_backup_{date_str}.sql"
+        dump_path = f"/tmp/{file_name}"
+
+        # 2. Робимо дамп через системний виклик pg_dump
+        # Прапорець -c додає команди очищення таблиць перед їхнім створенням при відновленні
+        process = await asyncio.create_subprocess_shell(
+            f"pg_dump {db_url} -c -f {dump_path}",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+        _, stderr = await process.communicate()
+
+        if process.returncode != 0:
+            logger.error(f"[BACKUP ERROR] Помилка pg_dump: {stderr.decode()}")
+            return
+
+        # 3. Читаємо створений файл у буфер
+        with open(dump_path, 'rb') as f:
+            file_buffer = io.BytesIO(f.read())
+
+        # 4. Відправляємо на Google Drive
+        from services.gdrive_service import upload_backup_to_drive
+        link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_FOLDER_ID)
+
+        # 5. Прибираємо локальний файл, щоб не забивати диск сервера
+        if os.path.exists(dump_path):
+            os.remove(dump_path)
+
+        # 6. Сповіщаємо Директора (тільки супер-адмінів)
+        if link:
+            with SessionLocal() as db:
+                admins = db.query(Worker).filter(
+                    Worker.system_role == "super_admin",
+                    Worker.tg_chat_id.isnot(None)
+                ).all()
+                chat_ids = {a.tg_chat_id for a in admins}
+
+                await _notify_foremen(
+                    chat_ids,
+                    f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\nБаза даних збережена о 04:00.\n🔗 <a href='{link}'>Завантажити дамп (.sql)</a>"
+                )
+
+    except Exception as e:
+        logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}")
+
 def start_scheduler():
     # 🔥 ОСЬ ВАШ ПЛАНУВАЛЬНИК: тільки 17:30, спам про конфлікти та експорт о 18:00
     scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
@@ -356,6 +414,7 @@ def start_scheduler():
     scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
     scheduler.add_job(analyze_stock_and_predict, CronTrigger(hour=8, minute=45))
+    scheduler.add_job(auto_backup_database, CronTrigger(hour=4, minute=0))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")
