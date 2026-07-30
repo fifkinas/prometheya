@@ -44,7 +44,13 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
         if (!overrideData || !overrideData.att_id) return setModalError("❌ Критична помилка: Немає att_id");
         setIsOverriding(true); setModalError(null);
         try {
-            await directorApi.overrideAttendance(adminCode, overrideData.att_id, { is_present: overrideData.is_present, hours: overrideData.hours, minutes: overrideData.minutes, absence_reason: overrideData.absence_reason || "" });
+            await directorApi.overrideAttendance(adminCode, overrideData.att_id, {
+                is_present: overrideData.is_present,
+                hours: overrideData.is_present ? overrideData.hours : 0,
+                minutes: overrideData.is_present ? overrideData.minutes : 0,
+                // 🔥 ФІКС: якщо відсутній і не вибрали причину - ставимо sick (лікарняний) за замовчуванням
+                absence_reason: overrideData.is_present ? null : (overrideData.absence_reason || 'sick')
+            });
             alert("✅ Табель успішно перезаписано!"); loadData(); onClose();
         } catch (e: any) { setModalError(e.data?.detail || "Помилка перезапису."); }
         finally { setIsOverriding(false); }
@@ -88,7 +94,12 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
                         {overrideData.is_present ? (
                             <div style={{ display: 'flex', gap: '10px' }}><div style={{flex: 1}}><small style={{color:'#a1a1aa', fontWeight: 'bold'}}>Годин:</small><input type="number" className="modal-input" value={overrideData.hours === 0 ? '' : overrideData.hours} onChange={e => setOverrideData({...overrideData, hours: Number(e.target.value)})} /></div><div style={{flex: 1}}><small style={{color:'#a1a1aa', fontWeight: 'bold'}}>Хвилин:</small><input type="number" className="modal-input" value={overrideData.minutes === 0 ? '' : overrideData.minutes} onChange={e => setOverrideData({...overrideData, minutes: Number(e.target.value)})} /></div></div>
                         ) : (
-                            <div style={{ marginTop: '10px' }}><small style={{color:'#a1a1aa', display: 'block', marginBottom: '5px', fontWeight: 'bold'}}>Причина відсутності:</small><select className="modal-input" value={overrideData.absence_reason} onChange={e => setOverrideData({...overrideData, absence_reason: e.target.value})}><option value="">Не вказано (Просто відсутній)</option><option value="sick">{REASON_LABELS['sick']}</option><option value="vacation">{REASON_LABELS['vacation']}</option><option value="personal">{REASON_LABELS['personal']}</option><option value="truancy">{REASON_LABELS['truancy']}</option></select></div>
+                            <div style={{ marginTop: '10px' }}><small style={{color:'#a1a1aa', display: 'block', marginBottom: '5px', fontWeight: 'bold'}}>Причина відсутності:</small><select className="modal-input" value={overrideData.absence_reason || 'sick'} onChange={e => setOverrideData({...overrideData, absence_reason: e.target.value})}>
+                                <option value="sick">{REASON_LABELS['sick']}</option>
+                                <option value="vacation">{REASON_LABELS['vacation']}</option>
+                                <option value="personal">{REASON_LABELS['personal']}</option>
+                                <option value="truancy">{REASON_LABELS['truancy']}</option>
+                            </select></div>
                         )}
                         <button className="action-btn" style={{ width: '100%', marginTop: '15px', background: 'transparent', border: '1px solid #eab308', color: '#eab308' }} onClick={handleOverrideSubmit} disabled={isOverriding}>{isOverriding ? '⏳ ЗАПИС...' : 'ПЕРЕЗАПИСАТИ ТАБЕЛЬ'}</button>
                     </div>

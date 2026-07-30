@@ -181,7 +181,8 @@ def get_or_create_shift(worker_code: str, db: Session) -> dict:
                 "worker_id": a.worker_id,
                 "is_present": a.is_present,
                 "hours": a.hours,
-                "minutes": getattr(a, "minutes", 0)
+                "minutes": getattr(a, "minutes", 0),
+                "absence_reason": getattr(a, "absence_reason", None) # 🔥 ФІКС: Тепер бекенд віддає причину!
             } for a in attendances
         ],
         "work_logs": [
@@ -251,7 +252,8 @@ def get_readonly_shift_data(shift_id: int, db: Session) -> dict:
                 "role": worker_map.get(a.worker_id, {}).get("role", ""),
                 "is_present": a.is_present,
                 "hours": a.hours,
-                "minutes": getattr(a, "minutes", 0)
+                "minutes": getattr(a, "minutes", 0),
+                "absence_reason": getattr(a, "absence_reason", None) # 🔥 ФІКС: І тут теж!
             } for a in attendances
         ],
         "work_logs": [

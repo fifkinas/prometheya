@@ -187,9 +187,27 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     ) : (
                         filteredActiveWorkers.map((w: any) => {
                             const { badge, marker } = getAttendanceStatus(w.full_name);
+
+                            // 🔥 ФІКС КОНФЛІКТІВ: Шукаємо запис в liveAttendance, щоб перевірити has_conflict
+                            const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
+                            const hasConflict = record?.has_conflict || false;
+
                             return (
-                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)}>
-                                    <div className="w-name">{shortenName(w.full_name)}</div>
+                                <div
+                                    key={w.id}
+                                    className="worker-card"
+                                    onClick={() => setSelectedWorker(w)}
+                                    style={{
+                                        // 🔥 Якщо є конфлікт - фарбуємо в червоний!
+                                        borderColor: hasConflict ? '#ef4444' : '#27272a',
+                                        backgroundColor: hasConflict ? 'rgba(239, 68, 68, 0.1)' : '#09090b',
+                                        boxShadow: hasConflict ? '0 0 15px rgba(239, 68, 68, 0.3)' : 'none',
+                                    }}
+                                >
+                                    <div className="w-name">
+                                        {shortenName(w.full_name)}
+                                        {hasConflict && <span style={{ display: 'block', color: '#ef4444', fontSize: '0.75rem', marginTop: '4px', fontWeight: '900', animation: 'pulse-glow 2s infinite' }}>⚠️ КОНФЛІКТ ДАНИХ</span>}
+                                    </div>
                                     <div className="w-bottom">
                                         <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span><span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}}>Відмітив: {marker ? shortenName(marker) : '—'}</span></div>
                                         <div style={{ flexShrink: 0 }}>{badge}</div>
