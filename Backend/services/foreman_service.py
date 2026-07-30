@@ -29,12 +29,18 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    base_query = db.query(Worker).filter(Worker.is_hidden == False)
+    # 🔥 ФИКС: Игнорируем тех, кто в стелс-режиме, И полностью отсекаем супер-админов
+    base_query = db.query(Worker).filter(
+        Worker.is_hidden == False,
+        Worker.system_role != "super_admin"
+    )
+
     spec = foreman.specialization
     if spec == "senior_welder":
         return base_query.filter(Worker.specialization == "welder").all()
     if spec == "senior_solderer":
         return base_query.filter(Worker.specialization == "solderer").all()
+
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
