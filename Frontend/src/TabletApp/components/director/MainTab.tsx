@@ -11,25 +11,33 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate] = useState(false);
-
-    // 🔥 НОВИЙ СТЕЙТ: Фільтр причин відсутності
     const [absenceFilter, setAbsenceFilter] = useState<string>('');
+
+    // 🔥 НОВИЙ СТЕЙТ: Керування відображенням Стелс-робітників
+    const [showHidden, setShowHidden] = useState(false);
 
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
-
-    // Редагування ставок
     const [editRates, setEditRates] = useState(false);
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
-    // Фільтрація
     const hiddenWorkers = useMemo(() => workers.filter((w: any) => w.is_hidden), [workers]);
-    const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, hiddenWorkers]);
+
+    // 🔥 Показуємо зміни Стелс-бригадирів, якщо увімкнено тумблер
+    const visibleLiveShifts = useMemo(() => {
+        if (showHidden) return liveShifts;
+        return liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id));
+    }, [liveShifts, hiddenWorkers, showHidden]);
 
     const filteredActiveWorkers = useMemo(() => {
-        let res = workers.filter((w: any) => !w.is_hidden);
+        let res = workers;
+
+        // 🔥 Фільтруємо прихованих тільки якщо тумблер вимкнено
+        if (!showHidden) {
+            res = res.filter((w: any) => !w.is_hidden);
+        }
 
         if (searchQuery) {
             res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
@@ -40,8 +48,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         if (onlyWithPersonalRate) {
             res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
         }
-
-        // 🔥 ЛОГІКА ФІЛЬТРАЦІЇ ЗА ПРИЧИНОЮ ВІДСУТНОСТІ
         if (absenceFilter) {
             res = res.filter((w: any) => {
                 const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
@@ -52,19 +58,15 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         }
 
         return res.sort((a: any, b: any) => (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99));
-    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, absenceFilter, liveAttendance]);
+    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, absenceFilter, liveAttendance, showHidden]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 АДАПТАЦІЯ ДЛЯ "ЖИВОГО" ЧАСУ ТА СТАТУСІВ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
-        if (!record || record.marks.length === 0) {
-            return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
-        }
+        if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
 
         const mark = record.marks[0];
-
         const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
         const isStandard = displayHours === 9 && displayMinutes === 0;
@@ -85,25 +87,11 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
         if (!broadcastText.trim()) return alert('Введіть текст!');
         if (!window.confirm("Відправити оповіщення?")) return;
-
         setIsBroadcasting(true);
         try {
-            const res = await fetch('/api/v1/director/broadcast', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'admin-code': adminCode },
-                body: JSON.stringify({ text: broadcastText, target })
-            });
-            if (res.ok) {
-                alert(`✅ Відправлено`);
-                setBroadcastText('');
-            } else {
-                alert(`❌ Помилка відправки`);
-            }
-        } catch (e) {
-            alert("❌ Помилка мережі");
-        } finally {
-            setIsBroadcasting(false);
-        }
+            const res = await fetch('/api/v1/director/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': adminCode }, body: JSON.stringify({ text: broadcastText, target }) });
+            if (res.ok) { alert(`✅ Відправлено`); setBroadcastText(''); } else alert(`❌ Помилка відправки`);
+        } catch (e) { alert("❌ Помилка мережі"); } finally { setIsBroadcasting(false); }
     };
 
     return (
@@ -164,12 +152,19 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+
+                        {/* 🔥 ТУМБЛЕР СТЕЛС-РЕЖИМУ */}
+                        <button
+                            onClick={() => setShowHidden(!showHidden)}
+                            style={{ padding: '8px 12px', borderRadius: '8px', background: showHidden ? 'rgba(168, 85, 247, 0.1)' : '#09090b', color: showHidden ? '#a855f7' : '#a1a1aa', border: `1px solid ${showHidden ? '#a855f7' : '#3f3f46'}`, fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', transition: '0.2s' }}
+                        >
+                            👻 {showHidden ? 'Стелс увімкнено' : 'Показати Стелс'}
+                        </button>
+
                         <input type="date" value={attDate} onChange={e => setAttDate(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
                         <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }}>
                             <option value="">Всі посади</option>{uniqueSpecsRaw.map((s: any) => <option key={s} value={s}>{getRoleLabel(s)}</option>)}
                         </select>
-
-                        {/* 🔥 НОВИЙ ФІЛЬТР ВІДСУТНОСТІ */}
                         <select value={absenceFilter} onChange={e => setAbsenceFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: absenceFilter ? 'rgba(239, 68, 68, 0.1)' : '#09090b', color: absenceFilter ? '#ef4444' : '#fff', border: `1px solid ${absenceFilter ? '#ef4444' : '#3f3f46'}`, fontWeight: absenceFilter ? 'bold' : 'normal' }}>
                             <option value="">Всі (Присутні + Відсутні)</option>
                             <option value="sick">Тільки 🏥 Лікарняні</option>
@@ -177,7 +172,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                             <option value="personal">Тільки 🏠 За свій рахунок</option>
                             <option value="truancy">Тільки 🚫 Прогули</option>
                         </select>
-
                         <input type="text" placeholder="Пошук (Ім'я, ID)..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
                     </div>
                 </div>
@@ -189,8 +183,12 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         filteredActiveWorkers.map((w: any) => {
                             const { badge, marker } = getAttendanceStatus(w.full_name);
                             return (
-                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)}>
-                                    <div className="w-name">{shortenName(w.full_name)}</div>
+                                // 🔥 ОСОБЛИВИЙ СТИЛЬ ДЛЯ СТЕЛСІВ (Фіолетовий пунктир)
+                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)} style={{ borderStyle: w.is_hidden ? 'dashed' : 'solid', borderColor: w.is_hidden ? '#a855f7' : '' }}>
+                                    <div className="w-name">
+                                        {w.is_hidden && <span style={{marginRight: '6px'}} title="Стелс-режим">👻</span>}
+                                        {shortenName(w.full_name)}
+                                    </div>
                                     <div className="w-bottom">
                                         <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span><span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}}>Відмітив: {marker ? shortenName(marker) : '—'}</span></div>
                                         <div style={{ flexShrink: 0 }}>{badge}</div>
