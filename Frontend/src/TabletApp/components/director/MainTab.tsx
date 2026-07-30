@@ -11,6 +11,10 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate] = useState(false);
+
+    // 🔥 НОВИЙ СТЕЙТ: Фільтр причин відсутності
+    const [absenceFilter, setAbsenceFilter] = useState<string>('');
+
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
@@ -37,12 +41,22 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
             res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
         }
 
+        // 🔥 ЛОГІКА ФІЛЬТРАЦІЇ ЗА ПРИЧИНОЮ ВІДСУТНОСТІ
+        if (absenceFilter) {
+            res = res.filter((w: any) => {
+                const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
+                if (!record || record.marks.length === 0) return false;
+                const latestMark = record.marks[0];
+                return !latestMark.is_present && latestMark.absence_reason === absenceFilter;
+            });
+        }
+
         return res.sort((a: any, b: any) => (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99));
-    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate]);
+    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, absenceFilter, liveAttendance]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 АДАПТАЦІЯ ДЛЯ "ЖИВОГО" ЧАСУ
+    // 🔥 АДАПТАЦІЯ ДЛЯ "ЖИВОГО" ЧАСУ ТА СТАТУСІВ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
         if (!record || record.marks.length === 0) {
@@ -51,15 +65,13 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
 
         const mark = record.marks[0];
 
-        // Використовуємо live_hours/live_minutes, якщо вони є. Інакше беремо звичайні (для сумісності)
         const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
-
         const isStandard = displayHours === 9 && displayMinutes === 0;
 
         if (!mark.is_present) {
             return {
-                badge: <span className="badge error">{mark.absence_reason ? REASON_LABELS[mark.absence_reason] : 'ВІДСУТНІЙ'}</span>,
+                badge: <span className="badge error" style={{ background: mark.absence_reason ? 'rgba(239, 68, 68, 0.2)' : '' }}>{mark.absence_reason ? REASON_LABELS[mark.absence_reason] : 'ВІДСУТНІЙ'}</span>,
                 marker: mark.foreman
             };
         }
@@ -156,23 +168,37 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }}>
                             <option value="">Всі посади</option>{uniqueSpecsRaw.map((s: any) => <option key={s} value={s}>{getRoleLabel(s)}</option>)}
                         </select>
+
+                        {/* 🔥 НОВИЙ ФІЛЬТР ВІДСУТНОСТІ */}
+                        <select value={absenceFilter} onChange={e => setAbsenceFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: absenceFilter ? 'rgba(239, 68, 68, 0.1)' : '#09090b', color: absenceFilter ? '#ef4444' : '#fff', border: `1px solid ${absenceFilter ? '#ef4444' : '#3f3f46'}`, fontWeight: absenceFilter ? 'bold' : 'normal' }}>
+                            <option value="">Всі (Присутні + Відсутні)</option>
+                            <option value="sick">Тільки 🏥 Лікарняні</option>
+                            <option value="vacation">Тільки 🌴 Відпустки</option>
+                            <option value="personal">Тільки 🏠 За свій рахунок</option>
+                            <option value="truancy">Тільки 🚫 Прогули</option>
+                        </select>
+
                         <input type="text" placeholder="Пошук (Ім'я, ID)..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
                     </div>
                 </div>
 
                 <div className="workers-grid">
-                    {filteredActiveWorkers.map((w: any) => {
-                        const { badge, marker } = getAttendanceStatus(w.full_name);
-                        return (
-                            <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)}>
-                                <div className="w-name">{shortenName(w.full_name)}</div>
-                                <div className="w-bottom">
-                                    <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span><span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}}>Відмітив: {marker ? shortenName(marker) : '—'}</span></div>
-                                    <div style={{ flexShrink: 0 }}>{badge}</div>
+                    {filteredActiveWorkers.length === 0 ? (
+                        <div style={{ color: '#a1a1aa', textAlign: 'center', width: '100%', padding: '20px' }}>За цими фільтрами нікого не знайдено.</div>
+                    ) : (
+                        filteredActiveWorkers.map((w: any) => {
+                            const { badge, marker } = getAttendanceStatus(w.full_name);
+                            return (
+                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)}>
+                                    <div className="w-name">{shortenName(w.full_name)}</div>
+                                    <div className="w-bottom">
+                                        <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span><span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}}>Відмітив: {marker ? shortenName(marker) : '—'}</span></div>
+                                        <div style={{ flexShrink: 0 }}>{badge}</div>
+                                    </div>
                                 </div>
-                            </div>
-                        )
-                    })}
+                            )
+                        })
+                    )}
                 </div>
             </div>
 

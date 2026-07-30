@@ -12,6 +12,8 @@
   "dependencies": {
     "@sentry/react": "^10.49.0",
     "@sentry/vite-plugin": "^5.2.0",
+    "@tanstack/react-query": "^5.101.4",
+    "@tanstack/react-query-devtools": "^5.101.4",
     "idb": "^8.0.3",
     "idb-keyval": "^6.3.0",
     "lucide-react": "^1.24.0",
@@ -21,7 +23,8 @@
     "react-router-dom": "^7.14.1",
     "recharts": "^3.9.2",
     "sass-loader": "^16.0.7",
-    "scss": "^0.2.4"
+    "scss": "^0.2.4",
+    "zustand": "^5.0.14"
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",

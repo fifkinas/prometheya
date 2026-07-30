@@ -289,31 +289,40 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
         db.add(shift)
         db.flush()
 
-    # 2. Жорстко очищаємо старі записи (щоб уникнути дублів при синхронізації)
-    db.query(Attendance).filter(Attendance.shift_id == shift.id).delete()
+    # 🔥 2. РОЗУМНЕ ОНОВЛЕННЯ ЯВКИ (БЕЗ ВИДАЛЕННЯ, ЩОБ НЕ ЗАТЕРТИ ПРИЧИНУ!)
+    existing_atts = db.query(Attendance).filter(Attendance.shift_id == shift.id).all()
+    att_map = {a.worker_id: a for a in existing_atts}
+
+    for a in payload.attendances:
+        if a.worker_id in att_map:
+            # Оновлюємо існуючий запис
+            att = att_map[a.worker_id]
+            att.is_present = a.is_present
+            att.hours = a.hours if a.is_present else 0
+            att.minutes = getattr(a, "minutes", 0) if a.is_present else 0
+            # Якщо людина раптом стала присутньою, скидаємо причину відсутності
+            if a.is_present:
+                att.absence_reason = None
+        else:
+            # Створюємо новий запис
+            new_att = Attendance(
+                shift_id=shift.id,
+                worker_id=a.worker_id,
+                is_present=a.is_present,
+                hours=a.hours if a.is_present else 0,
+                minutes=getattr(a, "minutes", 0) if a.is_present else 0
+            )
+            db.add(new_att)
+
+    # 3. Логи виробітку видаляємо безпечно, бо вони завжди додаються новим списком
     db.query(WorkLog).filter(WorkLog.shift_id == shift.id).delete()
 
-    # 3. Заливаємо нову Явку
-    new_atts = [
-        Attendance(
-            shift_id=shift.id,
-            worker_id=a.worker_id,
-            is_present=a.is_present,
-            hours=a.hours if a.is_present else 0,
-            minutes=a.minutes if a.is_present else 0
-        )
-        for a in payload.attendances
-    ]
-    if new_atts:
-        db.add_all(new_atts)
-
-    # 4. Заливаємо нові Логи виробітку
     new_logs = [
         WorkLog(
             shift_id=shift.id,
             worker_id=w.worker_id,
             battery_name=getattr(w, "battery_name", "Невідомо"),
-            order_id=getattr(w, "order_id", None), # Зберігаємо для зворотної сумісності (якщо прилетить)
+            order_id=getattr(w, "order_id", None),
             task_type=w.task_type,
             amount=w.amount,
             time_period=getattr(w, "time_period", "MORNING"),
@@ -324,36 +333,31 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
     if new_logs:
         db.add_all(new_logs)
 
-    # 🔥 5. МАГІЯ СКЛАДУ: Авто-списання матеріалів по специфікаціях (BOM)
+    # 4. МАГІЯ СКЛАДУ: Авто-списання матеріалів по специфікаціях (BOM)
     if new_logs:
         for log in payload.work_logs:
             bat_name = getattr(log, "battery_name", None)
             if bat_name and bat_name != "Невідомо":
-                # Шукаємо всі специфікації (компоненти) для цієї конкретної батареї
                 specs = db.query(BatterySpec).filter(BatterySpec.battery_name == bat_name).all()
-
                 for spec in specs:
                     material = db.query(Material).filter(Material.id == spec.material_id).first()
                     if material:
-                        # Рахуємо, скільки матеріалу витрачено на вказану кількість батарей (і на норму, і на брак)
                         spent_amount = spec.quantity_per_unit * log.amount
-                        material.current_stock -= spent_amount # Списуємо зі складу
-
-                        # Робимо запис в історію транзакцій
+                        material.current_stock -= spent_amount
                         tx = MaterialTransaction(
                             material_id=material.id,
-                            amount=-spent_amount, # Від'ємне значення, бо це розхід
+                            amount=-spent_amount,
                             tx_type="AUTO_SPEND",
                             comment=f"Авто-списання ({log.task_type}). Бригадир: {foreman.full_name}, Батарея: {bat_name}, {log.amount} шт."
                         )
                         db.add(tx)
 
-    # 6. Закриваємо зміну і фіксуємо зміни в БД
+    # 5. Закриваємо зміну і фіксуємо
     shift.status = "closed"
     shift.submitted_at = datetime.now(KYIV_TZ)
     db.commit()
 
-    # 7. Сповіщаємо керівництво
+    # 6. Сповіщаємо керівництво
     other_admins = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "super_admin"]),
         Worker.id != foreman.id,
