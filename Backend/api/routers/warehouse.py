@@ -7,6 +7,8 @@ from database.models import Material, MaterialTransaction, BatterySpec, Worker
 from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
 from core.security import RequirePermission, Permission
 
+from pydantic import BaseModel
+
 router = APIRouter(tags=["Warehouse"])
 
 # --- МАТЕРІАЛИ ТА ЗАЛИШКИ ---
@@ -83,5 +85,22 @@ def add_spec(data: BatterySpecCreate, db: Session = Depends(get_db), current_use
         )
         db.add(spec)
 
+    db.commit()
+    return {"status": "success"}
+
+from pydantic import BaseModel
+
+class MaterialUpdate(BaseModel):
+    name: str
+    unit: str
+
+@router.put("/materials/{material_id}")
+def update_material(material_id: int, data: MaterialUpdate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    mat = db.query(Material).filter(Material.id == material_id).first()
+    if not mat:
+        raise HTTPException(status_code=404, detail="Матеріал не знайдено")
+
+    mat.name = data.name
+    mat.unit = data.unit
     db.commit()
     return {"status": "success"}

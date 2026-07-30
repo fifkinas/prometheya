@@ -36,9 +36,9 @@ jobs:
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
           
-          # Апаратні конфігурації для Wi-Fi принтера Epson
-          echo "PRINTER_DEVICE=192.168.0.99" >> ./Backend/.env
-          echo "PRINTER_BATTERIES=192.168.0.99" >> ./Backend/.env
+          # Апаратні конфігурації для USB-принтерів етикеток (Godex)
+          echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
+          echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
           
           # Захищаємо файл на рівні ОС Linux
           chmod 600 ./Backend/.env

@@ -27,7 +27,7 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
     )
 
 # =================================================================
-# 1. ЗАГАЛЬНИЙ ЗВІТ (ЯВКА + ВИРОБІТОК) -> ЛЕТИТЬ У ТЕЛЕГРАМ
+# 1. ЗАГАЛЬНИЙ ЗВІТ (ЯВКА + ВИРОБІТОК) -> ЛЕТИТЬ У ТЕЛЕГРАМ ТА НА ПРИНТЕР
 # =================================================================
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
     if not target_date:
@@ -99,9 +99,15 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
                 current_row += 1
 
             ws_att.print_area(0, 0, current_row - 1, max_col_idx)
-            ws_att.fit_to_pages(1, 0)
 
-        # --- ЛИСТ "ВИРОБІТОК" (Для ТГ) ---
+            # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ ЯВКИ (ЯК НА СКРІНШОТІ)
+            ws_att.set_paper(1) # Letter (1)
+            ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25) # Custom Margins 0.25"
+            ws_att.center_horizontally() # Відступи по центру
+            ws_att.center_vertically()
+            ws_att.fit_to_pages(1, 1) # Fit All Rows on One Page
+
+        # --- ЛИСТ "ВИРОБІТОК" ---
         if not df_log.empty:
             ws_log = writer.sheets['Виробіток']
             max_col_idx_log = len(df_log.columns) - 1
@@ -115,7 +121,13 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
                 ws_log.write(1, col_num, value, header_format)
 
             ws_log.print_area(0, 0, len(log_data) + 1, max_col_idx_log)
-            ws_log.fit_to_pages(1, 0)
+
+            # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ ВИРОБІТКУ (ЯК НА СКРІНШОТІ)
+            ws_log.set_paper(1) # Letter (1)
+            ws_log.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25) # Custom Margins 0.25"
+            ws_log.center_horizontally() # Відступи по центру
+            ws_log.center_vertically()
+            ws_log.fit_to_pages(1, 1) # Fit All Rows on One Page
 
     output.seek(0)
     return output
@@ -135,13 +147,13 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
     worksheet = workbook.add_worksheet('Виробництво')
 
     # --- КОЛОРИСТИКА APPLE/TESLA ---
-    COLOR_HEAD_BG = '#1E293B' # Slate (Темно-синій)
+    COLOR_HEAD_BG = '#1E293B'
     COLOR_HEAD_FG = '#FFFFFF'
-    COLOR_ZEBRA_1 = '#F8FAFC' # Дуже світлий сірий
+    COLOR_ZEBRA_1 = '#F8FAFC'
     COLOR_ZEBRA_2 = '#FFFFFF'
-    COLOR_NORM_BG = '#DCFCE7' # Пастельний зелений
+    COLOR_NORM_BG = '#DCFCE7'
     COLOR_NORM_FG = '#166534'
-    COLOR_DEF_BG  = '#FEE2E2' # Пастельний червоний
+    COLOR_DEF_BG  = '#FEE2E2'
     COLOR_DEF_FG  = '#991B1B'
     COLOR_BORDER  = '#E2E8F0'
 
@@ -177,7 +189,6 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
 
     row_idx = 3
     for i, log in enumerate(log_data, 1):
-        # Адаптація під різні формати вхідних даних (словник або об'єкт SQLAlchemy)
         worker_name = log.get("Працівник", log.get("worker_name", "Невідомо"))
         battery = log.get("Батарея", log.get("battery_name", "Невідомо"))
         task_type = log.get("Тип роботи", log.get("task_type", ""))
@@ -188,7 +199,6 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
 
         status_text = "❌ БРАК" if is_defect else "✅ НОРМА"
 
-        # Чергування кольорів
         z_c = z_center_1 if i % 2 != 0 else z_center_2
         z_l = z_left_1 if i % 2 != 0 else z_left_2
         stat_fmt = def_format if is_defect else norm_format
@@ -205,7 +215,13 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
         row_idx += 1
 
     worksheet.print_area(0, 0, row_idx - 1, 6)
-    worksheet.fit_to_pages(1, 0)
+
+    # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ КОРПОРАТИВНОГО ЗВІТУ
+    worksheet.set_paper(1) # Letter (1)
+    worksheet.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)
+    worksheet.center_horizontally()
+    worksheet.center_vertically()
+    worksheet.fit_to_pages(1, 1)
 
     workbook.close()
     output.seek(0)

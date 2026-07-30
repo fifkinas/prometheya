@@ -247,19 +247,17 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # =========================================================
             if not is_catchup: # Не друкуємо старі звіти, якщо це відновлення
                 try:
-                    # IP-адреса твого комп'ютера з Windows (192.168.0.99)
-                    WINDOWS_AGENT_URL = "http://192.168.0.99:8001/print_excel"
+                    # 🔥 ВКАЗУЄМО ПРАВИЛЬНИЙ IP WINDOWS-АГЕНТА (.208)
+                    WINDOWS_AGENT_URL = "http://192.168.0.208:8001/print_excel"
 
                     output_buffer.seek(0)
                     async with httpx.AsyncClient() as client:
                         files = {'file': (file_name, output_buffer.read(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}
-
-                        # Відправляємо запит. Timeout 20 сек, бо рендеринг Excel займає час
                         await client.post(WINDOWS_AGENT_URL, files=files, timeout=20.0)
 
-                    logger.info(f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.99)!")
+                    logger.info(f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.208)!")
                 except Exception as e:
-                    logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}. Перевірте чи запущено Print Agent.")
+                    logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}")
             # =========================================================
 
             drive_link = None

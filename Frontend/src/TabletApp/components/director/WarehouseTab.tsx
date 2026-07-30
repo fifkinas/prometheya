@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { directorApi } from '@/api/director.api';
 
 interface WarehouseTabProps {
@@ -10,162 +11,174 @@ interface WarehouseTabProps {
 }
 
 export default function WarehouseTab({ materials, adminCode, loadData }: WarehouseTabProps) {
+    const navigate = useNavigate();
+
+    // Стейти транзакцій
     const [txModalOpen, setTxModalOpen] = useState(false);
     const [selectedMaterial, setSelectedMaterial] = useState<any>(null);
     const [txType, setTxType] = useState<'IN' | 'OUT'>('IN');
     const [txAmount, setTxAmount] = useState<string>('');
     const [txComment, setTxComment] = useState<string>('');
+
+    // Стейти редагування матеріалу
+    const [editModalOpen, setEditModalOpen] = useState(false);
+    const [editName, setEditName] = useState('');
+    const [editUnit, setEditUnit] = useState('');
+
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Відкриття модалки
+    // Відкриття модалок
     const openTxModal = (material: any, type: 'IN' | 'OUT') => {
-        setSelectedMaterial(material);
-        setTxType(type);
-        setTxAmount('');
-        setTxComment(type === 'IN' ? 'Постачання' : 'Ручна видача в цех');
+        setSelectedMaterial(material); setTxType(type); setTxAmount('');
+        setTxComment(type === 'IN' ? 'Постачання' : 'Видача в цех');
         setTxModalOpen(true);
     };
 
-    // Обробка транзакції
-    const handleTransaction = async () => {
-        if (!txAmount || parseFloat(txAmount) <= 0) {
-            alert("Введіть коректну кількість!");
-            return;
-        }
+    const openEditModal = (material: any) => {
+        setSelectedMaterial(material); setEditName(material.name); setEditUnit(material.unit);
+        setEditModalOpen(true);
+    };
 
+    // Обробники
+    const handleTransaction = async () => {
+        if (!txAmount || parseFloat(txAmount) <= 0) return alert("Введіть коректну кількість!");
         setIsSubmitting(true);
         try {
-            // Якщо це видача, відправляємо від'ємне значення на сервер
             const finalAmount = txType === 'IN' ? parseFloat(txAmount) : -parseFloat(txAmount);
-
-            await directorApi.addTransaction(
-                adminCode!,
-                selectedMaterial.id,
-                finalAmount,
-                txType,
-                txComment
-            );
-
+            await directorApi.addTransaction(adminCode!, selectedMaterial.id, finalAmount, txType, txComment);
             setTxModalOpen(false);
-            loadData(); // 🔥 Миттєво оновлюємо склад на екрані
-        } catch (error: any) {
-            alert(`Помилка: ${error.response?.data?.detail || 'Неможливо провести транзакцію'}`);
-        } finally {
-            setIsSubmitting(false);
-        }
+            loadData();
+        } catch (error: any) { alert(`Помилка: ${error.response?.data?.detail || 'Відмова'}`); }
+        finally { setIsSubmitting(false); }
+    };
+
+    const handleEditMaterial = async () => {
+        if (!editName.trim() || !editUnit.trim()) return alert("Заповніть всі поля!");
+        setIsSubmitting(true);
+        try {
+            await fetch(`/api/v1/director/materials/${selectedMaterial.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': adminCode! },
+                body: JSON.stringify({ name: editName, unit: editUnit })
+            });
+            setEditModalOpen(false);
+            loadData();
+        } catch (error) { alert("Помилка редагування"); }
+        finally { setIsSubmitting(false); }
+    };
+
+    // Спільні мінімалістичні стилі інпутів
+    const inputStyle = {
+        width: '100%', padding: '12px', borderRadius: '6px', border: '1px solid #3f3f46',
+        background: '#09090b', color: '#fff', fontSize: '1rem', outline: 'none', boxSizing: 'border-box' as const
     };
 
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '25px', animation: 'fadeIn 0.3s ease' }}>
 
-            {/* 🔥 МОДАЛКА ТРАНЗАКЦІЙ (Прийом / Видача) */}
+            {/* МОДАЛКА ТРАНЗАКЦІЙ */}
             {txModalOpen && selectedMaterial && createPortal(
                 <div className="print-modal-overlay" onClick={() => setTxModalOpen(false)}>
-                    <div className="print-modal-content" style={{ border: `2px solid ${txType === 'IN' ? '#10b981' : '#ef4444'}`, maxWidth: '400px' }} onClick={e => e.stopPropagation()}>
-                        <div style={{ fontSize: '3.5rem', marginBottom: '10px' }}>
-                            {txType === 'IN' ? '📥' : '📤'}
-                        </div>
-                        <h2 className="modal-title" style={{ color: txType === 'IN' ? '#10b981' : '#ef4444' }}>
-                            {txType === 'IN' ? 'ПРИЙОМ НА СКЛАД' : 'ВИДАЧА ЗІ СКЛАДУ'}
+                    <div className="print-modal-content" style={{ borderRadius: '12px', border: '1px solid #27272a', maxWidth: '380px', padding: '25px' }} onClick={e => e.stopPropagation()}>
+                        <h2 style={{ color: txType === 'IN' ? '#10b981' : '#ef4444', margin: '0 0 5px 0', fontSize: '1.2rem', textTransform: 'uppercase' }}>
+                            {txType === 'IN' ? '↓ Прийом' : '↑ Видача'}
                         </h2>
-                        <p style={{ color: '#fff', fontSize: '1.2rem', fontWeight: 'bold', marginBottom: '20px' }}>
-                            {selectedMaterial.name}
-                        </p>
+                        <p style={{ color: '#a1a1aa', fontSize: '0.95rem', margin: '0 0 20px 0' }}>{selectedMaterial.name}</p>
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '25px', textAlign: 'left' }}>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.9rem' }}>КІЛЬКІСТЬ ({selectedMaterial.unit}):</span>
-                                <input
-                                    type="number"
-                                    value={txAmount}
-                                    onChange={e => setTxAmount(e.target.value)}
-                                    placeholder="0.0"
-                                    style={{ padding: '15px', borderRadius: '12px', border: '1px solid #3f3f46', background: '#09090b', color: '#fff', fontSize: '1.5rem', fontWeight: '900', outline: 'none', textAlign: 'center' }}
-                                />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '20px', textAlign: 'left' }}>
+                            <div>
+                                <div style={{ color: '#71717a', fontSize: '0.8rem', marginBottom: '6px', textTransform: 'uppercase' }}>Кількість ({selectedMaterial.unit})</div>
+                                <input type="number" value={txAmount} onChange={e => setTxAmount(e.target.value)} placeholder="0.0" style={{ ...inputStyle, fontSize: '1.5rem', fontWeight: 'bold', textAlign: 'center' }} />
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                                <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.9rem' }}>КОМЕНТАР:</span>
-                                <input
-                                    type="text"
-                                    value={txComment}
-                                    onChange={e => setTxComment(e.target.value)}
-                                    style={{ padding: '15px', borderRadius: '12px', border: '1px solid #3f3f46', background: '#09090b', color: '#fff', fontSize: '1.1rem', outline: 'none' }}
-                                />
+                            <div>
+                                <div style={{ color: '#71717a', fontSize: '0.8rem', marginBottom: '6px', textTransform: 'uppercase' }}>Коментар</div>
+                                <input type="text" value={txComment} onChange={e => setTxComment(e.target.value)} style={inputStyle} />
                             </div>
                         </div>
 
-                        <button
-                            onClick={handleTransaction}
-                            disabled={isSubmitting}
-                            style={{ background: txType === 'IN' ? '#10b981' : '#ef4444', color: '#fff', width: '100%', padding: '18px', borderRadius: '14px', border: 'none', fontWeight: '900', fontSize: '1.1rem', cursor: isSubmitting ? 'not-allowed' : 'pointer', textTransform: 'uppercase', transition: '0.2s' }}
-                        >
-                            {isSubmitting ? '⏳ ПРОВЕДЕННЯ...' : 'ПІДТВЕРДИТИ'}
-                        </button>
-
-                        <button
-                            onClick={() => setTxModalOpen(false)}
-                            style={{ marginTop: '15px', width: '100%', background: 'transparent', color: '#71717a', border: 'none', padding: '10px', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer', textTransform: 'uppercase' }}
-                        >
-                            СКАСУВАТИ
+                        <button onClick={handleTransaction} disabled={isSubmitting} style={{ background: txType === 'IN' ? '#10b981' : '#ef4444', color: '#000', width: '100%', padding: '14px', borderRadius: '6px', border: 'none', fontWeight: 'bold', fontSize: '1rem', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>
+                            {isSubmitting ? 'Обробка...' : 'Підтвердити'}
                         </button>
                     </div>
-                </div>,
-                document.body
+                </div>, document.body
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h2 style={{ fontSize: '1.5rem', fontWeight: '900', margin: 0, color: '#3b82f6', textTransform: 'uppercase' }}>
-                    📦 Залишки матеріалів
-                </h2>
-                <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>Всього позицій: {materials.length}</span>
+            {/* МОДАЛКА РЕДАГУВАННЯ */}
+            {editModalOpen && selectedMaterial && createPortal(
+                <div className="print-modal-overlay" onClick={() => setEditModalOpen(false)}>
+                    <div className="print-modal-content" style={{ borderRadius: '12px', border: '1px solid #3b82f6', maxWidth: '380px', padding: '25px' }} onClick={e => e.stopPropagation()}>
+                        <h2 style={{ color: '#3b82f6', margin: '0 0 20px 0', fontSize: '1.2rem', textTransform: 'uppercase' }}>Редагувати матеріал</h2>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '20px', textAlign: 'left' }}>
+                            <div>
+                                <div style={{ color: '#71717a', fontSize: '0.8rem', marginBottom: '6px', textTransform: 'uppercase' }}>Назва</div>
+                                <input type="text" value={editName} onChange={e => setEditName(e.target.value)} style={inputStyle} />
+                            </div>
+                            <div>
+                                <div style={{ color: '#71717a', fontSize: '0.8rem', marginBottom: '6px', textTransform: 'uppercase' }}>Одиниці виміру</div>
+                                <input type="text" value={editUnit} onChange={e => setEditUnit(e.target.value)} style={inputStyle} />
+                            </div>
+                        </div>
+
+                        <button onClick={handleEditMaterial} disabled={isSubmitting} style={{ background: '#3b82f6', color: '#fff', width: '100%', padding: '14px', borderRadius: '6px', border: 'none', fontWeight: 'bold', fontSize: '1rem', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>
+                            {isSubmitting ? 'Збереження...' : 'Зберегти'}
+                        </button>
+                    </div>
+                </div>, document.body
+            )}
+
+            {/* HEADER СКЛАДУ */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #27272a', paddingBottom: '15px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                    <h2 style={{ fontSize: '1.2rem', fontWeight: 'bold', margin: 0, color: '#fff', textTransform: 'uppercase' }}>Управління складом</h2>
+                    <span style={{ background: '#27272a', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85rem', color: '#a1a1aa' }}>{materials.length} поз.</span>
+                </div>
+
+                <button
+                    onClick={() => navigate('/warehouse')}
+                    style={{ background: 'transparent', color: '#a1a1aa', border: '1px solid #3f3f46', padding: '8px 16px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer', fontSize: '0.9rem', transition: '0.2s' }}
+                    onMouseOver={e => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.borderColor = '#a1a1aa'; }}
+                    onMouseOut={e => { e.currentTarget.style.color = '#a1a1aa'; e.currentTarget.style.borderColor = '#3f3f46'; }}
+                >
+                    Перейти у WMS →
+                </button>
             </div>
 
+            {/* ГРІД МАТЕРІАЛІВ */}
             {materials.length === 0 ? (
-                <div style={{ padding: '40px', textAlign: 'center', background: '#18181b', borderRadius: '20px', border: '1px dashed #27272a' }}>
-                    <div style={{ fontSize: '3rem', marginBottom: '10px' }}>🪹</div>
-                    <h3 style={{ color: '#fff' }}>Склад порожній</h3>
-                    <p style={{ color: '#a1a1aa' }}>Матеріали ще не додано в систему.</p>
+                <div style={{ padding: '60px 20px', textAlign: 'center', border: '1px dashed #27272a', borderRadius: '8px', color: '#71717a' }}>
+                    Немає заведених матеріалів.
                 </div>
             ) : (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
-                    {materials.map(mat => (
-                        <div key={mat.id} style={{ background: '#18181b', borderRadius: '20px', padding: '25px', border: `1px solid ${mat.current_stock <= 0 ? '#ef4444' : '#27272a'}`, display: 'flex', flexDirection: 'column', gap: '20px', transition: 'transform 0.2s', boxShadow: '0 10px 20px rgba(0,0,0,0.2)' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '15px' }}>
+                    {materials.map(mat => {
+                        const isOut = mat.current_stock <= 0;
+                        return (
+                            <div key={mat.id} style={{ background: '#121212', border: `1px solid ${isOut ? 'rgba(239, 68, 68, 0.3)' : '#27272a'}`, borderRadius: '8px', padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
 
-                            <div>
-                                <h3 style={{ margin: '0 0 10px 0', fontSize: '1.3rem', color: '#fff' }}>{mat.name}</h3>
-                                <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
-                                    <span style={{ fontSize: '2.5rem', fontWeight: '900', color: mat.current_stock > 0 ? '#10b981' : '#ef4444', lineHeight: 1 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '15px' }}>
+                                    <h3 style={{ margin: 0, fontSize: '1rem', color: '#e4e4e7', fontWeight: '600', lineHeight: '1.4' }}>{mat.name}</h3>
+                                    <button onClick={() => openEditModal(mat)} style={{ background: 'transparent', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: '1rem' }}>✎</button>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginBottom: '20px' }}>
+                                    <span style={{ fontSize: '2rem', fontWeight: 'bold', color: isOut ? '#ef4444' : '#fff', letterSpacing: '-1px' }}>
                                         {mat.current_stock.toFixed(1)}
                                     </span>
-                                    <span style={{ color: '#a1a1aa', fontSize: '1.1rem', fontWeight: 'bold' }}>
-                                        {mat.unit}
-                                    </span>
+                                    <span style={{ color: '#71717a', fontSize: '0.9rem' }}>{mat.unit}</span>
                                 </div>
-                                {mat.current_stock <= 0 && (
-                                    <div style={{ color: '#ef4444', fontSize: '0.85rem', fontWeight: 'bold', marginTop: '8px', textTransform: 'uppercase' }}>
-                                        ⚠️ Матеріал закінчився
-                                    </div>
-                                )}
-                            </div>
 
-                            <div style={{ display: 'flex', gap: '10px', marginTop: 'auto' }}>
-                                <button
-                                    onClick={() => openTxModal(mat, 'IN')}
-                                    style={{ flex: 1, background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', border: '1px solid #10b981', padding: '12px', borderRadius: '12px', fontWeight: '900', cursor: 'pointer', transition: '0.2s', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
-                                >
-                                    📥 ПРИЙОМ
-                                </button>
-                                <button
-                                    onClick={() => openTxModal(mat, 'OUT')}
-                                    disabled={mat.current_stock <= 0}
-                                    style={{ flex: 1, background: mat.current_stock <= 0 ? 'transparent' : 'rgba(239, 68, 68, 0.1)', color: mat.current_stock <= 0 ? '#3f3f46' : '#ef4444', border: `1px solid ${mat.current_stock <= 0 ? '#27272a' : '#ef4444'}`, padding: '12px', borderRadius: '12px', fontWeight: '900', cursor: mat.current_stock <= 0 ? 'not-allowed' : 'pointer', transition: '0.2s', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
-                                >
-                                    📤 ВИДАЧА
-                                </button>
-                            </div>
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <button onClick={() => openTxModal(mat, 'IN')} style={{ flex: 1, background: '#18181b', color: '#10b981', border: '1px solid #27272a', padding: '8px', borderRadius: '6px', fontWeight: '600', cursor: 'pointer', fontSize: '0.85rem', transition: 'background 0.2s' }}>
+                                        + ПРИЙОМ
+                                    </button>
+                                    <button onClick={() => openTxModal(mat, 'OUT')} disabled={isOut} style={{ flex: 1, background: '#18181b', color: isOut ? '#3f3f46' : '#ef4444', border: '1px solid #27272a', padding: '8px', borderRadius: '6px', fontWeight: '600', cursor: isOut ? 'not-allowed' : 'pointer', fontSize: '0.85rem', transition: 'background 0.2s' }}>
+                                        - ВИДАЧА
+                                    </button>
+                                </div>
 
-                        </div>
-                    ))}
+                            </div>
+                        );
+                    })}
                 </div>
             )}
         </div>

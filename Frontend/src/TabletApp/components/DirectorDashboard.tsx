@@ -124,6 +124,7 @@ export default function DirectorDashboard() {
             <header className="director-header" style={{ borderBottom: 'none', paddingBottom: 0 }}>
                 <div className="title-block"><h1>КОМАНДНИЙ ЦЕНТР</h1></div>
                 <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                    <button className="nav-btn" onClick={() => navigate('/foreman-dashboard')} style={{ borderColor: '#3b82f6', color: '#3b82f6' }}>👷 Панель Бригадира</button>
                     <button className="nav-btn" style={{ borderColor: '#10b981', color: '#10b981' }} onClick={() => setShowSalaryModal(true)}>💰 Зарплата</button>
                     <button className="nav-btn" onClick={handleLogout}>🚪 Вийти</button>
                 </div>

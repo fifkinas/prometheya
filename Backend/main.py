@@ -5,38 +5,47 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
-# 🔥 ИМПОРТЫ ТОЛЬКО СУЩЕСТВУЮЩИХ РОУТЕРОВ
+# 🔥 ІМПОРТИ РОУТЕРІВ
 from api.routers import auth, admin, websocket, print as print_router, foreman, director, warehouse
 
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
-from database.config import SessionLocal
+
+# 🔥 ІМПОРТ ДЛЯ АВТОМАТИЧНОГО СТВОРЕННЯ ТАБЛИЦЬ
+from database.config import SessionLocal, engine, Base
+import database.models  # Обов'язково імпортуємо, щоб Base побачив усі схеми!
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("[СИСТЕМА] Запуск фоновых задач...")
+    logger.info("[СИСТЕМА] Запуск фонових задач та перевірка БД...")
 
-    # 🔥 БРОНЬОВАНА АВТО-МІГРАЦІЯ
+    # ========================================================
+    # 1. АВТОМАТИЧНЕ СТВОРЕННЯ ВІДСУТНІХ ТАБЛИЦЬ (Склад 2.0 та Аудит)
+    # ========================================================
+    # ORM сама знайде всі таблиці з models.py, яких ще немає в Postgres,
+    # і створить їх з ідеальними типами (SERIAL тощо).
+    # Це замінює портянки сирих CREATE TABLE.
+    try:
+        Base.metadata.create_all(bind=engine)
+        logger.info("[БД] Базові таблиці успішно перевірені/створені ORM.")
+    except Exception as e:
+        logger.error(f"[БД КРИТИЧНО] Помилка створення таблиць ORM: {e}")
+
+    # ========================================================
+    # 2. МІГРАЦІЇ: ДОДАВАННЯ НОВИХ КОЛОНОК ДО ІСНУЮЧИХ ТАБЛИЦЬ
+    # ========================================================
     migration_queries = [
+        # Фікс друку
+        "ALTER TABLE print_logs ADD COLUMN printed_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
+
+        # Фікс табеля (Ось причина, чому падав "Відсутній")
         "ALTER TABLE attendances ADD COLUMN edited_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
-        """CREATE TABLE IF NOT EXISTS attendance_audit (
-                                                           id SERIAL PRIMARY KEY,
-                                                           attendance_id INTEGER REFERENCES attendances(id) ON DELETE CASCADE,
-            director_id INTEGER REFERENCES workers(id) ON DELETE SET NULL,
-            old_is_present BOOLEAN,
-            new_is_present BOOLEAN,
-            old_hours INTEGER,
-            new_hours INTEGER,
-            old_reason VARCHAR,
-            new_reason VARCHAR,
-            changed_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-                                                                                                                );""",
+        "ALTER TABLE attendances ADD COLUMN absence_reason VARCHAR;",
+
+        # Фікс логів роботи
         "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
         "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;",
-        "CREATE TABLE IF NOT EXISTS materials (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR UNIQUE NOT NULL, unit VARCHAR NOT NULL, current_stock FLOAT DEFAULT 0.0);",
-        "CREATE TABLE IF NOT EXISTS material_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, material_id INTEGER REFERENCES materials(id), amount FLOAT NOT NULL, tx_type VARCHAR NOT NULL, comment VARCHAR, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP);",
-        "CREATE TABLE IF NOT EXISTS battery_specs (id INTEGER PRIMARY KEY AUTOINCREMENT, battery_name VARCHAR NOT NULL, material_id INTEGER REFERENCES materials(id), quantity_per_unit FLOAT NOT NULL);",
         "ALTER TABLE work_logs ADD COLUMN battery_name VARCHAR DEFAULT 'Невідомо';"
     ]
 
@@ -46,14 +55,20 @@ async def lifespan(app: FastAPI):
                 db.execute(text(query))
                 db.commit()
             except Exception:
+                # Нормальна поведінка: ігноруємо помилки, якщо колонка вже існує
                 db.rollback()
 
-    logger.info("[БД] Перевірка фінансових колонок завершена!")
+    logger.info("[БД] Перевірка міграцій завершена!")
 
+    # ========================================================
+    # 3. ЗАПУСК ФОНОВИХ ПРОЦЕСІВ
+    # ========================================================
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
-    yield
-    logger.info("[СИСТЕМА] Остановка сервера...")
+
+    yield  # Додаток працює тут
+
+    logger.info("[СИСТЕМА] Зупинка сервера...")
     if scheduler.running:
         scheduler.shutdown(wait=False)
     printer_task.cancel()
@@ -62,6 +77,9 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
+# ========================================================
+# ІНІЦІАЛІЗАЦІЯ ДОДАТКУ FASTAPI
+# ========================================================
 app = FastAPI(title="Prometheya API", lifespan=lifespan)
 
 app.add_middleware(
