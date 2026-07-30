@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import type { WorkerInfo, OrderInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 
@@ -9,14 +10,10 @@ import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
 import { foremanApi } from '@/api/foreman.api';
 
-// 🔥 ОПТИМІЗАЦІЯ 1: Виносимо статику за межі компонента, щоб не перестворювати масиви при кожному рендері
+// 🔥 ОПТИМІЗАЦІЯ: Статика винесена за межі компонента
 const BATTERY_TYPES = [
-    "PRO-6S3P-21700-EVE50E-01",
-    "PRO-3S9P-21700-EVE50E-01",
-    "PRO-5S1P-21700-50S-01",
-    "PRO-8S2P-21700-50S-01",
-    "PRO-6S2P-21700-50S-01",
-    "PRO-6S2P-21700-P42A-01"
+    "PRO-6S3P-21700-EVE50E-01", "PRO-3S9P-21700-EVE50E-01", "PRO-5S1P-21700-50S-01",
+    "PRO-8S2P-21700-50S-01", "PRO-6S2P-21700-50S-01", "PRO-6S2P-21700-P42A-01"
 ];
 
 const ABSENCE_REASONS = [
@@ -34,14 +31,13 @@ interface ForemanDashboardProps {
 }
 
 export default function ForemanDashboard({ foremanCode, workersList, activeOrders, onLogout }: ForemanDashboardProps) {
+    const navigate = useNavigate(); // 🔥 Хук для навігації
     const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders, foremanCode });
 
-    // Стейти модалки
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
-    const [isSubmitting, setIsSubmitting] = useState(false); // 🔥 ОПТИМІЗАЦІЯ 2: Захист від спаму кліками
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // 🔥 НОВИЙ СТЕЙТ: Глобальна батарея зміни
     const [globalBattery, setGlobalBattery] = useState<string>('');
 
     const getStatusStyles = useCallback((type: string) => {
@@ -54,7 +50,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
 
     const statusStyle = getStatusStyles(state.statusMsg?.type || '');
 
-    // Ідеальний Optimistic UI з блокуванням кнопки під час запиту
     const handleAbsenceReasonSelect = async (reason: string) => {
         if (!selectedWorkerForAbsence || isSubmitting) return;
 
@@ -62,7 +57,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         try {
             const shiftRes = await foremanApi.getCurrentShift();
             const currentShiftId = shiftRes.shift_id || shiftRes.data?.shift_id;
-
             if (!currentShiftId) throw new Error("Зміну не знайдено");
 
             await foremanApi.updateAttendance(currentShiftId, selectedWorkerForAbsence.id, false, 0, reason);
@@ -78,138 +72,89 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
     };
 
     return (
-        <div style={{ display: 'flex', justifyContent: 'center', width: '100%', minHeight: '100vh', backgroundColor: '#09090b' }}>
-            <div className="screen fade-in-up" style={{ margin: '0 auto', maxWidth: '1000px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', width: '100%', minHeight: '100vh', backgroundColor: '#000', fontFamily: 'system-ui, sans-serif' }}>
+            <div className="fade-in-up" style={{ margin: '0 auto', maxWidth: '800px', width: '100%', padding: '15px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
 
-                <ConfirmModal
-                    modalConfig={state.modalConfig}
-                    setModalConfig={actions.setModalConfig}
-                    executeCloseShift={actions.executeCloseShift}
-                />
+                <ConfirmModal modalConfig={state.modalConfig} setModalConfig={actions.setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {/* МОДАЛКА ВІДСУТНОСТІ */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
                     <div className="print-modal-overlay" onClick={() => !isSubmitting && setAbsenceModalOpen(false)}>
-                        <div
-                            className="print-modal-content"
-                            onClick={e => e.stopPropagation()}
-                            style={{ border: '2px solid #ef4444', maxWidth: '400px' }}
-                        >
-                            <div style={{ fontSize: '3.5rem', marginBottom: '10px' }}>❓</div>
-                            <h2 style={{ color: '#ef4444', margin: '0 0 10px 0', textTransform: 'uppercase', fontSize: '1.5rem' }}>
-                                Чому відсутній?
-                            </h2>
-                            <p style={{ color: '#a1a1aa', marginBottom: '25px', fontSize: '1.1rem', lineHeight: '1.4' }}>
-                                Вкажіть причину для <b>{selectedWorkerForAbsence.full_name}</b>. Без цієї інформації бухгалтерія не прийме звіт!
-                            </p>
+                        <div className="print-modal-content" onClick={e => e.stopPropagation()} style={{ border: '1px solid #ef4444', maxWidth: '360px', padding: '25px', borderRadius: '12px' }}>
+                            <h2 style={{ color: '#ef4444', margin: '0 0 5px 0', textTransform: 'uppercase', fontSize: '1.2rem' }}>Чому відсутній?</h2>
+                            <p style={{ color: '#a1a1aa', marginBottom: '20px', fontSize: '0.95rem' }}>{selectedWorkerForAbsence.full_name}</p>
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                {/* 🔥 ОПТИМІЗАЦІЯ 3: Рендер кнопок через map */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                 {ABSENCE_REASONS.map((reason) => (
-                                    <button
-                                        key={reason.id}
-                                        disabled={isSubmitting}
-                                        style={{
-                                            background: reason.bg, color: reason.color, border: `1px solid ${reason.border}`,
-                                            padding: '16px', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900',
-                                            cursor: isSubmitting ? 'not-allowed' : 'pointer', textTransform: 'uppercase',
-                                            opacity: isSubmitting ? 0.6 : 1
-                                        }}
-                                        onClick={() => handleAbsenceReasonSelect(reason.id)}
-                                    >
+                                    <button key={reason.id} disabled={isSubmitting} onClick={() => handleAbsenceReasonSelect(reason.id)}
+                                            style={{ background: reason.bg, color: reason.color, border: `1px solid ${reason.border}`, padding: '14px', borderRadius: '8px', fontSize: '1rem', fontWeight: 'bold', cursor: isSubmitting ? 'not-allowed' : 'pointer', opacity: isSubmitting ? 0.6 : 1 }}>
                                         {isSubmitting ? 'Збереження...' : reason.label}
                                     </button>
                                 ))}
                             </div>
-
-                            <button
-                                disabled={isSubmitting}
-                                style={{ marginTop: '20px', width: '100%', background: 'transparent', color: '#71717a', border: 'none', padding: '16px', fontSize: '1.1rem', fontWeight: '900', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}
-                                onClick={() => setAbsenceModalOpen(false)}
-                            >
-                                СКАСУВАТИ
-                            </button>
+                            <button disabled={isSubmitting} onClick={() => setAbsenceModalOpen(false)} style={{ marginTop: '15px', width: '100%', background: 'transparent', color: '#71717a', border: 'none', padding: '10px', fontSize: '1rem', fontWeight: 'bold', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>СКАСУВАТИ</button>
                         </div>
-                    </div>,
-                    document.body
+                    </div>, document.body
                 )}
 
-                <h1 className="screen-title" style={{ fontSize: 'clamp(1.8rem, 5vw, 2.5rem)', margin: '0 0 15px 0', textAlign: 'center', lineHeight: '1.1' }}>
-                    ПАНЕЛЬ БРИГАДИРА
-                </h1>
+                {/* 🔥 МІНІМАЛІСТИЧНА ШАПКА З КНОПКОЮ ПОВЕРНЕННЯ */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
+                    <h1 style={{ fontSize: '1.5rem', margin: 0, color: '#fff', textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px' }}>
+                        Панель Бригадира
+                    </h1>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                        {/* Кнопка повернення для Директора */}
+                        <button
+                            onClick={() => navigate('/director')}
+                            style={{ background: 'transparent', color: '#eab308', border: '1px solid #3f3f46', padding: '8px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem' }}
+                        >
+                            👑 В Центр
+                        </button>
+                        <button
+                            onClick={onLogout}
+                            style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '8px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem' }}
+                        >
+                            Вийти
+                        </button>
+                    </div>
+                </div>
 
+                {/* КНОПКА ЗБЕРЕЖЕННЯ */}
                 <button
-                    style={{
-                        margin: '0 0 20px 0', padding: '15px 20px', width: '100%', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '1px', textTransform: 'uppercase', borderRadius: '16px', border: 'none', cursor: 'pointer', transition: 'all 0.2s',
-                        background: state.shiftStatus === 'closed' ? '#ef4444' : '#10b981',
-                        color: '#fff',
-                        boxShadow: state.shiftStatus === 'closed' ? '0 8px 20px rgba(239, 68, 68, 0.3)' : '0 8px 20px rgba(16, 185, 129, 0.3)'
-                    }}
+                    style={{ margin: '0 0 20px 0', padding: '14px', width: '100%', fontSize: '1.1rem', fontWeight: '900', textTransform: 'uppercase', borderRadius: '8px', border: 'none', cursor: 'pointer', background: state.shiftStatus === 'closed' ? '#ef4444' : '#10b981', color: '#fff' }}
                     onClick={() => actions.setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
                     {state.shiftStatus === 'closed' ? '🔄 ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
                 </button>
 
                 {state.statusMsg?.text && (
-                    <div style={{ width: '100%', padding: '15px', borderRadius: '15px', marginBottom: '20px', textAlign: 'center', fontSize: '1.2rem', fontWeight: 'bold', border: statusStyle.border, backgroundColor: statusStyle.bg, color: statusStyle.color }}>
+                    <div style={{ width: '100%', padding: '12px', borderRadius: '8px', marginBottom: '20px', textAlign: 'center', fontSize: '1rem', fontWeight: 'bold', border: statusStyle.border, backgroundColor: statusStyle.bg, color: statusStyle.color }}>
                         {state.statusMsg.text}
                     </div>
                 )}
 
-                {/* НАВІГАЦІЙНІ ВКЛАДКИ */}
-                <div style={{ display: 'flex', background: '#18181b', borderRadius: '16px', padding: '6px', marginBottom: '15px', border: '1px solid #27272a' }}>
-                    <button onClick={() => actions.setForemanStep('ATTENDANCE')} style={{ flex: 1, padding: '12px 0', fontSize: '1.1rem', fontWeight: '900', borderRadius: '12px', border: 'none', cursor: 'pointer', transition: 'all 0.3s', background: state.foremanStep === 'ATTENDANCE' ? '#eab308' : 'transparent', color: state.foremanStep === 'ATTENDANCE' ? '#000' : '#a1a1aa' }}>📋 Явка та години</button>
-                    <button onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ flex: 1, padding: '12px 0', fontSize: '1.1rem', fontWeight: '900', borderRadius: '12px', border: 'none', cursor: 'pointer', transition: 'all 0.3s', background: state.foremanStep === 'WORK_LOGS' ? '#eab308' : 'transparent', color: state.foremanStep === 'WORK_LOGS' ? '#000' : '#a1a1aa' }}>⚙️ Виробіток</button>
+                {/* НАВІГАЦІЯ ВКЛАДОК */}
+                <div style={{ display: 'flex', background: '#121214', borderRadius: '8px', padding: '4px', marginBottom: '20px', border: '1px solid #27272a' }}>
+                    <button onClick={() => actions.setForemanStep('ATTENDANCE')} style={{ flex: 1, padding: '10px 0', fontSize: '1rem', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: 'pointer', background: state.foremanStep === 'ATTENDANCE' ? '#eab308' : 'transparent', color: state.foremanStep === 'ATTENDANCE' ? '#000' : '#a1a1aa' }}>📋 Явка</button>
+                    <button onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ flex: 1, padding: '10px 0', fontSize: '1rem', fontWeight: 'bold', borderRadius: '6px', border: 'none', cursor: 'pointer', background: state.foremanStep === 'WORK_LOGS' ? '#eab308' : 'transparent', color: state.foremanStep === 'WORK_LOGS' ? '#000' : '#a1a1aa' }}>⚙️ Виробіток</button>
                 </div>
 
-                {/* 🔥 ГЛОБАЛЬНА БАТАРЕЯ ЗМІНИ */}
+                {/* ПОТОЧНА БАТАРЕЯ (ТІЛЬКИ НА ВКЛАДЦІ ВИРОБІТКУ) */}
                 {state.foremanStep === 'WORK_LOGS' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '25px', animation: 'fadeUp 0.3s ease-out' }}>
-                        <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.9rem', textTransform: 'uppercase', paddingLeft: '5px' }}>
-                            🔋 Поточна збірка (Батарея зміни):
-                        </span>
-                        <select
-                            value={globalBattery}
-                            onChange={(e) => setGlobalBattery(e.target.value)}
-                            style={{
-                                width: '100%', padding: '16px 20px', borderRadius: '14px', border: `1px solid ${globalBattery ? '#10b981' : '#3f3f46'}`,
-                                background: '#18181b', color: globalBattery ? '#10b981' : '#fff', fontSize: '1.1rem',
-                                fontWeight: '900', outline: 'none', appearance: 'none', cursor: 'pointer',
-                                boxShadow: globalBattery ? '0 0 15px rgba(16, 185, 129, 0.1)' : 'none', transition: 'all 0.2s'
-                            }}
-                        >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '20px' }}>
+                        <span style={{ color: '#a1a1aa', fontWeight: 'bold', fontSize: '0.8rem', textTransform: 'uppercase' }}>🔋 Поточна збірка зміни:</span>
+                        <select value={globalBattery} onChange={(e) => setGlobalBattery(e.target.value)} style={{ width: '100%', padding: '12px 15px', borderRadius: '8px', border: `1px solid ${globalBattery ? '#10b981' : '#3f3f46'}`, background: '#121214', color: globalBattery ? '#10b981' : '#fff', fontSize: '1rem', fontWeight: 'bold', outline: 'none' }}>
                             <option value="">-- Без поточної батареї --</option>
-                            {BATTERY_TYPES.map(battery => (
-                                <option key={battery} value={battery}>{battery}</option>
-                            ))}
+                            {BATTERY_TYPES.map(battery => <option key={battery} value={battery}>{battery}</option>)}
                         </select>
                     </div>
                 )}
 
                 <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
-                    {state.foremanStep === 'ATTENDANCE' && (
-                        <AttendanceTab
-                            state={state}
-                            actions={actions}
-                            computed={computed}
-                            onRequireAbsenceReason={(worker: WorkerInfo) => {
-                                setSelectedWorkerForAbsence(worker);
-                                setAbsenceModalOpen(true);
-                            }}
-                        />
-                    )}
-                    {state.foremanStep === 'WORK_LOGS' && (
-                        <WorkLogsTab
-                            state={state}
-                            actions={actions}
-                            globalBattery={globalBattery}
-                        />
-                    )}
+                    {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} onRequireAbsenceReason={(worker: WorkerInfo) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
+                    {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} globalBattery={globalBattery} />}
                 </div>
 
-                <button className="btn-secondary" style={{ marginTop: '20px', width: '100%', padding: '15px', borderRadius: '16px', background: '#27272a', color: '#fff', border: 'none', fontSize: '1.1rem', fontWeight: 'bold' }} onClick={onLogout}>
-                    ← ВИЙТИ З ПАНЕЛІ
-                </button>
             </div>
         </div>
     );

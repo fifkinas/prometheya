@@ -6,6 +6,7 @@ import ReadOnlyShift from '@/TabletApp/components/ReadOnlyShift.tsx';
 import ForemanDashboardDirect from '@/TabletApp/components/ForemanDashboardDirect.tsx';
 import DirectorDashboard from '@/TabletApp/components/DirectorDashboard.tsx';
 import WarehouseApp from '@/TabletApp/components/WarehouseApp.tsx';
+import ShopDashboard from '@/TabletApp/components/ShopDashboard';
 
 export default function App() {
     return (
@@ -26,6 +27,7 @@ export default function App() {
                 <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
                 <Route path="/director" element={<DirectorDashboard />} />
                 <Route path="/warehouse" element={<WarehouseApp />} />
+                <Route path="/tv" element={<ShopDashboard />} />
             </Routes>
         </BrowserRouter>
     );

@@ -57,9 +57,10 @@ class Attendance(Base):
     id = Column(Integer, primary_key=True, index=True)
     shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
-    is_present = Column(Boolean, default=False)
-    hours = Column(Integer, default=0)
+    is_present = Column(Boolean, default=True)
+    hours = Column(Integer, default=9)
     minutes = Column(Integer, default=0)
+    absence_reason = Column(String, nullable=True)
 
     # 🔥 НОВІ ПОЛЯ ДЛЯ HR-МОДУЛЯ
     absence_reason = Column(String, nullable=True) # 'sick' (лікарняний), 'personal' (за свій рахунок), 'truancy' (прогул)
