@@ -60,10 +60,9 @@ class Attendance(Base):
     is_present = Column(Boolean, default=True)
     hours = Column(Integer, default=9)
     minutes = Column(Integer, default=0)
-    absence_reason = Column(String, nullable=True)
 
-    # 🔥 НОВІ ПОЛЯ ДЛЯ HR-МОДУЛЯ
-    absence_reason = Column(String, nullable=True) # 'sick' (лікарняний), 'personal' (за свій рахунок), 'truancy' (прогул)
+    # 🔥 Причина відсутності (лікарняний, за свій рахунок тощо)
+    absence_reason = Column(String, nullable=True)
     edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
 
 # 🔥 НОВА ТАБЛИЦЯ: Журнал аудиту (Слідкуємо за Директорами)
