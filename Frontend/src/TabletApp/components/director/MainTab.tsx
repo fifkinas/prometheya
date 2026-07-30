@@ -2,7 +2,14 @@ import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import WorkerDossierModal from './WorkerDossierModal';
-import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, REASON_LABELS, formatTime } from './director.utils';
+import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from './director.utils';
+
+const ABSENCE_FILTERS = [
+    { id: 'sick', label: '🏥 Лікарняні', color: '#60a5fa' },
+    { id: 'vacation', label: '🌴 Відпустки', color: '#10b981' },
+    { id: 'personal', label: '🏠 За свій рахунок', color: '#eab308' },
+    { id: 'truancy', label: '🚫 Прогули', color: '#ef4444' }
+];
 
 export default function MainTab({ data, adminCode, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: any) {
     const navigate = useNavigate();
@@ -11,57 +18,49 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate] = useState(false);
-    const [absenceFilter, setAbsenceFilter] = useState<string>('');
 
-    // 🔥 НОВИЙ СТЕЙТ: Керування відображенням Стелс-робітників
-    const [showHidden, setShowHidden] = useState(false);
+    // 🔥 НОВІ СТЕЙТИ: Деталізація та суб-фільтри
+    const [showAbsenceReasons, setShowAbsenceReasons] = useState(false);
+    const [activeAbsenceFilter, setActiveAbsenceFilter] = useState<string | null>(null);
 
     const [selectedWorker, setSelectedWorker] = useState<any>(null);
     const [broadcastText, setBroadcastText] = useState('');
     const [isBroadcasting, setIsBroadcasting] = useState(false);
+
     const [editRates, setEditRates] = useState(false);
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
     const hiddenWorkers = useMemo(() => workers.filter((w: any) => w.is_hidden), [workers]);
-
-    // 🔥 Показуємо зміни Стелс-бригадирів, якщо увімкнено тумблер
-    const visibleLiveShifts = useMemo(() => {
-        if (showHidden) return liveShifts;
-        return liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id));
-    }, [liveShifts, hiddenWorkers, showHidden]);
+    const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, hiddenWorkers]);
 
     const filteredActiveWorkers = useMemo(() => {
-        let res = workers;
+        let res = workers.filter((w: any) => !w.is_hidden);
 
-        // 🔥 Фільтруємо прихованих тільки якщо тумблер вимкнено
-        if (!showHidden) {
-            res = res.filter((w: any) => !w.is_hidden);
-        }
+        if (searchQuery) res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
+        if (selectedSpec) res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
+        if (onlyWithPersonalRate) res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
 
-        if (searchQuery) {
-            res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
-        }
-        if (selectedSpec) {
-            res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
-        }
-        if (onlyWithPersonalRate) {
-            res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
-        }
-        if (absenceFilter) {
+        // 🔥 ЛОГІКА ДЕТАЛІЗОВАНОГО ФІЛЬТРА ВІДСУТНОСТЕЙ
+        if (showAbsenceReasons) {
             res = res.filter((w: any) => {
                 const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
                 if (!record || record.marks.length === 0) return false;
                 const latestMark = record.marks[0];
-                return !latestMark.is_present && latestMark.absence_reason === absenceFilter;
+
+                if (latestMark.is_present) return false; // Ховаємо присутніх, якщо увімкнена деталізація відсутностей
+                if (activeAbsenceFilter) return latestMark.absence_reason === activeAbsenceFilter;
+
+                return true; // Показуємо всіх відсутніх, якщо конкретна причина не обрана
             });
         }
 
         return res.sort((a: any, b: any) => (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99));
-    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, absenceFilter, liveAttendance, showHidden]);
+    }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, showAbsenceReasons, activeAbsenceFilter, liveAttendance]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
+    // 🔥 РОЗУМНІ БЕЙДЖІ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
         if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
@@ -72,16 +71,18 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         const isStandard = displayHours === 9 && displayMinutes === 0;
 
         if (!mark.is_present) {
-            return {
-                badge: <span className="badge error" style={{ background: mark.absence_reason ? 'rgba(239, 68, 68, 0.2)' : '' }}>{mark.absence_reason ? REASON_LABELS[mark.absence_reason] : 'ВІДСУТНІЙ'}</span>,
-                marker: mark.foreman
-            };
+            // Якщо деталізація увімкнена І є причина — показуємо причину. Інакше просто "ВІДСУТНІЙ"
+            if (showAbsenceReasons && mark.absence_reason) {
+                const reasonData = ABSENCE_FILTERS.find(f => f.id === mark.absence_reason);
+                return {
+                    badge: <span className="badge" style={{ background: `${reasonData?.color}20`, color: reasonData?.color, border: `1px solid ${reasonData?.color}` }}>{reasonData?.label}</span>,
+                    marker: mark.foreman
+                };
+            }
+            return { badge: <span className="badge error">ВІДСУТНІЙ</span>, marker: mark.foreman };
         }
 
-        return {
-            badge: <span className={`badge ${isStandard ? 'success' : 'warning'}`}>{formatTime(displayHours, displayMinutes)}</span>,
-            marker: mark.foreman
-        };
+        return { badge: <span className={`badge ${isStandard ? 'success' : 'warning'}`}>{formatTime(displayHours, displayMinutes)}</span>, marker: mark.foreman };
     };
 
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
@@ -153,28 +154,32 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
 
-                        {/* 🔥 ТУМБЛЕР СТЕЛС-РЕЖИМУ */}
-                        <button
-                            onClick={() => setShowHidden(!showHidden)}
-                            style={{ padding: '8px 12px', borderRadius: '8px', background: showHidden ? 'rgba(168, 85, 247, 0.1)' : '#09090b', color: showHidden ? '#a855f7' : '#a1a1aa', border: `1px solid ${showHidden ? '#a855f7' : '#3f3f46'}`, fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px', transition: '0.2s' }}
+                        {/* 🔥 ГОЛОВНИЙ ТУМБЛЕР ДЕТАЛІЗАЦІЇ */}
+                        <div
+                            style={{ display: 'flex', alignItems: 'center', gap: '8px', background: showAbsenceReasons ? 'rgba(234, 179, 8, 0.1)' : '#18181b', padding: '8px 16px', borderRadius: '10px', border: `1px solid ${showAbsenceReasons ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', transition: '0.2s' }}
+                            onClick={() => { setShowAbsenceReasons(!showAbsenceReasons); setActiveAbsenceFilter(null); }}
                         >
-                            👻 {showHidden ? 'Стелс увімкнено' : 'Показати Стелс'}
-                        </button>
+                            <span style={{ fontSize: '1.2rem' }}>{showAbsenceReasons ? '📂' : '📁'}</span>
+                            <span style={{ color: showAbsenceReasons ? '#eab308' : '#a1a1aa', fontWeight: 'bold' }}>Деталізація відсутностей</span>
+                        </div>
 
-                        <input type="date" value={attDate} onChange={e => setAttDate(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
-                        <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }}>
+                        <input type="date" value={attDate} onChange={e => setAttDate(e.target.value)} style={{ padding: '8px 12px', borderRadius: '10px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
+                        <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} style={{ padding: '8px 12px', borderRadius: '10px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }}>
                             <option value="">Всі посади</option>{uniqueSpecsRaw.map((s: any) => <option key={s} value={s}>{getRoleLabel(s)}</option>)}
                         </select>
-                        <select value={absenceFilter} onChange={e => setAbsenceFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: absenceFilter ? 'rgba(239, 68, 68, 0.1)' : '#09090b', color: absenceFilter ? '#ef4444' : '#fff', border: `1px solid ${absenceFilter ? '#ef4444' : '#3f3f46'}`, fontWeight: absenceFilter ? 'bold' : 'normal' }}>
-                            <option value="">Всі (Присутні + Відсутні)</option>
-                            <option value="sick">Тільки 🏥 Лікарняні</option>
-                            <option value="vacation">Тільки 🌴 Відпустки</option>
-                            <option value="personal">Тільки 🏠 За свій рахунок</option>
-                            <option value="truancy">Тільки 🚫 Прогули</option>
-                        </select>
-                        <input type="text" placeholder="Пошук (Ім'я, ID)..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} style={{ padding: '8px 12px', borderRadius: '8px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
+                        <input type="text" placeholder="Пошук (Ім'я, ID)..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} style={{ padding: '8px 12px', borderRadius: '10px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
                     </div>
                 </div>
+
+                {/* 🔥 СУБ-ФІЛЬТРИ (З'являються тільки коли увімкнена деталізація) */}
+                {showAbsenceReasons && (
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', width: '100%', marginBottom: '20px', padding: '15px', background: '#121214', borderRadius: '12px', border: '1px dashed #3f3f46' }}>
+                        <button onClick={() => setActiveAbsenceFilter(null)} style={{ background: activeAbsenceFilter === null ? '#3f3f46' : 'transparent', color: '#fff', border: '1px solid #3f3f46', padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Всі відсутні</button>
+                        {ABSENCE_FILTERS.map((f) => (
+                            <button key={f.id} onClick={() => setActiveAbsenceFilter(f.id)} style={{ background: activeAbsenceFilter === f.id ? `${f.color}20` : 'transparent', color: activeAbsenceFilter === f.id ? f.color : '#a1a1aa', border: `1px solid ${activeAbsenceFilter === f.id ? f.color : '#3f3f46'}`, padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s' }}>{f.label}</button>
+                        ))}
+                    </div>
+                )}
 
                 <div className="workers-grid">
                     {filteredActiveWorkers.length === 0 ? (
@@ -183,12 +188,8 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         filteredActiveWorkers.map((w: any) => {
                             const { badge, marker } = getAttendanceStatus(w.full_name);
                             return (
-                                // 🔥 ОСОБЛИВИЙ СТИЛЬ ДЛЯ СТЕЛСІВ (Фіолетовий пунктир)
-                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)} style={{ borderStyle: w.is_hidden ? 'dashed' : 'solid', borderColor: w.is_hidden ? '#a855f7' : '' }}>
-                                    <div className="w-name">
-                                        {w.is_hidden && <span style={{marginRight: '6px'}} title="Стелс-режим">👻</span>}
-                                        {shortenName(w.full_name)}
-                                    </div>
+                                <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)}>
+                                    <div className="w-name">{shortenName(w.full_name)}</div>
                                     <div className="w-bottom">
                                         <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span><span className="w-marker" style={{visibility: marker ? 'visible' : 'hidden'}}>Відмітив: {marker ? shortenName(marker) : '—'}</span></div>
                                         <div style={{ flexShrink: 0 }}>{badge}</div>
@@ -200,6 +201,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 </div>
             </div>
 
+            {/* БЛОКИ СТАВОК ТА ОПОВІЩЕНЬ... (залишені без змін) */}
             <div className="panel" style={{ marginTop: '25px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>💳 ГЛОБАЛЬНІ СТАВКИ (БАЗА ЗП)</h2>

@@ -37,7 +37,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
             if (!currentShiftId) throw new Error("Зміну не знайдено");
             await foremanApi.updateAttendance(currentShiftId, selectedWorkerForAbsence.id, false, 0, reason);
             setAbsenceModalOpen(false);
-            actions.toggleAttendance(selectedWorkerForAbsence.id);
+            actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
             setSelectedWorkerForAbsence(null);
         } catch {
             alert("Помилка збереження. Перевірте з'єднання.");

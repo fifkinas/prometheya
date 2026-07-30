@@ -42,12 +42,12 @@ export const getShortSpecName = (spec: string): string => {
     return spec;
 };
 
-// Зберігаємо сигнатуру пропсів, щоб не зламати батьківські компоненти, але activeOrders більше не використовуємо
 export function useForemanDashboard({ workersList, foremanCode }: any) {
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
 
-    const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number }>>({});
+    // 🔥 ДОДАНО `absence_reason` ДО ТИПІЗАЦІЇ СТЕЙТУ
+    const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number, absence_reason?: string | null }>>({});
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
 
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
@@ -61,7 +61,6 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
 
     const [selectedWorker, setSelectedWorker] = usePersistentState<string>('foreman_selected_worker', '');
 
-    // Стейт для модалок
     const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
@@ -99,16 +98,24 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                     setCurrentShiftId(data.shift_id);
                     setShiftStatus(data.shift_status || 'draft');
 
-                    const cloudAtt: Record<number, { isPresent: boolean, hours: number | string, minutes: number }> = {};
+                    const cloudAtt: Record<number, { isPresent: boolean, hours: number | string, minutes: number, absence_reason: string | null }> = {};
                     if (Array.isArray(data.attendances)) {
-                        data.attendances.forEach((a: any) => { cloudAtt[a.worker_id] = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0 }; });
+                        data.attendances.forEach((a: any) => {
+                            // 🔥 ТЯГНЕМО ПРИЧИНУ З СЕРВЕРА
+                            cloudAtt[a.worker_id] = {
+                                isPresent: a.is_present,
+                                hours: a.hours,
+                                minutes: a.minutes || 0,
+                                absence_reason: a.absence_reason || null
+                            };
+                        });
                     }
                     setAttendance(cloudAtt);
 
                     if (Array.isArray(data.work_logs)) {
                         setWorkLogs(data.work_logs.map((l: any) => ({
                             ...l,
-                            battery_name: l.battery_name || 'Невідомо', // 🔥 Тепер батарея
+                            battery_name: l.battery_name || 'Невідомо',
                             time_period: l.time_period || 'MORNING',
                             is_defect: l.is_defect || false
                         })));
@@ -130,7 +137,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
 
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
             const newIsPresent = !current.isPresent;
             const newHours = newIsPresent ? 9 : 0;
             const newMinutes = 0;
@@ -138,16 +145,24 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             if (currentShiftId && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
-                    body: JSON.stringify({ is_present: newIsPresent, hours: newHours, minutes: newMinutes })
+                    body: JSON.stringify({ is_present: newIsPresent, hours: newHours, minutes: newMinutes, absence_reason: null })
                 }).catch(() => console.log("Офлайн: Точкове оновлення не пройшло"));
             }
-            return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours, minutes: newMinutes } };
+            return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours, minutes: newMinutes, absence_reason: null } };
         });
     }, [currentShiftId, foremanCode]);
 
+    // 🔥 НОВА ФУНКЦІЯ: Збереження причини відсутності в локальний стейт без скидання
+    const setAbsenceReasonLocally = useCallback((workerId: number, reason: string) => {
+        setAttendance(prev => ({
+            ...prev,
+            [workerId]: { ...(prev[workerId] || {}), isPresent: false, hours: 0, minutes: 0, absence_reason: reason }
+        }));
+    }, []);
+
     const handleHoursChange = useCallback((workerId: number, value: string) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
             let newHours: number | string = '';
             if (value !== '') newHours = Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24);
             return { ...prev, [workerId]: { ...current, hours: newHours } };
@@ -156,13 +171,13 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
 
     const handleHoursBlur = useCallback((workerId: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
             let finalHours = current.hours === '' ? 0 : current.hours;
 
             if (currentShiftId && current.isPresent && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
-                    body: JSON.stringify({ is_present: true, hours: finalHours, minutes: current.minutes })
+                    body: JSON.stringify({ is_present: true, hours: finalHours, minutes: current.minutes, absence_reason: null })
                 }).catch(() => {});
             }
             return { ...prev, [workerId]: { ...current, hours: finalHours } };
@@ -171,24 +186,23 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
 
     const handleMinutesChange = useCallback((workerId: number, value: number) => {
         setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0 };
+            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
             if (currentShiftId && current.isPresent && foremanCode) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
-                    body: JSON.stringify({ is_present: true, hours: current.hours === '' ? 0 : current.hours, minutes: value })
+                    body: JSON.stringify({ is_present: true, hours: current.hours === '' ? 0 : current.hours, minutes: value, absence_reason: null })
                 }).catch(() => {});
             }
             return { ...prev, [workerId]: { ...current, minutes: value } };
         });
     }, [currentShiftId, foremanCode]);
 
-    // 🔥 ФУНКЦІЯ ДОДАВАННЯ ЛОГУ: Приймає batteryName
     const handleAddLog = useCallback(async (workerId: number, batteryName: string, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
         if (!currentShiftId || !foremanCode) return;
 
         const newLogPayload = {
             worker_id: workerId,
-            battery_name: batteryName, // 🔥 Надсилаємо назву
+            battery_name: batteryName,
             task_type: taskType,
             amount: amount,
             time_period: timePeriod,
@@ -232,14 +246,15 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
         setModalConfig({ show: false, type: 'initial' });
         showStatus('⏳ Формуємо звіт...', 'warning');
 
+        // 🔥 ПЕРЕДАЄМО ПРИЧИНУ ВІДСУТНОСТІ ПРИ ЗАКРИТТІ ЗМІНИ
         const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId),
             is_present: data.isPresent,
             hours: data.hours === '' ? 0 : Number(data.hours),
-            minutes: data.minutes || 0
+            minutes: data.minutes || 0,
+            absence_reason: data.absence_reason || null
         }));
 
-        // 🔥 ФОРМУЄМО МАСИВ З БАТАРЕЯМИ ТА БРАКОМ
         const logsPayload = workLogs.map(log => ({
             worker_id: log.worker_id,
             battery_name: log.battery_name,
@@ -350,6 +365,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             setActiveFilters, setSelectedWorker, toggleAttendance, handleHoursChange,
             handleHoursBlur, handleMinutesChange, handleAddLog, handleDeleteLog,
             showStatus, executeCloseShift, setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
+            setAbsenceReasonLocally, // 🔥 Експортуємо нову функцію
             toggleFilter: useCallback((spec: string) => setActiveFilters((prev: Record<string, boolean>) => {
                 const isCurrentlyActive = prev[spec] !== false;
                 return { ...prev, [spec]: !isCurrentlyActive };
