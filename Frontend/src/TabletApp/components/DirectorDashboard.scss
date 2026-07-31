@@ -28,10 +28,10 @@ html:has(.director-container) #root {
   padding-bottom: 10px;
 
   .title-block h1 { font-size: 1.5rem; font-weight: 900; margin: 0; color: #eab308; text-transform: uppercase; }
-  .nav-btn { background: #18181b; color: #fff; border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; text-transform: uppercase; }
+  .nav-btn { background: #18181b; color: #fff; border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; text-transform: uppercase; transition: 0.2s; }
+  .nav-btn:hover { background: #27272a; }
 }
 
-/* 🔥 МОБІЛЬНА АДАПТАЦІЯ */
 .tabs-container {
   display: flex;
   gap: 10px;
@@ -44,37 +44,113 @@ html:has(.director-container) #root {
 }
 
 .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 15px; }
-.metric-card { background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; }
+.metric-card { background: #09090b; border: 1px solid #27272a; border-radius: 10px; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
 .metric-title { color: #a1a1aa; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0; }
-.metric-value { font-size: 1.8rem; font-weight: 900; margin: 0; span { font-size: 0.8rem; color: #71717a; margin-left: 4px; } }
+.metric-value { font-size: 2rem; font-weight: 900; margin: 0; span { font-size: 0.8rem; color: #71717a; margin-left: 4px; } }
 
 .dense-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px; }
-.panel { background: #09090b; border: 1px solid #27272a; border-radius: 10px; padding: 15px; }
-.panel-title { font-size: 0.95rem; font-weight: 900; margin: 0 0 10px 0; text-transform: uppercase; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 8px; }
+.panel { background: #09090b; border: 1px solid #27272a; border-radius: 12px; padding: 20px; }
+.panel-title { font-size: 1rem; font-weight: 900; margin: 0 0 15px 0; text-transform: uppercase; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 10px; }
 
-.shift-list, .matrix-list { display: flex; flexDirection: column; gap: 6px; max-height: 200px; overflow-y: auto; padding-right: 4px; }
-.dense-item { display: flex; justify-content: space-between; align-items: center; background: #121214; padding: 8px 12px; border-radius: 6px; border: 1px solid #27272a; }
+.shift-list, .matrix-list { display: flex; flex-direction: column; gap: 8px; max-height: 250px; overflow-y: auto; padding-right: 4px; }
+.dense-item { display: flex; justify-content: space-between; align-items: center; background: #121214; padding: 10px 14px; border-radius: 8px; border: 1px solid #27272a; }
+.name { font-size: 0.95rem; font-weight: bold; color: #fff; margin-bottom: 4px; }
+.subtext { font-size: 0.8rem; color: #a1a1aa; }
 
-.workers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; max-height: 60vh; overflow-y: auto; padding: 5px; margin: -5px; }
-.worker-card { background: #121214; padding: 10px 12px; border-radius: 8px; border: 1px solid #27272a; cursor: pointer; display: flex; flex-direction: column; min-height: 70px; }
+/* 🔥 ФІКС СІТКИ ТА КАРТОК ПРАЦІВНИКІВ */
+.workers-grid {
+  display: grid;
+  /* Зробили картки трохи ширшими, щоб текст не душився */
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 5px;
+}
 
-.w-name { font-size: 0.85rem; font-weight: 900; color: #fff; margin-bottom: 8px; }
-.w-bottom { display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; }
-.w-spec { font-size: 0.6rem; color: #a1a1aa; text-transform: uppercase; }
+.worker-card {
+  background: #121214;
+  padding: 15px;
+  border-radius: 10px;
+  border: 1px solid #27272a;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  min-height: 90px; /* Дали картці більше висоти */
+  gap: 10px; /* Відстань між іменем і низом */
+  transition: 0.2s;
+  &:hover { border-color: #eab308; }
+}
 
-.badge { padding: 4px 6px; border-radius: 4px; font-weight: 900; font-size: 0.65rem; text-transform: uppercase; white-space: nowrap; }
-.badge.success { background: rgba(16,185,129,0.15); color: #10b981; }
-.badge.warning { background: rgba(234,179,8,0.15); color: #eab308; }
-.badge.error { background: rgba(239,68,68,0.15); color: #ef4444; }
+.w-name {
+  font-size: 0.95rem;
+  font-weight: 900;
+  color: #fff;
+  line-height: 1.2;
+  margin: 0;
+}
 
-.action-btn { background: #3b82f6; color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; }
+.w-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center; /* Вирівнюємо по центру, а не по низу */
+  margin-top: auto;
+  gap: 10px;
+}
 
-/* ПОРТАЛИ МОДАЛОК */
+.w-spec-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px; /* 🔥 ФІКС: Розліпили "РізноробочийВідмітив:" */
+  flex: 1;
+}
+
+.w-spec {
+  display: block;
+  font-size: 0.65rem;
+  color: #a1a1aa;
+  font-weight: bold;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.w-marker {
+  display: block;
+  font-size: 0.65rem;
+  color: #71717a;
+  line-height: 1.2;
+}
+
+/* 🔥 ФІКС БЕЙДЖІВ ("ВІДГУЛ / ЗА СВІЙ РАХУНОК" більше не вилазить) */
+.badge {
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-weight: 900;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 1.2;
+  white-space: normal; /* Дозволяє тексту переноситися на новий рядок! */
+  max-width: 90px; /* Обмежує ширину бейджа */
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.badge.success { background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid #10b981; }
+.badge.warning { background: rgba(234,179,8,0.15); color: #eab308; border: 1px solid #eab308;}
+.badge.error { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid #ef4444;}
+.badge.neutral { background: rgba(113,113,122,0.15); color: #a1a1aa; border: 1px solid #71717a;}
+
+.action-btn { background: #3b82f6; color: #fff; border: none; padding: 10px 15px; border-radius: 8px; font-weight: bold; font-size: 0.9rem; cursor: pointer; text-transform: uppercase; transition: 0.2s; }
+.action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
 .print-modal-overlay, .modal-overlay { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; background: rgba(0,0,0,0.85) !important; backdrop-filter: blur(5px); z-index: 999999 !important; display: flex !important; justify-content: center !important; align-items: center !important; padding: 20px !important; box-sizing: border-box !important; }
-.print-modal-content, .modal-content { background: #121214 !important; border: 1px solid #3f3f46 !important; border-radius: 12px !important; padding: 20px !important; width: 100% !important; max-width: 400px !important; max-height: 90vh !important; overflow-y: auto !important; box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important; }
+.print-modal-content, .modal-content { background: #121214 !important; border: 1px solid #3f3f46 !important; border-radius: 16px !important; padding: 25px !important; width: 100% !important; max-width: 400px !important; max-height: 90vh !important; overflow-y: auto !important; box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important; }
 
-.modal-input { width: 100%; padding: 8px 10px; background: #000; color: #fff; border: 1px solid #3f3f46; border-radius: 6px; font-size: 0.85rem; font-weight: bold; outline: none; box-sizing: border-box; }
-.modal-label { font-size: 0.65rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase; margin-bottom: 4px; display: block; }
+.modal-input { width: 100%; padding: 12px; background: #000; color: #fff; border: 1px solid #3f3f46; border-radius: 8px; font-size: 0.95rem; font-weight: bold; outline: none; box-sizing: border-box; }
+.modal-input:focus { border-color: #eab308; }
+.modal-label { font-size: 0.7rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase; margin-bottom: 6px; display: block; }
 
 @media (max-width: 768px) {
   .director-header { flex-direction: column; align-items: stretch; gap: 15px; }
