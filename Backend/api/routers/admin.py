@@ -2,21 +2,20 @@ import io
 import traceback
 import pandas as pd
 from datetime import datetime, date
-from collections import Counter
 from zoneinfo import ZoneInfo
-
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from pydantic import BaseModel
 
 from core import crud
 from database.config import get_db
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
 from core.security import RequirePermission, Permission
-from core.schemas import ROLE_TRANSLATIONS  # 🔥 Підтягуємо словник
+from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import KYIV_TZ, create_excel_response, generate_shift_report_buffer
+import asyncio
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -29,16 +28,10 @@ class SpecUpdate(BaseModel):
     rate_assemble: float = 0.0
     is_hidden: bool = False
 
-# ==========================================
-# 1. ЛІДЕРБОРД ТА УПРАВЛІННЯ ПРАЦІВНИКАМИ
-# ==========================================
-
 @router.get("/leaderboard")
 def get_leaderboard(db: Session = Depends(get_db)):
     try:
-        # Виводимо взагалі ВСІХ (щоб ти теж був у своєму ж списку персоналу)
         workers = db.query(Worker).all()
-
         today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
         if hasattr(PrintLog, 'timestamp'):
@@ -58,7 +51,7 @@ def get_leaderboard(db: Session = Depends(get_db)):
                 "id": w.id,
                 "unique_code": w.unique_code,
                 "full_name": w.full_name,
-                "specialization": w.specialization if w.specialization else "", # 🔥 ТЕПЕРЬ СЫРОЙ КЛЮЧ
+                "specialization": w.specialization if w.specialization else "",
                 "system_role": w.system_role,
                 "is_hidden": getattr(w, "is_hidden", False),
                 "hourly_rate": getattr(w, "hourly_rate", 0),
@@ -77,7 +70,6 @@ def get_leaderboard(db: Session = Depends(get_db)):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
-
 @router.put("/worker/{worker_id}/specialization")
 def update_worker_specialization(
         worker_id: int,
@@ -91,10 +83,7 @@ def update_worker_specialization(
 
     worker.specialization = data.specialization if data.specialization else None
 
-    # Только super_admin может менять финансовые ставки, скрывать людей и менять ID
     if current_user.system_role == "super_admin":
-
-        # Проверка: если директор меняет ID, проверяем, не занят ли он
         if data.unique_code and data.unique_code != worker.unique_code:
             conflict = db.query(Worker).filter(Worker.unique_code == data.unique_code).first()
             if conflict:
@@ -109,6 +98,7 @@ def update_worker_specialization(
 
     db.commit()
     return {"status": "success"}
+
 @router.delete("/worker/{worker_id}")
 def delete_worker(
         worker_id: int,
@@ -122,7 +112,6 @@ def delete_worker(
     if worker.id == current_user.id:
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
 
-    # 🔥 БРОНЯ СОЗДАТЕЛЯ: СЕРВЕР ВІДХИЛИТЬ ЗАПИТ
     if worker.system_role == "super_admin":
         raise HTTPException(status_code=403, detail="Неможливо видалити Головного Адміністратора (творця)!")
 
@@ -141,15 +130,8 @@ def delete_worker(
         traceback.print_exc()
         raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
 
-# ==========================================
-# 2. ЕКСПОРТ В EXCEL (ДЛЯ ЗАВАНТАЖЕННЯ ЗВІТІВ)
-# ==========================================
-
 @router.get("/export/logs")
-async def export_logs(
-        db: Session = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
-):
+async def export_logs(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
     logs_query = crud.get_logs_for_export(db)
     data = []
 
@@ -173,12 +155,8 @@ async def export_logs(
     df = pd.DataFrame(data)
     return await create_excel_response(df, "factory_logs")
 
-
 @router.get("/export/workers")
-async def export_workers(
-        db: Session = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
-):
+async def export_workers(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
     workers = crud.get_workers_for_export(db)
     data = [
         {
@@ -195,24 +173,12 @@ async def export_workers(
     df = pd.DataFrame(data)
     return await create_excel_response(df, "all_staff")
 
-
 @router.get("/export/stats")
-async def export_stats(
-        db: Session = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
-):
+async def export_stats(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
     logs = crud.get_logs_for_export(db)
-    raw_data = [
-        {
-            "worker": worker.full_name if worker else "Невідомий",
-            "role": ROLE_TRANSLATIONS.get(log.role, log.role),
-            "amount": log.amount
-        }
-        for log, worker in logs
-    ]
+    raw_data = [{"worker": worker.full_name if worker else "Невідомий", "role": ROLE_TRANSLATIONS.get(log.role, log.role), "amount": log.amount} for log, worker in logs]
 
     df = pd.DataFrame(raw_data)
-
     if df.empty:
         stats = pd.DataFrame(columns=['Співробітник', 'Роль', 'Всього надруковано (шт)'])
     else:
@@ -221,23 +187,13 @@ async def export_stats(
 
     return await create_excel_response(stats, "factory_stats")
 
-
 @router.get("/export/daily_shift")
-async def export_daily_shift(
-        target_date: date,
-        db: Session = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
-):
+async def export_daily_shift(target_date: date, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
     shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
-    if not shifts:
-        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
+    if not shifts: raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
 
     shift_ids = [s.id for s in shifts]
-
-    # Формуємо консолідовані дані по явці
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
-
-    # Створюємо мапу часу закриття змін, щоб знати, чий звіт пізніший
     shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
 
     worker_attendances = {}
@@ -249,27 +205,22 @@ async def export_daily_shift(
                 "worker_obj": worker,
                 "records": []
             }
-        minutes = getattr(att, "minutes", 0)
         worker_attendances[worker.id]["records"].append({
             "is_present": att.is_present,
             "hours": att.hours,
-            "minutes": minutes,
+            "minutes": getattr(att, "minutes", 0),
+            "absence_reason": getattr(att, "absence_reason", None), # 🔥 ЗАХОПЛЮЄМО ПРИЧИНУ ВІДСУТНОСТІ
             "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
         })
 
     consolidated_att = {}
-
     for wid, w_data in worker_attendances.items():
         records = w_data["records"]
-
-        # СОРТИРУЕМ ПО ВРЕМЕНИ СДАЧИ (Свежие - первые)
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
-
-        # ПРАВИЛО 1: Берем присутствие с ПОСЛЕДНЕГО отчета
         latest_record = records[0]
         final_is_present = latest_record["is_present"]
+        final_absence_reason = latest_record.get("absence_reason") # 🔥 Отримуємо фінальну причину
 
-        # ПРАВИЛО 2: Если человек есть, берем МИНИМАЛЬНЫЕ часы из тех, кто отметил его присутствующим
         if final_is_present:
             present_records = [r for r in records if r["is_present"]]
             if present_records:
@@ -277,11 +228,9 @@ async def export_daily_shift(
                 final_hours = min_record["hours"]
                 final_minutes = min_record["minutes"]
             else:
-                final_hours = 0
-                final_minutes = 0
+                final_hours = 0; final_minutes = 0
         else:
-            final_hours = 0
-            final_minutes = 0
+            final_hours = 0; final_minutes = 0
 
         consolidated_att[wid] = {
             "Працівник": w_data["Працівник"],
@@ -289,56 +238,39 @@ async def export_daily_shift(
             "worker_obj": w_data["worker_obj"],
             "is_present": final_is_present,
             "hours": final_hours,
-            "minutes": final_minutes
+            "minutes": final_minutes,
+            "absence_reason": final_absence_reason # 🔥 Записуємо її
         }
 
-    # АГРЕГАЦІЯ ВИРОБІТКУ ТА РОЗРАХУНОК ЗАРПЛАТИ
-    work_logs = db.query(WorkLog, Worker, ProductionOrder).join(
-        Worker, WorkLog.worker_id == Worker.id
-    ).join(
-        ProductionOrder, WorkLog.order_id == ProductionOrder.id
-    ).filter(WorkLog.shift_id.in_(shift_ids)).all()
+    work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
 
     consolidated_logs = {}
-    salary_map = {wid: 0.0 for wid in consolidated_att.keys()}
-
     for log, worker, order in work_logs:
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         key = (worker.id, order.id, task_name)
-
-        if task_name == 'Пайка':
-            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_solder)
-        elif task_name == 'Сварка':
-            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_weld)
-        elif task_name == 'Збірка':
-            salary_map[worker.id] = salary_map.get(worker.id, 0.0) + (log.amount * worker.rate_assemble)
-
         if key not in consolidated_logs:
-            consolidated_logs[key] = {
-                "Працівник": worker.full_name,
-                "Замовлення": order.order_number,
-                "Тип роботи": task_name,
-                "Кількість (шт)": log.amount
-            }
+            consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": order.order_number, "Тип роботи": task_name, "Кількість (шт)": log.amount}
         else:
             consolidated_logs[key]["Кількість (шт)"] += log.amount
 
     log_data = list(consolidated_logs.values())
 
     att_data = []
-    for wid, data in consolidated_att.items():
-        w_obj = data["worker_obj"]
+    reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 Відгул / За свій рахунок', 'truancy': '🚫 Прогул'}
 
-        hours_worked = data["hours"] + (data["minutes"] / 60.0) if data["is_present"] else 0
-        hourly_pay = hours_worked * w_obj.hourly_rate
-        total_salary = round(salary_map.get(wid, 0.0) + hourly_pay, 2)
+    for wid, data in consolidated_att.items():
+        # 🔥 Якщо присутній — Так, якщо ні — підставляємо текст причини
+        if data["is_present"]:
+            presence_status = "Так"
+        else:
+            db_reason = data.get("absence_reason")
+            presence_status = reason_map.get(db_reason, "🚫 Прогул") # За замовчуванням Прогул, якщо причина невідома
 
         att_data.append({
             "Працівник": data["Працівник"],
             "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-            "Явка": "Так" if data["is_present"] else "Ні",
+            "Явка": presence_status, # 🔥 ТУТ ТЕПЕР ТЕКСТ (Лікарняний, Відпустка і тд)
             "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
-            "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
         })
 
     output_buffer = await asyncio.to_thread(generate_shift_report_buffer, att_data, log_data, target_date)

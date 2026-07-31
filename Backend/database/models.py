@@ -137,3 +137,12 @@ class BatterySpec(Base):
     quantity_per_unit = Column(Float, nullable=False) # Скільки треба матеріалу на 1 таку батарею
 
     material = relationship("Material")
+
+# 🔥 СУТНІСТЬ 4: Конфігурація Батарей (Master Data)
+class BatteryConfig(Base):
+    __tablename__ = "battery_configs"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, unique=True, index=True, nullable=False) # Напр. PRO-6S3P-21700-EVE50E-01
+    norm = Column(Integer, nullable=False, default=1) # Норма за зміну
+    weight = Column(String, nullable=True) # Вага, якщо потрібна для етикеток
+    is_active = Column(Boolean, default=True) # Якщо False - бригадири її не бачать

@@ -8,6 +8,7 @@ from database.models import Worker, Attendance, WorkLog, ProductionOrder, TaskTy
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
 from services import foreman_service
 from core.security import RequirePermission, Permission, create_secure_token, verify_secure_token # 🔥 ІМПОРТ КРИПТОГРАФІЇ
+from database.models import BatteryConfig
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
@@ -150,3 +151,8 @@ async def submit_complaint(
 async def sync_offline_shift(payload: SyncShiftRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     foreman_service.process_offline_sync(payload, db, background_tasks)
     return {"status": "success"}
+
+@router.get("/batteries/active")
+def get_active_batteries(db: Session = Depends(get_db)):
+    bats = db.query(BatteryConfig).filter(BatteryConfig.is_active == True).order_by(BatteryConfig.name).all()
+    return [{"id": str(b.id), "name": b.name, "norm": b.norm, "weight": b.weight} for b in bats]

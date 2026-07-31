@@ -1,41 +1,23 @@
-import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec, getShortSpecName } from '@/TabletApp/components/useForemanDashboard';
+import { createPortal } from 'react-dom';
 
 const ABSENCE_FILTERS = [
-    { id: 'sick', label: '🏥 Лікарняні', color: '#60a5fa' },
-    { id: 'vacation', label: '🌴 Відпустки', color: '#10b981' },
-    { id: 'personal', label: '🏠 За свій рахунок', color: '#eab308' },
-    { id: 'truancy', label: '🚫 Прогули', color: '#ef4444' }
+    { id: 'sick', label: 'Лікарняний', color: '#60a5fa' },
+    { id: 'vacation', label: 'Відпустка', color: '#10b981' },
+    { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308' }, // 🔥 ПЕРЕЙМЕНОВАНО
+    { id: 'truancy', label: 'Прогул (Без причини)', color: '#ef4444' }
 ];
 
 export default function AttendanceTab({ state, actions, computed, onRequireAbsenceReason }: any) {
-    // 🔥 НОВІ СТЕЙТИ: Деталізація та суб-фільтри
-    const [showAbsenceReasons, setShowAbsenceReasons] = useState(false);
-    const [activeAbsenceFilter, setActiveAbsenceFilter] = useState<string | null>(null);
-
-    const finalWorkers = computed.filteredWorkers.filter((w: WorkerInfo) => {
-        if (!showAbsenceReasons) return true; // Якщо деталізація вимкнена - показуємо звичайну фільтрацію
-
-        const att = state.attendance[w.id];
-        if (!att || att.isPresent) return false; // Ховаємо присутніх
-
-        if (activeAbsenceFilter) return att.absence_reason === activeAbsenceFilter;
-        return true;
-    });
-
     return (
         <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
-
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px', alignItems: 'center' }}>
                 <div style={{ display: 'flex', gap: '8px', background: '#18181b', padding: '6px', borderRadius: '14px', border: '1px solid #3f3f46' }}>
-                    <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showPresent ? '#10b981' : 'transparent', color: state.showPresent ? '#000' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>✅ Присутні</button>
-                    <button onClick={() => actions.setShowAbsent(!state.showAbsent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showAbsent ? '#ef4444' : 'transparent', color: state.showAbsent ? '#fff' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>❌ Відсутні</button>
+                    <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showPresent ? '#10b981' : 'transparent', color: state.showPresent ? '#000' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>Присутні</button>
+                    <button onClick={() => actions.setShowAbsent(!state.showAbsent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showAbsent ? '#ef4444' : 'transparent', color: state.showAbsent ? '#fff' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>Відсутні</button>
                 </div>
-
                 <div style={{ width: '2px', height: '30px', background: '#3f3f46', margin: '0 5px' }}></div>
-
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                     {computed.availableSpecs.map((spec: string) => (
                         <button key={spec} onClick={() => actions.toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '12px', background: state.activeFilters[spec] !== false ? '#eab308' : '#18181b', color: state.activeFilters[spec] !== false ? '#000' : '#a1a1aa', border: `1px solid ${state.activeFilters[spec] !== false ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s' }}>
@@ -45,43 +27,23 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                 </div>
             </div>
 
-            {/* 🔥 ГОЛОВНИЙ ТУМБЛЕР ДЕТАЛІЗАЦІЇ */}
-            <div
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', background: showAbsenceReasons ? 'rgba(234, 179, 8, 0.1)' : '#18181b', padding: '12px 16px', borderRadius: '12px', border: `1px solid ${showAbsenceReasons ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', transition: '0.2s', marginBottom: '15px' }}
-                onClick={() => { setShowAbsenceReasons(!showAbsenceReasons); setActiveAbsenceFilter(null); }}
-            >
-                <span style={{ fontSize: '1.2rem' }}>{showAbsenceReasons ? '📂' : '📁'}</span>
-                <span style={{ color: showAbsenceReasons ? '#eab308' : '#a1a1aa', fontWeight: 'bold', fontSize: '1.1rem' }}>Деталізація відсутностей</span>
-            </div>
-
-            {/* 🔥 СУБ-ФІЛЬТРИ */}
-            {showAbsenceReasons && (
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', width: '100%', marginBottom: '20px', padding: '15px', background: '#121214', borderRadius: '12px', border: '1px dashed #3f3f46' }}>
-                    <button onClick={() => setActiveAbsenceFilter(null)} style={{ background: activeAbsenceFilter === null ? '#3f3f46' : 'transparent', color: '#fff', border: '1px solid #3f3f46', padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Всі відсутні</button>
-                    {ABSENCE_FILTERS.map((f) => (
-                        <button key={f.id} onClick={() => setActiveAbsenceFilter(f.id)} style={{ background: activeAbsenceFilter === f.id ? `${f.color}20` : 'transparent', color: activeAbsenceFilter === f.id ? f.color : '#a1a1aa', border: `1px solid ${activeAbsenceFilter === f.id ? f.color : '#3f3f46'}`, padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s' }}>{f.label}</button>
-                    ))}
-                </div>
-            )}
-
             <input type="text" className="kiosk-input search-input" placeholder="🔍 Пошук працівника..." value={state.searchQuery} onChange={(e) => actions.setSearchQuery(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', marginBottom: '20px', fontSize: '1.2rem', padding: '15px 20px', borderRadius: '12px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '20px' }}>
-                {finalWorkers.map((w: WorkerInfo) => {
+                {computed.filteredWorkers.map((w: WorkerInfo) => {
                     if (!w || !w.id) return null;
                     const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
                     const specLabel = getWorkerSpec(w);
 
-                    // 🔥 РОЗУМНИЙ РЕНДЕР БЕЙДЖІВ
                     let statusBtnText = att.isPresent ? 'ПРИСУТНІЙ' : 'ВІДСУТНІЙ';
                     let statusBtnBg = att.isPresent ? '#10b981' : '#27272a';
                     let statusBtnColor = att.isPresent ? '#fff' : '#a1a1aa';
                     let statusBorder = att.isPresent ? 'none' : `1px solid #a1a1aa`;
 
-                    if (!att.isPresent && showAbsenceReasons && att.absence_reason) {
+                    if (!att.isPresent && att.absence_reason) {
                         const reasonData = ABSENCE_FILTERS.find(f => f.id === att.absence_reason);
                         if (reasonData) {
-                            statusBtnText = reasonData.label;
+                            statusBtnText = reasonData.label.toUpperCase();
                             statusBtnBg = `${reasonData.color}20`;
                             statusBtnColor = reasonData.color;
                             statusBorder = `1px solid ${reasonData.color}`;
@@ -97,7 +59,6 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                                 </div>
                                 <button onClick={() => actions.setInfoModalWorker(w)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', fontSize: '1.5rem', cursor: 'pointer', padding: 0 }}>ℹ️</button>
                             </div>
-
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                 <div style={{ visibility: att.isPresent ? 'visible' : 'hidden', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                     <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
@@ -107,7 +68,6 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                                         <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
                                     </select>
                                 </div>
-
                                 <button
                                     onClick={() => {
                                         if (att.isPresent && onRequireAbsenceReason) onRequireAbsenceReason(w);
@@ -123,6 +83,7 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                 })}
             </div>
 
+            {/* 🔥 ПОВЕРНУТА КНОПКА ВИДАЛЕННЯ У МОДАЛЦІ */}
             {state.infoModalWorker && createPortal(
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
                     <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
@@ -130,7 +91,20 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                         <h2 style={{ color: '#fff', marginBottom: '10px', textTransform: 'uppercase', fontSize: '1.4rem' }}>{state.infoModalWorker.full_name}</h2>
                         <p style={{ color: '#eab308', fontSize: '1.1rem', marginBottom: '5px', fontWeight: 'bold' }}>{getWorkerSpec(state.infoModalWorker)}</p>
                         <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '30px', fontWeight: 'bold' }}>ID: {state.infoModalWorker.unique_code}</p>
-                        <button onClick={() => actions.setInfoModalWorker(null)} style={{ padding: '16px', width: '100%', background: '#27272a', color: '#fff', border: 'none', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}>Закрити</button>
+
+                        <div style={{ display: 'flex', gap: '10px' }}>
+                            <button onClick={() => actions.setInfoModalWorker(null)} style={{ flex: 1, padding: '16px', background: '#27272a', color: '#fff', border: 'none', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}>Закрити</button>
+                            <button
+                                onClick={() => {
+                                    if(window.confirm(`⚠️ Ви дійсно хочете видалити працівника ${state.infoModalWorker.full_name}?`)) {
+                                        actions.deleteWorker(state.infoModalWorker.id, true);
+                                    }
+                                }}
+                                style={{ flex: 1, padding: '16px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}
+                            >
+                                🗑️ Видалити
+                            </button>
+                        </div>
                     </div>
                 </div>, document.body
             )}

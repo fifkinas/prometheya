@@ -68,7 +68,13 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
             format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
             format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
-            # 🔥 М'який жовтий формат для нестандартних годин
+            # 🔥 НОВЕ: М'які кольори для різних причин відсутності
+            format_sick = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#1E3A8A', 'bg_color': '#DBEAFE', 'bold': True}) # М'який синій
+            format_vacation = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#064E3B', 'bg_color': '#D1FAE5', 'bold': True}) # М'який зелений
+            format_personal = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#78350F', 'bg_color': '#FEF3C7', 'bold': True}) # М'який жовтий
+            format_truancy = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#7F1D1D', 'bg_color': '#FEE2E2', 'bold': True}) # М'який червоний
+
+            # М'який жовтий формат для нестандартних годин
             format_warn_time = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C6500', 'bg_color': '#FFF2CC', 'bold': True})
 
             max_col_idx = len(df_att.columns) - 1
@@ -83,40 +89,21 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             last_row_idx = len(att_data) + 2
 
-            # 🔥 ПІДСВІТКА ТАК / НІ (Усе, що не "Так", буде червоним, включаючи лікарняні)
+            # 🔥 ПІДСВІТКА КОЛЬОРАМИ
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '!=', 'value': '"Так"', 'format': format_no})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🏥 Лікарняний"', 'format': format_sick})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🌴 Відпустка"', 'format': format_vacation})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🏠 Відгул / За свій рахунок"', 'format': format_personal})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🚫 Прогул"', 'format': format_truancy})
+            # Фолбек для звичайного "Ні"
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
-            # 🔥 Умовне форматування для годин (Жовтий колір для відхилень)
+            # Умовне форматування для годин (Жовтий колір для відхилень)
             ws_att.conditional_format(f'D3:D{last_row_idx}', {
                 'type': 'formula',
                 'criteria': '=AND(D3<>"9 год", D3<>"-", D3<>"")',
                 'format': format_warn_time
             })
-
-            # ==========================================
-            # 🔥 ВІДНОВЛЕНИЙ БЛОК ПІДСУМКІВ
-            # ==========================================
-            spec_counts = {}
-            for row in att_data:
-                if row.get('Явка') == 'Так':
-                    sp = row.get('Спеціалізація', '')
-                    spec_counts[sp] = spec_counts.get(sp, 0) + 1
-
-            sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
-
-            # Відступаємо один рядок від кінця таблиці
-            current_row = last_row_idx + 2
-            ws_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
-            current_row += 1
-
-            for sp, count in sorted_spec_counts:
-                ws_att.write(current_row - 1, 0, sp, cell_left)
-                ws_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
-                current_row += 1
-
-            # Оновлюємо зону друку, щоб вона охоплювала підсумки
-            ws_att.print_area(0, 0, current_row - 1, max_col_idx)
 
             # Налаштування сторінки
             ws_att.set_paper(1) # Letter (1)

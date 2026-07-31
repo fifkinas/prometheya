@@ -7,7 +7,8 @@ import '@/TabletApp/components/DirectorDashboard.scss';
 
 import MainTab from '@/TabletApp/components/director/MainTab';
 import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
-import HRTab from '@/TabletApp/components/director/HRTab'; // 🔥 Додано імпорт HR-Календаря
+import HRTab from '@/TabletApp/components/director/HRTab';
+import BatteriesTab from '@/TabletApp/components/director/BatteriesTab'; // 🔥 Додано імпорт Батарей
 import { createPortal } from 'react-dom';
 
 export default function DirectorDashboard() {
@@ -16,8 +17,8 @@ export default function DirectorDashboard() {
     // Глобальний стан авторизації (Zustand)
     const { workerCode: adminCode, role, hasTg, isAuthChecking, checkSession, logout } = useAuthStore();
 
-    // 🔥 Додано 'hr' у типи вкладок
-    const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse' | 'hr'>('director_active_tab', 'main');
+    // 🔥 Додано 'batteries' у типи вкладок
+    const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse' | 'hr' | 'batteries'>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
     // Чистий імпорт даних через наш хук
@@ -76,7 +77,7 @@ export default function DirectorDashboard() {
 
     return (
         <div className="director-container">
-            {/* МОДАЛКА ЗАРПЛАТИ (🔥 ВИПРАВЛЕНО ЧЕРЕЗ PORTAL) */}
+            {/* МОДАЛКА ЗАРПЛАТИ (PORTAL) */}
             {showSalaryModal && createPortal(
                 <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
                     <div className="modal-content" style={{textAlign: 'center', border: '1px solid #10b981'}} onClick={e => e.stopPropagation()}>
@@ -106,8 +107,9 @@ export default function DirectorDashboard() {
             <div style={{ display: 'flex', gap: '10px', padding: '0 25px 20px 25px', borderBottom: '1px solid #27272a', marginBottom: '25px', overflowX: 'auto' }}>
                 <button onClick={() => setActiveTab('main')} style={{ background: activeTab === 'main' ? '#eab308' : '#18181b', color: activeTab === 'main' ? '#000' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📊 Головна</button>
                 <button onClick={() => setActiveTab('warehouse')} style={{ background: activeTab === 'warehouse' ? '#3b82f6' : '#18181b', color: activeTab === 'warehouse' ? '#fff' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📦 Склад (WMS)</button>
-                {/* 🔥 Додана кнопка HR-Календаря */}
                 <button onClick={() => setActiveTab('hr')} style={{ background: activeTab === 'hr' ? '#8b5cf6' : '#18181b', color: activeTab === 'hr' ? '#fff' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📅 HR-Календар</button>
+                {/* 🔥 Додана кнопка Батарей */}
+                <button onClick={() => setActiveTab('batteries')} style={{ background: activeTab === 'batteries' ? '#eab308' : '#18181b', color: activeTab === 'batteries' ? '#000' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>🔋 Батареї</button>
             </div>
 
             {isError && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px', fontWeight: 'bold' }}>⚠️ Втрачено зв'язок із сервером.</div>}
@@ -115,8 +117,9 @@ export default function DirectorDashboard() {
             {/* РЕНДЕР АКТИВНОЇ ВКЛАДКИ */}
             {activeTab === 'main' && dashboardData && <MainTab data={dashboardData} adminCode={adminCode!} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
             {activeTab === 'warehouse' && dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} adminCode={adminCode!} loadData={loadData} />}
-            {/* 🔥 Рендер HR-Календаря */}
             {activeTab === 'hr' && dashboardData && <HRTab data={dashboardData} />}
+            {/* 🔥 Рендер вкладки Батарей */}
+            {activeTab === 'batteries' && <BatteriesTab adminCode={adminCode!} />}
         </div>
     );
 }

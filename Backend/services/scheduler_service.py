@@ -169,7 +169,11 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 if worker.id not in worker_attendances:
                     worker_attendances[worker.id] = {"Працівник": worker.full_name, "Спеціалізація": worker.specialization or worker.system_role, "worker_obj": worker, "records": []}
                 worker_attendances[worker.id]["records"].append({
-                    "is_present": att.is_present, "hours": att.hours, "minutes": getattr(att, "minutes", 0), "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
+                    "is_present": att.is_present,
+                    "hours": att.hours,
+                    "minutes": getattr(att, "minutes", 0),
+                    "absence_reason": getattr(att, "absence_reason", None), # 🔥 ДОДАНО
+                    "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
                 })
 
             consolidated_att = {}
@@ -188,6 +192,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 records.sort(key=lambda x: x["submitted_at"], reverse=True)
                 latest_record = records[0]
                 final_is_present = latest_record["is_present"]
+                final_absence_reason = latest_record.get("absence_reason") # 🔥 ДОДАНО
 
                 if final_is_present:
                     present_records = [r for r in records if r["is_present"]]
@@ -202,7 +207,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     final_hours = 0
                     final_minutes = 0
 
-                consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes}
+                consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason} # 🔥 ДОДАНО
 
             work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
             consolidated_logs = {}
@@ -217,49 +222,39 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             log_data = list(consolidated_logs.values())
 
             att_data = []
+            reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 Відгул / За свій рахунок', 'truancy': '🚫 Прогул'}
             for wid, data in consolidated_att.items():
-                # Об'єднуємо години та хвилини в одну красиву строку
                 time_str = f"{data['hours']} год"
-                if data['minutes'] > 0:
-                    time_str += f" {data['minutes']} хв"
-                if not data["is_present"]:
-                    time_str = "-"
+                if data['minutes'] > 0: time_str += f" {data['minutes']} хв"
+                if not data["is_present"]: time_str = "-"
 
-                # Підставляємо українську причину відсутності
-                reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 За свій рахунок', 'truancy': '🚫 Прогул'}
+                # 🔥 ПІДМІНА ТЕКСТУ
                 if data["is_present"]:
                     presence_status = "Так"
                 else:
-                    db_reason = getattr(data["worker_obj"], "absence_reason", None)
-                    presence_status = reason_map.get(db_reason, "Ні")
+                    db_reason = data.get("absence_reason")
+                    presence_status = reason_map.get(db_reason, "🚫 Прогул")
 
                 att_data.append({
                     "Працівник": data["Працівник"],
                     "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-                    "Явка": presence_status,
-                    "Відпрацьований час": time_str # 🔥 ОДНА КОЛОНКА
+                    "Явка": presence_status, # 🔥 ТУТ
+                    "Відпрацьований час": time_str
                 })
 
             output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
-            # =========================================================
-            # 🔥 МАГІЯ: ВІДПРАВКА НА WINDOWS ДЛЯ ДРУКУ НА EPSON
-            # =========================================================
-            if not is_catchup: # Не друкуємо старі звіти, якщо це відновлення
+            if not is_catchup:
                 try:
-                    # 🔥 ВКАЗУЄМО ПРАВИЛЬНИЙ IP WINDOWS-АГЕНТА (.208)
                     WINDOWS_AGENT_URL = "http://192.168.0.208:8001/print_excel"
-
                     output_buffer.seek(0)
                     async with httpx.AsyncClient() as client:
                         files = {'file': (file_name, output_buffer.read(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')}
                         await client.post(WINDOWS_AGENT_URL, files=files, timeout=20.0)
-
                     logger.info(f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.208)!")
                 except Exception as e:
                     logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}")
-            # =========================================================
 
             drive_link = None
             if GDRIVE_FOLDER_ID:

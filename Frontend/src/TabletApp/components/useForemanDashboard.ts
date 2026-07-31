@@ -19,15 +19,13 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'industrial_engineer': 'Індастріал інженер',
     'product_engineer': 'Продукт інженер',
     'shift_supervisor': 'Керівник зміни',
-    'director': 'Директор',
+    'director': 'Директор'
 };
 
 export const getWorkerSpec = (w: any): string => {
-    if (!w) return 'Інше';
+    if (!w) return 'Різноробочий';
     const spec = w.specialization;
-    if (spec && ROLE_TRANSLATIONS[spec]) {
-        return ROLE_TRANSLATIONS[spec];
-    }
+    if (spec && ROLE_TRANSLATIONS[spec]) return ROLE_TRANSLATIONS[spec];
     return 'Різноробочий';
 };
 
@@ -46,10 +44,8 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
 
-    // 🔥 ДОДАНО `absence_reason` ДО ТИПІЗАЦІЇ СТЕЙТУ
     const [attendance, setAttendance] = useState<Record<number, { isPresent: boolean, hours: number | string, minutes: number, absence_reason?: string | null }>>({});
     const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
-
     const [localWorkers, setLocalWorkers] = useState<WorkerInfo[]>(Array.isArray(workersList) ? workersList : []);
     const [attendanceFetched, setAttendanceFetched] = useState(false);
 
@@ -60,7 +56,6 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
     const [activeFilters, setActiveFilters] = usePersistentState<Record<string, boolean>>('foreman_filters', {});
 
     const [selectedWorker, setSelectedWorker] = usePersistentState<string>('foreman_selected_worker', '');
-
     const [modalConfig, setModalConfig] = useState<{ show: boolean, type: 'initial' | 'overwrite' }>({ show: false, type: 'initial' });
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
@@ -97,11 +92,9 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 if (data && data.status === 'success') {
                     setCurrentShiftId(data.shift_id);
                     setShiftStatus(data.shift_status || 'draft');
-
                     const cloudAtt: Record<number, { isPresent: boolean, hours: number | string, minutes: number, absence_reason: string | null }> = {};
                     if (Array.isArray(data.attendances)) {
                         data.attendances.forEach((a: any) => {
-                            // 🔥 ТЯГНЕМО ПРИЧИНУ З СЕРВЕРА
                             cloudAtt[a.worker_id] = {
                                 isPresent: a.is_present,
                                 hours: a.hours,
@@ -111,7 +104,6 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                         });
                     }
                     setAttendance(cloudAtt);
-
                     if (Array.isArray(data.work_logs)) {
                         setWorkLogs(data.work_logs.map((l: any) => ({
                             ...l,
@@ -124,7 +116,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 setAttendanceFetched(true);
             })
             .catch(e => {
-                showStatus(`❌ Помилка: ${e.detail || e.message || 'Збій мережі'}`, 'error');
+                showStatus(`Помилка: ${e.detail || e.message || 'Збій мережі'}`, 'error');
                 setAttendanceFetched(true);
             });
     }, [foremanCode, showStatus]);
@@ -146,13 +138,12 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${workerId}`, {
                     method: 'PUT', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include',
                     body: JSON.stringify({ is_present: newIsPresent, hours: newHours, minutes: newMinutes, absence_reason: null })
-                }).catch(() => console.log("Офлайн: Точкове оновлення не пройшло"));
+                }).catch(() => console.log("Помилка фонового збереження"));
             }
             return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newHours, minutes: newMinutes, absence_reason: null } };
         });
     }, [currentShiftId, foremanCode]);
 
-    // 🔥 НОВА ФУНКЦІЯ: Збереження причини відсутності в локальний стейт без скидання
     const setAbsenceReasonLocally = useCallback((workerId: number, reason: string) => {
         setAttendance(prev => ({
             ...prev,
@@ -199,15 +190,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
 
     const handleAddLog = useCallback(async (workerId: number, batteryName: string, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
         if (!currentShiftId || !foremanCode) return;
-
-        const newLogPayload = {
-            worker_id: workerId,
-            battery_name: batteryName,
-            task_type: taskType,
-            amount: amount,
-            time_period: timePeriod,
-            is_defect: isDefect
-        };
+        const newLogPayload = { worker_id: workerId, battery_name: batteryName, task_type: taskType, amount: amount, time_period: timePeriod, is_defect: isDefect };
 
         try {
             const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/log`, {
@@ -219,14 +202,14 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             const data = await res.json();
             if (data.status === 'success') {
                 setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
-                showStatus(isDefect ? '❌ Брак зафіксовано' : '✅ Виробіток додано', isDefect ? 'error' : 'success');
+                showStatus(isDefect ? 'Брак записано' : 'Успішно додано', isDefect ? 'error' : 'success');
             } else {
-                showStatus(`❌ Помилка: ${data.detail}`, 'error');
+                showStatus(`Помилка: ${data.detail}`, 'error');
             }
         } catch (e) {
             const tempId = -Date.now();
             setWorkLogs(prev => [{ ...newLogPayload, id: tempId }, ...prev]);
-            showStatus('✅ Додано локально (офлайн)', 'success');
+            showStatus('Збережено (Офлайн)', 'success');
         }
     }, [currentShiftId, foremanCode, showStatus]);
 
@@ -244,9 +227,8 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
         setModalConfig({ show: false, type: 'initial' });
-        showStatus('⏳ Формуємо звіт...', 'warning');
+        showStatus('Відправка...', 'warning');
 
-        // 🔥 ПЕРЕДАЄМО ПРИЧИНУ ВІДСУТНОСТІ ПРИ ЗАКРИТТІ ЗМІНИ
         const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId),
             is_present: data.isPresent,
@@ -278,27 +260,25 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 credentials: 'include',
                 body: JSON.stringify(payload)
             });
-
             const data = await res.json().catch(() => ({}));
 
             if (res.ok) {
                 setShiftStatus('closed');
                 setSearchQuery('');
-                showStatus('✅ Звіт успішно збережено на сервері!', 'success');
+                showStatus('Звіт відправлено!', 'success');
             } else {
-                showStatus(`❌ ПОМИЛКА СЕРВЕРА: ${data.detail || 'Невідомий збій'}`, 'error');
+                showStatus(`Помилка: ${data.detail || 'Невідома помилка'}`, 'error');
             }
         } catch (err) {
             try {
                 const queue: any[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
                 await set('pending_shifts', queue);
-
                 setShiftStatus('closed');
                 setSearchQuery('');
-                showStatus('📶 НЕМАЄ МЕРЕЖІ. Звіт збережено в пам\'ять планшета!', 'warning');
+                showStatus('Офлайн. Відправиться пізніше!', 'warning');
             } catch (idbError) {
-                showStatus('❌ КРИТИЧНА ПОМИЛКА ПАМ\'ЯТІ ПЛАНШЕТА', 'error');
+                showStatus('Помилка пам\'яті', 'error');
             }
         }
     }, [attendance, workLogs, foremanCode, setSearchQuery, showStatus]);
@@ -311,25 +291,23 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 setLocalWorkers(prev => prev.filter(w => w.id !== workerId));
                 setInfoModalWorker(null);
                 setDeleteConfirmWorkerId(null);
-                showStatus('✅ Працівника успішно видалено', 'success');
+                showStatus('Працівника видалено', 'success');
             } else {
                 const data = await res.json();
                 setInfoModalWorker(null);
                 setDeleteConfirmWorkerId(null);
-                showStatus(`❌ Помилка: ${data.detail}`, 'error');
+                showStatus(`Помилка: ${data.detail}`, 'error');
             }
         } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            showStatus('❌ Помилка з\'єднання', 'error');
+            showStatus('Помилка мережі', 'error');
         }
     };
 
     const availableSpecs = useMemo(() => {
         const specs = new Set<string>();
-        safeWorkers.forEach(w => {
-            if (w) specs.add(getWorkerSpec(w));
-        });
+        safeWorkers.forEach(w => { if (w) specs.add(getWorkerSpec(w)); });
         const desiredOrder = Object.values(ROLE_TRANSLATIONS);
         return Array.from(specs).sort((a, b) => {
             const indexA = desiredOrder.indexOf(a);
@@ -338,8 +316,9 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
         });
     }, [safeWorkers]);
 
+    // 🔥 БІГТЕХ ФІКС: РОЗУМНЕ СОРТУВАННЯ ПРАЦІВНИКІВ
     const filteredWorkers = useMemo(() => {
-        return safeWorkers.filter((w: WorkerInfo) => {
+        let res = safeWorkers.filter((w: WorkerInfo) => {
             if (!w) return false;
             const searchMatches = (w.full_name || '').toLowerCase().includes(searchQuery.toLowerCase());
             const spec = getWorkerSpec(w);
@@ -351,6 +330,28 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             if (!att.isPresent && showAbsent) attMatches = true;
 
             return searchMatches && filterMatches && attMatches;
+        });
+
+        // Сортуємо: Присутні зверху, Відсутні знизу (згруповані за причиною)
+        return res.sort((a, b) => {
+            const attA = attendance[a.id] || { isPresent: true, absence_reason: null };
+            const attB = attendance[b.id] || { isPresent: true, absence_reason: null };
+
+            // 1. Спочатку ПРИСУТНІ, потім ВІДСУТНІ
+            if (attA.isPresent !== attB.isPresent) {
+                return attA.isPresent ? -1 : 1;
+            }
+
+            // 2. Якщо обидва відсутні - сортуємо за типом відсутності
+            if (!attA.isPresent && !attB.isPresent) {
+                const reasonPriority: Record<string, number> = { 'sick': 1, 'vacation': 2, 'personal': 3, 'truancy': 4 };
+                const pA = reasonPriority[attA.absence_reason || 'truancy'] || 99;
+                const pB = reasonPriority[attB.absence_reason || 'truancy'] || 99;
+                if (pA !== pB) return pA - pB;
+            }
+
+            // 3. Якщо однаковий статус — за алфавітом
+            return (a.full_name || '').localeCompare(b.full_name || '');
         });
     }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
 
@@ -365,7 +366,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             setActiveFilters, setSelectedWorker, toggleAttendance, handleHoursChange,
             handleHoursBlur, handleMinutesChange, handleAddLog, handleDeleteLog,
             showStatus, executeCloseShift, setInfoModalWorker, deleteWorker, setDeleteConfirmWorkerId,
-            setAbsenceReasonLocally, // 🔥 Експортуємо нову функцію
+            setAbsenceReasonLocally,
             toggleFilter: useCallback((spec: string) => setActiveFilters((prev: Record<string, boolean>) => {
                 const isCurrentlyActive = prev[spec] !== false;
                 return { ...prev, [spec]: !isCurrentlyActive };

@@ -11,7 +11,7 @@ import { foremanApi } from '@/api/foreman.api';
 const ABSENCE_REASONS = [
     { id: 'sick', label: '🏥 Лікарняний', color: '#60a5fa', border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.1)' },
     { id: 'vacation', label: '🌴 Відпустка', color: '#10b981', border: '#10b981', bg: 'rgba(16, 185, 129, 0.1)' },
-    { id: 'personal', label: '🏠 За свій рахунок', color: '#eab308', border: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' },
+    { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308', border: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' },
     { id: 'truancy', label: '🚫 Прогул (Без причини)', color: '#ef4444', border: '#ef4444', bg: 'rgba(239, 68, 68, 0.1)' },
 ];
 

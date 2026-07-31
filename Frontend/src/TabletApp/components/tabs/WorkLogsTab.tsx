@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import type { TaskType } from '@/types';
 import { TASK_TYPES } from '@/types';
-import { BATTERY_TYPES } from '@/config/batteries';
 
 interface WorkLogsTabProps {
     state: any;
@@ -15,13 +14,19 @@ const PERIODS = [
     { id: 'EVENING', label: '🌙 Вечір (додатково)', color: '#8b5cf6' }
 ] as const;
 
+const TAGS = ['Всі', 'EVE', 'Samsung', 'Molicel'];
+
 export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
+
+    // 🔥 БАТАРЕЇ З БАЗИ ДАНИХ
+    const [dbBatteries, setDbBatteries] = useState<any[]>([]);
 
     // Стейт форми
     const [workerId, setWorkerId] = useState<number | ''>('');
     const [batteryId, setBatteryId] = useState<string>('');
     const [searchBat, setSearchBat] = useState<string>('');
+    const [activeTag, setActiveTag] = useState<string>('Всі');
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState<string>('');
 
@@ -29,7 +34,15 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [selectedAggLog, setSelectedAggLog] = useState<any>(null);
     const [defectAmount, setDefectAmount] = useState('');
 
-    // Авто-підбір типу роботи на основі спеціалізації
+    // 1. ЗАВАНТАЖЕННЯ БАТАРЕЙ З БЕКЕНДУ
+    useEffect(() => {
+        fetch('/api/v1/foreman/batteries/active', { credentials: 'include' })
+            .then(res => res.json())
+            .then(data => setDbBatteries(Array.isArray(data) ? data : []))
+            .catch(() => setDbBatteries([]));
+    }, []);
+
+    // 2. Авто-підбір типу роботи на основі спеціалізації
     useEffect(() => {
         if (workerId) {
             const worker = state.safeWorkers.find((w: any) => w.id === Number(workerId));
@@ -42,19 +55,32 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         }
     }, [workerId, state.safeWorkers]);
 
-    // Авто-підбір норми при виборі батареї
+    // 3. Авто-підбір норми при виборі батареї
     useEffect(() => {
-        if (batteryId) {
-            const bat = BATTERY_TYPES.find(b => b.id === batteryId);
+        if (batteryId && dbBatteries.length > 0) {
+            const bat = dbBatteries.find(b => String(b.id) === String(batteryId));
             if (bat) setAmount(String(bat.norm));
         }
-    }, [batteryId]);
+    }, [batteryId, dbBatteries]);
 
-    // 🔥 ФІЛЬТРАЦІЯ БАТАРЕЙ
+    // 🔥 ФІЛЬТРАЦІЯ БАТАРЕЙ (Теги + Пошук)
     const filteredBatteries = useMemo(() => {
-        if (!searchBat) return BATTERY_TYPES;
-        return BATTERY_TYPES.filter(b => b.name.toLowerCase().includes(searchBat.toLowerCase()));
-    }, [searchBat]);
+        let res = dbBatteries;
+
+        // Фільтр по тегах
+        if (activeTag !== 'Всі') {
+            if (activeTag === 'Samsung') res = res.filter(b => b.name.includes('50S'));
+            else if (activeTag === 'Molicel') res = res.filter(b => b.name.includes('P42A'));
+            else res = res.filter(b => b.name.includes(activeTag));
+        }
+
+        // Текстовий пошук
+        if (searchBat) {
+            res = res.filter(b => b.name.toLowerCase().includes(searchBat.toLowerCase()));
+        }
+
+        return res;
+    }, [dbBatteries, searchBat, activeTag]);
 
     // 🔥 АГРЕГАЦІЯ ЛОГІВ (Усунення "простирадла")
     const aggregatedLogs = useMemo(() => {
@@ -97,7 +123,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
             return;
         }
 
-        const batName = BATTERY_TYPES.find(b => b.id === batteryId)?.name || 'Невідомо';
+        const batName = dbBatteries.find(b => String(b.id) === String(batteryId))?.name || 'Невідомо';
         actions.handleAddLog(Number(workerId), batName, taskType as TaskType, Number(amount), activePeriod, false);
 
         // AUTO-NEXT: Знаходимо наступного працівника в списку і перемикаємо на нього
@@ -214,9 +240,27 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
 
                     {/* Пошук і вибір батареї */}
                     <div style={{ background: '#09090b', border: '1px solid #3f3f46', borderRadius: '10px', padding: '10px' }}>
+
+                        {/* 🔥 ТЕГИ ФІЛЬТРАЦІЇ */}
+                        <div style={{ display: 'flex', gap: '8px', marginBottom: '10px', paddingBottom: '10px', borderBottom: '1px solid #27272a', overflowX: 'auto' }}>
+                            {TAGS.map(tag => (
+                                <button
+                                    key={tag}
+                                    onClick={() => setActiveTag(tag)}
+                                    style={{
+                                        padding: '6px 12px', borderRadius: '8px', fontSize: '0.9rem', fontWeight: 'bold', border: 'none', cursor: 'pointer',
+                                        background: activeTag === tag ? '#eab308' : '#27272a',
+                                        color: activeTag === tag ? '#000' : '#a1a1aa'
+                                    }}
+                                >
+                                    {tag}
+                                </button>
+                            ))}
+                        </div>
+
                         <input
                             type="text"
-                            placeholder="🔍 Пошук батареї (напр. EVE 6s3p)..."
+                            placeholder="🔍 Пошук батареї (напр. 6s3p)..."
                             className="modal-input"
                             style={{ border: 'none', borderBottom: '1px solid #27272a', borderRadius: 0, marginBottom: '10px' }}
                             value={searchBat}
@@ -226,12 +270,12 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                             {filteredBatteries.map((b: any) => (
                                 <button
                                     key={b.id}
-                                    onClick={() => setBatteryId(b.id)}
+                                    onClick={() => setBatteryId(String(b.id))}
                                     style={{
-                                        flexShrink: 0, padding: '8px 12px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', border: '1px solid',
-                                        background: batteryId === b.id ? 'rgba(234, 179, 8, 0.1)' : '#18181b',
-                                        borderColor: batteryId === b.id ? '#eab308' : '#3f3f46',
-                                        color: batteryId === b.id ? '#eab308' : '#a1a1aa'
+                                        flexShrink: 0, padding: '10px 14px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', border: '1px solid',
+                                        background: String(batteryId) === String(b.id) ? 'rgba(234, 179, 8, 0.1)' : '#18181b',
+                                        borderColor: String(batteryId) === String(b.id) ? '#eab308' : '#3f3f46',
+                                        color: String(batteryId) === String(b.id) ? '#eab308' : '#a1a1aa'
                                     }}
                                 >
                                     {b.name}
@@ -269,7 +313,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
                         />
                         <span style={{ color: '#a1a1aa', fontWeight: 'bold' }}>шт.</span>
                     </div>
-                    {/* 🔥 КНОПКА "БРАК" ВИДАЛЕНА ЗВІДСИ, ЗАЛИШИЛАСЬ ТІЛЬКИ ЗЕЛЕНА */}
+
                     <button onClick={handleAdd} style={{ background: '#10b981', color: '#fff', border: 'none', borderRadius: '12px', padding: '0 30px', fontSize: '1.2rem', fontWeight: '900', cursor: 'pointer', transition: '0.2s' }}>
                         ✅ Додати
                     </button>

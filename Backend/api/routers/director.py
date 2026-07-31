@@ -391,3 +391,56 @@ def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = D
     ]
 
     return {"status": "success", "data": chart_data}
+
+from database.models import BatteryConfig
+import httpx
+import os
+
+class BatteryConfigPayload(BaseModel):
+    name: str
+    norm: int
+    weight: str = None
+    is_active: bool = True
+
+@router.get("/batteries")
+def get_all_batteries(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    bats = db.query(BatteryConfig).order_by(BatteryConfig.name).all()
+    return {"status": "success", "data": bats}
+
+@router.post("/batteries")
+def add_battery(data: BatteryConfigPayload, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))):
+    new_bat = BatteryConfig(**data.dict())
+    db.add(new_bat)
+    db.commit()
+    return {"status": "success"}
+
+async def notify_foreman_conflict(chat_id: str, bat_name: str, old_norm: int, new_norm: int):
+    BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
+    if not BOT_TOKEN or not chat_id: return
+    msg = f"⚠️ <b>КОНФЛІКТ НОРМИ!</b>\n\nДиректор щойно змінив норму для батареї <b>{bat_name}</b> з {old_norm} на {new_norm} шт.\n\n🚨 <b>Ваш поточний (незакритий) звіт містить цю батарею!</b> Перевірте дані перед здачею."
+    async with httpx.AsyncClient() as client:
+        try:
+            await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"})
+        except: pass
+
+@router.put("/batteries/{bat_id}")
+def update_battery(bat_id: int, data: BatteryConfigPayload, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))):
+    bat = db.query(BatteryConfig).filter(BatteryConfig.id == bat_id).first()
+    if not bat: raise HTTPException(status_code=404)
+
+    old_norm = bat.norm
+    bat.name = data.name
+    bat.norm = data.norm
+    bat.weight = data.weight
+    bat.is_active = data.is_active
+    db.commit()
+
+    # 🔥 РОЗУМНИЙ КОНФЛІКТ: Якщо норма змінилася, шукаємо активні зміни з цією батареєю
+    if old_norm != data.norm:
+        draft_shifts = db.query(Shift).join(WorkLog).filter(Shift.status == 'draft', WorkLog.battery_name == bat.name).all()
+        for shift in draft_shifts:
+            foreman = db.query(Worker).filter(Worker.id == shift.foreman_id).first()
+            if foreman and foreman.tg_chat_id:
+                background_tasks.add_task(notify_foreman_conflict, foreman.tg_chat_id, bat.name, old_norm, data.norm)
+
+    return {"status": "success"}

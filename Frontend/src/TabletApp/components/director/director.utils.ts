@@ -21,7 +21,7 @@ export const SPECIALIZATIONS = [
 
 export const REASON_LABELS: Record<string, string> = {
     'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка',
-    'personal': '🏠 За свій рахунок', 'truancy': '🚫 Прогул'
+    'personal': 'Відгул / За свій рахунок', 'truancy': '🚫 Прогул'
 };
 
 export const normalizeRoleKey = (dbVal: string | null | undefined) => {
