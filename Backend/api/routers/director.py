@@ -1,32 +1,27 @@
+import io
+import os
+import asyncio
+import traceback
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+import pandas as pd
+import xlsxwriter.utility
 from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-import pandas as pd
-import io
-import xlsxwriter.utility
-import asyncio
+from sqlalchemy import func, or_
+from pydantic import BaseModel
 
 from database.config import get_db
 from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
-from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit, WorkLog, ProductionOrder
+from database.models import (
+    Worker, Shift, PrintLog, Attendance, AttendanceAudit,
+    WorkLog, ProductionOrder, AdminActionLog, BatteryConfig
+)
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
-from pydantic import BaseModel
-from database.models import AdminActionLog
-from database.models import AdminActionLog # Переконайся, що це імпортовано!
-
-class BroadcastRequest(BaseModel):
-    text: str
-    target: str
-
-class DirectorAttendanceUpdate(BaseModel):
-    is_present: bool
-    hours: int
-    minutes: int
-    absence_reason: str = None
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -39,16 +34,42 @@ ROLE_PRIORITY = {
     'Фідер': 14, 'Упаковщик': 15, 'Різноробочий': 16, 'Стажер': 17, 'Студент': 18
 }
 
+class BroadcastRequest(BaseModel):
+    text: str
+    target: str
+
+class DirectorAttendanceUpdate(BaseModel):
+    is_present: bool
+    hours: int
+    minutes: int
+    absence_reason: str = None
+
+class BatteryConfigPayload(BaseModel):
+    name: str
+    norm: int
+    weight: str = None
+    is_active: bool = True
+
+
 def _to_kyiv_time(dt: datetime) -> datetime:
     if not dt: return None
     return dt.astimezone(KYIV_TZ) if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+
+
+# ==========================================
+# ДАШБОРД ТА АНАЛІТИКА
+# ==========================================
 
 @router.get("/shifts/live")
 def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     target_date = datetime.now(KYIV_TZ).date()
 
+    # 🔥 БІГТЕХ ФІКС: Шукаємо всіх бригадирів, директорів ТА керівників зміни
     admins = db.query(Worker).filter(
-        Worker.system_role.in_(["sub_admin", "super_admin", "shift_supervisor"]),
+        or_(
+            Worker.system_role.in_(["sub_admin", "super_admin", "director"]),
+            Worker.specialization == "shift_supervisor"
+        ),
         Worker.is_hidden == False
     ).all()
 
@@ -60,14 +81,22 @@ def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker =
         s = shift_map.get(admin.id)
         status = s.status if s else "not_started"
         time_str = "-"
-        submitted_time = getattr(s, 'submitted_at', None) if s else None
-        if submitted_time:
-            local_time = _to_kyiv_time(submitted_time)
+
+        if s and s.submitted_at:
+            local_time = _to_kyiv_time(s.submitted_at)
             time_str = local_time.strftime("%H:%M")
 
-        result.append({"foreman_id": admin.id, "foreman_name": admin.full_name, "shift_id": s.id if s else None, "status": status, "submitted_at": time_str})
+        result.append({
+            "foreman_id": admin.id,
+            "foreman_name": admin.full_name,
+            "shift_id": s.id if s else None,
+            "status": status,
+            "submitted_at": time_str
+        })
+
     result.sort(key=lambda x: x["foreman_name"])
     return {"status": "success", "data": result}
+
 
 @router.get("/analytics/prints")
 def get_print_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
@@ -78,6 +107,7 @@ def get_print_analytics(db: Session = Depends(get_db), current_user: Worker = De
 
     logs = db.query(PrintLog).filter(PrintLog.timestamp >= days_7_start).all()
     workers = {w.id: w.full_name for w in db.query(Worker.id, Worker.full_name).all()}
+
     stats_global = {"today": 0, "last_3_days": 0, "last_7_days": 0}
     matrix = {}
     worker_totals = {}
@@ -108,21 +138,25 @@ def get_print_analytics(db: Session = Depends(get_db), current_user: Worker = De
     matrix_list.sort(key=lambda x: x["total_by_author"], reverse=True)
     return {"status": "success", "global_trends": stats_global, "worker_totals": worker_totals, "print_matrix": matrix_list}
 
+
 @router.get("/shifts/live-attendance")
 def get_live_attendance_board(
         target_date_str: str = Query(None, alias="date"),
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    if target_date_str: target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
-    else: target_date = datetime.now(KYIV_TZ).date()
+    target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date() if target_date_str else datetime.now(KYIV_TZ).date()
 
     closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
     if not closed_shifts: return {"status": "success", "is_empty": True, "data": []}
 
     shift_ids = [s.id for s in closed_shifts]
     shift_map = {s.id: s for s in closed_shifts}
-    foremen_dict = {f.id: f.full_name for f in db.query(Worker).filter(Worker.system_role == "sub_admin").all()}
+
+    # 🔥 ФІКС БАГА З ІМЕНАМИ: Тепер ми беремо всі імена, щоб не було "Невідомий бригадир",
+    # якщо відмітив Директор чи Керівник зміни
+    foremen_dict = {f.id: f.full_name for f in db.query(Worker.id, Worker.full_name).all()}
+
     attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
 
     worker_data = {}
@@ -144,7 +178,7 @@ def get_live_attendance_board(
                 "_priority": ROLE_PRIORITY.get(spec_ua, 99)
             }
 
-        foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
+        foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
         submitted_timestamp = shift.submitted_at.timestamp() if shift.submitted_at else 0
 
         live_hours = att.hours
@@ -172,6 +206,7 @@ def get_live_attendance_board(
             "submitted_at": submitted_timestamp
         })
 
+    # Перевірка на конфлікти
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
         unique_marks = set()
@@ -186,7 +221,40 @@ def get_live_attendance_board(
     return {"status": "success", "is_empty": False, "data": sorted_data}
 
 
-# 🔥 BIGTECH: Синхронна генерація Excel винесена в окрему функцію!
+@router.get("/analytics/phases")
+def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    today_date = datetime.now(KYIV_TZ).date()
+
+    logs = db.query(
+        WorkLog.time_period,
+        func.sum(WorkLog.amount).label('total')
+    ).join(
+        Shift, WorkLog.shift_id == Shift.id
+    ).filter(
+        Shift.date == today_date,
+        WorkLog.is_defect == False
+    ).group_by(WorkLog.time_period).all()
+
+    phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
+    result = {"Ранок": 0, "День": 0, "Вечір": 0}
+
+    for period, total in logs:
+        key = phases_map.get(period, "Ранок")
+        result[key] = total or 0
+
+    chart_data = [
+        {"name": "Ранок (до обіду)", "Кількість": result["Ранок"]},
+        {"name": "День (після обіду)", "Кількість": result["День"]},
+        {"name": "Вечір (додатково)", "Кількість": result["Вечір"]}
+    ]
+
+    return {"status": "success", "data": chart_data}
+
+
+# ==========================================
+# ЕКСПОРТ ЗАРПЛАТИ (АСИНХРОННИЙ)
+# ==========================================
+
 def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, total_hours_sum: float, total_salary_sum: float) -> io.BytesIO:
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -225,7 +293,6 @@ def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, tot
 
     output.seek(0)
     return output
-
 
 @router.get("/export/salary")
 async def export_salary_report(
@@ -294,18 +361,16 @@ async def export_salary_report(
     df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
     df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
 
-    # 🔥 БЕЗПЕЧНА АСИНХРОННА ГЕНЕРАЦІЯ (Event Loop більше не блокується!)
     output = await asyncio.to_thread(_generate_salary_excel, df, start_date, end_date, total_hours_sum, total_salary_sum)
 
     safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"
     headers = {'Content-Disposition': f'attachment; filename="{safe_filename}"'}
     return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
 
-class DirectorAttendanceUpdate(BaseModel):
-    is_present: bool
-    hours: int
-    minutes: int
-    absence_reason: str = None
+
+# ==========================================
+# ОПЕРАЦІЙНІ ДІЇ (Оверрайд, Аудит, Розсилки)
+# ==========================================
 
 @router.put("/attendance/{att_id}/override")
 def override_attendance(
@@ -323,17 +388,15 @@ def override_attendance(
 
     shift = db.query(Shift).filter(Shift.id == att.shift_id).first()
 
-    # 🔥 ТОТАЛЬНЕ ВИРІШЕННЯ КОНФЛІКТУ: Шукаємо всі звіти за цей день
+    # 🔥 КАСКАДНЕ ОНОВЛЕННЯ ПО ВСЬОМУ ЗАВОДУ
     shifts_today = db.query(Shift).filter(Shift.date == shift.date).all()
     shift_ids = [s.id for s in shifts_today]
 
-    # Знаходимо ВСІ відмітки цього працівника у ВСІХ бригадирів за сьогодні
     all_worker_atts = db.query(Attendance).filter(
         Attendance.worker_id == att.worker_id,
         Attendance.shift_id.in_(shift_ids)
     ).all()
 
-    # Перезаписуємо їх усі (Синхронізуємо завод)
     for a in all_worker_atts:
         a.is_present = data.is_present
         a.hours = data.hours if data.is_present else 0
@@ -341,18 +404,18 @@ def override_attendance(
         a.absence_reason = data.absence_reason if not data.is_present else None
         a.edited_by_id = current_user.id
 
-    # 🔥 ІМЕННИЙ АУДИТ: Пишемо, хто і що зробив
     worker = db.query(Worker).filter(Worker.id == att.worker_id).first()
     status_text = f"Присутній ({data.hours}г {data.minutes}хв)" if data.is_present else f"Відсутній ({data.absence_reason})"
 
     db.add(AdminActionLog(
         admin_name=current_user.full_name,
         action_type="Табель",
-        description=f"Директор {current_user.full_name} примусово змінив явку для '{worker.full_name}' на: {status_text}."
+        description=f"Директор примусово змінив явку для '{worker.full_name}' на: {status_text}."
     ))
 
     db.commit()
     return {"status": "success", "message": "Дані успішно перезаписано по всьому заводу!"}
+
 
 @router.post("/broadcast")
 async def send_broadcast(
@@ -361,13 +424,11 @@ async def send_broadcast(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    if not payload.text.strip():
-        raise HTTPException(status_code=400, detail="Текст повідомлення не може бути порожнім")
+    if not payload.text.strip(): raise HTTPException(status_code=400, detail="Текст повідомлення не може бути порожнім")
 
     if payload.target == "telegram":
         background_tasks.add_task(send_telegram_broadcast, current_user.full_name, payload.text, db)
         return {"status": "success", "message": "Розсилку відправлено бригадирам!"}
-
     elif payload.target == "audio":
         try:
             await asyncio.to_thread(play_factory_announcement, payload.text)
@@ -377,45 +438,20 @@ async def send_broadcast(
 
     raise HTTPException(status_code=400, detail="Невідома ціль розсилки")
 
-@router.get("/analytics/phases")
-def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
-    now = datetime.now(KYIV_TZ)
-    today_date = now.date()
 
-    logs = db.query(
-        WorkLog.time_period,
-        func.sum(WorkLog.amount).label('total')
-    ).join(
-        Shift, WorkLog.shift_id == Shift.id
-    ).filter(
-        Shift.date == today_date,
-        WorkLog.is_defect == False
-    ).group_by(WorkLog.time_period).all()
+@router.get("/action-logs")
+def get_action_logs(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    logs = db.query(AdminActionLog).order_by(AdminActionLog.timestamp.desc()).limit(50).all()
+    result = []
+    for log in logs:
+        local_time = _to_kyiv_time(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-"
+        result.append({"time": local_time, "admin": log.admin_name, "action": log.action_type, "desc": log.description})
+    return {"status": "success", "data": result}
 
-    phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
-    result = {"Ранок": 0, "День": 0, "Вечір": 0}
 
-    for period, total in logs:
-        key = phases_map.get(period, "Ранок")
-        result[key] = total or 0
-
-    chart_data = [
-        {"name": "Ранок (до обіду)", "Кількість": result["Ранок"]},
-        {"name": "День (після обіду)", "Кількість": result["День"]},
-        {"name": "Вечір (додатково)", "Кількість": result["Вечір"]}
-    ]
-
-    return {"status": "success", "data": chart_data}
-
-from database.models import BatteryConfig
-import httpx
-import os
-
-class BatteryConfigPayload(BaseModel):
-    name: str
-    norm: int
-    weight: str = None
-    is_active: bool = True
+# ==========================================
+# БАЗА БАТАРЕЙ (MDM)
+# ==========================================
 
 @router.get("/batteries")
 def get_all_batteries(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
@@ -434,8 +470,7 @@ async def notify_foreman_conflict(chat_id: str, bat_name: str, old_norm: int, ne
     if not BOT_TOKEN or not chat_id: return
     msg = f"⚠️ <b>КОНФЛІКТ НОРМИ!</b>\n\nДиректор щойно змінив норму для батареї <b>{bat_name}</b> з {old_norm} на {new_norm} шт.\n\n🚨 <b>Ваш поточний (незакритий) звіт містить цю батарею!</b> Перевірте дані перед здачею."
     async with httpx.AsyncClient() as client:
-        try:
-            await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"})
+        try: await client.post(f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage", json={"chat_id": chat_id, "text": msg, "parse_mode": "HTML"})
         except: pass
 
 @router.put("/batteries/{bat_id}")
@@ -450,7 +485,6 @@ def update_battery(bat_id: int, data: BatteryConfigPayload, background_tasks: Ba
     bat.is_active = data.is_active
     db.commit()
 
-    # 🔥 РОЗУМНИЙ КОНФЛІКТ: Якщо норма змінилася, шукаємо активні зміни з цією батареєю
     if old_norm != data.norm:
         draft_shifts = db.query(Shift).join(WorkLog).filter(Shift.status == 'draft', WorkLog.battery_name == bat.name).all()
         for shift in draft_shifts:
@@ -459,12 +493,3 @@ def update_battery(bat_id: int, data: BatteryConfigPayload, background_tasks: Ba
                 background_tasks.add_task(notify_foreman_conflict, foreman.tg_chat_id, bat.name, old_norm, data.norm)
 
     return {"status": "success"}
-
-@router.get("/action-logs")
-def get_action_logs(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
-    logs = db.query(AdminActionLog).order_by(AdminActionLog.timestamp.desc()).limit(50).all()
-    result = []
-    for log in logs:
-        local_time = _to_kyiv_time(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-"
-        result.append({"time": local_time, "admin": log.admin_name, "action": log.action_type, "desc": log.description})
-    return {"status": "success", "data": result}

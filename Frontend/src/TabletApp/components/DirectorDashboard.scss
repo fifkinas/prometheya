@@ -1,12 +1,16 @@
+/* 🔥 БІГТЕХ ФІКС: 100% ШИРИНА, ЖОДНИХ ВІДСТУПІВ ПО БОКАХ */
 html:has(.director-container) #root {
   max-width: 100% !important;
   width: 100% !important;
   border: none !important;
   box-shadow: none !important;
   padding: 0 !important;
-  background-color: #000000 !important;
+  background-color: #000000 !important; /* Глибокий чорний для контрасту */
 }
 
+/* =========================================
+   ГЛОБАЛЬНИЙ КОНТЕЙНЕР (FLUID)
+   ========================================= */
 .director-container {
   width: 100vw;
   max-width: 100%;
@@ -19,6 +23,9 @@ html:has(.director-container) #root {
   overflow-x: hidden;
 }
 
+/* =========================================
+   ШАПКА (КОМПАКТНА)
+   ========================================= */
 .director-header {
   display: flex;
   justify-content: space-between;
@@ -27,9 +34,30 @@ html:has(.director-container) #root {
   border-bottom: 1px solid #27272a;
   padding-bottom: 10px;
 
-  .title-block h1 { font-size: 1.5rem; font-weight: 900; margin: 0; color: #eab308; text-transform: uppercase; }
-  .nav-btn { background: #18181b; color: #fff; border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; text-transform: uppercase; transition: 0.2s; }
-  .nav-btn:hover { background: #27272a; }
+  .title-block h1 {
+    font-size: 1.5rem;
+    font-weight: 900;
+    margin: 0;
+    color: #eab308;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  .nav-btn {
+    background: #18181b;
+    color: #fff;
+    border: 1px solid #3f3f46;
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-weight: bold;
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+
+    &:hover { background: #27272a; }
+    &:active { transform: scale(0.96); }
+  }
 }
 
 .tabs-container {
@@ -43,114 +71,257 @@ html:has(.director-container) #root {
   &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 4px; }
 }
 
-.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 15px; }
-.metric-card { background: #09090b; border: 1px solid #27272a; border-radius: 10px; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
-.metric-title { color: #a1a1aa; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0; }
-.metric-value { font-size: 2rem; font-weight: 900; margin: 0; span { font-size: 0.8rem; color: #71717a; margin-left: 4px; } }
+/* =========================================
+   ВІДЖЕТИ МЕТРИК
+   ========================================= */
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  margin-bottom: 15px;
+}
 
-.dense-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px; }
-.panel { background: #09090b; border: 1px solid #27272a; border-radius: 12px; padding: 20px; }
-.panel-title { font-size: 1rem; font-weight: 900; margin: 0 0 15px 0; text-transform: uppercase; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 10px; }
+.metric-card {
+  background: #09090b;
+  border: 1px solid #27272a;
+  border-radius: 8px;
+  padding: 12px 15px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
 
-.shift-list, .matrix-list { display: flex; flex-direction: column; gap: 8px; max-height: 250px; overflow-y: auto; padding-right: 4px; }
-.dense-item { display: flex; justify-content: space-between; align-items: center; background: #121214; padding: 10px 14px; border-radius: 8px; border: 1px solid #27272a; }
-.name { font-size: 0.95rem; font-weight: bold; color: #fff; margin-bottom: 4px; }
-.subtext { font-size: 0.8rem; color: #a1a1aa; }
+  .metric-title {
+    color: #a1a1aa;
+    font-size: 0.75rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    margin: 0;
+  }
 
-/* 🔥 ФІКС СІТКИ ТА КАРТОК ПРАЦІВНИКІВ */
+  .metric-value {
+    font-size: 1.8rem;
+    font-weight: 900;
+    margin: 0;
+    &.today { color: #eab308; }
+    &.days3 { color: #3b82f6; }
+    &.days7 { color: #10b981; }
+    span { font-size: 0.8rem; color: #71717a; margin-left: 4px; }
+  }
+}
+
+/* =========================================
+   ПАНЕЛІ
+   ========================================= */
+.dense-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 15px;
+  margin-bottom: 15px;
+  @media (max-width: 1024px) { grid-template-columns: 1fr; }
+}
+
+.panel {
+  background: #09090b;
+  border: 1px solid #27272a;
+  border-radius: 10px;
+  padding: 15px;
+
+  .panel-title {
+    font-size: 0.95rem;
+    font-weight: 900;
+    margin: 0 0 10px 0;
+    text-transform: uppercase;
+    color: #fff;
+    border-bottom: 1px solid #27272a;
+    padding-bottom: 8px;
+  }
+}
+
+.shift-list, .matrix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-right: 4px;
+  &::-webkit-scrollbar { width: 5px; }
+  &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
+}
+
+.dense-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #121214;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid #27272a;
+  transition: background 0.2s, border-color 0.2s;
+
+  &:hover { background: #18181b; border-color: #3f3f46; }
+  .name { font-size: 0.9rem; font-weight: bold; color: #fff; margin-bottom: 2px; }
+  .subtext { font-size: 0.75rem; color: #a1a1aa; font-weight: 500; }
+}
+
+/* =========================================
+   СІТКА ПРАЦІВНИКІВ (🔥 РОЗТИСНУТО)
+   ========================================= */
 .workers-grid {
   display: grid;
-  /* Зробили картки трохи ширшими, щоб текст не душився */
+  /* Трохи ширші картки, щоб текст влазив */
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 12px;
+  gap: 12px; /* Збільшили відстань між картками */
   max-height: 60vh;
   overflow-y: auto;
   padding: 5px;
+  margin: -5px;
+  &::-webkit-scrollbar { width: 5px; }
+  &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
 }
 
 .worker-card {
+  position: relative;
+  z-index: 1;
   background: #121214;
-  padding: 15px;
+  padding: 15px; /* Більше "повітря" всередині */
   border-radius: 10px;
   border: 1px solid #27272a;
   cursor: pointer;
+  transition: all 0.2s;
   display: flex;
   flex-direction: column;
-  min-height: 90px; /* Дали картці більше висоти */
-  gap: 10px; /* Відстань між іменем і низом */
-  transition: 0.2s;
-  &:hover { border-color: #eab308; }
-}
-
-.w-name {
-  font-size: 0.95rem;
-  font-weight: 900;
-  color: #fff;
-  line-height: 1.2;
-  margin: 0;
-}
-
-.w-bottom {
-  display: flex;
   justify-content: space-between;
-  align-items: center; /* Вирівнюємо по центру, а не по низу */
-  margin-top: auto;
-  gap: 10px;
+  min-height: 90px; /* Картка стала вищою */
+  gap: 10px; /* Відстань між іменем і статусом */
+  box-sizing: border-box;
+
+  &:hover {
+    z-index: 10;
+    border-color: #eab308;
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(234, 179, 8, 0.1);
+  }
+
+  .w-name {
+    font-size: 0.9rem;
+    font-weight: 900;
+    color: #fff;
+    line-height: 1.2;
+    margin: 0;
+  }
+
+  .w-bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: center; /* Центруємо бейдж і текст */
+    margin-top: auto;
+    gap: 10px;
+  }
+
+  .w-spec-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 6px; /* 🔥 ФІКС: Розліпили "Посада" і "Відмітив:" */
+    flex: 1;
+  }
+
+  .w-spec {
+    display: block;
+    font-size: 0.65rem;
+    color: #a1a1aa;
+    font-weight: bold;
+    text-transform: uppercase;
+    line-height: 1.2;
+  }
+
+  .w-marker {
+    display: block;
+    font-size: 0.65rem;
+    color: #71717a;
+    line-height: 1.2;
+  }
 }
 
-.w-spec-wrapper {
-  display: flex;
-  flex-direction: column;
-  gap: 6px; /* 🔥 ФІКС: Розліпили "РізноробочийВідмітив:" */
-  flex: 1;
-}
-
-.w-spec {
-  display: block;
-  font-size: 0.65rem;
-  color: #a1a1aa;
-  font-weight: bold;
-  text-transform: uppercase;
-  line-height: 1.2;
-}
-
-.w-marker {
-  display: block;
-  font-size: 0.65rem;
-  color: #71717a;
-  line-height: 1.2;
-}
-
-/* 🔥 ФІКС БЕЙДЖІВ ("ВІДГУЛ / ЗА СВІЙ РАХУНОК" більше не вилазить) */
+/* 🔥 ФІКС БЕЙДЖІВ */
 .badge {
   padding: 6px 8px;
   border-radius: 6px;
   font-weight: 900;
   font-size: 0.65rem;
   text-transform: uppercase;
+  letter-spacing: 0.5px;
+  white-space: normal; /* 🔥 Тепер довгий текст ("Відгул...") переноситься на новий рядок */
+  max-width: 95px; /* Обмежуємо ширину бейджа */
   text-align: center;
   line-height: 1.2;
-  white-space: normal; /* Дозволяє тексту переноситися на новий рядок! */
-  max-width: 90px; /* Обмежує ширину бейджа */
   word-break: break-word;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .badge.success { background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid #10b981; }
-.badge.warning { background: rgba(234,179,8,0.15); color: #eab308; border: 1px solid #eab308;}
-.badge.error { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid #ef4444;}
-.badge.neutral { background: rgba(113,113,122,0.15); color: #a1a1aa; border: 1px solid #71717a;}
+.badge.warning { background: rgba(234,179,8,0.15); color: #eab308; border: 1px solid #eab308; }
+.badge.neutral { background: rgba(113,113,122,0.15); color: #a1a1aa; border: 1px solid #71717a; }
+.badge.error   { background: rgba(239,68,68,0.15); color: #ef4444; border: 1px solid #ef4444; }
 
-.action-btn { background: #3b82f6; color: #fff; border: none; padding: 10px 15px; border-radius: 8px; font-weight: bold; font-size: 0.9rem; cursor: pointer; text-transform: uppercase; transition: 0.2s; }
-.action-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.action-btn {
+  background: #3b82f6; color: #fff; border: none; padding: 8px 12px;
+  border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; transition: 0.2s; text-transform: uppercase;
+  &:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-2px); }
+  &:active:not(:disabled) { transform: scale(0.96); }
+  &:disabled { opacity: 0.7; cursor: not-allowed; }
+}
 
-.print-modal-overlay, .modal-overlay { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; background: rgba(0,0,0,0.85) !important; backdrop-filter: blur(5px); z-index: 999999 !important; display: flex !important; justify-content: center !important; align-items: center !important; padding: 20px !important; box-sizing: border-box !important; }
-.print-modal-content, .modal-content { background: #121214 !important; border: 1px solid #3f3f46 !important; border-radius: 16px !important; padding: 25px !important; width: 100% !important; max-width: 400px !important; max-height: 90vh !important; overflow-y: auto !important; box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important; }
+/* =========================================
+   МОДАЛКИ (PORTAL)
+   ========================================= */
+.print-modal-overlay, .modal-overlay {
+  position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important;
+  background: rgba(0,0,0,0.85) !important;
+  backdrop-filter: blur(5px);
+  z-index: 999999 !important;
+  display: flex !important; justify-content: center !important; align-items: center !important;
+  padding: 20px !important; box-sizing: border-box !important;
+}
 
-.modal-input { width: 100%; padding: 12px; background: #000; color: #fff; border: 1px solid #3f3f46; border-radius: 8px; font-size: 0.95rem; font-weight: bold; outline: none; box-sizing: border-box; }
-.modal-input:focus { border-color: #eab308; }
-.modal-label { font-size: 0.7rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase; margin-bottom: 6px; display: block; }
+.print-modal-content, .modal-content {
+  background: #121214 !important;
+  border: 1px solid #3f3f46 !important;
+  border-radius: 12px !important;
+  padding: 20px !important;
+  width: 100% !important;
+  max-width: 400px !important;
+  max-height: 90vh !important;
+  overflow-y: auto !important;
+  box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important;
+}
+
+.modal-input {
+  width: 100%; padding: 8px 10px; background: #000; color: #fff;
+  border: 1px solid #3f3f46; border-radius: 6px; font-size: 0.85rem; font-weight: bold;
+  outline: none; box-sizing: border-box; transition: 0.2s;
+  &:focus { border-color: #eab308; }
+  &:disabled { color: #a1a1aa; background: #18181b; }
+}
+
+.modal-label {
+  font-size: 0.65rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase;
+  margin-bottom: 4px; display: block; letter-spacing: 0.5px;
+}
+
+.hidden-list-panel {
+  border-top: 2px dashed #3f3f46;
+  margin-top: 15px;
+  padding-top: 15px;
+  background: transparent;
+  box-shadow: none;
+  border-left: none; border-right: none; border-bottom: none; border-radius: 0;
+  .panel-title { color: #ef4444; border-bottom: none; margin-bottom: 10px; }
+}
+
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; }
 
 @media (max-width: 768px) {
   .director-header { flex-direction: column; align-items: stretch; gap: 15px; }
