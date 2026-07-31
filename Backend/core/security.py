@@ -1,8 +1,15 @@
+import hmac
+import hashlib
+import base64
+import os
 from enum import Enum
 from fastapi import HTTPException, Header, Depends, Cookie
 from sqlalchemy.orm import Session
 from database.config import get_db
 from database.models import Worker
+
+# Секретний ключ для підпису
+SECRET_KEY = os.getenv("AUTH_BOT_TOKEN", "super-secret-fallback-key")
 
 class Permission(str, Enum):
     PRINT_LABELS = "print_labels"
@@ -32,17 +39,45 @@ ROLE_PERMISSIONS = {
     ]
 }
 
-# 🔥 ФІКС КРИТИЧНОЇ ПОМИЛКИ: Тепер читаємо і Header, і Cookie!
+# --- КРИПТОГРАФІЯ ---
+def create_secure_token(worker_code: str) -> str:
+    """Створює підписаний токен для захисту від підміни"""
+    payload = base64.urlsafe_b64encode(worker_code.encode()).decode()
+    signature = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{signature}"
+
+def verify_secure_token(token: str) -> str | None:
+    """Перевіряє підпис токена"""
+    try:
+        payload, signature = token.split(".")
+        expected_sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
+        if hmac.compare_digest(signature, expected_sig):
+            return base64.urlsafe_b64decode(payload).decode()
+    except Exception:
+        return None
+    return None
+
 def get_current_user(
         admin_code: str = Header(None, alias="admin-code"),
         worker_code: str = Cookie(None),
         db: Session = Depends(get_db)
 ):
-    token = admin_code or worker_code
-    if not token:
+    target_code = None
+
+    # 1. Захист веб-браузера (Куки тепер підписані!)
+    if worker_code:
+        target_code = verify_secure_token(worker_code)
+        if not target_code:
+            raise HTTPException(status_code=401, detail="Підроблений або недійсний токен безпеки (Cookie)")
+
+    # 2. Захист планшета (Header)
+    elif admin_code:
+        target_code = admin_code
+
+    else:
         raise HTTPException(status_code=401, detail="Код доступу не надано")
 
-    user = db.query(Worker).filter(Worker.unique_code == token).first()
+    user = db.query(Worker).filter(Worker.unique_code == target_code).first()
     if not user:
         raise HTTPException(status_code=401, detail="Невірний код доступу")
 

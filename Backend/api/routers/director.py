@@ -1,30 +1,20 @@
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from fastapi.responses import StreamingResponse
 import pandas as pd
+import io
+import xlsxwriter.utility
+import asyncio
 
 from database.config import get_db
 from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
-from services.excel_service import create_excel_response
-
-from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit
-from pydantic import BaseModel
-
-from fastapi import BackgroundTasks
+from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit, WorkLog, ProductionOrder
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
-
-import io
-import xlsxwriter.utility
-from fastapi.responses import StreamingResponse
-
-import asyncio
-from sqlalchemy import func
-from database.models import WorkLog, ProductionOrder
-
-from database.models import WorkLog, Shift
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -45,7 +35,6 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     target_date = datetime.now(KYIV_TZ).date()
 
-    # 🔥 ТЕПЕР ІГНОРУЄМО ТИХ, ХТО В СТЕЛС-РЕЖИМІ
     admins = db.query(Worker).filter(
         Worker.system_role.in_(["sub_admin", "super_admin", "shift_supervisor"]),
         Worker.is_hidden == False
@@ -127,8 +116,6 @@ def get_live_attendance_board(
     worker_data = {}
     now = datetime.now(KYIV_TZ)
     is_today = (target_date == now.date())
-
-    # Робочий день починається о 08:45
     shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
 
     for att, worker in attendances:
@@ -148,7 +135,6 @@ def get_live_attendance_board(
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий бригадир")
         submitted_timestamp = shift.submitted_at.timestamp() if shift.submitted_at else 0
 
-        # 🔥 РОЗРАХУНОК "ЖИВИХ" ГОДИН (Округлення в меншу сторону до годин)
         live_hours = att.hours
         live_minutes = getattr(att, "minutes", 0)
 
@@ -157,9 +143,7 @@ def get_live_attendance_board(
                 live_hours, live_minutes = 0, 0
             else:
                 elapsed_seconds = (now - shift_start).total_seconds()
-                elapsed_h = int(elapsed_seconds // 3600) # Округлюємо в меншу сторону
-
-                # Якщо бригадир поставив БІЛЬШЕ, ніж реально пройшло часу - обрізаємо
+                elapsed_h = int(elapsed_seconds // 3600)
                 if att.hours > elapsed_h or (att.hours == elapsed_h and live_minutes > 0):
                     live_hours = elapsed_h
                     live_minutes = 0
@@ -168,10 +152,10 @@ def get_live_attendance_board(
             "att_id": att.id,
             "foreman": foreman_name,
             "is_present": att.is_present,
-            "hours": att.hours, # Залишаємо справжні години для редагування Директором
+            "hours": att.hours,
             "minutes": getattr(att, "minutes", 0),
-            "live_hours": live_hours, # 🔥 Для красивого відображення
-            "live_minutes": live_minutes, # 🔥 Для красивого відображення
+            "live_hours": live_hours,
+            "live_minutes": live_minutes,
             "absence_reason": getattr(att, "absence_reason", None),
             "submitted_at": submitted_timestamp
         })
@@ -188,6 +172,48 @@ def get_live_attendance_board(
     for item in sorted_data: del item["_priority"]
 
     return {"status": "success", "is_empty": False, "data": sorted_data}
+
+
+# 🔥 BIGTECH: Синхронна генерація Excel винесена в окрему функцію!
+def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, total_hours_sum: float, total_salary_sum: float) -> io.BytesIO:
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+        df.to_excel(writer, index=False, startrow=1, sheet_name='Зарплата')
+        workbook = writer.book
+        worksheet = writer.sheets['Зарплата']
+
+        title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
+        header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#4CAF50', 'font_color': 'white', 'border': 1})
+        money_format = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1})
+        cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
+        name_format = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
+        total_row_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
+        total_money_format = workbook.add_format({'bold': True, 'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
+
+        max_col = len(df.columns) - 1
+        last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col)
+        worksheet.merge_range(f'A1:{last_col_letter}1', f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format)
+
+        worksheet.set_column('A:A', 35, name_format)
+        worksheet.set_column('B:B', 25, cell_format)
+        worksheet.set_column('C:D', 15, cell_format)
+        worksheet.set_column('E:E', 20, money_format)
+
+        for col_num, value in enumerate(df.columns.values):
+            worksheet.write(1, col_num, value, header_format)
+
+        last_row_index = len(df) + 1
+        worksheet.write(last_row_index, 0, "ВСЬОГО:", total_row_format)
+        worksheet.write(last_row_index, 1, "-", total_row_format)
+        worksheet.write(last_row_index, 2, round(total_hours_sum, 2), total_row_format)
+        worksheet.write(last_row_index, 3, "-", total_row_format)
+        worksheet.write(last_row_index, 4, round(total_salary_sum, 2), total_money_format)
+
+        worksheet.fit_to_pages(1, 0)
+
+    output.seek(0)
+    return output
+
 
 @router.get("/export/salary")
 async def export_salary_report(
@@ -256,55 +282,9 @@ async def export_salary_report(
     df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
     df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
 
-    # 🔥 ДОБАВЛЯЕМ СТРОКУ "ИТОГО"
-    df.loc[len(df)] = {
-        "Працівник": "ВСЬОГО:",
-        "Спеціалізація": "-",
-        "Всього год": round(total_hours_sum, 2),
-        "Ставка (грн)": "-",
-        "Зароблено (грн)": round(total_salary_sum, 2)
-    }
+    # 🔥 БЕЗПЕЧНА АСИНХРОННА ГЕНЕРАЦІЯ (Event Loop більше не блокується!)
+    output = await asyncio.to_thread(_generate_salary_excel, df, start_date, end_date, total_hours_sum, total_salary_sum)
 
-    # 🔥 КРАСИВЫЙ ЭКСПОРТ В EXCEL
-    output = io.BytesIO()
-    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, startrow=1, sheet_name='Зарплата')
-        workbook = writer.book
-        worksheet = writer.sheets['Зарплата']
-
-        title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
-        header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#4CAF50', 'font_color': 'white', 'border': 1})
-        money_format = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1})
-        cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
-        name_format = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
-
-        # Стили для строки ИТОГО
-        total_row_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
-        total_money_format = workbook.add_format({'bold': True, 'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
-
-        max_col = len(df.columns) - 1
-        last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col)
-        worksheet.merge_range(f'A1:{last_col_letter}1', f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format)
-
-        worksheet.set_column('A:A', 35, name_format)
-        worksheet.set_column('B:B', 25, cell_format)
-        worksheet.set_column('C:D', 15, cell_format)
-        worksheet.set_column('E:E', 20, money_format)
-
-        for col_num, value in enumerate(df.columns.values):
-            worksheet.write(1, col_num, value, header_format)
-
-        # Перекрашиваем последнюю строку в золотой цвет
-        last_row_index = len(df) + 1
-        worksheet.write(last_row_index, 0, "ВСЬОГО:", total_row_format)
-        worksheet.write(last_row_index, 1, "-", total_row_format)
-        worksheet.write(last_row_index, 2, round(total_hours_sum, 2), total_row_format)
-        worksheet.write(last_row_index, 3, "-", total_row_format)
-        worksheet.write(last_row_index, 4, round(total_salary_sum, 2), total_money_format)
-
-        worksheet.fit_to_pages(1, 0)
-
-    output.seek(0)
     safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"
     headers = {'Content-Disposition': f'attachment; filename="{safe_filename}"'}
     return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
@@ -313,7 +293,7 @@ class DirectorAttendanceUpdate(BaseModel):
     is_present: bool
     hours: int
     minutes: int
-    absence_reason: str = None # 'sick', 'personal', 'truancy', None
+    absence_reason: str = None
 
 @router.put("/attendance/{att_id}/override")
 def override_attendance(
@@ -322,7 +302,6 @@ def override_attendance(
         db: Session = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    # Тільки директор/супер-адмін має право змінювати минуле
     if current_user.system_role != "super_admin":
         raise HTTPException(status_code=403, detail="Тільки Головний Керівник може змінювати табель!")
 
@@ -331,13 +310,10 @@ def override_attendance(
         raise HTTPException(status_code=404, detail="Запис не знайдено")
 
     shift = db.query(Shift).filter(Shift.id == att.shift_id).first()
-
-    # Перевірка: не можна змінювати дані старші за 30 днів (захист від випадкових змін старих періодів)
     cutoff_date = datetime.now(KYIV_TZ).date() - timedelta(days=30)
     if shift and shift.date < cutoff_date:
         raise HTTPException(status_code=400, detail="Неможливо редагувати табелі, яким більше 30 днів!")
 
-    # 1. Записуємо історію в Аудит
     audit_log = AttendanceAudit(
         attendance_id=att.id,
         director_id=current_user.id,
@@ -350,7 +326,6 @@ def override_attendance(
     )
     db.add(audit_log)
 
-    # 2. Оновлюємо сам запис
     att.is_present = data.is_present
     att.hours = data.hours if data.is_present else 0
     att.minutes = data.minutes if data.is_present else 0
@@ -362,7 +337,7 @@ def override_attendance(
 
 class BroadcastRequest(BaseModel):
     text: str
-    target: str # 'telegram' або 'audio'
+    target: str
 
 @router.post("/broadcast")
 async def send_broadcast(
@@ -380,7 +355,6 @@ async def send_broadcast(
 
     elif payload.target == "audio":
         try:
-            # 🔥 ТЕПЕР МИ ЧЕКАЄМО, ПОКИ АУДІО НЕ ВІДПРАЦЮЄ ПОВНІСТЮ
             await asyncio.to_thread(play_factory_announcement, payload.text)
             return {"status": "success", "message": "Оголошення успішно озвучено в цеху!"}
         except Exception as e:
@@ -391,9 +365,8 @@ async def send_broadcast(
 @router.get("/analytics/phases")
 def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     now = datetime.now(KYIV_TZ)
-    today_date = now.date() # Отримуємо саме ДАТУ (YYYY-MM-DD)
+    today_date = now.date()
 
-    # 🔥 ПРАВИЛЬНИЙ ЗАПИТ: Джойнимо з таблицею Shifts, щоб точно взяти сьогоднішню зміну
     logs = db.query(
         WorkLog.time_period,
         func.sum(WorkLog.amount).label('total')
@@ -401,7 +374,7 @@ def get_phases_analytics(db: Session = Depends(get_db), current_user: Worker = D
         Shift, WorkLog.shift_id == Shift.id
     ).filter(
         Shift.date == today_date,
-        WorkLog.is_defect == False # На графік виводимо тільки норму, без браку!
+        WorkLog.is_defect == False
     ).group_by(WorkLog.time_period).all()
 
     phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}

@@ -1,72 +1,32 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import text
+from fastapi.responses import JSONResponse
 
-# 🔥 ІМПОРТИ РОУТЕРІВ
 from api.routers import auth, admin, websocket, print as print_router, foreman, director, warehouse
-
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
-
-# 🔥 ІМПОРТ ДЛЯ АВТОМАТИЧНОГО СТВОРЕННЯ ТАБЛИЦЬ
 from database.config import SessionLocal, engine, Base
-import database.models  # Обов'язково імпортуємо, щоб Base побачив усі схеми!
+import database.models
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фонових задач та перевірка БД...")
 
-    # ========================================================
-    # 1. АВТОМАТИЧНЕ СТВОРЕННЯ ВІДСУТНІХ ТАБЛИЦЬ (Склад 2.0 та Аудит)
-    # ========================================================
-    # ORM сама знайде всі таблиці з models.py, яких ще немає в Postgres,
-    # і створить їх з ідеальними типами (SERIAL тощо).
-    # Це замінює портянки сирих CREATE TABLE.
+    # Автоматичне створення таблиць (Без сирих ALTER TABLE!)
     try:
         Base.metadata.create_all(bind=engine)
         logger.info("[БД] Базові таблиці успішно перевірені/створені ORM.")
     except Exception as e:
         logger.error(f"[БД КРИТИЧНО] Помилка створення таблиць ORM: {e}")
 
-    # ========================================================
-    # 2. МІГРАЦІЇ: ДОДАВАННЯ НОВИХ КОЛОНОК ДО ІСНУЮЧИХ ТАБЛИЦЬ
-    # ========================================================
-    migration_queries = [
-        # Фікс друку
-        "ALTER TABLE print_logs ADD COLUMN printed_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
-
-        # Фікс табеля (Ось причина, чому падав "Відсутній")
-        "ALTER TABLE attendances ADD COLUMN edited_by_id INTEGER REFERENCES workers(id) ON DELETE SET NULL;",
-        "ALTER TABLE attendances ADD COLUMN absence_reason VARCHAR;",
-
-        # Фікс логів роботи
-        "ALTER TABLE work_logs ADD COLUMN time_period VARCHAR DEFAULT 'MORNING';",
-        "ALTER TABLE work_logs ADD COLUMN is_defect BOOLEAN DEFAULT FALSE;",
-        "ALTER TABLE work_logs ADD COLUMN battery_name VARCHAR DEFAULT 'Невідомо';"
-    ]
-
-    with SessionLocal() as db:
-        for query in migration_queries:
-            try:
-                db.execute(text(query))
-                db.commit()
-            except Exception:
-                # Нормальна поведінка: ігноруємо помилки, якщо колонка вже існує
-                db.rollback()
-
-    logger.info("[БД] Перевірка міграцій завершена!")
-
-    # ========================================================
-    # 3. ЗАПУСК ФОНОВИХ ПРОЦЕСІВ
-    # ========================================================
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
 
-    yield  # Додаток працює тут
+    yield
 
     logger.info("[СИСТЕМА] Зупинка сервера...")
     if scheduler.running:
@@ -77,10 +37,16 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-# ========================================================
-# ІНІЦІАЛІЗАЦІЯ ДОДАТКУ FASTAPI
-# ========================================================
 app = FastAPI(title="Prometheya API", lifespan=lifespan)
+
+# 🔥 Глобальний обробник помилок (Щоб сервер ніколи не падав 500-ю з білим екраном)
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    logger.error(f"Необроблена помилка сервера: {exc}", exc_info=True)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Внутрішня помилка сервера. Команда вже сповіщена."},
+    )
 
 app.add_middleware(
     CORSMiddleware,

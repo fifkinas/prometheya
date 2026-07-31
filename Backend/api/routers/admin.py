@@ -341,7 +341,7 @@ async def export_daily_shift(
             "Сума до виплати (грн)": total_salary if data["is_present"] or total_salary > 0 else 0.0
         })
 
-    output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
+    output_buffer = await asyncio.to_thread(generate_shift_report_buffer, att_data, log_data, target_date)
     output_buffer.seek(0)
 
     headers = {'Content-Disposition': f'attachment; filename="Звіт_виробництва_{target_date}.xlsx"'}
