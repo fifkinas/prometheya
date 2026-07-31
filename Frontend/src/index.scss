@@ -3,38 +3,34 @@
 @tailwind utilities;
 
 :root {
-  /* Базовые цвета (с улучшенным контрастом для текста) */
-  --text: #374151;     /* Плотный темно-серый для отличной читаемости */
-  --text-h: #111827;   /* Почти черный для заголовков */
+  /* Базові кольори */
+  --text: #374151;
+  --text-h: #111827;
   --bg: #ffffff;
   --border: #e5e4e7;
   --code-bg: #f3f4f6;
 
-  /* Сочные акценты */
+  /* Акценти */
   --accent: #aa3bff;
-  --accent-gradient: linear-gradient(135deg, #aa3bff 0%, #ff5e62 100%);
-  --accent-bg: rgba(170, 59, 255, 0.08);
-  --accent-border: rgba(170, 59, 255, 0.3);
+  --accent-gradient: linear-gradient(135deg, #eab308 0%, #facc15 100%);
+  --accent-bg: rgba(234, 179, 8, 0.08);
+  --accent-border: rgba(234, 179, 8, 0.3);
   --social-bg: rgba(244, 243, 236, 0.6);
 
-  /* Многослойные "дорогие" тени */
-  --shadow:
-          0 20px 25px -5px rgba(0, 0, 0, 0.05),
-          0 8px 10px -6px rgba(0, 0, 0, 0.01);
-  --glow: 0 0 20px rgba(170, 59, 255, 0.15);
+  /* Тіні */
+  --shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
+  --glow: 0 0 20px rgba(234, 179, 8, 0.15);
 
-  /* Шрифты */
+  /* Шрифти */
   --sans: 'Inter', system-ui, -apple-system, sans-serif;
   --heading: 'Inter', system-ui, -apple-system, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
 
-  /* Тайминги для анимаций */
   --transition-theme: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   --transition-hover: 0.2s ease-out;
 
-  /* ИСПРАВЛЕНО: Плотный интерлиньяж (1.4) и базовый размер 16px */
   font: 16px/1.4 var(--sans);
-  letter-spacing: normal; /* Убрали лишнюю разрядку букв */
+  letter-spacing: normal;
   color-scheme: light dark;
   color: var(--text);
   background: var(--bg);
@@ -44,11 +40,11 @@
   -moz-osx-font-smoothing: grayscale;
 
   @media (max-width: 1024px) {
-    font-size: 15px; /* Чуть меньше для планшетов */
+    font-size: 15px;
   }
 }
 
-/* 🌙 ТЕМНАЯ ТЕМА (с плавным переходом) */
+/* Темна тема для старих компонентів */
 @media (prefers-color-scheme: dark) {
   :root {
     --text: #a1a1aa;
@@ -56,307 +52,86 @@
     --bg: #0d0e12;
     --border: #27272a;
     --code-bg: #18181b;
-    --accent: #c084fc;
-    --accent-gradient: linear-gradient(135deg, #c084fc 0%, #ff8a8f 100%);
-    --accent-bg: rgba(192, 132, 252, 0.1);
-    --accent-border: rgba(192, 132, 252, 0.4);
+    --accent: #eab308;
+    --accent-gradient: linear-gradient(135deg, #eab308 0%, #facc15 100%);
+    --accent-bg: rgba(234, 179, 8, 0.1);
+    --accent-border: rgba(234, 179, 8, 0.4);
     --social-bg: rgba(39, 39, 42, 0.6);
-    --shadow:
-            0 20px 25px -5px rgba(0, 0, 0, 0.5),
-            0 8px 10px -6px rgba(0, 0, 0, 0.3);
-    --glow: 0 0 30px rgba(192, 132, 252, 0.2);
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-    transition: filter var(--transition-theme);
+    --shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+    --glow: 0 0 30px rgba(234, 179, 8, 0.2);
   }
 }
 
 /* =========================================
-   ГЛОБАЛЬНЫЕ СТИЛИ И ПЛАВНАЯ СМЕНА ТЕМ
+   ГЛОБАЛЬНЕ СКИДАННЯ (FIX СІТКИ)
    ========================================= */
 body, html {
   margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+  background-color: var(--bg-base, #09090b) !important; /* Універсальний темний фон */
   transition: background-color var(--transition-theme), color var(--transition-theme);
 }
 
-/* Адаптивный контейнер для профілю та панелей */
-.adaptive-container {
-  width: 100%;
-  max-width: 600px; /* Для телефону це 100%, для ПК - гарна центрована колонка */
-  margin: 0 auto;
-  padding: 20px;
-  box-sizing: border-box;
-
-  @media (min-width: 768px) {
-    max-width: 900px; /* На ПК розширюємо */
-    padding: 40px;
-  }
-}
-
+/* 🔥 ВБИТО ЖОРСТКІ ОБМЕЖЕННЯ #ROOT */
 #root {
-  /* Зробили ширину гнучкою */
   width: 100%;
-  max-width: 1126px; /* На ПК не більше ніж 1126px */
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  box-sizing: border-box;
-  padding: 0 15px; /* Трохи менші відступи для мобілок */
-  background: var(--bg);
-  box-shadow: var(--shadow);
-  transition: border-color var(--transition-theme), background-color var(--transition-theme), box-shadow var(--transition-theme);
-  animation: fadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-
-  /* На телефонах забираємо бокові рамки і тіні, щоб займало весь екран */
-  @media (max-width: 768px) {
-    border-inline: none;
-    box-shadow: none;
-    padding: 0 10px;
-  }
+  /* Прибрано max-width: 1126px, borders та padding! Тепер екрани рендеряться вільно. */
 }
 
 /* =========================================
-   ТИПОГРАФИКА: ПЛОТНАЯ И ЧИТАЕМАЯ
+   ТИПОГРАФІКА ДЛЯ СТАРИХ ЕКРАНІВ (АВТОРИЗАЦІЯ)
    ========================================= */
-h1, h2 {
-  font-family: var(--heading);
-  font-weight: 700; /* Жирные заголовки для контраста с текстом */
-  color: var(--text-h);
-  transition: color var(--transition-theme);
+h1, h2 { font-family: var(--heading); font-weight: 700; color: var(--text-h); transition: color var(--transition-theme); }
+h1 { font-size: 46px; letter-spacing: -1px; margin: 24px 0 16px; background: var(--accent-gradient); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; opacity: 0; animation: fadeUpText 0.8s 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+h2 { font-size: 22px; line-height: 1.2; margin: 0 0 8px; opacity: 0; animation: fadeUpText 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+p { color: var(--text); font-size: 16px; margin-bottom: 24px; opacity: 0; animation: fadeUpText 0.8s 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
+@media (max-width: 1024px) {
+  h1 { font-size: 32px; margin: 16px 0 12px; }
+  h2 { font-size: 20px; }
+  p { font-size: 15px; margin-bottom: 20px; }
 }
 
-h1 {
-  font-size: 46px; /* Оптимальный размер */
-  letter-spacing: -1px; /* Сбиваем буквы плотнее */
-  margin: 24px 0 16px; /* Убрали лишний "воздух" */
-
-  background: var(--accent-gradient);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-
-  opacity: 0;
-  animation: fadeUpText 0.8s 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-
-  @media (max-width: 1024px) {
-    font-size: 32px;
-    margin: 16px 0 12px;
-  }
-}
-
-h2 {
-  font-size: 22px;
-  line-height: 1.2;
-  margin: 0 0 8px; /* Прижали к тексту под ним */
-  opacity: 0;
-  animation: fadeUpText 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-
-/* Зберігаємо всі інші стилі, що були далі у файлі... */
-p {
-  color: var(--text);
-  font-size: 16px; /* Базовый текст чуть крупнее для мобилок */
-  margin-bottom: 24px; /* Увеличили отступ между абзацами для легкости чтения */
-  opacity: 0;
-  animation: fadeUpText 0.8s 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-
-  @media (max-width: 1024px) {
-    font-size: 15px;
-    margin-bottom: 20px;
-  }
-}
+button { font-family: var(--sans); cursor: pointer; }
 
 /* =========================================
-   КНОПКИ ТА ПОСИЛАННЯ
+   АНІМАЦІЇ ТА ДОСТУПНІСТЬ
    ========================================= */
-a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px; /* Сдвинули подчеркивание вниз */
-  transition: color var(--transition-hover), text-decoration-color var(--transition-hover);
-}
+@keyframes fadeUp { 0% { opacity: 0; transform: translateY(15px); } 100% { opacity: 1; transform: translateY(0); } }
+@keyframes fadeUpText { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
 
-a:hover {
-  color: #ff5e62;
-  text-decoration-color: #ff5e62;
-}
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
 
-button {
-  font-family: var(--sans);
-  cursor: pointer;
-}
-
-/* Кнопки соцсетей (Github, Telegram и тд) */
-#social {
-  display: flex;
-  justify-content: center;
-  gap: 12px; /* Чуть увеличили расстояние между кнопками */
-  margin-top: 16px;
-  opacity: 0;
-  animation: fadeUpText 0.8s 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-#social .button {
-  background: var(--social-bg);
-  border: 1px solid var(--border);
-  padding: 10px 20px; /* Сделали их шире, чтобы легче было попасть пальцем */
-  border-radius: 99px; /* Полностью круглые края */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  font-size: 14px;
-  font-weight: 600; /* Более читаемый текст на кнопках */
-  color: var(--text-h);
-  text-decoration: none;
-  transition: all var(--transition-hover);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02); /* Легкая тень */
-}
-
-#social .button:hover {
-  background: var(--accent-bg);
-  border-color: var(--accent-border);
-  color: var(--accent);
-  transform: translateY(-2px); /* Эффект "поднятия" при наведении */
-  box-shadow: 0 4px 12px var(--accent-bg);
-}
-
-#social .button-icon {
-  width: 18px; /* Иконки чуть крупнее */
-  height: 18px;
-}
-
-/* =========================================
-   БЛОК З КОДОМ
-   ========================================= */
-#commands {
-  background: var(--code-bg);
-  border: 1px solid var(--border);
-  border-radius: 12px; /* Более мягкое скругление */
-  padding: 20px;
-  text-align: left;
-  margin: 32px 0; /* Отделили от текста */
-  position: relative;
-  overflow: hidden;
-
-  opacity: 0;
-  animation: fadeUpText 0.8s 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  transition: background-color var(--transition-theme), border-color var(--transition-theme);
-}
-
-#commands pre {
-  margin: 0;
-}
-
-#commands code {
-  font-family: var(--mono);
-  font-size: 14px; /* Код должен быть читаемым */
-  color: var(--text-h);
-  line-height: 1.6;
-  white-space: pre-wrap; /* Перенос длинных строк на телефонах */
-}
-
-/* =========================================
-   КІНЕЦЬ (Footer)
-   ========================================= */
-.footer {
-  margin-top: auto; /* Прижимает футер к низу экрана */
-  padding: 32px 0 24px;
-  font-size: 13px;
-  color: var(--text);
-  opacity: 0.7; /* Делаем футер менее заметным */
-  transition: color var(--transition-theme);
-
-  animation: fadeUpText 0.8s 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* =========================================
-   АНИМАЦИИ (Оптимизированы для производительности)
-   ========================================= */
-@keyframes fadeUp {
-  0% {
-    opacity: 0;
-    transform: translateY(15px); /* Уменьшили амплитуду для плавности */
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes fadeUpText {
-  0% {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* =========================================
-   УТИЛИТЫ ДЛЯ ДОСТУПНОСТИ
-   ========================================= */
-/* Скрываем элемент визуально, но оставляем для скринридеров (слепых пользователей) */
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* Улучшенный фокус для клавиатуры (Accessability) */
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
-  border-radius: 4px;
-}
-
-/* Жорстко прибираємо стрілочки з усіх полів типу number */
+/* Фікс потворних стрілочок у Chrome/Firefox */
 input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none !important;
-  margin: 0 !important;
-}
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; }
+input[type="number"] { -moz-appearance: textfield !important; }
 
-input[type="number"] {
-  -moz-appearance: textfield !important;
-}
-
-/* 🔥 ГЛОБАЛЬНИЙ ФІКС ДЛЯ ВСІХ МОДАЛЬНИХ ВІКОН */
+/* =========================================
+   ІДЕАЛЬНІ ПОРТАЛЬНІ МОДАЛКИ (ПОВЕРХ УСЬОГО)
+   ========================================= */
 .print-modal-overlay, .modal-overlay {
   position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
+  inset: 0 !important; /* Розтягує від краю до краю монітора */
   background-color: rgba(0, 0, 0, 0.85) !important;
+  backdrop-filter: blur(5px);
   z-index: 999999 !important;
   display: flex !important;
   justify-content: center !important;
   align-items: center !important;
   padding: 20px !important;
-  overflow-y: auto !important;
 }
 
 .print-modal-content, .modal-content {
   max-height: 90vh !important;
   overflow-y: auto !important;
   margin: auto !important;
+  position: relative !important;
+  z-index: 1000000 !important;
 }
