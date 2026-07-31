@@ -25,16 +25,14 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         if (!selectedWorkerForAbsence || isSubmitting) return;
         setIsSubmitting(true);
         try {
-            // 🔥 ФІКС 1: Беремо ID зміни прямо зі стейту (не робимо зайвих запитів)
             const currentShiftId = state.currentShiftId;
-            if (!currentShiftId) throw new Error("Зміну не знайдено");
+            if (!currentShiftId) throw new Error("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
 
-            // 🔥 ФІКС 2: Прямий fetch з передачею admin-code (щоб бекенд не блокував запит)
             const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${selectedWorkerForAbsence.id}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    'admin-code': foremanCode
+                    'admin-code': foremanCode || '' // 🔥 Гарантуємо, що токен передається завжди
                 },
                 credentials: 'include',
                 body: JSON.stringify({
@@ -45,13 +43,29 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 })
             });
 
-            if (!res.ok) throw new Error("Помилка на сервері");
+            // 🔥 ПРОЗОРА ОБРОБКА ПОМИЛОК
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                let errorText = `HTTP ${res.status}`;
+
+                // Якщо FastAPI повертає список помилок валідації (422 Unprocessable Entity)
+                if (errData.detail && Array.isArray(errData.detail)) {
+                    errorText = errData.detail.map((d: any) => `${d.loc?.join('->')}: ${d.msg}`).join(' | ');
+                }
+                // Якщо це звичайна текстова помилка (401, 403, 404)
+                else if (errData.detail) {
+                    errorText = errData.detail;
+                }
+
+                throw new Error(`Відмова сервера: ${errorText}`);
+            }
 
             setAbsenceModalOpen(false);
             actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
             setSelectedWorkerForAbsence(null);
-        } catch {
-            alert("Помилка збереження. Перевірте з'єднання.");
+        } catch (error: any) {
+            // Тепер ми побачимо ТОЧНУ причину, чому запит не пройшов
+            alert(`❌ Помилка збереження: ${error.message}`);
         } finally {
             setIsSubmitting(false);
         }
@@ -69,7 +83,7 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                             <p style={{ color: '#a1a1aa', marginBottom: '20px', fontSize: '0.95rem' }}>{selectedWorkerForAbsence.full_name}</p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                                 {ABSENCE_REASONS.map((r) => (
-                                    <button key={r.id} disabled={isSubmitting} onClick={() => handleAbsenceReasonSelect(r.id)} style={{ background: r.bg, color: r.color, border: `1px solid ${r.border}`, padding: '14px', borderRadius: '8px', fontSize: '1rem', fontWeight: 'bold', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>{isSubmitting ? '...' : r.label}</button>
+                                    <button key={r.id} disabled={isSubmitting} onClick={() => handleAbsenceReasonSelect(r.id)} style={{ background: r.bg, color: r.color, border: `1px solid ${r.border}`, padding: '14px', borderRadius: '8px', fontSize: '1rem', fontWeight: 'bold', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>{isSubmitting ? '⏳ Збереження...' : r.label}</button>
                                 ))}
                             </div>
                             <button disabled={isSubmitting} onClick={() => setAbsenceModalOpen(false)} style={{ marginTop: '15px', width: '100%', background: 'transparent', color: '#71717a', border: 'none', padding: '10px', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>СКАСУВАТИ</button>

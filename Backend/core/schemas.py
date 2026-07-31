@@ -59,11 +59,10 @@ class PrintRequest(BaseModel):
 # ОБЛІК ЧАСУ (ЯВКА ТА ГОДИНИ)
 # ==========================================
 class AttendanceUpdate(BaseModel):
-    """Використовується для оновлення конкретного працівника"""
     is_present: bool
     hours: int = Field(default=0, ge=0, le=24)
     minutes: int = Field(default=0, ge=0, le=59)
-    absence_reason: Optional[str] = None  # 🔥 Для Директора (лікарняний, відпустка тощо)
+    absence_reason: str | None = None  # 🔥 ФІКС: Тепер бекенд не буде сваритися на null
 
 class AttendanceItem(AttendanceUpdate):
     """Використовується для масової синхронізації"""
