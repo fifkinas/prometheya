@@ -46,6 +46,11 @@ export default function MobileAuth() {
             return <Navigate to="/director" replace />;
         }
 
+        if (role === 'hr') {
+            return <Navigate to="/hr-dashboard" replace />;
+        }
+
+
         return (
             <div className="mobile-container dashboard-view flex-col-gap-15">
                 {printLogic.isPrintModalOpen && (

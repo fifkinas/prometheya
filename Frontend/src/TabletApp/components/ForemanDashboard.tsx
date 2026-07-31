@@ -41,8 +41,8 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
     };
 
     return (
-        <div style={{ display: 'flex', justifyContent: 'center', width: '100%', minHeight: '100vh', backgroundColor: '#000', fontFamily: 'system-ui, sans-serif' }}>
-            <div className="fade-in-up" style={{ margin: '0 auto', maxWidth: '700px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', width: '100vw', maxWidth: '100%', overflowX: 'hidden', minHeight: '100vh', backgroundColor: '#000', fontFamily: 'system-ui, sans-serif' }}>
+            <div className="fade-in-up" style={{ margin: '0 auto', maxWidth: '700px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflowX: 'hidden' }}>
                 <ConfirmModal modalConfig={state.modalConfig} setModalConfig={actions.setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(

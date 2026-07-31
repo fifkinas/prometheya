@@ -111,9 +111,9 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 <div className="metric-card"><span className="metric-title">За тиждень (7 дн)</span><h2 className="metric-value days7">{analytics?.global_trends.last_7_days || 0}<span>шт.</span></h2></div>
             </section>
 
-            <div className="panel" style={{ marginBottom: '20px' }}>
+            <div className="panel" style={{ marginBottom: '20px', minWidth: 0, overflow: 'hidden' }}>
                 <h2 className="panel-title" style={{ color: '#eab308' }}>📈 Динаміка виробництва по фазах (Сьогодні)</h2>
-                <div style={{ width: '100%', height: 260, marginTop: '15px' }}>
+                <div style={{ width: '100%', height: 260, marginTop: '15px', minWidth: 0 }}>
                     <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={phasesData}>
                             <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />

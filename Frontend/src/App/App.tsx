@@ -7,6 +7,7 @@ import ForemanDashboardDirect from '@/TabletApp/components/ForemanDashboardDirec
 import DirectorDashboard from '@/TabletApp/components/DirectorDashboard.tsx';
 import WarehouseApp from '@/TabletApp/components/WarehouseApp.tsx';
 import ShopDashboard from '@/TabletApp/components/ShopDashboard';
+import HRDashboardDirect from '@/TabletApp/components/HRDashboardDirect';
 
 export default function App() {
     return (
@@ -28,6 +29,7 @@ export default function App() {
                 <Route path="/director" element={<DirectorDashboard />} />
                 <Route path="/warehouse" element={<WarehouseApp />} />
                 <Route path="/tv" element={<ShopDashboard />} />
+                <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
             </Routes>
         </BrowserRouter>
     );

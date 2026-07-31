@@ -1,6 +1,5 @@
 export const ROLE_PRIORITY: Record<string, number> = {
-    'director': 1, 'super_admin': 2, 'shift_supervisor': 3, 'sub_admin': 4,
-    'group_leader': 5, 'product_engineer': 6, 'industrial_engineer': 7,
+    'director': 1, 'super_admin': 2, 'hr': 3, 'shift_supervisor': 4, 'sub_admin': 5,
     'senior_solderer': 8, 'senior_welder': 9, 'solderer': 10,
     'welder': 11, 'assembler': 12, 'preparator': 13,
     'feeder': 14, 'packer': 15, 'handyman': 16, 'trainee': 17, 'student': 18
@@ -8,8 +7,7 @@ export const ROLE_PRIORITY: Record<string, number> = {
 
 export const SPECIALIZATIONS = [
     { value: '', label: 'Без посади' }, { value: 'director', label: 'Директор' },
-    { value: 'super_admin', label: 'Керівник' }, { value: 'shift_supervisor', label: 'Керівник зміни' },
-    { value: 'sub_admin', label: 'Бригадир' }, { value: 'group_leader', label: 'Груп лідер' },
+    { value: 'super_admin', label: 'Керівник' }, { value: 'hr', label: 'HR-Менеджер' },
     { value: 'product_engineer', label: 'Продукт інженер' }, { value: 'industrial_engineer', label: 'Індастріал інженер' },
     { value: 'senior_solderer', label: 'Старший пайщик' }, { value: 'senior_welder', label: 'Старший сварщик' },
     { value: 'solderer', label: 'Пайщик' }, { value: 'welder', label: 'Сварщик' },
