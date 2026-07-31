@@ -5,10 +5,9 @@ from pydantic import BaseModel
 
 from database.config import get_db
 from database.models import Worker, Attendance, WorkLog, ProductionOrder, TaskType
-from core.schemas import AttendanceUpdate, WorkLogCreate
-from services import foreman_service
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
-from core.security import RequirePermission, Permission
+from services import foreman_service
+from core.security import RequirePermission, Permission, create_secure_token, verify_secure_token # 🔥 ІМПОРТ КРИПТОГРАФІЇ
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
@@ -34,7 +33,6 @@ class OrderResponse(BaseModel):
     description: Optional[str] = None
     model_config = {"from_attributes": True}
 
-
 @router.post("/request-auth")
 async def request_foreman_auth(payload: AuthRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     session_id = await foreman_service.process_auth_request(payload.foreman_code, payload.pin_code, db, background_tasks)
@@ -44,16 +42,22 @@ async def request_foreman_auth(payload: AuthRequest, background_tasks: Backgroun
 def check_auth_status(session_id: str, response: Response, db: Session = Depends(get_db)):
     status, worker = foreman_service.check_auth_session_status(session_id, db)
     if worker:
-        response.set_cookie(key="worker_code", value=worker.unique_code, httponly=True, secure=False, samesite="lax", max_age=21 * 24 * 60 * 60)
+        # 🔥 ВИДАЄМО ПІДПИСАНИЙ ТОКЕН ПРИ ЛОГІНІ НА ПЛАНШЕТІ
+        secure_token = create_secure_token(worker.unique_code)
+        response.set_cookie(key="worker_code", value=secure_token, httponly=True, secure=False, samesite="lax", max_age=21 * 24 * 60 * 60)
     return {"status": status}
 
 @router.get("/check-session")
 def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
     if not worker_code: return {"status": "error"}
-    worker = db.query(Worker).filter(Worker.unique_code == worker_code).first()
+
+    # 🔥 РОЗШИФРОВУЄМО КУКУ
+    target_code = verify_secure_token(worker_code)
+    if not target_code: return {"status": "error", "detail": "Підроблений або недійсний токен"}
+
+    worker = db.query(Worker).filter(Worker.unique_code == target_code).first()
     if not worker or worker.system_role not in ["sub_admin", "super_admin"]: return {"status": "error"}
 
-    # 🔥 ЖОРСТКА ПЕРЕВІРКА TELEGRAM: Якщо видалив чат, відмовляємо у вході!
     if not worker.tg_chat_id: return {"status": "error", "detail": "Telegram не прив'язано"}
 
     return {"status": "success", "worker_id": worker.unique_code, "role": worker.system_role}
@@ -65,8 +69,10 @@ def confirm_foreman_auth(session_id: str):
 
 @router.get("/workers", response_model=List[WorkerResponse])
 def get_foreman_workers(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
-    # 🔥 БЕРЕМО КОД З ХЕДЕРА, ЩОБ ПЛАНШЕТИ НЕ ПЛУТАЛИ БРИГАДИРІВ ЧЕРЕЗ COOKIE
-    target_code = admin_code or worker_code
+    target_code = admin_code
+    if not target_code and worker_code:
+        target_code = verify_secure_token(worker_code) # 🔥 РОЗШИФРОВУЄМО КУКУ
+
     if not target_code: return []
     foreman = db.query(Worker).filter(Worker.unique_code == target_code).first()
     if not foreman: return []
@@ -78,8 +84,10 @@ def get_active_orders(db: Session = Depends(get_db)):
 
 @router.get("/shift/current")
 def get_current_shift(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
-    # 🔥 ІЗОЛЯЦІЯ ЧЕРНОВИКІВ: Беремо конкретного бригадира
-    target_code = admin_code or worker_code
+    target_code = admin_code
+    if not target_code and worker_code:
+        target_code = verify_secure_token(worker_code) # 🔥 РОЗШИФРОВУЄМО КУКУ
+
     return foreman_service.get_or_create_shift(target_code, db)
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
@@ -87,14 +95,7 @@ def update_attendance(
         shift_id: int, worker_id: int, data: AttendanceUpdate,
         db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    # Дістаємо поточну відмітку з бази
-    attendance = db.query(Attendance).filter(
-        Attendance.shift_id == shift_id,
-        Attendance.worker_id == worker_id
-    ).first()
-
-    # 🔥 ЖОРСТКИЙ ФІКС ДЛЯ БУХГАЛТЕРІЇ:
-    # Якщо відсутній - примусово ставимо 0 годин і записуємо причину!
+    attendance = db.query(Attendance).filter(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id).first()
     final_hours = data.hours if data.is_present else 0
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
@@ -103,13 +104,9 @@ def update_attendance(
         attendance.is_present = data.is_present
         attendance.hours = final_hours
         attendance.minutes = final_minutes
-        attendance.absence_reason = final_reason # 🔥 Зберігаємо причину
+        attendance.absence_reason = final_reason
     else:
-        new_att = Attendance(
-            shift_id=shift_id, worker_id=worker_id,
-            is_present=data.is_present, hours=final_hours, minutes=final_minutes,
-            absence_reason=final_reason # 🔥 Зберігаємо причину
-        )
+        new_att = Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=final_hours, minutes=final_minutes, absence_reason=final_reason)
         db.add(new_att)
 
     db.commit()
@@ -117,15 +114,7 @@ def update_attendance(
 
 @router.post("/shift/{shift_id}/log")
 def add_work_log(shift_id: int, data: WorkLogCreate, db: Session = Depends(get_db)):
-    new_log = WorkLog(
-        shift_id=shift_id,
-        worker_id=data.worker_id,
-        battery_name=data.battery_name, # 🔥 ТУТ
-        task_type=TaskType(data.task_type),
-        amount=data.amount,
-        time_period=data.time_period,
-        is_defect=data.is_defect
-    )
+    new_log = WorkLog(shift_id=shift_id, worker_id=data.worker_id, battery_name=data.battery_name, task_type=TaskType(data.task_type), amount=data.amount, time_period=data.time_period, is_defect=data.is_defect)
     db.add(new_log)
     db.commit()
     db.refresh(new_log)
@@ -153,15 +142,11 @@ async def submit_complaint(
         shift_id: int, payload: ComplainRequest, background_tasks: BackgroundTasks,
         worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)
 ):
-    foreman_service.process_complaint(shift_id, worker_code, payload.text, db, background_tasks)
+    target_code = verify_secure_token(worker_code) if worker_code else None # 🔥 РОЗШИФРОВУЄМО КУКУ
+    foreman_service.process_complaint(shift_id, target_code, payload.text, db, background_tasks)
     return {"status": "success"}
 
 @router.post("/sync-shift")
-async def sync_offline_shift(
-        payload: SyncShiftRequest,
-        background_tasks: BackgroundTasks,
-        db: Session = Depends(get_db)
-):
-    """Ендпоінт для масового злиття офлайн-даних з планшета."""
+async def sync_offline_shift(payload: SyncShiftRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     foreman_service.process_offline_sync(payload, db, background_tasks)
     return {"status": "success"}

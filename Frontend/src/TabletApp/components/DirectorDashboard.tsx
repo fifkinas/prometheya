@@ -43,7 +43,6 @@ export default function DirectorDashboard() {
     const handleLogout = () => {
         if (window.confirm("🚪 Вийти з профілю?")) {
             logout();
-            navigate('/');
         }
     };
 

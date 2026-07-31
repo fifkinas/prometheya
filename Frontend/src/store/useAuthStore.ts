@@ -1,4 +1,3 @@
-// Шлях: Frontend/src/store/useAuthStore.ts
 import { create } from 'zustand';
 
 interface AuthState {
@@ -7,10 +6,8 @@ interface AuthState {
     role: string | null;
     hasTg: boolean;
     isAuthChecking: boolean;
-
-    // Екшени
     setAuthData: (data: Partial<AuthState>) => void;
-    logout: () => void;
+    logout: () => Promise<void>;
     checkSession: () => Promise<void>;
 }
 
@@ -25,10 +22,15 @@ export const useAuthStore = create<AuthState>((set) => ({
 
     logout: async () => {
         try {
+            // Видаляємо куку на сервері
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
-            set({ workerCode: null, workerName: null, role: null, hasTg: false });
-            window.location.href = '/';
+            // 🔥 ФІКС АВАРІЇ ПРИ ВИХОДІ:
+            // Ми більше НЕ робимо set({ workerCode: null }).
+            // Якщо його зробити, React миттєво перемалює сторінку, і вискочить червона помилка
+            // до того, як спрацює редірект.
+            // Просто жорстко перекидаємо на головну сторінку!
+            window.location.replace('/');
         }
     },
 
@@ -37,7 +39,6 @@ export const useAuthStore = create<AuthState>((set) => ({
         try {
             const res = await fetch(`/api/v1/auth/check?t=${Date.now()}`, { credentials: 'include' });
             const data = await res.json();
-
             if (res.ok && data.status === 'success') {
                 set({
                     workerCode: data.worker_id,
