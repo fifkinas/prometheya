@@ -25,14 +25,16 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         if (!selectedWorkerForAbsence || isSubmitting) return;
         setIsSubmitting(true);
         try {
+            // 🔥 ФІКС 1: Беремо ID зміни прямо зі стейту
             const currentShiftId = state.currentShiftId;
             if (!currentShiftId) throw new Error("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
 
+            // 🔥 ФІКС 2: Прямий fetch з обов'язковою передачею admin-code
             const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${selectedWorkerForAbsence.id}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
-                    'admin-code': foremanCode || '' // 🔥 Гарантуємо, що токен передається завжди
+                    'admin-code': foremanCode || ''
                 },
                 credentials: 'include',
                 body: JSON.stringify({
@@ -52,12 +54,12 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                 if (errData.detail && Array.isArray(errData.detail)) {
                     errorText = errData.detail.map((d: any) => `${d.loc?.join('->')}: ${d.msg}`).join(' | ');
                 }
-                // Якщо це звичайна текстова помилка (401, 403, 404)
+                // Якщо це звичайна текстова помилка
                 else if (errData.detail) {
                     errorText = errData.detail;
                 }
 
-                throw new Error(`Відмова сервера: ${errorText}`);
+                throw new Error(errorText);
             }
 
             setAbsenceModalOpen(false);
