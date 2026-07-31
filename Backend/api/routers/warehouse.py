@@ -7,6 +7,8 @@ from database.models import Material, MaterialTransaction, BatterySpec, Worker
 from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
 from core.security import RequirePermission, Permission
 
+from fastapi import BackgroundTasks
+from services.telegram_service import send_warehouse_confirmation
 from pydantic import BaseModel
 
 router = APIRouter(tags=["Warehouse"])
@@ -32,12 +34,16 @@ def create_material(data: MaterialCreate, db: Session = Depends(get_db), current
 # --- ПРИХІД / РУЧНЕ СПИСАННЯ ---
 
 @router.post("/transaction")
-def add_transaction(data: MaterialTxCreate, db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+def add_transaction(
+        data: MaterialTxCreate,
+        background_tasks: BackgroundTasks, # 🔥 ДОДАНО ДЛЯ ФОНОВОЇ ВІДПРАВКИ ТГ
+        db: Session = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
     mat = db.query(Material).filter(Material.id == data.material_id).first()
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
 
-    # Оновлюємо залишок на складі (якщо amount від'ємний - це списання, якщо додатній - прихід)
     mat.current_stock += data.amount
 
     tx = MaterialTransaction(
@@ -48,6 +54,15 @@ def add_transaction(data: MaterialTxCreate, db: Session = Depends(get_db), curre
     )
     db.add(tx)
     db.commit()
+    db.refresh(tx)
+
+    # 🔥 МАГІЯ ТЕЛЕГРАМУ: Якщо це видача і вказано бригадира
+    if data.tx_type == 'OUT' and data.target_foreman_id:
+        foreman = db.query(Worker).filter(Worker.id == data.target_foreman_id).first()
+        if foreman and foreman.tg_chat_id:
+            # Беремо abs(amount), бо при OUT воно від'ємне
+            background_tasks.add_task(send_warehouse_confirmation, foreman.tg_chat_id, tx.id, mat.name, abs(data.amount))
+
     return {"status": "success", "new_stock": mat.current_stock}
 
 # --- СПЕЦИФІКАЦІЇ (BOM) ---

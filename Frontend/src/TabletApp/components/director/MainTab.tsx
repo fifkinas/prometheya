@@ -4,6 +4,25 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import WorkerDossierModal from './WorkerDossierModal';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from './director.utils';
 
+// 🔥 BIGTECH FIX: Позбавляємося any на рівні пропсів
+interface MainTabProps {
+    data: {
+        liveShifts: any[];
+        analytics: any;
+        liveAttendance: any[];
+        workers: any[];
+        phasesData: any[];
+    };
+    adminCode: string;
+    loadData: () => void;
+    attDate: string;
+    setAttDate: (date: string) => void;
+    rateHigh: number;
+    setRateHigh: (rate: number) => void;
+    rateLow: number;
+    setRateLow: (rate: number) => void;
+}
+
 const ABSENCE_FILTERS = [
     { id: 'sick', label: '🏥 Лікарняні', color: '#60a5fa' },
     { id: 'vacation', label: '🌴 Відпустки', color: '#10b981' },
@@ -11,7 +30,7 @@ const ABSENCE_FILTERS = [
     { id: 'truancy', label: '🚫 Прогули', color: '#ef4444' }
 ];
 
-export default function MainTab({ data, adminCode, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: any) {
+export default function MainTab({ data, adminCode, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: MainTabProps) {
     const navigate = useNavigate();
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
@@ -19,7 +38,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [onlyWithPersonalRate] = useState(false);
 
-    // 🔥 НОВІ СТЕЙТИ: Деталізація та суб-фільтри
     const [showAbsenceReasons, setShowAbsenceReasons] = useState(false);
     const [activeAbsenceFilter, setActiveAbsenceFilter] = useState<string | null>(null);
 
@@ -31,6 +49,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
+    // 🔥 СТЕЛС-РЕЖИМ: Відділяємо прихованих працівників
     const hiddenWorkers = useMemo(() => workers.filter((w: any) => w.is_hidden), [workers]);
     const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, hiddenWorkers]);
 
@@ -41,26 +60,35 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         if (selectedSpec) res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
         if (onlyWithPersonalRate) res = res.filter((w: any) => w.hourly_rate > 0 || w.rate_solder > 0 || w.rate_weld > 0 || w.rate_assemble > 0);
 
-        // 🔥 ЛОГІКА ДЕТАЛІЗОВАНОГО ФІЛЬТРА ВІДСУТНОСТЕЙ
         if (showAbsenceReasons) {
             res = res.filter((w: any) => {
                 const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
                 if (!record || record.marks.length === 0) return false;
                 const latestMark = record.marks[0];
 
-                if (latestMark.is_present) return false; // Ховаємо присутніх, якщо увімкнена деталізація відсутностей
+                if (latestMark.is_present) return false;
                 if (activeAbsenceFilter) return latestMark.absence_reason === activeAbsenceFilter;
-
-                return true; // Показуємо всіх відсутніх, якщо конкретна причина не обрана
+                return true;
             });
         }
 
-        return res.sort((a: any, b: any) => (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99));
+        // 🔥 BIGTECH OPTIMIZATION: Map для миттєвого доступу (O(1)) до статусу конфлікту
+        const conflictMap = new Map(liveAttendance.map((la: any) => [la.worker_name, la.has_conflict]));
+
+        return res.sort((a: any, b: any) => {
+            const conflictA = conflictMap.get(a.full_name) ? 1 : 0;
+            const conflictB = conflictMap.get(b.full_name) ? 1 : 0;
+
+            // 1. КОНФЛІКТИ ЗАВЖДИ ЗВЕРХУ
+            if (conflictA !== conflictB) return conflictB - conflictA;
+
+            // 2. Потім сортуємо за пріоритетом посади
+            return (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99);
+        });
     }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, showAbsenceReasons, activeAbsenceFilter, liveAttendance]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
 
-    // 🔥 РОЗУМНІ БЕЙДЖІ
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
         if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">⏳ ОЧІКУВАННЯ</span>, marker: null };
@@ -71,7 +99,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         const isStandard = displayHours === 9 && displayMinutes === 0;
 
         if (!mark.is_present) {
-            // Якщо деталізація увімкнена І є причина — показуємо причину. Інакше просто "ВІДСУТНІЙ"
             if (showAbsenceReasons && mark.absence_reason) {
                 const reasonData = ABSENCE_FILTERS.find(f => f.id === mark.absence_reason);
                 return {
@@ -154,7 +181,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>👥 ПЕРСОНАЛ ТА ЯВКА</h2>
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
 
-                        {/* 🔥 ГОЛОВНИЙ ТУМБЛЕР ДЕТАЛІЗАЦІЇ */}
                         <div
                             style={{ display: 'flex', alignItems: 'center', gap: '8px', background: showAbsenceReasons ? 'rgba(234, 179, 8, 0.1)' : '#18181b', padding: '8px 16px', borderRadius: '10px', border: `1px solid ${showAbsenceReasons ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', transition: '0.2s' }}
                             onClick={() => { setShowAbsenceReasons(!showAbsenceReasons); setActiveAbsenceFilter(null); }}
@@ -171,7 +197,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     </div>
                 </div>
 
-                {/* 🔥 СУБ-ФІЛЬТРИ (З'являються тільки коли увімкнена деталізація) */}
                 {showAbsenceReasons && (
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', width: '100%', marginBottom: '20px', padding: '15px', background: '#121214', borderRadius: '12px', border: '1px dashed #3f3f46' }}>
                         <button onClick={() => setActiveAbsenceFilter(null)} style={{ background: activeAbsenceFilter === null ? '#3f3f46' : 'transparent', color: '#fff', border: '1px solid #3f3f46', padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Всі відсутні</button>
@@ -187,8 +212,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     ) : (
                         filteredActiveWorkers.map((w: any) => {
                             const { badge, marker } = getAttendanceStatus(w.full_name);
-
-                            // 🔥 ФІКС КОНФЛІКТІВ: Шукаємо запис в liveAttendance, щоб перевірити has_conflict
                             const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
                             const hasConflict = record?.has_conflict || false;
 
@@ -198,7 +221,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                                     className="worker-card"
                                     onClick={() => setSelectedWorker(w)}
                                     style={{
-                                        // 🔥 Якщо є конфлікт - фарбуємо в червоний!
                                         borderColor: hasConflict ? '#ef4444' : '#27272a',
                                         backgroundColor: hasConflict ? 'rgba(239, 68, 68, 0.1)' : '#09090b',
                                         boxShadow: hasConflict ? '0 0 15px rgba(239, 68, 68, 0.3)' : 'none',
@@ -217,9 +239,29 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         })
                     )}
                 </div>
+
+                {/* 🔥 СТЕЛС-РЕЖИМ (Видно тільки Директору) */}
+                {hiddenWorkers.length > 0 && (
+                    <div className="hidden-list-panel mt-10 border-t-2 border-dashed border-gray-800 pt-6">
+                        <h2 className="panel-title" style={{ color: '#ef4444', border: 'none' }}>👻 ПРИХОВАНИЙ ПЕРСОНАЛ (СТЕЛС-РЕЖИМ)</h2>
+                        <div className="workers-grid" style={{ opacity: 0.7 }}>
+                            {hiddenWorkers.map((w: any) => {
+                                const { badge } = getAttendanceStatus(w.full_name);
+                                return (
+                                    <div key={w.id} className="worker-card" onClick={() => setSelectedWorker(w)} style={{ borderStyle: 'dashed', borderColor: '#ef4444' }}>
+                                        <div className="w-name text-red-400">{shortenName(w.full_name)}</div>
+                                        <div className="w-bottom">
+                                            <div className="w-spec-wrapper"><span className="w-spec">{getRoleLabel(w.specialization)}</span></div>
+                                            <div style={{ flexShrink: 0 }}>{badge}</div>
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    </div>
+                )}
             </div>
 
-            {/* БЛОКИ СТАВОК ТА ОПОВІЩЕНЬ... (залишені без змін) */}
             <div className="panel" style={{ marginTop: '25px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
                     <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>💳 ГЛОБАЛЬНІ СТАВКИ (БАЗА ЗП)</h2>

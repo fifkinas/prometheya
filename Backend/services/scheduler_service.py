@@ -14,6 +14,7 @@ from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import generate_shift_report_buffer
 from services.gdrive_service import upload_excel_to_drive
+from sqlalchemy import func, case
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -406,6 +407,53 @@ async def auto_backup_database():
     except Exception as e:
         logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}")
 
+async def weekly_defect_report():
+    """Аналітика браку: відправляється щоп'ятниці о 18:30"""
+    logger.info("[АНАЛІТИКА] Запуск щотижневого аналізу браку...")
+    with SessionLocal() as db:
+        try:
+            # Беремо всі зміни за останні 7 днів
+            seven_days_ago = date.today() - timedelta(days=7)
+
+            # Рахуємо хороші деталі та брак по кожному працівнику
+            stats = db.query(
+                Worker.full_name,
+                func.sum(case((WorkLog.is_defect == False, WorkLog.amount), else_=0)).label('good'),
+                func.sum(case((WorkLog.is_defect == True, WorkLog.amount), else_=0)).label('bad')
+            ).join(
+                WorkLog, Worker.id == WorkLog.worker_id
+            ).join(
+                Shift, WorkLog.shift_id == Shift.id
+            ).filter(
+                Shift.date >= seven_days_ago
+            ).group_by(Worker.id).all()
+
+            alerts = []
+            for full_name, good, bad in stats:
+                good = good or 0
+                bad = bad or 0
+                total = good + bad
+
+                if total > 0:
+                    defect_rate = (bad / total) * 100
+                    # Якщо браку більше 5% — додаємо у "чорний список"
+                    if defect_rate >= 5.0 and bad > 0:
+                        alerts.append(f"⚠️ <b>{full_name}</b>: {defect_rate:.1f}% браку ({bad} шт. зіпсовано)")
+
+            # Якщо є порушники, відправляємо звіт
+            if alerts:
+                msg = "📉 <b>ЩОТИЖНЕВА АНАЛІТИКА БРАКУ</b>\n\nСпівробітники з найвищим відсотком браку за тиждень:\n\n"
+                msg += "\n".join(alerts)
+                msg += "\n\n<i>Зверніть увагу на ці показники при нарахуванні премій.</i>"
+
+                # Відправляємо тільки Директору (super_admin)
+                admins = db.query(Worker).filter(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)).all()
+                chat_ids = {a.tg_chat_id for a in admins}
+                await _notify_foremen(chat_ids, msg)
+
+        except Exception as e:
+            logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}")
+
 def start_scheduler():
     # 🔥 ОСЬ ВАШ ПЛАНУВАЛЬНИК: тільки 17:30, спам про конфлікти та експорт о 18:00
     scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
@@ -415,6 +463,7 @@ def start_scheduler():
     scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
     scheduler.add_job(analyze_stock_and_predict, CronTrigger(hour=8, minute=45))
     scheduler.add_job(auto_backup_database, CronTrigger(hour=4, minute=0))
+    scheduler.add_job(weekly_defect_report, CronTrigger(day_of_week='fri', hour=18, minute=30))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")

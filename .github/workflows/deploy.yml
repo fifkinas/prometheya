@@ -3,23 +3,48 @@ name: 🚀 Deploy Prometheya ERP (Prod)
 on:
   push:
     branches: [ "main" ]
-  workflow_dispatch: # Дозволяє запускати деплой вручну кнопкою з інтерфейсу GitHub
+  workflow_dispatch:
 
-# Захист від подвійних деплоїв (якщо запушити двічі підряд)
 concurrency:
   group: prod-deployment
   cancel-in-progress: true
 
 jobs:
+  # 🔥 НОВИЙ ЕТАП: Контроль якості (Перевіряємо типи перед деплоєм)
+  quality-control:
+    name: 🛡️ Code Quality Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 📦 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: './Frontend/package-lock.json'
+
+      - name: 🔨 Install Frontend Dependencies
+        working-directory: ./Frontend
+        run: npm ci
+
+      - name: 🔎 TypeScript Type Check (Strict)
+        working-directory: ./Frontend
+        # Перевіряємо типи. Якщо є хоч одна помилка - пайплайн зупиниться і деплой не відбудеться!
+        run: npx tsc --noEmit
+
+  # Деплой запускається ТІЛЬКИ якщо quality-control пройшов успішно (needs: quality-control)
   deploy:
     name: 🏭 Build & Deploy
+    needs: quality-control
     runs-on: [self-hosted, Linux, X64, prod]
 
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
         with:
-          clean: false # Для self-hosted runner'ов це економить час
+          clean: false
 
       - name: 🔐 Generate .env configuration
         run: |
@@ -27,7 +52,6 @@ jobs:
           echo "Збираємо бойовий .env із секретів GitHub..."
           echo "================================================="
           
-          # Динамічно створюємо .env файл, щоб паролі не світилися в коді
           echo "POSTGRES_USER=${{ secrets.POSTGRES_USER }}" > ./Backend/.env
           echo "POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}" >> ./Backend/.env
           echo "POSTGRES_DB=${{ secrets.POSTGRES_DB }}" >> ./Backend/.env
@@ -36,11 +60,9 @@ jobs:
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
           
-          # Апаратні конфігурації для USB-принтерів етикеток (Godex)
           echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
           echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
           
-          # Захищаємо файл на рівні ОС Linux
           chmod 600 ./Backend/.env
 
       - name: 🔑 Inject Google Drive Tokens (token.json & credentials.json)
@@ -49,7 +71,6 @@ jobs:
           echo "Відновлюємо ключі доступу до Google Диску..."
           echo "================================================="
           
-          # Використовуємо EOF, щоб JSON не поламався через лапки чи переноси рядків
           cat << 'EOF' > ./Backend/token.json
           ${{ secrets.GDRIVE_TOKEN_JSON }}
           EOF
@@ -66,13 +87,8 @@ jobs:
           echo "Очищення старих контейнерів та запуск нових..."
           echo "================================================="
           
-          # 1. Зупиняємо поточні контейнери для уникнення помилки Conflict Name
           docker compose down --remove-orphans
-          
-          # 2. Примусове видалення "привидів" (сміттєзбирач на випадок мертвого зависання)
           docker rm -f prometheya_postgres prometheya_backend prometheya_bot prometheya_frontend prometheya_redis 2>/dev/null || true
-          
-          # 3. Збираємо і піднімаємо свіжі контейнери
           docker compose up -d --build
 
       - name: 🩺 Health Check (Перевірка здоров'я)
@@ -80,17 +96,16 @@ jobs:
           echo "Чекаємо 10 секунд на запуск сервісів..."
           sleep 10
           
-          # Перевіряємо, чи не впав бекенд після деплою
           if [ $(docker inspect -f '{{.State.Running}}' prometheya_backend) = "true" ]; then
             echo "✅ Backend працює стабільно!"
           else
             echo "❌ ФАТАЛЬНО: Backend впав після оновлення!"
             echo "Ось останні 50 рядків логів для дебагу:"
             docker logs prometheya_backend --tail 50
-            exit 1 # Змушує GitHub Actions показати червоний хрестик
+            exit 1 
           fi
 
       - name: 🧹 Clean up Docker space
         run: |
-          echo "Видаляємо старі завислі образи (щоб не забивати пам'ять)..."
+          echo "Видаляємо старі завислі образи..."
           docker image prune -f

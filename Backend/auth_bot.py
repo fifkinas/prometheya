@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database.models import Worker, Shift
 from core.logger import logger
 from services.broadcast_service import play_factory_announcement
+from database.models import MaterialTransaction
 
 # ==========================================
 # ⚙️ ІНІЦІАЛІЗАЦІЯ ТА КОНФІГУРАЦІЯ
@@ -340,6 +341,37 @@ def process_pin_step(message):
     except Exception as e:
         logger.error(f"[BOT] Загальна помилка кроку PIN: {e}")
         bot.send_message(message.chat.id, "⚠️ Системна помилка.")
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith('confirm_tx_'))
+def callback_confirm_tx(call):
+    """Бригадир натиснув 'Я отримав матеріал'"""
+    try:
+        tx_id = int(call.data.split('_')[2])
+
+        with BotSessionLocal() as db:
+            tx = db.query(MaterialTransaction).filter(MaterialTransaction.id == tx_id).first()
+            if not tx:
+                bot.answer_callback_query(call.id, "⚠️ Транзакцію не знайдено.", show_alert=True)
+                return
+
+            # Ставимо печатку в БД
+            if not tx.comment or "[ПІДТВЕРДЖЕНО]" not in tx.comment:
+                tx.comment = f"[ПІДТВЕРДЖЕНО] {tx.comment or ''}"
+                db.commit()
+
+            # Редагуємо повідомлення в ТГ (прибираємо кнопку і ставимо галочку)
+            original_text = call.message.html_text if call.message.html_text else call.message.text
+            bot.edit_message_text(
+                chat_id=call.message.chat.id,
+                message_id=call.message.message_id,
+                text=original_text + "\n\n✅ <b>ВИ ПІДТВЕРДИЛИ ОТРИМАННЯ!</b>",
+                parse_mode="HTML"
+            )
+            bot.answer_callback_query(call.id, "✅ Успішно підтверджено!")
+
+    except Exception as e:
+        logger.error(f"[BOT] Помилка підтвердження складу: {e}")
+        bot.answer_callback_query(call.id, "⚠️ Виникла помилка.")
 
 if __name__ == "__main__":
     logger.info("[BOT] Бот авторизації та сповіщень запущений...")

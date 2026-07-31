@@ -117,6 +117,7 @@ class MaterialTxCreate(BaseModel):
     amount: float # Скільки додали або відняли (може бути від'ємним)
     tx_type: str  # 'IN', 'OUT', 'AUTO_SPEND'
     comment: Optional[str] = None
+    target_foreman_id: Optional[int] = None # 🔥 КОМУ ВИДАЄМО
 
 class BatterySpecCreate(BaseModel):
     battery_name: str

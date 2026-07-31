@@ -1,38 +1,28 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { directorApi } from '@/api/director.api';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import './DirectorDashboard.scss';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
+import '@/TabletApp/components/DirectorDashboard.scss';
 
-import MainTab from './director/MainTab';
-import WarehouseTab from './director/WarehouseTab';
+import MainTab from '@/TabletApp/components/director/MainTab';
+import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
+import HRTab from '@/TabletApp/components/director/HRTab'; // 🔥 Додано імпорт HR-Календаря
 
 export default function DirectorDashboard() {
     const navigate = useNavigate();
-    const [adminCode, setAdminCode] = useState<string | null>(null);
-    const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
 
-    const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse'>('director_active_tab', 'main');
+    // Глобальний стан авторизації (Zustand)
+    const { workerCode: adminCode, role, hasTg, isAuthChecking, checkSession, logout } = useAuthStore();
+
+    // 🔥 Додано 'hr' у типи вкладок
+    const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse' | 'hr'>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
-    // Всі дані лежать тут, щоб не робити 100 стейтів
-    // 🔥 ФИКС ТИПОВ ДЛЯ TYPESCRIPT
-    const [dashboardData, setDashboardData] = useState<any>({
-        liveShifts: [],
-        analytics: {
-            global_trends: { today: 0, last_3_days: 0, last_7_days: 0 },
-            worker_totals: {},
-            print_matrix: []
-        },
-        liveAttendance: [],
-        workers: [],
-        phasesData: [],
-        materials: [],
-        specs: []
-    });
+    // Чистий імпорт даних через наш хук
+    const { data: dashboardData, isLoading: isDataLoading, isError, refetch: loadData } = useDirectorData(adminCode, attDate);
 
+    // Локальні стейти для модалки зарплати
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
     const [salaryEnd, setSalaryEnd] = useState<string>('');
@@ -43,69 +33,50 @@ export default function DirectorDashboard() {
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
 
     useEffect(() => {
-        fetch(`/api/v1/auth/check?t=${Date.now()}`, { credentials: 'include', cache: 'no-store' })
-            .then(res => res.json())
-            .then(data => {
-                if (data.status === 'success' && data.role === 'super_admin') {
-                    if (!data.has_tg) return window.location.href = "https://t.me/prometeya_auth_Bot";
-                    setAdminCode(data.worker_id);
-                } else navigate('/');
-            })
-            .catch(() => navigate('/'))
-            .finally(() => setIsCheckingAuth(false));
-    }, [navigate]);
+        checkSession().then(() => {
+            if (role !== 'super_admin') navigate('/');
+            else if (!hasTg) window.location.href = "https://t.me/prometeya_auth_Bot";
+        });
+    }, [checkSession, role, hasTg, navigate]);
 
-    const loadData = useCallback(async () => {
-        if (!adminCode) return;
-        try {
-            const [shiftsRes, analyticsRes, attRes, workersRes, phasesRes, matRes, specRes] = await Promise.all([
-                directorApi.getLiveShifts(adminCode), directorApi.getAnalytics(adminCode),
-                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
-                fetch(`/api/v1/admin/leaderboard`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
-                directorApi.getPhasesAnalytics ? directorApi.getPhasesAnalytics(adminCode).catch(() => ({ status: 'error', data: [] })) : Promise.resolve({status: 'error', data: []}),
-                fetch(`/api/v1/director/materials`, { headers: { 'admin-code': adminCode } }).then(r => r.json()).catch(() => []),
-                fetch(`/api/v1/director/specs`, { headers: { 'admin-code': adminCode } }).then(r => r.json()).catch(() => ({ data: [] }))
-            ]);
-
-            setDashboardData({
-                liveShifts: shiftsRes.status === 'success' ? shiftsRes.data : [],
-                analytics: analyticsRes.status === 'success' ? analyticsRes : null,
-                liveAttendance: attRes.status === 'success' ? (attRes.data || []) : [],
-                workers: workersRes.status === 'success' ? (workersRes.data || []) : [],
-                phasesData: phasesRes.status === 'success' ? (phasesRes.data || []) : [],
-                materials: Array.isArray(matRes) ? matRes : [],
-                specs: specRes?.status === 'success' ? (specRes.data || []) : []
-            });
-            setError(null);
-        } catch (e) { setError("Втрачено зв'язок із сервером."); }
-        finally { setIsLoading(false); }
-    }, [adminCode, attDate]);
-
-    useEffect(() => {
-        if (adminCode) { setIsLoading(true); loadData(); const interval = setInterval(loadData, 15000); return () => clearInterval(interval); }
-    }, [adminCode, loadData]);
-
-    const handleLogout = async () => {
-        if (window.confirm("🚪 Вийти?")) { await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' }); window.location.href = '/'; }
+    const handleLogout = () => {
+        if (window.confirm("🚪 Вийти з профілю?")) {
+            logout();
+            navigate('/');
+        }
     };
 
     const downloadSalaryReport = async () => {
-        setSalaryError(null); if (!salaryStart || !salaryEnd) return setSalaryError("Оберіть дати!");
+        setSalaryError(null);
+        if (!salaryStart || !salaryEnd) return setSalaryError("Оберіть дати!");
         setIsDownloading(true);
         try {
             const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, { headers: { 'admin-code': adminCode! } });
             if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Немає закритих змін.`);
+
             const url = window.URL.createObjectURL(await res.blob());
-            const link = document.createElement('a'); link.href = url; link.download = `Salary_${salaryStart}_to_${salaryEnd}.xlsx`;
-            document.body.appendChild(link); link.click(); link.remove(); setShowSalaryModal(false);
-        } catch (e: any) { setSalaryError(`❌ ${e.message}`); } finally { setIsDownloading(false); }
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `Salary_${salaryStart}_to_${salaryEnd}.xlsx`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.URL.revokeObjectURL(url);
+            setShowSalaryModal(false);
+        } catch (e: any) {
+            setSalaryError(`❌ ${e.message}`);
+        } finally {
+            setIsDownloading(false);
+        }
     };
 
-    if (isCheckingAuth || isLoading) return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
+    if (isAuthChecking || (isDataLoading && !dashboardData)) {
+        return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
+    }
 
     return (
         <div className="director-container">
-            {/* МОДАЛКА ЗАРПЛАТИ (Глобальна) */}
+            {/* МОДАЛКА ЗАРПЛАТИ */}
             {showSalaryModal && (
                 <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
                     <div className="modal-content" style={{textAlign: 'center', border: '1px solid #10b981'}} onClick={e => e.stopPropagation()}>
@@ -131,16 +102,20 @@ export default function DirectorDashboard() {
             </header>
 
             {/* ВКЛАДКИ */}
-            <div style={{ display: 'flex', gap: '10px', padding: '0 25px 20px 25px', borderBottom: '1px solid #27272a', marginBottom: '25px' }}>
-                <button onClick={() => setActiveTab('main')} style={{ background: activeTab === 'main' ? '#eab308' : '#18181b', color: activeTab === 'main' ? '#000' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s' }}>📊 Головна</button>
-                <button onClick={() => setActiveTab('warehouse')} style={{ background: activeTab === 'warehouse' ? '#3b82f6' : '#18181b', color: activeTab === 'warehouse' ? '#fff' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s' }}>📦 Склад (WMS)</button>
+            <div style={{ display: 'flex', gap: '10px', padding: '0 25px 20px 25px', borderBottom: '1px solid #27272a', marginBottom: '25px', overflowX: 'auto' }}>
+                <button onClick={() => setActiveTab('main')} style={{ background: activeTab === 'main' ? '#eab308' : '#18181b', color: activeTab === 'main' ? '#000' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📊 Головна</button>
+                <button onClick={() => setActiveTab('warehouse')} style={{ background: activeTab === 'warehouse' ? '#3b82f6' : '#18181b', color: activeTab === 'warehouse' ? '#fff' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📦 Склад (WMS)</button>
+                {/* 🔥 Додана кнопка HR-Календаря */}
+                <button onClick={() => setActiveTab('hr')} style={{ background: activeTab === 'hr' ? '#8b5cf6' : '#18181b', color: activeTab === 'hr' ? '#fff' : '#a1a1aa', border: '1px solid #3f3f46', padding: '12px 25px', borderRadius: '12px', fontSize: '1.1rem', fontWeight: 'bold', cursor: 'pointer', transition: '0.2s', whiteSpace: 'nowrap' }}>📅 HR-Календар</button>
             </div>
 
-            {error && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px', fontWeight: 'bold' }}>⚠️ {error}</div>}
+            {isError && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px', fontWeight: 'bold' }}>⚠️ Втрачено зв'язок із сервером.</div>}
 
             {/* РЕНДЕР АКТИВНОЇ ВКЛАДКИ */}
-            {activeTab === 'main' && <MainTab data={dashboardData} adminCode={adminCode} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
-            {activeTab === 'warehouse' && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} adminCode={adminCode} loadData={loadData} />}
+            {activeTab === 'main' && dashboardData && <MainTab data={dashboardData} adminCode={adminCode!} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
+            {activeTab === 'warehouse' && dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} adminCode={adminCode!} loadData={loadData} />}
+            {/* 🔥 Рендер HR-Календаря */}
+            {activeTab === 'hr' && dashboardData && <HRTab data={dashboardData} />}
         </div>
     );
 }

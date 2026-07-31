@@ -117,3 +117,26 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
                     await client.post(tg_api_url, json={"chat_id": admin.tg_chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
                 except Exception as e:
                     logger.error(f"[TG ERROR] {e}")
+
+async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: str, amount: float):
+    if not BOT_TOKEN or not chat_id: return
+
+    message = (
+        f"📦 <b>ЗАПИТ ЗІ СКЛАДУ</b>\n\n"
+        f"Комірник щойно видав вам:\n"
+        f"<b>{amount} {material_name}</b>\n\n"
+        f"Будь ласка, натисніть кнопку нижче, щоб підтвердити отримання."
+    )
+
+    reply_markup = {
+        "inline_keyboard": [[{"text": "✅ Я отримав матеріал", "callback_data": f"confirm_tx_{tx_id}"}]]
+    }
+
+    tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        try:
+            res = await client.post(tg_api_url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
+            res.raise_for_status()
+        except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
+        except Exception as e: logger.error(f"[TG ERROR] Помилка відправки складського запиту: {e}")

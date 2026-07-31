@@ -68,7 +68,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
             format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
             format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
-            # 🔥 НОВЕ: М'який жовтий формат для нестандартних годин
+            # 🔥 М'який жовтий формат для нестандартних годин
             format_warn_time = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C6500', 'bg_color': '#FFF2CC', 'bold': True})
 
             max_col_idx = len(df_att.columns) - 1
@@ -83,21 +83,47 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             last_row_idx = len(att_data) + 2
 
-            # Підсвітка ТАК / НІ
+            # 🔥 ПІДСВІТКА ТАК / НІ (Усе, що не "Так", буде червоним, включаючи лікарняні)
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '!=', 'value': '"Так"', 'format': format_no})
 
+            # 🔥 Умовне форматування для годин (Жовтий колір для відхилень)
             ws_att.conditional_format(f'D3:D{last_row_idx}', {
                 'type': 'formula',
                 'criteria': '=AND(D3<>"9 год", D3<>"-", D3<>"")',
                 'format': format_warn_time
             })
 
+            # ==========================================
+            # 🔥 ВІДНОВЛЕНИЙ БЛОК ПІДСУМКІВ
+            # ==========================================
+            spec_counts = {}
+            for row in att_data:
+                if row.get('Явка') == 'Так':
+                    sp = row.get('Спеціалізація', '')
+                    spec_counts[sp] = spec_counts.get(sp, 0) + 1
+
+            sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
+
+            # Відступаємо один рядок від кінця таблиці
+            current_row = last_row_idx + 2
+            ws_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
+            current_row += 1
+
+            for sp, count in sorted_spec_counts:
+                ws_att.write(current_row - 1, 0, sp, cell_left)
+                ws_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
+                current_row += 1
+
+            # Оновлюємо зону друку, щоб вона охоплювала підсумки
+            ws_att.print_area(0, 0, current_row - 1, max_col_idx)
+
+            # Налаштування сторінки
             ws_att.set_paper(1) # Letter (1)
-            ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25) # Custom Margins 0.25"
-            ws_att.center_horizontally() # Відступи по центру
+            ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)
+            ws_att.center_horizontally()
             ws_att.center_vertically()
-            ws_att.fit_to_pages(1, 1) # Fit All Rows on One Page
+            ws_att.fit_to_pages(1, 1)
 
         # --- ЛИСТ "ВИРОБІТОК" ---
         if not df_log.empty:
@@ -114,12 +140,11 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             ws_log.print_area(0, 0, len(log_data) + 1, max_col_idx_log)
 
-            # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ ВИРОБІТКУ (ЯК НА СКРІНШОТІ)
-            ws_log.set_paper(1) # Letter (1)
-            ws_log.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25) # Custom Margins 0.25"
-            ws_log.center_horizontally() # Відступи по центру
+            ws_log.set_paper(1)
+            ws_log.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)
+            ws_log.center_horizontally()
             ws_log.center_vertically()
-            ws_log.fit_to_pages(1, 1) # Fit All Rows on One Page
+            ws_log.fit_to_pages(1, 1)
 
     output.seek(0)
     return output
@@ -208,8 +233,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
 
     worksheet.print_area(0, 0, row_idx - 1, 6)
 
-    # 🔥 ІДЕАЛЬНІ НАЛАШТУВАННЯ ДРУКУ ДЛЯ КОРПОРАТИВНОГО ЗВІТУ
-    worksheet.set_paper(1) # Letter (1)
+    worksheet.set_paper(1)
     worksheet.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)
     worksheet.center_horizontally()
     worksheet.center_vertically()

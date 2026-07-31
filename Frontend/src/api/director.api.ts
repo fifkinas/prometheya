@@ -107,8 +107,8 @@ export const directorApi = {
     createMaterial: (adminCode: string, name: string, unit: string, initialStock: number) =>
         api.post('/api/v1/director/materials', { name, unit, initial_stock: initialStock }, getHeaders(adminCode)),
 
-    addTransaction: (adminCode: string, materialId: number, amount: number, type: 'IN' | 'OUT', comment: string) =>
-        api.post('/api/v1/director/transaction', { material_id: materialId, amount, tx_type: type, comment }, getHeaders(adminCode)),
+    addTransaction: (adminCode: string, materialId: number, amount: number, type: 'IN' | 'OUT', comment: string, targetForemanId?: number) =>
+        api.post('/api/v1/director/transaction', { material_id: materialId, amount, tx_type: type, comment, target_foreman_id: targetForemanId }, getHeaders(adminCode)),
 
     getSpecs: async (adminCode: string): Promise<BatterySpec[]> => {
         // Бекенд віддає обгортку: { status: 'success', data: [...] }
