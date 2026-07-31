@@ -91,10 +91,10 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             # 🔥 ПІДСВІТКА КОЛЬОРАМИ
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🏥 Лікарняний"', 'format': format_sick})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🌴 Відпустка"', 'format': format_vacation})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🏠 Відгул / За свій рахунок"', 'format': format_personal})
-            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"🚫 Прогул"', 'format': format_truancy})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Лікарняний"', 'format': format_sick})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Відпустка"', 'format': format_vacation})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Відгул / За свій рахунок"', 'format': format_personal})
+            ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Прогул"', 'format': format_truancy})
             # Фолбек для звичайного "Ні"
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
@@ -212,7 +212,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
         worksheet.set_column(col, col, width)
 
     # --- ДАНІ ---
-    phases_map = {"MORNING": "☀️ Ранок", "AFTERNOON": "🌤 День", "EVENING": "🌙 Вечір"}
+    phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
 
     row_idx = 3
     for i, log in enumerate(log_data, 1):
@@ -224,7 +224,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
         amount = log.get("Кількість", log.get("amount", 0))
         is_defect = log.get("Брак", log.get("is_defect", False))
 
-        status_text = "❌ БРАК" if is_defect else "✅ НОРМА"
+        status_text = "БРАК" if is_defect else "НОРМА"
 
         z_c = z_center_1 if i % 2 != 0 else z_center_2
         z_l = z_left_1 if i % 2 != 0 else z_left_2

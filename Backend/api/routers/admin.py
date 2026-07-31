@@ -256,15 +256,14 @@ async def export_daily_shift(target_date: date, db: Session = Depends(get_db), c
     log_data = list(consolidated_logs.values())
 
     att_data = []
-    reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 Відгул / За свій рахунок', 'truancy': '🚫 Прогул'}
+    reason_map = {'sick': 'Лікарняний', 'vacation': 'Відпустка', 'personal': 'Відгул / За свій рахунок', 'truancy': 'Прогул'}
 
     for wid, data in consolidated_att.items():
-        # 🔥 Якщо присутній — Так, якщо ні — підставляємо текст причини
         if data["is_present"]:
             presence_status = "Так"
         else:
             db_reason = data.get("absence_reason")
-            presence_status = reason_map.get(db_reason, "🚫 Прогул") # За замовчуванням Прогул, якщо причина невідома
+            presence_status = reason_map.get(db_reason, "Прогул")
 
         att_data.append({
             "Працівник": data["Працівник"],

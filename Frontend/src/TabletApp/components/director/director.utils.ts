@@ -21,7 +21,7 @@ export const SPECIALIZATIONS = [
 
 export const REASON_LABELS: Record<string, string> = {
     'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка',
-    'personal': 'Відгул / За свій рахунок', 'truancy': '🚫 Прогул'
+    'personal': 'Відгул', 'truancy': '🚫 Прогул'
 };
 
 export const normalizeRoleKey = (dbVal: string | null | undefined) => {
@@ -46,10 +46,11 @@ export const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
+// 🔥 ЖОРСТКЕ СКОРОЧЕННЯ ІМЕН (Бражник Станіслав -> Бражник С.)
 export const shortenName = (fullName: string) => {
     if (!fullName) return '';
     const parts = fullName.trim().split(/\s+/);
     if (parts.length === 1) return parts[0];
-    if (parts.length === 2) return `${parts[0]} ${parts[1]}`;
-    return `${parts[0]} ${parts[1]} ${parts[2][0]}.`;
+    if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
+    return `${parts[0]} ${parts[1][0]}. ${parts[2][0]}.`;
 };

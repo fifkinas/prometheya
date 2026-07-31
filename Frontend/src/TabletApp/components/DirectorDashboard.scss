@@ -99,7 +99,7 @@ html:has(.director-container) #root {
 }
 
 /* =========================================
-   ПАНЕЛІ
+   ПАНЕЛІ ТА СПИСКИ (СТАТУСИ БРИГАДИРІВ)
    ========================================= */
 .dense-grid {
   display: grid;
@@ -126,16 +126,70 @@ html:has(.director-container) #root {
   }
 }
 
-.shift-list, .matrix-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; padding-right: 8px; }
-.dense-item { display: flex; justify-content: space-between; align-items: center; background: var(--dir-bg-card); padding: 12px 16px; border-radius: 8px; border: 1px solid var(--dir-border-subtle); transition: 0.2s; &:hover { border-color: var(--dir-border-strong); } }
-.name { font-size: 1rem; font-weight: bold; color: #fff; margin-bottom: 4px; text-transform: uppercase; }
+.shift-list, .matrix-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+
+/* 🔥 ФІКС ДЛЯ СПИСКІВ: Захист від розтягування бейджами */
+.dense-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: var(--dir-bg-card);
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--dir-border-subtle);
+  transition: 0.2s;
+  gap: 10px;
+  overflow: hidden; /* Залізобетонно */
+
+  &:hover { border-color: var(--dir-border-strong); }
+
+  /* Лівий блок з іменем - стискається, якщо треба */
+  > div:first-child {
+    min-width: 0; /* Дозволяє flex-елементу звужуватись */
+    overflow: hidden;
+    flex: 1;
+  }
+
+  /* Правий блок з бейджем - не стискається */
+  > div:last-child {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+}
+
+/* Обрізка довгих імен у списках */
+.name {
+  font-size: 1rem;
+  font-weight: bold;
+  color: #fff;
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subtext {
+  font-size: 0.85rem;
+  color: var(--dir-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* =========================================
-   СІТКА ПРАЦІВНИКІВ (БІЛЬШЕ ПОВІТРЯ)
+   СІТКА ПРАЦІВНИКІВ
    ========================================= */
 .workers-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
   max-height: 65vh;
   overflow-y: auto;
@@ -147,15 +201,16 @@ html:has(.director-container) #root {
 
 .worker-card {
   background: var(--dir-bg-card);
-  padding: 18px;
+  padding: 16px;
   border-radius: 12px;
   border: 1px solid var(--dir-border-subtle);
   display: flex;
   flex-direction: column;
   min-height: 110px;
-  gap: 12px;
   transition: transform 0.2s ease, border-color 0.2s ease;
   cursor: pointer;
+
+  /* 🔥 ЖОРСТКИЙ ФІКС КАРТКИ */
   min-width: 0;
   overflow: hidden;
 
@@ -168,10 +223,11 @@ html:has(.director-container) #root {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 8px; /* Зменшили gap */
-    /* 🔥 ЖОРСТКИЙ ФІКС: Не даємо розірвати шапку */
+    gap: 8px;
     flex-wrap: nowrap;
     width: 100%;
+    min-width: 0;
+    margin-bottom: 12px;
   }
 
   .w-name {
@@ -180,45 +236,81 @@ html:has(.director-container) #root {
     color: var(--dir-text-primary);
     margin: 0;
     line-height: 1.2;
-    /* 🔥 ЖОРСТКИЙ ФІКС: Обрізаємо довгі імена трьома крапками, якщо вони не влазять */
+    /* 🔥 Обрізка імені крапками */
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    flex: 1; /* Дозволяємо імені займати вільний простір, але не більше */
+    flex: 1;
+    min-width: 0;
   }
 
+  /* 🔥 ФІКС НИЗУ: Тепер все строго в стовпчик і зліва */
   .w-bottom {
     display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: flex-start;
     margin-top: auto;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
   }
 
   .w-spec-wrapper {
     display: flex;
     flex-direction: column;
-    gap: 6px; /* 🔥 ФІКС: Розліпили "Посада" і "Відмітив:" */
+    gap: 4px;
+    width: 100%;
+    overflow: hidden;
   }
 
-  .w-spec { font-size: 0.75rem; color: var(--dir-text-secondary); font-weight: 700; text-transform: uppercase; }
-  .w-marker { font-size: 0.7rem; color: #71717a; font-weight: 500; }
+  .w-spec {
+    font-size: 0.75rem;
+    color: var(--dir-text-secondary);
+    font-weight: 700;
+    text-transform: uppercase;
+    /* Обрізка посади, якщо задовга */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    width: 100%;
+  }
+
+  .w-marker {
+    font-size: 0.7rem;
+    color: #71717a;
+    font-weight: 500;
+    /* Обрізка "Відмітив...", якщо задовге */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    width: 100%;
+  }
 }
 
+/* 🔥 ФІКС БЕЙДЖІВ */
 .badge {
-  padding: 4px 6px; /* Зробили меншими відступи */
+  padding: 4px 8px;
   border-radius: 6px;
   font-weight: 800;
-  font-size: 0.65rem; /* Менший шрифт */
+  font-size: 0.65rem;
   text-transform: uppercase;
   text-align: center;
-  white-space: normal;
-  max-width: 85px; /* Жорсткий ліміт ширини */
-  flex-shrink: 0; /* Бейдж не стискається, стискається ім'я */
-  word-break: break-word;
+
+  /* ЖОРСТКО забороняємо розриватися на кілька рядків */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  max-width: 105px; /* Ліміт ширини, щоб не розпирало картку */
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  line-height: 1.1;
+  line-height: 1.2;
 }
 
 .badge.success { background: rgba(16,185,129,0.15); color: #10b981; border: 1px solid #10b981; }
@@ -236,17 +328,14 @@ html:has(.director-container) #root {
 .modal-input:focus { border-color: var(--dir-accent-yellow); }
 .modal-label { font-size: 0.7rem; color: var(--dir-text-secondary); font-weight: 800; text-transform: uppercase; margin-bottom: 6px; display: block; letter-spacing: 0.5px; }
 
-/* 🔥 МОБІЛЬНА АДАПТАЦІЯ (ТЕЛЕФОНИ) */
+/* МОБІЛЬНА АДАПТАЦІЯ */
 @media (max-width: 768px) {
   .director-container { padding: 12px; }
   .director-header { flex-direction: column; align-items: stretch; gap: 16px; margin-bottom: 16px; }
   .director-header .title-block { text-align: center; margin-bottom: 8px; }
   .director-header div[style*="display: flex"] { width: 100%; flex-direction: column; .nav-btn { width: 100%; padding: 14px; } }
-
   .panel { padding: 16px; border-radius: 12px; }
   .dense-grid { grid-template-columns: 1fr; gap: 16px; }
   .metrics-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
-
-  /* Картки на телефоні стають в одну колонку */
   .workers-grid { grid-template-columns: 1fr; gap: 12px; }
 }

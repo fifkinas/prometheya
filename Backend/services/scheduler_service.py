@@ -12,12 +12,13 @@ from database.config import SessionLocal
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
-from services.excel_service import generate_shift_report_buffer
+from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
 from services.gdrive_service import upload_excel_to_drive
 from sqlalchemy import func, case
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
+GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
@@ -226,18 +227,17 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             log_data = list(consolidated_logs.values())
 
             att_data = []
-            reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 Відгул / За свій рахунок', 'truancy': '🚫 Прогул'}
+            reason_map = {'sick': 'Лікарняний', 'vacation': 'Відпустка', 'personal': 'Відгул / За свій рахунок', 'truancy': 'Прогул'}
             for wid, data in consolidated_att.items():
                 time_str = f"{data['hours']} год"
                 if data['minutes'] > 0: time_str += f" {data['minutes']} хв"
                 if not data["is_present"]: time_str = "-"
 
-                # 🔥 ПІДМІНА ТЕКСТУ
                 if data["is_present"]:
                     presence_status = "Так"
                 else:
                     db_reason = data.get("absence_reason")
-                    presence_status = reason_map.get(db_reason, "🚫 Прогул")
+                    presence_status = reason_map.get(db_reason, "Прогул")
 
                 att_data.append({
                     "Працівник": data["Працівник"],
@@ -264,6 +264,14 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             if GDRIVE_FOLDER_ID:
                 drive_link = await asyncio.to_thread(upload_excel_to_drive, io.BytesIO(output_buffer.getvalue()), file_name, GDRIVE_FOLDER_ID)
 
+            # 2. 🔥 Завантажуємо КОРПОРАТИВНИЙ ЗВІТ ВИРОБІТКУ (нова папка)
+            worklog_drive_link = None
+            # Генеруємо звіт виробітку тільки якщо є реальні дані (log_data не порожній)
+            if log_data and GDRIVE_WORKLOG_FOLDER_ID:
+                worklog_buffer = generate_corporate_worklog_buffer(log_data, target_date=target_date, foreman_name="Об'єднаний звіт")
+                worklog_filename = f"Виробіток_Цеху_{target_date}.xlsx"
+                worklog_drive_link = await asyncio.to_thread(upload_excel_to_drive, io.BytesIO(worklog_buffer.getvalue()), worklog_filename, GDRIVE_WORKLOG_FOLDER_ID)
+
             admins = db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.tg_chat_id.isnot(None)).all()
             chat_ids = {a.tg_chat_id for a in admins}
 
@@ -273,8 +281,16 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             for s in closed_shifts: s.status = "exported"
             db.commit()
 
-            if drive_link:
-                await _notify_foremen(chat_ids, f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальний звіт за {target_date} вивантажено на Google Drive:{conflict_warn}\n🔗 <a href='{drive_link}'>Відкрити таблицю</a>")
+            # 3. 🔥 Відправляємо красиве повідомлення в Telegram з двома посиланнями
+            if drive_link or worklog_drive_link:
+                msg = f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальні звіти за {target_date} вивантажено на Google Drive:{conflict_warn}\n"
+
+                if drive_link:
+                    msg += f"\n📊 <a href='{drive_link}'>Глобальний звіт (Явка + Друк)</a>"
+                if worklog_drive_link:
+                    msg += f"\n⚙️ <a href='{worklog_drive_link}'>Звіт Виробництва (Строгий)</a>"
+
+                await _notify_foremen(chat_ids, msg)
             else:
                 output_buffer.seek(0)
                 await _notify_foremen(chat_ids, f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}", document=(file_name, output_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))

@@ -13,7 +13,7 @@ interface MainTabProps {
 const ABSENCE_FILTERS = [
     { id: 'sick', label: 'Лікарняний', color: '#60a5fa' },
     { id: 'vacation', label: 'Відпустка', color: '#10b981' },
-    { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308' },
+    { id: 'personal', label: 'Відгул', color: '#eab308' },
     { id: 'truancy', label: 'Прогул', color: '#ef4444' }
 ];
 
@@ -66,23 +66,22 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
 
     const getAttendanceStatus = (workerName: string) => {
         const record = liveAttendance.find((la: any) => la.worker_name === workerName);
-        if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">НЕ ВІДМІЧАЛИ</span>, marker: null };
+        if (!record || record.marks.length === 0) return { badge: <span className="badge neutral">НЕ ПОЧИНАВ</span>, marker: null };
 
         const mark = record.marks[0];
         const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
-
-        // 🔥 ФІКС ЗЕЛЕНОГО/ЖОВТОГО КОЛЬОРУ:
-        // Дивимось на БАЗОВУ норму (mark.hours), яку виставив бригадир.
-        // Якщо ціль 9 або більше — завжди зелений (навіть якщо зараз тільки 4 година дня).
-        // Якщо ціль менше 9 (напр. 8) — жовтий.
         const isStandard = mark.hours >= 9;
 
         if (!mark.is_present) {
             if (mark.absence_reason) {
                 const reasonData = ABSENCE_FILTERS.find(f => f.id === mark.absence_reason);
+                // Фолбек: якщо в базі застрягла стара довга назва - перебиваємо її на "Відгул"
+                let labelText = reasonData ? reasonData.label : mark.absence_reason;
+                if (labelText.includes('сві')) labelText = 'Відгул';
+
                 return {
-                    badge: <span className="badge" style={{ background: `${reasonData?.color}15`, color: reasonData?.color, border: `1px solid ${reasonData?.color}40` }}>{reasonData?.label}</span>,
+                    badge: <span className="badge" style={{ background: `${reasonData?.color}15`, color: reasonData?.color, border: `1px solid ${reasonData?.color}40` }}>{labelText}</span>,
                     marker: mark.foreman
                 };
             }
