@@ -4,6 +4,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
 
+import '@/index.scss'
 import '@/App/App.scss'
 import App from '@/App/App.tsx'
 
