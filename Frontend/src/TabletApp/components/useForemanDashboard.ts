@@ -213,10 +213,10 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
         }
     }, [currentShiftId, foremanCode, showStatus]);
 
-    const handleDeleteLog = useCallback((logId: number) => {
+    const handleDeleteLog = useCallback(async (logId: number) => {
         setWorkLogs(prev => prev.filter(log => log.id !== logId));
         if (logId > 0 && foremanCode) {
-            fetch(`/api/v1/foreman/shift/log/${logId}`, {
+            await fetch(`/api/v1/foreman/shift/log/${logId}`, {
                 method: 'DELETE',
                 headers: { 'admin-code': foremanCode },
                 credentials: 'include'

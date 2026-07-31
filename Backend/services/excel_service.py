@@ -105,6 +105,29 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
                 'format': format_warn_time
             })
 
+            # ==========================================
+            # 🔥 ВІДНОВЛЕНИЙ БЛОК ПІДСУМКІВ
+            # ==========================================
+            spec_counts = {}
+            for row in att_data:
+                # Рахуємо тільки тих, хто "Так" (тобто присутній)
+                if row.get('Явка') == 'Так':
+                    sp = row.get('Спеціалізація', '')
+                    spec_counts[sp] = spec_counts.get(sp, 0) + 1
+
+            sorted_spec_counts = sorted(spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99))
+
+            current_row = last_row_idx + 2
+            ws_att.merge_range(f'A{current_row}:B{current_row}', "ПІДСУМОК (Присутні):", header_format)
+            current_row += 1
+
+            for sp, count in sorted_spec_counts:
+                ws_att.write(current_row - 1, 0, sp, cell_left)
+                ws_att.write(current_row - 1, 1, f"{count} чол.", cell_center)
+                current_row += 1
+
+            ws_att.print_area(0, 0, current_row - 1, max_col_idx)
+
             # Налаштування сторінки
             ws_att.set_paper(1) # Letter (1)
             ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)

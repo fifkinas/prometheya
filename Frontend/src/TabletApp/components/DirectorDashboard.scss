@@ -1,305 +1,86 @@
-/* 🔥 БІГТЕХ ФІКС: 100% ШИРИНА, ЖОДНИХ ВІДСТУПІВ ПО БОКАХ */
 html:has(.director-container) #root {
   max-width: 100% !important;
   width: 100% !important;
   border: none !important;
   box-shadow: none !important;
   padding: 0 !important;
-  background-color: #000000 !important; /* Глибокий чорний для контрасту */
+  background-color: #000000 !important;
 }
 
-/* =========================================
-   ГЛОБАЛЬНИЙ КОНТЕЙНЕР (FLUID)
-   ========================================= */
 .director-container {
   width: 100vw;
   max-width: 100%;
   min-height: 100vh;
   background-color: #000000;
   color: #ffffff;
-  /* Робимо мінімальні відступи: 15px зверху/знизу, 20px по боках */
   padding: 15px 20px;
   font-family: 'Inter', system-ui, sans-serif;
   box-sizing: border-box;
   overflow-x: hidden;
 }
 
-/* =========================================
-   ШАПКА (КОМПАКТНА)
-   ========================================= */
 .director-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 15px; /* Зменшили відступ */
+  margin-bottom: 15px;
   border-bottom: 1px solid #27272a;
   padding-bottom: 10px;
 
-  .title-block h1 {
-    font-size: 1.5rem; /* Зменшили шрифт */
-    font-weight: 900;
-    margin: 0;
-    color: #eab308;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-  }
-
-  .nav-btn {
-    background: #18181b;
-    color: #fff;
-    border: 1px solid #3f3f46;
-    padding: 6px 12px; /* Компактні кнопки */
-    border-radius: 6px;
-    font-weight: bold;
-    font-size: 0.8rem;
-    cursor: pointer;
-    transition: all 0.2s;
-    text-transform: uppercase;
-
-    &:hover { background: #27272a; }
-    &:active { transform: scale(0.96); }
-  }
+  .title-block h1 { font-size: 1.5rem; font-weight: 900; margin: 0; color: #eab308; text-transform: uppercase; }
+  .nav-btn { background: #18181b; color: #fff; border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; text-transform: uppercase; }
 }
 
-/* =========================================
-   ВІДЖЕТИ МЕТРИК (АГРЕСИВНО КОМПАКТНІ)
-   ========================================= */
-.metrics-grid {
-  display: grid;
-  /* Віджети тепер розтягуються рівномірно і займають мінімум висоти */
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px; /* Мінімальна відстань */
-  margin-bottom: 15px;
-}
-
-.metric-card {
-  background: #09090b;
-  border: 1px solid #27272a;
-  border-radius: 8px; /* Менше заокруглення - строгіший вигляд */
-  padding: 12px 15px;
+/* 🔥 МОБІЛЬНА АДАПТАЦІЯ */
+.tabs-container {
   display: flex;
-  justify-content: space-between; /* Текст зліва, цифра справа */
-  align-items: center;
-
-  .metric-title {
-    color: #a1a1aa;
-    font-size: 0.75rem;
-    font-weight: 800;
-    text-transform: uppercase;
-    margin: 0;
-  }
-
-  .metric-value {
-    font-size: 1.8rem; /* Менші цифри */
-    font-weight: 900;
-    margin: 0;
-    &.today { color: #eab308; }
-    &.days3 { color: #3b82f6; }
-    &.days7 { color: #10b981; }
-
-    span { font-size: 0.8rem; color: #71717a; margin-left: 4px; }
-  }
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #27272a;
+  &::-webkit-scrollbar { height: 4px; }
+  &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 4px; }
 }
 
-/* =========================================
-   ПАНЕЛІ (БЕЗ ЗАЙВИХ ПАДДІНГІВ)
-   ========================================= */
-.dense-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 15px;
-  margin-bottom: 15px;
-  @media (max-width: 1024px) { grid-template-columns: 1fr; }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 15px; }
+.metric-card { background: #09090b; border: 1px solid #27272a; border-radius: 8px; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; }
+.metric-title { color: #a1a1aa; font-size: 0.75rem; font-weight: 800; text-transform: uppercase; margin: 0; }
+.metric-value { font-size: 1.8rem; font-weight: 900; margin: 0; span { font-size: 0.8rem; color: #71717a; margin-left: 4px; } }
+
+.dense-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px; }
+.panel { background: #09090b; border: 1px solid #27272a; border-radius: 10px; padding: 15px; }
+.panel-title { font-size: 0.95rem; font-weight: 900; margin: 0 0 10px 0; text-transform: uppercase; color: #fff; border-bottom: 1px solid #27272a; padding-bottom: 8px; }
+
+.shift-list, .matrix-list { display: flex; flexDirection: column; gap: 6px; max-height: 200px; overflow-y: auto; padding-right: 4px; }
+.dense-item { display: flex; justify-content: space-between; align-items: center; background: #121214; padding: 8px 12px; border-radius: 6px; border: 1px solid #27272a; }
+
+.workers-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; max-height: 60vh; overflow-y: auto; padding: 5px; margin: -5px; }
+.worker-card { background: #121214; padding: 10px 12px; border-radius: 8px; border: 1px solid #27272a; cursor: pointer; display: flex; flex-direction: column; min-height: 70px; }
+
+.w-name { font-size: 0.85rem; font-weight: 900; color: #fff; margin-bottom: 8px; }
+.w-bottom { display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; }
+.w-spec { font-size: 0.6rem; color: #a1a1aa; text-transform: uppercase; }
+
+.badge { padding: 4px 6px; border-radius: 4px; font-weight: 900; font-size: 0.65rem; text-transform: uppercase; white-space: nowrap; }
+.badge.success { background: rgba(16,185,129,0.15); color: #10b981; }
+.badge.warning { background: rgba(234,179,8,0.15); color: #eab308; }
+.badge.error { background: rgba(239,68,68,0.15); color: #ef4444; }
+
+.action-btn { background: #3b82f6; color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; }
+
+/* ПОРТАЛИ МОДАЛОК */
+.print-modal-overlay, .modal-overlay { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; background: rgba(0,0,0,0.85) !important; backdrop-filter: blur(5px); z-index: 999999 !important; display: flex !important; justify-content: center !important; align-items: center !important; padding: 20px !important; box-sizing: border-box !important; }
+.print-modal-content, .modal-content { background: #121214 !important; border: 1px solid #3f3f46 !important; border-radius: 12px !important; padding: 20px !important; width: 100% !important; max-width: 400px !important; max-height: 90vh !important; overflow-y: auto !important; box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important; }
+
+.modal-input { width: 100%; padding: 8px 10px; background: #000; color: #fff; border: 1px solid #3f3f46; border-radius: 6px; font-size: 0.85rem; font-weight: bold; outline: none; box-sizing: border-box; }
+.modal-label { font-size: 0.65rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase; margin-bottom: 4px; display: block; }
+
+@media (max-width: 768px) {
+  .director-header { flex-direction: column; align-items: stretch; gap: 15px; }
+  .director-header .title-block { text-align: center; margin-bottom: 10px; }
+  .director-header div[style*="display: flex"] { width: 100%; flex-direction: column; .nav-btn { width: 100%; padding: 12px; } }
+  .dense-grid { grid-template-columns: 1fr; }
+  .metrics-grid { grid-template-columns: 1fr 1fr; }
+  .workers-grid { grid-template-columns: 1fr; }
 }
-
-.panel {
-  background: #09090b;
-  border: 1px solid #27272a;
-  border-radius: 10px;
-  padding: 15px;
-
-  .panel-title {
-    font-size: 0.95rem;
-    font-weight: 900;
-    margin: 0 0 10px 0;
-    text-transform: uppercase;
-    color: #fff;
-    border-bottom: 1px solid #27272a;
-    padding-bottom: 8px;
-  }
-}
-
-/* Списки всередині панелей */
-.shift-list, .matrix-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px; /* Дуже щільно */
-  max-height: 200px;
-  overflow-y: auto;
-  padding-right: 4px;
-  &::-webkit-scrollbar { width: 5px; }
-  &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
-}
-
-.dense-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #121214;
-  padding: 8px 12px;
-  border-radius: 6px;
-  border: 1px solid #27272a;
-  transition: background 0.2s, border-color 0.2s;
-
-  &:hover { background: #18181b; border-color: #3f3f46; }
-  .name { font-size: 0.9rem; font-weight: bold; color: #fff; margin-bottom: 2px; }
-  .subtext { font-size: 0.75rem; color: #a1a1aa; font-weight: 500; }
-}
-
-/* =========================================
-   СІТКА ПРАЦІВНИКІВ (МАКСИМУМ НА ЕКРАН)
-   ========================================= */
-.workers-grid {
-  display: grid;
-  /* Картки стали значно меншими, влазить більше людей */
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 8px;
-  max-height: 60vh; /* Скрол тільки для списку, не для всієї сторінки */
-  overflow-y: auto;
-  padding: 5px;
-  margin: -5px;
-  &::-webkit-scrollbar { width: 5px; }
-  &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
-}
-
-.worker-card {
-  position: relative;
-  z-index: 1;
-  background: #121214;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid #27272a;
-  cursor: pointer;
-  transition: all 0.2s;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 70px; /* Зменшили висоту */
-  box-sizing: border-box;
-
-  &:hover {
-    z-index: 10;
-    border-color: #eab308;
-    transform: translateY(-2px);
-    box-shadow: 0 5px 15px rgba(234, 179, 8, 0.1);
-  }
-
-  .w-name {
-    font-size: 0.85rem;
-    font-weight: 900;
-    color: #fff;
-    line-height: 1.2;
-    margin-bottom: 8px;
-  }
-
-  .w-bottom {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    margin-top: auto;
-    gap: 8px;
-  }
-
-  .w-spec-wrapper {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  .w-spec {
-    font-size: 0.6rem;
-    color: #a1a1aa;
-    font-weight: bold;
-    text-transform: uppercase;
-    line-height: 1.2;
-  }
-
-  .w-marker {
-    font-size: 0.6rem;
-    color: #71717a;
-    min-height: 10px;
-  }
-}
-
-.badge {
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-weight: 900;
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-  &.success { background: rgba(16,185,129,0.15); color: #10b981; }
-  &.warning { background: rgba(234,179,8,0.15); color: #eab308; }
-  &.neutral { background: rgba(113,113,122,0.15); color: #a1a1aa; }
-  &.error   { background: rgba(239,68,68,0.15); color: #ef4444; }
-}
-
-.action-btn {
-  background: #3b82f6; color: #fff; border: none; padding: 8px 12px;
-  border-radius: 6px; font-weight: bold; font-size: 0.8rem; cursor: pointer; transition: 0.2s; text-transform: uppercase;
-  &:hover:not(:disabled) { filter: brightness(1.2); transform: translateY(-2px); }
-  &:active:not(:disabled) { transform: scale(0.96); }
-  &:disabled { opacity: 0.7; cursor: not-allowed; }
-}
-
-/* =========================================
-   МОДАЛКИ (PORTAL)
-   ========================================= */
-.print-modal-overlay, .modal-overlay {
-  position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important;
-  background: rgba(0,0,0,0.85) !important;
-  backdrop-filter: blur(5px);
-  z-index: 999999 !important;
-  display: flex !important; justify-content: center !important; align-items: center !important;
-  padding: 20px !important; box-sizing: border-box !important;
-}
-
-.print-modal-content, .modal-content {
-  background: #121214 !important;
-  border: 1px solid #3f3f46 !important;
-  border-radius: 12px !important;
-  padding: 20px !important;
-  width: 100% !important;
-  max-width: 400px !important;
-  max-height: 90vh !important;
-  overflow-y: auto !important;
-  box-shadow: 0 20px 40px rgba(0,0,0,0.5) !important;
-}
-
-.modal-input {
-  width: 100%; padding: 8px 10px; background: #000; color: #fff;
-  border: 1px solid #3f3f46; border-radius: 6px; font-size: 0.85rem; font-weight: bold;
-  outline: none; box-sizing: border-box; transition: 0.2s;
-  &:focus { border-color: #eab308; }
-  &:disabled { color: #a1a1aa; background: #18181b; }
-}
-
-.modal-label {
-  font-size: 0.65rem; color: #a1a1aa; font-weight: 800; text-transform: uppercase;
-  margin-bottom: 4px; display: block; letter-spacing: 0.5px;
-}
-
-.hidden-list-panel {
-  border-top: 2px dashed #3f3f46;
-  margin-top: 15px;
-  padding-top: 15px;
-  background: transparent;
-  box-shadow: none;
-  border-left: none; border-right: none; border-bottom: none; border-radius: 0;
-  .panel-title { color: #ef4444; border-bottom: none; margin-bottom: 10px; }
-}
-
-input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-input[type="number"] { -moz-appearance: textfield; }

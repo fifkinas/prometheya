@@ -15,6 +15,17 @@ from core.schemas import ROLE_TRANSLATIONS
 from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit, WorkLog, ProductionOrder
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
 from pydantic import BaseModel
+from database.models import AdminActionLog
+
+class BroadcastRequest(BaseModel):
+    text: str
+    target: str
+
+class DirectorAttendanceUpdate(BaseModel):
+    is_present: bool
+    hours: int
+    minutes: int
+    absence_reason: str = None
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -314,6 +325,20 @@ def override_attendance(
     if shift and shift.date < cutoff_date:
         raise HTTPException(status_code=400, detail="Неможливо редагувати табелі, яким більше 30 днів!")
 
+    # 🔥 ФІКС ВІЧНОГО КОНФЛІКТУ: Знаходимо ВСІ записи цього працівника за цей день у всіх бригадирів
+    shifts_today = db.query(Shift).filter(Shift.date == shift.date).all()
+    shift_ids = [s.id for s in shifts_today]
+    all_atts = db.query(Attendance).filter(Attendance.worker_id == att.worker_id, Attendance.shift_id.in_(shift_ids)).all()
+
+    # Оновлюємо їх усі оптом, щоб конфлікт гарантовано зник!
+    for a in all_atts:
+        a.is_present = data.is_present
+        a.hours = data.hours if data.is_present else 0
+        a.minutes = data.minutes if data.is_present else 0
+        a.absence_reason = data.absence_reason if not data.is_present else None
+        a.edited_by_id = current_user.id
+
+    # Записуємо дію в Аудит
     audit_log = AttendanceAudit(
         attendance_id=att.id,
         director_id=current_user.id,
@@ -326,18 +351,13 @@ def override_attendance(
     )
     db.add(audit_log)
 
-    att.is_present = data.is_present
-    att.hours = data.hours if data.is_present else 0
-    att.minutes = data.minutes if data.is_present else 0
-    att.absence_reason = data.absence_reason if not data.is_present else None
-    att.edited_by_id = current_user.id
+    # Записуємо в глобальний журнал
+    worker = db.query(Worker).filter(Worker.id == att.worker_id).first()
+    status_text = f"Присутній ({data.hours}г {data.minutes}хв)" if data.is_present else f"Відсутній ({data.absence_reason})"
+    db.add(AdminActionLog(admin_name=current_user.full_name, action_type="Табель", description=f"Примусово змінив явку для '{worker.full_name}' на: {status_text}"))
 
     db.commit()
-    return {"status": "success", "message": "Дані успішно перезаписано та збережено в аудит."}
-
-class BroadcastRequest(BaseModel):
-    text: str
-    target: str
+    return {"status": "success", "message": "Дані успішно перезаписано по всьому заводу!"}
 
 @router.post("/broadcast")
 async def send_broadcast(
@@ -444,3 +464,12 @@ def update_battery(bat_id: int, data: BatteryConfigPayload, background_tasks: Ba
                 background_tasks.add_task(notify_foreman_conflict, foreman.tg_chat_id, bat.name, old_norm, data.norm)
 
     return {"status": "success"}
+
+@router.get("/action-logs")
+def get_action_logs(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+    logs = db.query(AdminActionLog).order_by(AdminActionLog.timestamp.desc()).limit(50).all()
+    result = []
+    for log in logs:
+        local_time = _to_kyiv_time(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-"
+        result.append({"time": local_time, "admin": log.admin_name, "action": log.action_type, "desc": log.description})
+    return {"status": "success", "data": result}

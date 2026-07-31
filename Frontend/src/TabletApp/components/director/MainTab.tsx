@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import WorkerDossierModal from './WorkerDossierModal';
@@ -28,6 +28,31 @@ const ABSENCE_FILTERS = [
     { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308' },
     { id: 'truancy', label: 'Прогул', color: '#ef4444' }
 ];
+
+function AuditLog({ adminCode }: { adminCode: string }) {
+    const [logs, setLogs] = useState<any[]>([]);
+
+    useEffect(() => {
+        fetch('/api/v1/director/action-logs', { headers: { 'admin-code': adminCode } })
+            .then(res => res.json()).then(d => setLogs(d.data || []));
+    }, [adminCode]);
+
+    if (logs.length === 0) return <div style={{ color: '#71717a' }}>Історія порожня</div>;
+
+    return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {logs.map((log, i) => (
+                <div key={i} style={{ background: '#121214', padding: '10px 15px', borderRadius: '8px', borderLeft: `3px solid ${log.action === 'Видалення' ? '#ef4444' : '#3b82f6'}`, fontSize: '0.85rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span style={{ color: '#fff', fontWeight: 'bold' }}>{log.admin}</span>
+                        <span style={{ color: '#a1a1aa' }}>{log.time}</span>
+                    </div>
+                    <div style={{ color: '#a1a1aa' }}>{log.desc}</div>
+                </div>
+            ))}
+        </div>
+    );
+}
 
 export default function MainTab({ data, adminCode, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: MainTabProps) {
     const navigate = useNavigate();
@@ -251,6 +276,14 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         <button className="action-btn" style={{ flex: 1, background: '#3b82f6' }} onClick={() => handleBroadcast('telegram')} disabled={isBroadcasting}>📨 В TELEGRAM</button>
                         <button className="action-btn" style={{ flex: 1, background: '#8b5cf6' }} onClick={() => handleBroadcast('audio')} disabled={isBroadcasting}>🔊 НА КОЛОНКИ</button>
                     </div>
+                </div>
+            </div>
+
+            {/* 🔥 ПАНЕЛЬ АУДИТУ */}
+            <div className="panel" style={{ marginTop: '15px' }}>
+                <h2 className="panel-title" style={{ color: '#3b82f6', borderBottomColor: '#27272a' }}>🛡️ Журнал дій адміністрації</h2>
+                <div style={{ maxHeight: '300px', overflowY: 'auto', paddingRight: '10px' }}>
+                    <AuditLog adminCode={adminCode} />
                 </div>
             </div>
         </div>

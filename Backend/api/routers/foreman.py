@@ -10,6 +10,10 @@ from services import foreman_service
 from core.security import RequirePermission, Permission, create_secure_token, verify_secure_token # 🔥 ІМПОРТ КРИПТОГРАФІЇ
 from database.models import BatteryConfig
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
 class AuthRequest(BaseModel):
@@ -96,19 +100,30 @@ def update_attendance(
         shift_id: int, worker_id: int, data: AttendanceUpdate,
         db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    attendance = db.query(Attendance).filter(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id).first()
     final_hours = data.hours if data.is_present else 0
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
 
-    if attendance:
-        attendance.is_present = data.is_present
-        attendance.hours = final_hours
-        attendance.minutes = final_minutes
-        attendance.absence_reason = final_reason
-    else:
+    # 🔥 РОЗУМНЕ ВИРІШЕННЯ КОНФЛІКТІВ:
+    # Оновлюємо табель цього працівника у ВСІХ відкритих змінах за сьогодні!
+    today = datetime.now(KYIV_TZ).date()
+    shifts_today = db.query(Shift).filter(Shift.date == today).all()
+    shift_ids = [s.id for s in shifts_today]
+
+    attendances = db.query(Attendance).filter(Attendance.worker_id == worker_id, Attendance.shift_id.in_(shift_ids)).all()
+
+    # Якщо запису в поточній зміні ще немає, створюємо його
+    current_att = next((a for a in attendances if a.shift_id == shift_id), None)
+    if not current_att:
         new_att = Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=final_hours, minutes=final_minutes, absence_reason=final_reason)
         db.add(new_att)
+
+    # Оновлюємо всі існуючі записи (синхронізуємо завод)
+    for att in attendances:
+        att.is_present = data.is_present
+        att.hours = final_hours
+        att.minutes = final_minutes
+        att.absence_reason = final_reason
 
     db.commit()
     return {"status": "success"}

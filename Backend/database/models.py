@@ -146,3 +146,12 @@ class BatteryConfig(Base):
     norm = Column(Integer, nullable=False, default=1) # Норма за зміну
     weight = Column(String, nullable=True) # Вага, якщо потрібна для етикеток
     is_active = Column(Boolean, default=True) # Якщо False - бригадири її не бачать
+
+# 🔥 СУТНІСТЬ 5: Журнал дій адміністрації (Аудит)
+class AdminActionLog(Base):
+    __tablename__ = "admin_action_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    admin_name = Column(String, nullable=False) # Хто змінив
+    action_type = Column(String, nullable=False) # "Редагування", "Видалення"
+    description = Column(String, nullable=False) # Що саме змінив
+    timestamp = Column(DateTime(timezone=True), server_default=func.now())
