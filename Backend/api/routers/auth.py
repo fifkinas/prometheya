@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from database.config import get_db
 from database.models import Worker
 from core.schemas import WorkerRegistration
-from core.security import create_secure_token # 🔥 Імпортуємо криптографію
+from core.security import create_secure_token, verify_secure_token
 
 from services.auth_service import process_registration, process_login, get_today_prints
 from services.ws_manager import manager
@@ -20,11 +20,13 @@ class LoginRequest(BaseModel):
     contact_info: str
     pin_code: Optional[str] = None
 
+# 🔥 ФІКС 1: Додано path="/", щоб кука працювала на всіх роутах (Директор і Бригадир)
 COOKIE_SETTINGS = {
     "key": "worker_code",
     "httponly": True,
     "secure": False,
     "samesite": "lax",
+    "path": "/",
     "max_age": 30 * 24 * 60 * 60
 }
 
@@ -32,7 +34,6 @@ COOKIE_SETTINGS = {
 async def register_worker(data: WorkerRegistration, response: Response, db: Session = Depends(get_db)):
     worker = await process_registration(data, db)
 
-    # 🔥 Видаємо підписану куку
     secure_token = create_secure_token(worker.unique_code)
     response.set_cookie(value=secure_token, **COOKIE_SETTINGS)
 
@@ -42,7 +43,6 @@ async def register_worker(data: WorkerRegistration, response: Response, db: Sess
 async def login_worker(data: LoginRequest, response: Response, db: Session = Depends(get_db)):
     worker = await process_login(data.session_id, data.contact_info, data.pin_code, db)
 
-    # 🔥 Видаємо підписану куку
     secure_token = create_secure_token(worker.unique_code)
     response.set_cookie(value=secure_token, **COOKIE_SETTINGS)
 
@@ -50,20 +50,18 @@ async def login_worker(data: LoginRequest, response: Response, db: Session = Dep
 
 @router.get("/check")
 async def check_session(
+        response: Response, # 🔥 ФІКС 2: Прибрали = None, щоб FastAPI правильно передавав об'єкт і не було помилок 500
         session_id: Optional[str] = None,
-        response: Response = None,
         worker_code: Optional[str] = Cookie(default=None),
         db: Session = Depends(get_db)
 ):
     if not worker_code:
         return {"status": "not_authorized"}
 
-    # 🔥 Декодуємо куку для перевірки
-    from core.security import verify_secure_token
     target_code = verify_secure_token(worker_code)
 
     if not target_code:
-        if response: response.delete_cookie("worker_code", httponly=True, samesite="lax", secure=False)
+        response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)
         return {"status": "not_authorized"}
 
     worker = db.query(Worker).filter(Worker.unique_code == target_code).first()
@@ -78,10 +76,11 @@ async def check_session(
 
         return {"status": "success", "worker_name": worker.full_name, "worker_id": worker.unique_code, "role": worker.system_role, "has_tg": bool(worker.tg_chat_id)}
     else:
-        if response: response.delete_cookie("worker_code", httponly=True, samesite="lax", secure=False)
+        response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)
         return {"status": "not_authorized"}
 
 @router.post("/logout")
 async def logout(response: Response):
-    response.delete_cookie(key="worker_code", httponly=True, samesite="lax", secure=False)
+    # 🔥 ФІКС: Обов'язково вказуємо path="/", інакше браузер не видалить куку
+    response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)
     return {"status": "success", "message": "Вихід виконано"}

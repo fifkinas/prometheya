@@ -8,11 +8,6 @@ import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import { foremanApi } from '@/api/foreman.api';
 
-const BATTERY_TYPES = [
-    "PRO-6S3P-21700-EVE50E-01", "PRO-3S9P-21700-EVE50E-01", "PRO-5S1P-21700-50S-01",
-    "PRO-8S2P-21700-50S-01", "PRO-6S2P-21700-50S-01", "PRO-6S2P-21700-P42A-01"
-];
-
 const ABSENCE_REASONS = [
     { id: 'sick', label: '🏥 Лікарняний', color: '#60a5fa', border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.1)' },
     { id: 'vacation', label: '🌴 Відпустка', color: '#10b981', border: '#10b981', bg: 'rgba(16, 185, 129, 0.1)' },
@@ -26,7 +21,6 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [globalBattery, setGlobalBattery] = useState('');
 
     const handleAbsenceReasonSelect = async (reason: string) => {
         if (!selectedWorkerForAbsence || isSubmitting) return;
@@ -83,16 +77,9 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
                     <button onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ flex: 1, padding: '12px 0', fontSize: '0.95rem', fontWeight: 'bold', borderRadius: '8px', border: 'none', cursor: 'pointer', background: state.foremanStep === 'WORK_LOGS' ? '#eab308' : 'transparent', color: state.foremanStep === 'WORK_LOGS' ? '#000' : '#a1a1aa' }}>⚙️ Виробіток</button>
                 </div>
 
-                {state.foremanStep === 'WORK_LOGS' && (
-                    <select value={globalBattery} onChange={(e) => setGlobalBattery(e.target.value)} style={{ width: '100%', padding: '14px 16px', borderRadius: '12px', border: `1px solid ${globalBattery ? '#10b981' : '#27272a'}`, background: '#121214', color: globalBattery ? '#10b981' : '#fff', fontSize: '1rem', fontWeight: 'bold', outline: 'none', marginBottom: '20px' }}>
-                        <option value="">-- Виберіть батарею зміни --</option>
-                        {BATTERY_TYPES.map(b => <option key={b} value={b}>{b}</option>)}
-                    </select>
-                )}
-
                 <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
                     {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
-                    {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} globalBattery={globalBattery} />}
+                    {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} />}
                 </div>
             </div>
         </div>

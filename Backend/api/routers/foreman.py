@@ -42,21 +42,21 @@ async def request_foreman_auth(payload: AuthRequest, background_tasks: Backgroun
 def check_auth_status(session_id: str, response: Response, db: Session = Depends(get_db)):
     status, worker = foreman_service.check_auth_session_status(session_id, db)
     if worker:
-        # 🔥 ВИДАЄМО ПІДПИСАНИЙ ТОКЕН ПРИ ЛОГІНІ НА ПЛАНШЕТІ
         secure_token = create_secure_token(worker.unique_code)
-        response.set_cookie(key="worker_code", value=secure_token, httponly=True, secure=False, samesite="lax", max_age=21 * 24 * 60 * 60)
+        # 🔥 ФІКС: path="/" додано сюди теж
+        response.set_cookie(key="worker_code", value=secure_token, path="/", httponly=True, secure=False, samesite="lax", max_age=21 * 24 * 60 * 60)
     return {"status": status}
 
 @router.get("/check-session")
 def check_session(worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)):
-    if not worker_code: return {"status": "error"}
+    if not worker_code: return {"status": "error", "detail": "Немає токена (Cookie)"}
 
     # 🔥 РОЗШИФРОВУЄМО КУКУ
     target_code = verify_secure_token(worker_code)
     if not target_code: return {"status": "error", "detail": "Підроблений або недійсний токен"}
 
     worker = db.query(Worker).filter(Worker.unique_code == target_code).first()
-    if not worker or worker.system_role not in ["sub_admin", "super_admin"]: return {"status": "error"}
+    if not worker or worker.system_role not in ["sub_admin", "super_admin"]: return {"status": "error", "detail": "Недостатньо прав"}
 
     if not worker.tg_chat_id: return {"status": "error", "detail": "Telegram не прив'язано"}
 
@@ -142,7 +142,7 @@ async def submit_complaint(
         shift_id: int, payload: ComplainRequest, background_tasks: BackgroundTasks,
         worker_code: Optional[str] = Cookie(None), db: Session = Depends(get_db)
 ):
-    target_code = verify_secure_token(worker_code) if worker_code else None # 🔥 РОЗШИФРОВУЄМО КУКУ
+    target_code = verify_secure_token(worker_code) if worker_code else None
     foreman_service.process_complaint(shift_id, target_code, payload.text, db, background_tasks)
     return {"status": "success"}
 

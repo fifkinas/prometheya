@@ -15,25 +15,26 @@ export default function ForemanDashboardDirect() {
                 } else {
                     if (data.detail && data.detail.includes("Telegram")) {
                         const openBot = window.confirm(
-                            "⛔ У доступі відмовлено: Ваш профіль не прив'язаний до Telegram.\n\nБажаєте відкрити Telegram-бота для швидкої прив'язки?"
+                            "🔒 Безпека: Прив'яжіть Telegram.\n\nЩоб увійти в Панель Керівника, необхідно підключити Telegram-бота для двофакторної автентифікації та сповіщень. Перейдіть до бота та натисніть /start"
                         );
                         if (openBot) {
                             window.location.href = "https://t.me/prometeya_auth_Bot";
                             return;
                         }
                     } else {
-                        alert('⛔ У доступі відмовлено: Недостатньо прав.');
+                        // 🔥 Тепер показуємо справжню причину з бекенду (наприклад: "Недійсний токен")
+                        alert(`У доступі відмовлено: ${data.detail || 'Недостатньо прав.'}`);
                     }
                     navigate('/');
                 }
             })
             .catch(() => {
-                alert("Помилка з'єднання з сервером.");
+                alert("Помилка зв'язку з сервером.");
                 navigate('/');
             });
     }, [navigate]);
 
-    if (!foremanCode) return <div className="screen"><h1 className="screen-title">Перевірка доступу...</h1></div>;
+    if (!foremanCode) return <div className="screen"><h1 className="screen-title">Завантаження...</h1></div>;
 
     return (
         <ForemanDashboard
