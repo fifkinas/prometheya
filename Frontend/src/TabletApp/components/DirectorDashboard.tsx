@@ -8,6 +8,7 @@ import '@/TabletApp/components/DirectorDashboard.scss';
 import MainTab from '@/TabletApp/components/director/MainTab';
 import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
 import HRTab from '@/TabletApp/components/director/HRTab'; // 🔥 Додано імпорт HR-Календаря
+import { createPortal } from 'react-dom';
 
 export default function DirectorDashboard() {
     const navigate = useNavigate();
@@ -76,8 +77,8 @@ export default function DirectorDashboard() {
 
     return (
         <div className="director-container">
-            {/* МОДАЛКА ЗАРПЛАТИ */}
-            {showSalaryModal && (
+            {/* МОДАЛКА ЗАРПЛАТИ (🔥 ВИПРАВЛЕНО ЧЕРЕЗ PORTAL) */}
+            {showSalaryModal && createPortal(
                 <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
                     <div className="modal-content" style={{textAlign: 'center', border: '1px solid #10b981'}} onClick={e => e.stopPropagation()}>
                         <div style={{ fontSize: '3rem', marginBottom: '10px' }}>💰</div><h2 style={{ color: '#fff', marginTop: 0 }}>Розрахунок ЗП</h2>
@@ -89,7 +90,8 @@ export default function DirectorDashboard() {
                         </div>
                         <button onClick={downloadSalaryReport} disabled={isDownloading} className="action-btn" style={{ background: '#10b981', width: '100%', padding: '15px', marginBottom: '10px' }}>{isDownloading ? '⏳ ФОРМУВАННЯ...' : 'ЗАВАНТАЖИТИ EXCEL'}</button>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             <header className="director-header" style={{ borderBottom: 'none', paddingBottom: 0 }}>

@@ -1,7 +1,19 @@
+/* 🔥 ФІКС ДЛЯ БАГІВ З ШИРИНОЮ: Вириваємося з центральної колонки #root */
+html:has(.director-container) #root {
+  max-width: 100% !important;
+  width: 100% !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  background-color: var(--bg-base, #09090b) !important;
+}
+
 /* =========================================
-   ГЛОБАЛЬНИЙ КОНТЕЙНЕР (Стиснутий)
+   ГЛОБАЛЬНИЙ КОНТЕЙНЕР
    ========================================= */
 .director-container {
+  max-width: 1600px; /* 🔥 Даємо дашборду простір дихати на великих екранах */
+  margin: 0 auto;
   min-height: 100vh;
   background-color: var(--bg-base, #09090b);
   color: var(--text-main, #ffffff);
@@ -14,7 +26,7 @@
 }
 
 /* =========================================
-   ШАПКА (Компактна)
+   ШАПКА
    ========================================= */
 .director-header {
   display: flex;
@@ -31,19 +43,15 @@
     gap: 15px;
   }
 
-  .title-block {
-    h1 {
-      font-size: 2rem;
-      font-weight: 900;
-      margin: 0;
-      background: linear-gradient(135deg, #eab308 0%, #facc15 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      letter-spacing: 1px;
-      text-transform: uppercase;
-
-      @media (max-width: 768px) { font-size: 1.6rem; }
-    }
+  .title-block h1 {
+    font-size: 2rem;
+    font-weight: 900;
+    margin: 0;
+    background: linear-gradient(135deg, #eab308 0%, #facc15 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    letter-spacing: 1px;
+    text-transform: uppercase;
   }
 
   .nav-btn {
@@ -68,11 +76,11 @@
 }
 
 /* =========================================
-   ВІДЖЕТИ МЕТРИК
+   ВІДЖЕТИ МЕТРИК (🔥 ВИПРАВЛЕНО ЗЛИПАННЯ)
    ========================================= */
 .metrics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
   gap: 20px;
   margin-bottom: 25px;
   animation: fadeUp 0.6s ease-out;
@@ -82,10 +90,12 @@
   background: var(--bg-card, #18181b);
   border: 1px solid var(--border-main, #27272a);
   border-radius: 16px;
-  padding: 15px 25px;
+  padding: 20px 25px;
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column; /* 🔥 Текст зверху, цифра знизу */
+  justify-content: center;
+  align-items: flex-start;
+  gap: 10px;
   box-shadow: 0 5px 15px rgba(0,0,0,0.2);
   transition: transform 0.3s, box-shadow 0.3s;
 
@@ -104,7 +114,7 @@
   }
 
   .metric-value {
-    font-size: 2.5rem;
+    font-size: 3rem; /* Збільшили цифри */
     font-weight: 900;
     line-height: 1;
     margin: 0;
@@ -116,21 +126,18 @@
     span {
       font-size: 1rem;
       color: #71717a;
-      margin-left: 6px;
+      margin-left: 8px;
     }
   }
 }
 
-/* =========================================
-   БАЗОВІ ПАНЕЛІ ТА СІТКА
-   ========================================= */
+/* Інші стилі нижче залишаються як були... */
 .dense-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 20px;
   margin-bottom: 25px;
   animation: fadeUp 0.7s ease-out;
-
   @media (max-width: 1024px) { grid-template-columns: 1fr; }
 }
 
@@ -155,9 +162,6 @@
   }
 }
 
-/* =========================================
-   ЩІЛЬНІ СПИСКИ (Бригадири та Матриця)
-   ========================================= */
 .shift-list, .matrix-list {
   display: flex;
   flex-direction: column;
@@ -165,7 +169,6 @@
   max-height: 280px;
   overflow-y: auto;
   padding-right: 8px;
-
   &::-webkit-scrollbar { width: 5px; }
   &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
 }
@@ -179,17 +182,11 @@
   border-radius: 12px;
   border: 1px solid var(--border-main, #27272a);
   transition: background 0.2s, border-color 0.2s;
-
-  &:hover {
-    background: #121214;
-    border-color: #3f3f46;
-  }
-
+  &:hover { background: #121214; border-color: #3f3f46; }
   .name { font-size: 1.05rem; font-weight: bold; color: #fff; margin-bottom: 4px; }
   .subtext { font-size: 0.85rem; color: #a1a1aa; font-weight: 500; }
 }
 
-/* Беджі статусів */
 .badge {
   padding: 6px 10px;
   border-radius: 8px;
@@ -198,7 +195,6 @@
   text-transform: uppercase;
   letter-spacing: 0.5px;
   white-space: nowrap;
-
   &.success { background: rgba(16,185,129,0.15); color: #10b981; }
   &.warning { background: rgba(234,179,8,0.15); color: #eab308; }
   &.neutral { background: rgba(113,113,122,0.15); color: #a1a1aa; }
@@ -213,9 +209,6 @@
   &:disabled { opacity: 0.7; cursor: not-allowed; }
 }
 
-/* =========================================
-   ЯВКА: СІТКА ПЕРСОНАЛУ (ІДЕАЛЬНА ВЕРСТКА)
-   ========================================= */
 .workers-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -224,7 +217,6 @@
   overflow-y: auto;
   padding: 10px;
   margin: -10px;
-
   &::-webkit-scrollbar { width: 5px; }
   &::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 10px; }
 }
@@ -238,8 +230,6 @@
   border: 1px solid #27272a;
   cursor: pointer;
   transition: all 0.2s;
-
-  /* 🔥 ФІКС ЗРІЗАНОГО НИЗУ: Гнучкий контейнер з мінімальною висотою */
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -253,16 +243,14 @@
     box-shadow: 0 5px 15px rgba(234, 179, 8, 0.1);
   }
 
-  /* ІМ'Я */
   .w-name {
-    font-size: 0.95rem; /* Трохи менше, щоб "Прізвище Ім'я" влазило */
+    font-size: 0.95rem;
     font-weight: 900;
     color: #fff;
     line-height: 1.2;
     margin-bottom: 12px;
   }
 
-  /* 🔥 АБСОЛЮТНИЙ МАГНІТ ДО НИЗУ (БЕЗ OVERFLOW:HIDDEN) */
   .w-bottom {
     display: flex;
     justify-content: space-between;
@@ -278,29 +266,26 @@
   }
 
   .w-spec {
-    font-size: 0.65rem; /* Робимо текст дрібнішим */
+    font-size: 0.65rem;
     color: #a1a1aa;
     font-weight: bold;
     text-transform: uppercase;
     line-height: 1.2;
-    /* Більше ніяких крапок. Текст переноситься або влазить */
   }
 
   .w-marker {
     font-size: 0.65rem;
     color: #71717a;
-    min-height: 12px; /* Каркас для рівних плашок */
+    min-height: 12px;
   }
 }
 
-/* =========================================
-   МОДАЛКА (ДОСЬЄ)
-   ========================================= */
+/* 🔥 МОДАЛКИ БІЛЬШЕ НЕ ЛАМАЮТЬСЯ (Зроблені під Portal) */
 .modal-overlay {
   position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-  background: rgba(0,0,0,0.75);
+  background: rgba(0,0,0,0.85);
   backdrop-filter: blur(5px);
-  z-index: 9999;
+  z-index: 999999; /* Максимальний пріоритет */
   display: flex; justify-content: center; align-items: center;
   padding: 20px; box-sizing: border-box;
   animation: fadeIn 0.2s ease-out;
@@ -330,9 +315,6 @@
   margin-bottom: 6px; display: block; letter-spacing: 0.5px;
 }
 
-/* =========================================
-   ПРИХОВАНИЙ ПЕРСОНАЛ (СТЕЛС-РЕЖИМ)
-   ========================================= */
 .hidden-list-panel {
   border-top: 2px dashed #3f3f46;
   margin-top: 25px;
@@ -340,36 +322,14 @@
   background: transparent;
   box-shadow: none;
   border-left: none; border-right: none; border-bottom: none; border-radius: 0;
-
   .panel-title { color: #ef4444; border-bottom: none; margin-bottom: 15px; }
 }
 
-/* =========================================
-   АНІМАЦІЇ ТА ФІКСИ ІНПУТІВ
-   ========================================= */
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes fadeDown {
-  from { opacity: 0; transform: translateY(-15px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes modalScale {
-  0% { opacity: 0; transform: scale(0.9) translateY(10px); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
-}
+@keyframes fadeUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeDown { from { opacity: 0; transform: translateY(-15px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modalScale { 0% { opacity: 0; transform: scale(0.9) translateY(10px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
 
-/* 🔥 ФІКС УРОДЛИВИХ СТРІЛОЧОК В ІНПУТАХ */
 input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-input[type="number"] {
-  -moz-appearance: textfield;
-}
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; }

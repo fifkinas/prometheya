@@ -1,14 +1,12 @@
+import { createPortal } from 'react-dom';
+
 export default function ConfirmModal({ modalConfig, setModalConfig, executeCloseShift }: any) {
     if (!modalConfig.show) return null;
 
     const isOverwrite = modalConfig.type === 'overwrite';
-
-    // 🔥 Кольори підлаштовуються: синій для звичайного збереження, червоний - якщо це перезапис
     const mainColor = isOverwrite ? '#ef4444' : '#3b82f6';
 
-    return (
-        // 🔥 ФІКС 1: position: 'fixed' фіксує модалку рівно по центру екрана (камери), а не сторінки.
-        // 🔥 ФІКС 2: background без 'backdrop-filter: blur()', щоб не лагало на телефонах.
+    const modalContent = (
         <div style={{
             position: 'fixed',
             top: 0,
@@ -19,7 +17,7 @@ export default function ConfirmModal({ modalConfig, setModalConfig, executeClose
             display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            zIndex: 999999,
+            zIndex: 999999, // Гарантовано поверх усього
             padding: '20px',
             boxSizing: 'border-box'
         }}>
@@ -34,7 +32,6 @@ export default function ConfirmModal({ modalConfig, setModalConfig, executeClose
                 boxShadow: `0 25px 50px -12px rgba(0, 0, 0, 0.8), 0 0 30px ${isOverwrite ? 'rgba(239, 68, 68, 0.2)' : 'rgba(59, 130, 246, 0.2)'}`
             }}>
 
-                {/* Анімація питання */}
                 <div style={{ fontSize: '4.5rem', marginBottom: '10px', color: mainColor, fontWeight: '900', textShadow: `0 0 20px ${mainColor}` }}>
                     ?
                 </div>
@@ -80,4 +77,7 @@ export default function ConfirmModal({ modalConfig, setModalConfig, executeClose
             </div>
         </div>
     );
+
+    // 🔥 ФІКС ТЕЛЕПОРТАЦІЇ: Рендеримо поверх усього
+    return createPortal(modalContent, document.body);
 }
