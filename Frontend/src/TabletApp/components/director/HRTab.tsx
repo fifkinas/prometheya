@@ -8,7 +8,7 @@ interface HRTabProps {
 export default function HRTab({ data }: HRTabProps) {
     const { liveAttendance, workers } = data;
 
-    // 🔥 Фільтруємо тих, хто сьогодні відсутній
+    // Фільтруємо тих, хто сьогодні відсутній
     const absentees = useMemo(() => {
         const result: any[] = [];
         liveAttendance.forEach((record: any) => {
@@ -16,9 +16,7 @@ export default function HRTab({ data }: HRTabProps) {
             const latestMark = record.marks[0];
 
             if (!latestMark.is_present) {
-                // Шукаємо додаткову інфу по працівнику (посаду)
                 const workerObj = workers.find((w: any) => w.full_name === record.worker_name);
-
                 result.push({
                     id: workerObj?.id || Math.random(),
                     name: record.worker_name,
@@ -42,68 +40,72 @@ export default function HRTab({ data }: HRTabProps) {
         };
     }, [absentees]);
 
-    const getReasonColor = (reason: string) => {
+    // Кольорова палітра під загальний темний стиль додатку
+    const getReasonStyles = (reason: string) => {
         switch(reason) {
-            case 'sick': return 'text-blue-400 bg-blue-500/10 border-blue-500/30';
-            case 'vacation': return 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
-            case 'personal': return 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30';
-            case 'truancy': return 'text-red-400 bg-red-500/10 border-red-500/30';
-            default: return 'text-gray-400 bg-gray-500/10 border-gray-500/30';
+            case 'sick': return { color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.1)', border: 'rgba(96, 165, 250, 0.3)' }; // Синій
+            case 'vacation': return { color: '#10b981', bg: 'rgba(16, 185, 129, 0.1)', border: 'rgba(16, 185, 129, 0.3)' }; // Зелений
+            case 'personal': return { color: '#eab308', bg: 'rgba(234, 179, 8, 0.1)', border: 'rgba(234, 179, 8, 0.3)' }; // Жовтий
+            case 'truancy': return { color: '#ef4444', bg: 'rgba(239, 68, 68, 0.1)', border: 'rgba(239, 68, 68, 0.3)' }; // Червоний
+            default: return { color: '#a1a1aa', bg: 'rgba(161, 161, 170, 0.1)', border: 'rgba(161, 161, 170, 0.3)' }; // Сірий
         }
     };
 
     return (
-        <div className="flex flex-col gap-6 animate-in fade-in duration-300">
+        <div style={{ animation: 'fadeIn 0.3s ease', display: 'flex', flexDirection: 'column', gap: '25px' }}>
+
             {/* 📊 СТАТИСТИКА */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                <div className="bg-gray-900 border border-gray-800 rounded-2xl p-5 flex flex-col items-center justify-center shadow-lg">
-                    <span className="text-gray-500 font-bold text-xs uppercase tracking-wider mb-2">Всього відсутніх</span>
-                    <span className="text-4xl font-black text-white">{stats.total}</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '15px' }}>
+                <div style={{ background: '#18181b', border: '1px solid #27272a', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 5px 15px rgba(0,0,0,0.2)' }}>
+                    <span style={{ color: '#71717a', fontSize: '0.85rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '10px' }}>Всього</span>
+                    <span style={{ fontSize: '3rem', fontWeight: '900', color: '#fff', lineHeight: 1 }}>{stats.total}</span>
                 </div>
-                <div className="bg-blue-500/5 border border-blue-500/20 rounded-2xl p-5 flex flex-col items-center justify-center shadow-lg">
-                    <span className="text-blue-500 font-bold text-xs uppercase tracking-wider mb-2">Лікарняні</span>
-                    <span className="text-4xl font-black text-blue-400">{stats.sick}</span>
+                <div style={{ background: 'rgba(96, 165, 250, 0.05)', border: '1px solid rgba(96, 165, 250, 0.2)', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 5px 15px rgba(0,0,0,0.1)' }}>
+                    <span style={{ color: '#60a5fa', fontSize: '0.85rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '10px' }}>Лікарняні</span>
+                    <span style={{ fontSize: '3rem', fontWeight: '900', color: '#60a5fa', lineHeight: 1 }}>{stats.sick}</span>
                 </div>
-                <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-5 flex flex-col items-center justify-center shadow-lg">
-                    <span className="text-emerald-500 font-bold text-xs uppercase tracking-wider mb-2">Відпустки</span>
-                    <span className="text-4xl font-black text-emerald-400">{stats.vacation}</span>
+                <div style={{ background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.2)', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 5px 15px rgba(0,0,0,0.1)' }}>
+                    <span style={{ color: '#10b981', fontSize: '0.85rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '10px' }}>Відпустки</span>
+                    <span style={{ fontSize: '3rem', fontWeight: '900', color: '#10b981', lineHeight: 1 }}>{stats.vacation}</span>
                 </div>
-                <div className="bg-yellow-500/5 border border-yellow-500/20 rounded-2xl p-5 flex flex-col items-center justify-center shadow-lg">
-                    <span className="text-yellow-500 font-bold text-xs uppercase tracking-wider mb-2">За свій рахунок</span>
-                    <span className="text-4xl font-black text-yellow-400">{stats.personal}</span>
+                <div style={{ background: 'rgba(234, 179, 8, 0.05)', border: '1px solid rgba(234, 179, 8, 0.2)', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 5px 15px rgba(0,0,0,0.1)' }}>
+                    <span style={{ color: '#eab308', fontSize: '0.85rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '10px' }}>Свій рахунок</span>
+                    <span style={{ fontSize: '3rem', fontWeight: '900', color: '#eab308', lineHeight: 1 }}>{stats.personal}</span>
                 </div>
-                <div className="bg-red-500/5 border border-red-500/20 rounded-2xl p-5 flex flex-col items-center justify-center shadow-lg">
-                    <span className="text-red-500 font-bold text-xs uppercase tracking-wider mb-2">Прогули</span>
-                    <span className="text-4xl font-black text-red-400">{stats.truancy}</span>
+                <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.2)', borderRadius: '16px', padding: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center', boxShadow: '0 5px 15px rgba(0,0,0,0.1)' }}>
+                    <span style={{ color: '#ef4444', fontSize: '0.85rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '10px' }}>Прогули</span>
+                    <span style={{ fontSize: '3rem', fontWeight: '900', color: '#ef4444', lineHeight: 1 }}>{stats.truancy}</span>
                 </div>
             </div>
 
             {/* 📋 СПИСОК ВІДСУТНІХ */}
-            <div className="bg-gray-900 border border-gray-800 rounded-3xl p-6 shadow-xl">
-                <h2 className="text-xl font-black text-white uppercase tracking-wider mb-6 flex items-center gap-3">
-                    📅 Календар відсутностей (Сьогодні)
-                </h2>
+            <div className="panel" style={{ padding: '30px' }}>
+                <h2 className="panel-title" style={{ fontSize: '1.4rem', borderBottom: '1px solid #27272a', paddingBottom: '15px', marginBottom: '25px' }}>📅 Календар відсутностей (Сьогодні)</h2>
 
                 {absentees.length === 0 ? (
-                    <div className="text-center py-12 border border-dashed border-gray-700 rounded-2xl">
-                        <span className="text-4xl mb-3 block">👍</span>
-                        <p className="text-gray-400 font-bold text-lg">Сьогодні всі на зміні!</p>
+                    <div style={{ textAlign: 'center', padding: '40px', border: '2px dashed #27272a', borderRadius: '20px' }}>
+                        <span style={{ fontSize: '4rem', display: 'block', marginBottom: '15px' }}>👍</span>
+                        <p style={{ color: '#a1a1aa', fontSize: '1.2rem', fontWeight: 'bold' }}>Сьогодні всі на зміні!</p>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                        {absentees.map((person) => (
-                            <div key={person.id} className="bg-gray-800 rounded-2xl p-5 border border-gray-700 flex flex-col gap-4">
-                                <div className="flex justify-between items-start">
-                                    <div>
-                                        <h3 className="text-lg font-black text-white">{shortenName(person.name)}</h3>
-                                        <p className="text-xs font-bold text-gray-500 uppercase mt-1">Відмітив: {shortenName(person.foreman)}</p>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
+                        {absentees.map((person) => {
+                            const styles = getReasonStyles(person.reason);
+                            return (
+                                <div key={person.id} style={{ background: '#121214', borderRadius: '20px', padding: '20px', border: `1px solid #27272a`, display: 'flex', flexDirection: 'column', gap: '15px', transition: '0.2s' }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                                        <div>
+                                            <h3 style={{ margin: 0, color: '#fff', fontSize: '1.2rem', fontWeight: '900' }}>{shortenName(person.name)}</h3>
+                                            <p style={{ margin: '6px 0 0 0', color: '#71717a', fontSize: '0.85rem', fontWeight: 'bold', textTransform: 'uppercase' }}>Відмітив: {shortenName(person.foreman)}</p>
+                                        </div>
+                                        <span style={{ background: styles.bg, color: styles.color, padding: '8px 12px', borderRadius: '10px', fontSize: '0.8rem', fontWeight: '900', textTransform: 'uppercase', border: `1px solid ${styles.border}` }}>
+                                            {REASON_LABELS[person.reason] || 'Відсутній'}
+                                        </span>
                                     </div>
-                                    <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase border ${getReasonColor(person.reason)}`}>
-                                        {REASON_LABELS[person.reason] || 'Відсутній'}
-                                    </span>
+                                    <div style={{ color: '#a1a1aa', fontSize: '0.9rem', fontWeight: 'bold' }}>{person.role}</div>
                                 </div>
-                            </div>
-                        ))}
+                            )
+                        })}
                     </div>
                 )}
             </div>
