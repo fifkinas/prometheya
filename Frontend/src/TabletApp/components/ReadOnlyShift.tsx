@@ -180,8 +180,8 @@ export default function ReadOnlyShift() {
                                 {/* 🔥 КРАСИВИЙ ПЕРЕКЛАД ПОСАДИ */}
                                 <span style={{ color: '#71717a', fontSize: '0.9rem', marginTop: '2px', textTransform: 'uppercase' }}>{getRoleLabel(a.role)}</span>
                             </div>
-                            <span style={{ fontSize: '1.2rem', fontWeight: '900', color: a.is_present ? '#10b981' : '#ef4444' }}>
-                                {/* 🔥 РОЗУМНИЙ ФОРМАТ ЧАСУ */}
+                            <span style={{ fontSize: '1.2rem', fontWeight: '900', color: a.is_present ? (a.hours >= 9 ? '#10b981' : '#eab308') : '#ef4444' }}>
+                                {/* 🔥 РОЗУМНИЙ ФОРМАТ ЧАСУ (Зелений >= 9, Жовтий < 9) */}
                                 {a.is_present ? formatTime(a.hours, a.minutes) : 'Відсутній'}
                             </span>
                         </div>

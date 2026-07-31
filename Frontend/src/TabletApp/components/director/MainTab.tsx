@@ -73,15 +73,16 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
 
         // 🔥 ФІКС ЗЕЛЕНОГО/ЖОВТОГО КОЛЬОРУ:
-        // Якщо годин 9 і більше — це норма (success / зелений)
-        // Якщо менше 9 годин (напр. 8:45) — це warning (жовтий)
+        // Дивимось на БАЗОВУ норму (mark.hours), яку виставив бригадир.
+        // Якщо ціль 9 або більше — завжди зелений (навіть якщо зараз тільки 4 година дня).
+        // Якщо ціль менше 9 (напр. 8) — жовтий.
         const isStandard = mark.hours >= 9;
 
         if (!mark.is_present) {
             if (mark.absence_reason) {
                 const reasonData = ABSENCE_FILTERS.find(f => f.id === mark.absence_reason);
                 return {
-                    badge: <span className="badge" style={{ background: `${reasonData?.color}20`, color: reasonData?.color, border: `1px solid ${reasonData?.color}` }}>{reasonData?.label}</span>,
+                    badge: <span className="badge" style={{ background: `${reasonData?.color}15`, color: reasonData?.color, border: `1px solid ${reasonData?.color}40` }}>{reasonData?.label}</span>,
                     marker: mark.foreman
                 };
             }
