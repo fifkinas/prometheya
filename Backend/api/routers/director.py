@@ -207,12 +207,16 @@ def get_live_attendance_board(
         })
 
     # Перевірка на конфлікти
+    # Перевірка на конфлікти
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
         unique_marks = set()
         for m in w_info["marks"]:
-            if m["is_present"]: unique_marks.add((True, m["hours"], m["minutes"]))
-            else: unique_marks.add((False, 0, 0))
+            if m["is_present"]:
+                unique_marks.add((True, m["hours"], m["minutes"], None))
+            else:
+                # 🔥 ФІКС: Тепер додаємо причину відсутності в перевірку!
+                unique_marks.add((False, 0, 0, m.get("absence_reason")))
         if len(unique_marks) > 1: w_info["has_conflict"] = True
 
     sorted_data = sorted(list(worker_data.values()), key=lambda x: (x["_priority"], x["worker_name"]))

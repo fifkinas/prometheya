@@ -60,10 +60,6 @@ async def create_mobile_print_job(
         # ========================================================
         # АВТО-ПРИЗНАЧЕННЯ СПЕЦІАЛІЗАЦІЇ
         # ========================================================
-        # Якщо звичайний роботяга друкує ДЛЯ СЕБЕ, запам'ятовуємо ким він працює
-        if not is_admin_printing_for_other and current_user.system_role not in ["sub_admin", "super_admin"]:
-            current_user.specialization = request.role
-            # Зміни збережуться під час виклику db.commit() нижче
 
         # 1. Створюємо лог на ім'я ЦІЛЬОВОГО робітника
         new_log = PrintLog(

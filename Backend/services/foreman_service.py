@@ -29,26 +29,23 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    # Базовий запит: показуємо тільки активних (не видалених) працівників
     base_query = db.query(Worker).filter(Worker.is_hidden == False)
 
-    # 🔥 ПРАВИЛА ІЄРАРХІЇ:
-    # Якщо бригадир НЕ є Керівником Зміни і НЕ є Директором,
-    # ми ховаємо від нього вище керівництво, щоб він не міг їх відмічати.
+    # 🔥 ФІКС ІЄРАРХІЇ:
+    # Якщо це звичайний бригадир, ховаємо від нього Керівника зміни та Директора.
     if foreman.specialization != "shift_supervisor" and foreman.system_role not in ["super_admin", "director"]:
         base_query = base_query.filter(
             Worker.specialization != "shift_supervisor",
-            Worker.system_role != "super_admin"
+            Worker.system_role != "super_admin",
+            Worker.system_role != "director"
         )
 
-    # Правила для старших майстрів (бачать тільки своїх)
     spec = foreman.specialization
     if spec == "senior_welder":
         return base_query.filter(Worker.specialization == "welder").all()
     if spec == "senior_solderer":
         return base_query.filter(Worker.specialization == "solderer").all()
 
-    # Всі інші (Керівник зміни, Директор, Груп-лідер) бачать усіх доступних
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:

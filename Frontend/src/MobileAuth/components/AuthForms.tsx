@@ -11,7 +11,6 @@ interface AuthFormsProps {
 export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps) {
     const [view, setView] = useState<ViewState>('login_phone');
     const [contactInput, setContactInput] = useState('+380');
-    // 🔥 Поле role більше не потрібне в інтерфейсі
     const [formData, setFormData] = useState({ full_name: '', email: '', phone: '+380' });
 
     useEffect(() => {
@@ -36,7 +35,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
 
     const handleRegisterSubmit = (e: React.FormEvent) => {
         e.preventDefault();
-        // 🔥 ФІКС: Всім новачкам жорстко ставимо 'handyman' (Різноробочий). Директор потім змінить.
+        // 🔥 ФІКС: Всім новачкам жорстко ставимо 'handyman' (Різноробочий)
         onRegister(formData.full_name, formData.email.trim(), formData.phone.replace(/\s+/g, ''), 'handyman');
     };
 
@@ -83,7 +82,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                     <h2 className="form-title">Новий співробітник</h2>
                     <form onSubmit={handleRegisterSubmit} className="mobile-form">
                         <input className="mobile-input" type="text" placeholder="ПІБ" required disabled={isSubmitting} value={formData.full_name} onChange={e => setFormData({...formData, full_name: e.target.value})} />
-                        {/* 🔥 ВИДАЛИЛИ <select> З ПОСАДАМИ */}
+                        {/* ВИДАЛЕНО <select> ДЛЯ ВИБОРУ ПОСАДИ */}
                         <input className="mobile-input" type="email" placeholder="Email" required disabled={isSubmitting} value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} />
                         <input className="mobile-input" type="tel" required disabled={isSubmitting} value={formData.phone} onChange={e => setFormData({...formData, phone: formatPhoneNumber(e.target.value)})} />
                         <button className="mobile-submit" type="submit" disabled={isSubmitting}>ЗАРЕЄСТРУВАТИСЯ</button>

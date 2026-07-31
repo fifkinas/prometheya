@@ -115,17 +115,14 @@ async def check_and_spam_conflicts():
                 unique_marks = set()
                 for mark in marks:
                     if mark['is_present']:
-                        unique_marks.add((True, mark['hours'], mark['minutes']))
+                        unique_marks.add((True, mark['hours'], mark['minutes'], None))
                     else:
-                        unique_marks.add((False, 0, 0))
+                        unique_marks.add((False, 0, 0, mark.get('absence_reason')))
 
                 if len(unique_marks) > 1:
                     variants = {}
                     for mark in marks:
-                        val = (mark['is_present'], mark['hours'], mark['minutes'])
-                        if not mark['is_present']:
-                            val = (False, 0, 0)
-
+                        val = (mark['is_present'], mark['hours'], mark['minutes'], mark.get('absence_reason'))
                         if val not in variants:
                             variants[val] = []
                         variants[val].append(mark['foreman_name'])
@@ -133,7 +130,11 @@ async def check_and_spam_conflicts():
                     if len(variants) > 1:
                         details = f"👷 <b>{data['name']}</b>:\n"
                         for val, f_names in variants.items():
-                            status_str = f"Присутній ({val[1]}г {val[2]}хв)" if val[0] else "Відсутній"
+                            if val[0]: # is_present == True
+                                status_str = f"Присутній ({val[1]}г {val[2]}хв)"
+                            else:
+                                reason_map = {'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка', 'personal': '🏠 Відгул', 'truancy': '🚫 Прогул'}
+                                status_str = f"Відсутній ({reason_map.get(val[3], 'Невідомо')})"
                             details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
 
                         conflict_messages.append(details)
@@ -184,8 +185,11 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
                 unique_records = set()
                 for r in records:
-                    if r["is_present"]: unique_records.add((True, r["hours"], r["minutes"]))
-                    else: unique_records.add((False, 0, 0))
+                    if r["is_present"]:
+                        unique_records.add((True, r["hours"], r["minutes"], None))
+                    else:
+                        # 🔥 ФІКС АВТОЗЛИТТЯ: Враховуємо причину
+                        unique_records.add((False, 0, 0, r.get("absence_reason")))
 
                 if len(unique_records) > 1: conflict_flag = True
 

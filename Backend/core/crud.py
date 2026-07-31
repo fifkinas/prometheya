@@ -44,9 +44,6 @@ def create_print_log(db: Session, worker_code: str, role: str, amount: int) -> t
     if not worker:
         return None, None
 
-    if worker.system_role not in ("sub_admin", "super_admin"):
-        worker.specialization = role
-
     new_log = PrintLog(worker_id=worker.id, role=role, amount=amount)
     db.add(new_log)
 
