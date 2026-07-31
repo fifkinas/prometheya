@@ -42,7 +42,7 @@ class DirectorAttendanceUpdate(BaseModel):
     is_present: bool
     hours: int
     minutes: int
-    absence_reason: str = None
+    absence_reason: str | None = None
 
 class BatteryConfigPayload(BaseModel):
     name: str
