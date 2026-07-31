@@ -11,7 +11,6 @@ import HRTab from '@/TabletApp/components/director/HRTab';
 import BatteriesTab from '@/TabletApp/components/director/BatteriesTab';
 import { createPortal } from 'react-dom';
 
-// 🔥 КОМПОНЕНТ АУДИТУ
 function AuditTab({ adminCode }: { adminCode: string }) {
     const [logs, setLogs] = useState<any[]>([]);
     useEffect(() => {
@@ -43,7 +42,6 @@ export default function DirectorDashboard() {
     const navigate = useNavigate();
     const { workerCode: adminCode, role, hasTg, isAuthChecking, checkSession, logout } = useAuthStore();
 
-    // 🔥 ДОДАНО ВКЛАДКУ 'audit'
     const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse' | 'hr' | 'batteries' | 'audit'>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
@@ -98,7 +96,8 @@ export default function DirectorDashboard() {
                         {salaryError && <div style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '20px' }}>{salaryError}</div>}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '25px' }}>
                             <div style={{ textAlign: 'left' }}><span className="modal-label">ВІД:</span><input type="date" className="modal-input" value={salaryStart} onChange={e => { setSalaryStart(e.target.value); setSalaryError(null); }} /></div>
-                            <div style={{ textAlign: 'left' }}><span className="modal-label">ДО:</span><input type="date" className="modal-input" value={salaryEnd} onChange={e => { setSalaryEnd(e.target.value); setSalaryEnd(null); }} /></div>
+                            {/* 🔥 ФІКС ТУТ: setSalaryError(null) замість setSalaryEnd(null) */}
+                            <div style={{ textAlign: 'left' }}><span className="modal-label">ДО:</span><input type="date" className="modal-input" value={salaryEnd} onChange={e => { setSalaryEnd(e.target.value); setSalaryError(null); }} /></div>
                         </div>
                         <button onClick={downloadSalaryReport} disabled={isDownloading} className="action-btn" style={{ background: '#10b981', width: '100%', padding: '15px' }}>{isDownloading ? '⏳ ФОРМУВАННЯ...' : 'ЗАВАНТАЖИТИ EXCEL'}</button>
                     </div>
@@ -114,13 +113,12 @@ export default function DirectorDashboard() {
                 </div>
             </header>
 
-            {/* Мобільний скрол для вкладок */}
             <div className="tabs-container">
                 <TabBtn id="main" icon="📊" label="Головна" />
                 <TabBtn id="warehouse" icon="📦" label="Склад" />
                 <TabBtn id="hr" icon="📅" label="HR-Календар" />
                 <TabBtn id="batteries" icon="🔋" label="Батареї" />
-                <TabBtn id="audit" icon="🛡️" label="Журнал" /> {/* 🔥 НОВА ВКЛАДКА */}
+                <TabBtn id="audit" icon="🛡️" label="Журнал" />
             </div>
 
             {isError && <div style={{ color: '#ef4444', textAlign: 'center', marginBottom: '20px', fontWeight: 'bold' }}>⚠️ Втрачено зв'язок із сервером.</div>}

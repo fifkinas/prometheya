@@ -16,6 +16,7 @@ from database.models import Worker, Shift, PrintLog, Attendance, AttendanceAudit
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
 from pydantic import BaseModel
 from database.models import AdminActionLog
+from database.models import AdminActionLog # Переконайся, що це імпортовано!
 
 class BroadcastRequest(BaseModel):
     text: str
@@ -321,40 +322,34 @@ def override_attendance(
         raise HTTPException(status_code=404, detail="Запис не знайдено")
 
     shift = db.query(Shift).filter(Shift.id == att.shift_id).first()
-    cutoff_date = datetime.now(KYIV_TZ).date() - timedelta(days=30)
-    if shift and shift.date < cutoff_date:
-        raise HTTPException(status_code=400, detail="Неможливо редагувати табелі, яким більше 30 днів!")
 
-    # 🔥 ФІКС ВІЧНОГО КОНФЛІКТУ: Знаходимо ВСІ записи цього працівника за цей день у всіх бригадирів
+    # 🔥 ТОТАЛЬНЕ ВИРІШЕННЯ КОНФЛІКТУ: Шукаємо всі звіти за цей день
     shifts_today = db.query(Shift).filter(Shift.date == shift.date).all()
     shift_ids = [s.id for s in shifts_today]
-    all_atts = db.query(Attendance).filter(Attendance.worker_id == att.worker_id, Attendance.shift_id.in_(shift_ids)).all()
 
-    # Оновлюємо їх усі оптом, щоб конфлікт гарантовано зник!
-    for a in all_atts:
+    # Знаходимо ВСІ відмітки цього працівника у ВСІХ бригадирів за сьогодні
+    all_worker_atts = db.query(Attendance).filter(
+        Attendance.worker_id == att.worker_id,
+        Attendance.shift_id.in_(shift_ids)
+    ).all()
+
+    # Перезаписуємо їх усі (Синхронізуємо завод)
+    for a in all_worker_atts:
         a.is_present = data.is_present
         a.hours = data.hours if data.is_present else 0
         a.minutes = data.minutes if data.is_present else 0
         a.absence_reason = data.absence_reason if not data.is_present else None
         a.edited_by_id = current_user.id
 
-    # Записуємо дію в Аудит
-    audit_log = AttendanceAudit(
-        attendance_id=att.id,
-        director_id=current_user.id,
-        old_is_present=att.is_present,
-        new_is_present=data.is_present,
-        old_hours=att.hours,
-        new_hours=data.hours,
-        old_reason=att.absence_reason,
-        new_reason=data.absence_reason if not data.is_present else None
-    )
-    db.add(audit_log)
-
-    # Записуємо в глобальний журнал
+    # 🔥 ІМЕННИЙ АУДИТ: Пишемо, хто і що зробив
     worker = db.query(Worker).filter(Worker.id == att.worker_id).first()
     status_text = f"Присутній ({data.hours}г {data.minutes}хв)" if data.is_present else f"Відсутній ({data.absence_reason})"
-    db.add(AdminActionLog(admin_name=current_user.full_name, action_type="Табель", description=f"Примусово змінив явку для '{worker.full_name}' на: {status_text}"))
+
+    db.add(AdminActionLog(
+        admin_name=current_user.full_name,
+        action_type="Табель",
+        description=f"Директор {current_user.full_name} примусово змінив явку для '{worker.full_name}' на: {status_text}."
+    ))
 
     db.commit()
     return {"status": "success", "message": "Дані успішно перезаписано по всьому заводу!"}

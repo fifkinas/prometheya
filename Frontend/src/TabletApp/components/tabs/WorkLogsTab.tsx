@@ -3,15 +3,12 @@ import { createPortal } from 'react-dom';
 import type { TaskType } from '@/types';
 import { TASK_TYPES } from '@/types';
 
-interface WorkLogsTabProps {
-    state: any;
-    actions: any;
-}
+interface WorkLogsTabProps { state: any; actions: any; }
 
 const PERIODS = [
-    { id: 'MORNING', label: '🌅 Ранок', color: '#3b82f6' },
-    { id: 'AFTERNOON', label: '☀️ День', color: '#eab308' },
-    { id: 'EVENING', label: '🌙 Вечір', color: '#8b5cf6' }
+    { id: 'MORNING', label: '🌅 Ранок (до обіду)', color: '#3b82f6' },
+    { id: 'AFTERNOON', label: '☀️ День (після обіду)', color: '#eab308' },
+    { id: 'EVENING', label: '🌙 Вечір (додатково)', color: '#8b5cf6' }
 ] as const;
 
 const BAT_TAGS = ['Всі', 'EVE', 'Samsung', 'Molicel'];
@@ -21,10 +18,12 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
     const [dbBatteries, setDbBatteries] = useState<any[]>([]);
 
+    // 🔥 Стейт Працівників
     const [workerId, setWorkerId] = useState<number | ''>('');
     const [searchWorker, setSearchWorker] = useState<string>('');
     const [activeWorkerTag, setActiveWorkerTag] = useState<string>('Всі');
 
+    // 🔥 Стейт Батарей
     const [batteryId, setBatteryId] = useState<string>('');
     const [searchBat, setSearchBat] = useState<string>('');
     const [activeBatTag, setActiveBatTag] = useState<string>('Всі');
@@ -61,6 +60,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         }
     }, [batteryId, dbBatteries]);
 
+    // 🔥 ФІЛЬТР ПРАЦІВНИКІВ
     const filteredWorkers = useMemo(() => {
         let res = state.safeWorkers;
         if (activeWorkerTag !== 'Всі') {
@@ -71,6 +71,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         return res;
     }, [state.safeWorkers, searchWorker, activeWorkerTag]);
 
+    // 🔥 ФІЛЬТР БАТАРЕЙ
     const filteredBatteries = useMemo(() => {
         let res = dbBatteries;
         if (activeBatTag !== 'Всі') {
@@ -106,6 +107,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         const batName = dbBatteries.find(b => String(b.id) === String(batteryId))?.name || 'Невідомо';
         actions.handleAddLog(Number(workerId), batName, taskType as TaskType, Number(amount), activePeriod, false);
 
+        // AUTO-NEXT
         const currentIndex = filteredWorkers.findIndex((w: any) => w.id === Number(workerId));
         if (currentIndex >= 0 && currentIndex < filteredWorkers.length - 1) setWorkerId(filteredWorkers[currentIndex + 1].id);
         else setWorkerId('');
@@ -119,6 +121,7 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
         setDefectAmount(''); setSelectedAggLog(null);
     };
 
+    // 🔥 ФІКС ВИДАЛЕННЯ: Тепер ми чекаємо бекенд
     const handleDelete = async (logId: number) => {
         if (window.confirm('Видалити цей запис?')) {
             setIsDeleting(true);
@@ -172,12 +175,12 @@ export default function WorkLogsTab({ state, actions }: WorkLogsTabProps) {
             <div style={{ background: '#18181b', padding: '15px', borderRadius: '16px', border: `1px solid ${activeColor}40`, transition: '0.3s' }}>
                 <h3 style={{ margin: '0 0 10px 0', fontSize: '1rem', color: activeColor, textTransform: 'uppercase' }}>➕ Додати виробіток</h3>
 
-                {/* ПОШУК ПРАЦІВНИКА */}
+                {/* 🔥 ТУРБО-ПОШУК ПРАЦІВНИКА */}
                 <div style={{ background: '#09090b', border: '1px solid #3f3f46', borderRadius: '8px', padding: '10px', marginBottom: '10px' }}>
                     <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', paddingBottom: '8px', borderBottom: '1px solid #27272a', overflowX: 'auto' }}>
                         {WORKER_TAGS.map(tag => <button key={tag} onClick={() => setActiveWorkerTag(tag)} style={btnStyle(activeWorkerTag === tag)}>{tag}</button>)}
                     </div>
-                    <input type="text" placeholder="🔍 Пошук працівника..." className="modal-input" style={{ border: 'none', borderBottom: '1px solid #27272a', borderRadius: 0, marginBottom: '8px', padding: '6px' }} value={searchWorker} onChange={(e) => setSearchWorker(e.target.value)} />
+                    <input type="text" placeholder="🔍 Пошук працівника (напр. Іван)..." className="modal-input" style={{ border: 'none', borderBottom: '1px solid #27272a', borderRadius: 0, marginBottom: '8px', padding: '6px' }} value={searchWorker} onChange={(e) => setSearchWorker(e.target.value)} />
                     <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px' }}>
                         {filteredWorkers.map((w: any) => (
                             <button key={w.id} onClick={() => setWorkerId(w.id)} style={{ flexShrink: 0, padding: '8px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', border: '1px solid', background: workerId === w.id ? 'rgba(59, 130, 246, 0.1)' : '#18181b', borderColor: workerId === w.id ? '#3b82f6' : '#3f3f46', color: workerId === w.id ? '#3b82f6' : '#a1a1aa' }}>

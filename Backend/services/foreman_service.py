@@ -29,7 +29,7 @@ lockouts: Dict[int, datetime] = {}
 # ДОПОМІЖНІ ФУНКЦІЇ
 # ==========================================
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
-    # 🔥 ФИКС: Игнорируем тех, кто в стелс-режиме, И полностью отсекаем супер-админов
+    # 🔥 ФІКС: Тепер бригадири бачать УСІХ (включаючи Директора/СуперАдміна), окрім видалених
     base_query = db.query(Worker).filter(Worker.is_hidden == False)
 
     spec = foreman.specialization
