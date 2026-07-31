@@ -6,12 +6,11 @@ import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard'
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
-import { foremanApi } from '@/api/foreman.api';
 
 const ABSENCE_REASONS = [
     { id: 'sick', label: '🏥 Лікарняний', color: '#60a5fa', border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.1)' },
     { id: 'vacation', label: '🌴 Відпустка', color: '#10b981', border: '#10b981', bg: 'rgba(16, 185, 129, 0.1)' },
-    { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308', border: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' },
+    { id: 'personal', label: 'Відгул', color: '#eab308', border: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' },
     { id: 'truancy', label: '🚫 Прогул (Без причини)', color: '#ef4444', border: '#ef4444', bg: 'rgba(239, 68, 68, 0.1)' },
 ];
 
@@ -26,10 +25,28 @@ export default function ForemanDashboard({ foremanCode, workersList, activeOrder
         if (!selectedWorkerForAbsence || isSubmitting) return;
         setIsSubmitting(true);
         try {
-            const shiftRes = await foremanApi.getCurrentShift();
-            const currentShiftId = shiftRes.shift_id || shiftRes.data?.shift_id;
+            // 🔥 ФІКС 1: Беремо ID зміни прямо зі стейту (не робимо зайвих запитів)
+            const currentShiftId = state.currentShiftId;
             if (!currentShiftId) throw new Error("Зміну не знайдено");
-            await foremanApi.updateAttendance(currentShiftId, selectedWorkerForAbsence.id, false, 0, reason);
+
+            // 🔥 ФІКС 2: Прямий fetch з передачею admin-code (щоб бекенд не блокував запит)
+            const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${selectedWorkerForAbsence.id}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'admin-code': foremanCode
+                },
+                credentials: 'include',
+                body: JSON.stringify({
+                    is_present: false,
+                    hours: 0,
+                    minutes: 0,
+                    absence_reason: reason
+                })
+            });
+
+            if (!res.ok) throw new Error("Помилка на сервері");
+
             setAbsenceModalOpen(false);
             actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
             setSelectedWorkerForAbsence(null);
