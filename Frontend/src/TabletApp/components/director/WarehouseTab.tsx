@@ -33,6 +33,13 @@ export default function WarehouseTab({ materials, adminCode, loadData }: Warehou
         setSelectedMaterial(material); setEditName(material.name); setEditUnit(material.unit); setEditModalOpen(true);
     };
 
+    // 🔥 ФІКС: Оголошуємо функцію для створення нового матеріалу
+    const openCreateModal = () => {
+        setEditName('');
+        setEditUnit('шт');
+        setCreateModalOpen(true);
+    };
+
     const handleTransaction = async () => {
         if (!txAmount || parseFloat(txAmount) <= 0) return alert("Вкажіть суму!");
         setIsSubmitting(true);
