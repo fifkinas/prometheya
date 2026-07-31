@@ -48,8 +48,9 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
                 const errorData = await res.json();
                 setModalError(`❌ Помилка: ${errorData.detail}`);
             }
-        } catch (e) {
-            setModalError("❌ Помилка з'єднання з сервером");
+        } catch (e: any) {
+            const errorMsg = e.message || "Помилка з'єднання з сервером";
+            setModalError(typeof errorMsg === 'string' ? `❌ ${errorMsg}` : "❌ Системна помилка");
         }
     };
 
@@ -82,15 +83,18 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
         try {
             await directorApi.overrideAttendance(adminCode, overrideData.att_id, {
                 is_present: overrideData.is_present,
-                hours: overrideData.is_present ? overrideData.hours : 0,
-                minutes: overrideData.is_present ? overrideData.minutes : 0,
+                // 🔥 ЗАХИСТ ВІД ПУСТИХ ІНПУТІВ: Якщо пусто, буде 0
+                hours: overrideData.is_present ? (Number(overrideData.hours) || 0) : 0,
+                minutes: overrideData.is_present ? (Number(overrideData.minutes) || 0) : 0,
                 absence_reason: overrideData.is_present ? null : (overrideData.absence_reason || 'sick')
             });
             alert("✅ Табель успішно перезаписано!");
             loadData();
             onClose();
         } catch (e: any) {
-            setModalError(e.data?.detail || "❌ Помилка перезапису.");
+            // 🔥 ЗАХИСТ ВІД КРАШУ REACT: Переконуємося, що помилка - це ТЕКСТ, а не об'єкт
+            const errorMsg = e.message || e.response?.data?.detail || "Помилка перезапису";
+            setModalError(typeof errorMsg === 'string' ? `❌ ${errorMsg}` : "❌ Перевірте правильність введених даних");
         } finally {
             setIsOverriding(false);
         }

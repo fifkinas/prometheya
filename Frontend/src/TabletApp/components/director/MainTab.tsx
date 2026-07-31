@@ -144,10 +144,18 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     <h2 className="panel-title">🖨 Матриця Друку (Сьогодні)</h2>
                     <div className="matrix-list">
                         {analytics?.print_matrix && analytics.print_matrix.length > 0 ? analytics.print_matrix.map((item: any, idx: number) => (
-                            <div key={idx} className="dense-item" style={{flexDirection: 'column', alignItems: 'flex-start'}}>
-                                <div style={{display:'flex', justifyContent:'space-between', width:'100%', marginBottom:'8px', borderBottom:'1px solid #18181b', paddingBottom:'5px'}}><span style={{fontWeight:'900', color:'#60a5fa', textTransform: 'uppercase'}}>{shortenName(item.author)}</span><span style={{color:'#eab308', fontWeight:'900'}}>{item.total_by_author} шт.</span></div>
-                                <div style={{fontSize:'0.85rem', color:'#a1a1aa', paddingLeft:'10px', borderLeft:'2px solid #27272a', width: '100%', boxSizing: 'border-box'}}>
-                                    {item.printed_for.map((t:any, i:number) => <div key={i} style={{display: 'flex', justifyContent: 'space-between', padding: '2px 0'}}><span>↳ для {shortenName(t.target)}</span><span style={{color:'#fff', fontWeight: 'bold'}}>{t.amount}</span></div>)}
+                            <div key={idx} style={{ background: '#121214', padding: '14px 18px', borderRadius: '12px', border: '1px solid #27272a' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', borderBottom: '1px solid #1f1f22', paddingBottom: '10px' }}>
+                                    <span style={{ fontWeight: '900', color: '#3b82f6', textTransform: 'uppercase', fontSize: '1.05rem' }}>{shortenName(item.author)}</span>
+                                    <span style={{ color: '#eab308', fontWeight: '900', fontSize: '1.2rem' }}>{item.total_by_author} <span style={{fontSize: '0.8rem', color: '#71717a'}}>шт.</span></span>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                    {item.printed_for.map((t: any, i: number) => (
+                                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', color: '#a1a1aa', paddingLeft: '12px', borderLeft: '2px solid #3f3f46' }}>
+                                            <span>↳ для {shortenName(t.target)}</span>
+                                            <span style={{ color: '#fff', fontWeight: 'bold' }}>{t.amount}</span>
+                                        </div>
+                                    ))}
                                 </div>
                             </div>
                         )) : <div style={{ textAlign: 'center', color: '#71717a', padding: '20px' }}>Друків сьогодні не було</div>}

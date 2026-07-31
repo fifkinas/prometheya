@@ -6,7 +6,15 @@ from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
-TOKEN_FILE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "token.json"))
+
+# 🔥 БЕЗПЕКА: Шукаємо токени в папці secrets (для Docker), або в корені (для локалки)
+SECRETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "secrets"))
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+if os.path.exists(os.path.join(SECRETS_DIR, "token.json")):
+    TOKEN_FILE = os.path.join(SECRETS_DIR, "token.json")
+else:
+    TOKEN_FILE = os.path.join(ROOT_DIR, "token.json")
 
 def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str):
     """Завантажує файл у конкретну папку на Google Drive прямісінько з пам'яті"""
