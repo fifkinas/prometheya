@@ -4,7 +4,7 @@ from typing import List, Optional
 from pydantic import BaseModel
 
 from database.config import get_db
-from database.models import Worker, Attendance, WorkLog, ProductionOrder, TaskType
+from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
 from services import foreman_service
 from core.security import RequirePermission, Permission, create_secure_token, verify_secure_token # 🔥 ІМПОРТ КРИПТОГРАФІЇ
