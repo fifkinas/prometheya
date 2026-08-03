@@ -5,7 +5,7 @@ import { useWorkerAuth } from '@/MobileAuth/hooks/useWorkerAuth';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
 
-import { AuthForms } from '@/MobileAuth/components/AuthForms';
+import { AuthForms } from '@/features/auth/components/AuthForms.tsx';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
