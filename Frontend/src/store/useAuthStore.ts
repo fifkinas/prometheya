@@ -26,7 +26,7 @@ export const useAuthStore = create<AuthState>()(
             }
         }),
         {
-            name: 'auth-storage', // Зберігаємо сесію в пам'яті браузера
+            name: 'auth-storage', // Ключ, под которым данные будут лежать в браузере
         }
     )
 );

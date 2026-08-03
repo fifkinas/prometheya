@@ -3,29 +3,17 @@ import React, { forwardRef, useId } from 'react';
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
     label?: string;
     error?: string;
-    variant?: 'standard' | 'kiosk';
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-    ({ label, error, variant = 'standard', className = '', id, ...props }, ref) => {
-        // Генерируем уникальный ID для связки label и input
+    ({ label, error, className = '', id, ...props }, ref) => {
         const generatedId = useId();
         const inputId = id || generatedId;
 
-        const baseStyles = "w-full outline-none transition-all duration-200 box-border";
-
-        const variants = {
-            standard: "px-5 py-4 text-lg rounded-2xl border-2 border-[#3f3f46] bg-[#18181b] text-white focus:border-[#eab308] focus:ring-4 focus:ring-[#eab308]/25 placeholder:text-[#a1a1aa] disabled:opacity-50 disabled:bg-[#09090b]",
-            kiosk: "w-[140px] md:w-[180px] text-center text-4xl md:text-6xl font-extrabold text-white bg-[#18181b] border-2 border-[#3f3f46] rounded-2xl py-4 px-3 focus:border-[#eab308] focus:ring-4 focus:ring-[#eab308]/25 tabular-nums disabled:opacity-50 disabled:bg-[#09090b]"
-        };
-
-        // Если есть ошибка, перебиваем цвета рамки на красные
-        const errorStyles = error ? "border-[#ef4444] focus:border-[#ef4444] focus:ring-[#ef4444]/25" : "";
-
         return (
-            <div className="flex flex-col gap-2 w-full">
+            <div className="flex flex-col gap-1.5 w-full">
                 {label && (
-                    <label htmlFor={inputId} className="text-xs text-[#a1a1aa] font-extrabold uppercase tracking-wide">
+                    <label htmlFor={inputId} className="text-[0.75rem] text-[#a1a1aa] font-black uppercase tracking-wider ml-4">
                         {label}
                     </label>
                 )}
@@ -33,15 +21,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                 <input
                     ref={ref}
                     id={inputId}
-                    className={`${baseStyles} ${variants[variant]} ${errorStyles} ${className}`}
+                    className={`w-full px-6 py-4 text-lg rounded-full border-2 bg-[#121214] text-white outline-none transition-all duration-300 placeholder:text-[#52525b] disabled:opacity-50
+                    ${error
+                        ? 'border-red-500 focus:border-red-500 focus:shadow-[0_0_15px_rgba(239,68,68,0.2)]'
+                        : 'border-[#27272a] focus:border-[#eab308] focus:shadow-[0_0_15px_rgba(234,179,8,0.2)]'
+                    }
+                    ${className}`}
                     {...props}
                 />
-
-                {error && (
-                    <span className="text-[#ef4444] text-sm font-bold animate-pulse">
-                        {error}
-                    </span>
-                )}
             </div>
         );
     }
