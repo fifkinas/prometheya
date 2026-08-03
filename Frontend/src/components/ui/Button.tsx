@@ -35,7 +35,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         const sizes = {
             sm: "px-3 py-1.5 text-sm rounded-lg",
             md: "px-5 py-2.5 text-base rounded-xl",
-            lg: "px-8 py-4 text-lg rounded-2xl w-full max-w-[400px]",
+            lg: "px-8 py-5 text-xl rounded-2xl w-full max-w-[400px]",
             icon: "w-[50px] h-[50px] rounded-full text-2xl" // Для кнопок + и -
         };
 

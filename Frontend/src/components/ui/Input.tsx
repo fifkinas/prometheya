@@ -21,7 +21,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                 <input
                     ref={ref}
                     id={inputId}
-                    className={`w-full px-6 py-4 text-lg rounded-full border-2 bg-[#121214] text-white outline-none transition-all duration-300 placeholder:text-[#52525b] disabled:opacity-50
+                    className={`w-full pl-8 pr-6 py-5 text-lg rounded-full border-2 bg-[#121214] text-white outline-none transition-all duration-300 placeholder:text-[#52525b] disabled:opacity-50
                     ${error
                         ? 'border-red-500 focus:border-red-500 focus:shadow-[0_0_15px_rgba(239,68,68,0.2)]'
                         : 'border-[#27272a] focus:border-[#eab308] focus:shadow-[0_0_15px_rgba(234,179,8,0.2)]'

@@ -69,12 +69,19 @@ export function useWorkerAuth(sessionId: string | null) {
         );
     };
 
-    // Вычисляем текущий статус для UI на основе состояний React Query
+    // 🔥 ИСПРАВЛЕННАЯ ЛОГИКА СТАТУСА
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
-    if (isCheckingSession) status = 'checking';
-    else if (isSessionError || sessionData?.status === 'error') status = 'error';
-    else if (sessionData?.status === 'success' || loginMutation.isSuccess || registerMutation.isSuccess) status = 'success';
-    else status = 'needs_interaction';
+
+    if (isCheckingSession) {
+        status = 'checking';
+    } else if (isSessionError || sessionData?.status === 'error') {
+        status = 'error';
+    } else if (workerCode) {
+        // Пускаем ТОЛЬКО если Zustand получил реальный ID сотрудника
+        status = 'success';
+    } else {
+        status = 'needs_interaction';
+    }
 
     return {
         status,
