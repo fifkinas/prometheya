@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuthStore } from '@/store/useAuthStore';
 
 interface DashboardProps {
     workerName: string;
@@ -9,17 +10,18 @@ interface DashboardProps {
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
     const [logoutConfirm, setLogoutConfirm] = useState(false);
+    const clearAuth = useAuthStore(state => state.clearAuth); // 2. Дістаємо функцію
 
     const handleLogout = async () => {
         if (!logoutConfirm) {
             setLogoutConfirm(true);
-            setTimeout(() => setLogoutConfirm(false), 3000); // Скидаємо через 3 сек
+            setTimeout(() => setLogoutConfirm(false), 3000);
             return;
         }
         try {
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
-            window.location.href = '/';
+            clearAuth(); // 3. Миттєво чистимо стан без перезагрузки сторінки!
         }
     };
 

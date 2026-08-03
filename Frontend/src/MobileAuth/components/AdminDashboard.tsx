@@ -1,4 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { useAuthStore } from '@/store/useAuthStore';
 
 interface WorkerStats {
     id: number;
@@ -6,7 +9,6 @@ interface WorkerStats {
     full_name: string;
     specialization: string;
     today_total: number;
-    // 🔥 ФІНАНСОВІ ПОЛЯ
     hourly_rate: number;
     rate_solder: number;
     rate_weld: number;
@@ -34,6 +36,8 @@ const SPECIALIZATIONS = [
 ];
 
 export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
+    const { clearAuth } = useAuthStore();
+
     const [leaderboard, setLeaderboard] = useState<WorkerStats[]>([]);
     const [search, setSearch] = useState('');
     const [isLoading, setIsLoading] = useState(true);
@@ -53,15 +57,11 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             .finally(() => setIsLoading(false));
     }, [workerNumber]);
 
-    // 🔥 ЛОКАЛЬНА ЗМІНА ДАНИХ (щоб можна було друкувати цифри)
-    const handleFieldChange = (workerId: number, field: string, value: string) => {
-        setLeaderboard(prev => prev.map(w =>
-            w.id === workerId ? { ...w, [field]: value } : w
-        ));
+    const handleFieldChange = (workerId: number, field: keyof WorkerStats, value: string | number) => {
+        setLeaderboard(prev => prev.map(w => w.id === workerId ? { ...w, [field]: value } : w));
     };
 
-    // 🔥 ФІКС: Тепер ми можемо примусово передати нове значення, не чекаючи React
-    const saveWorkerData = async (workerId: number, overrideField?: string, overrideValue?: string | number) => {
+    const saveWorkerData = async (workerId: number, overrideField?: keyof WorkerStats, overrideValue?: string | number) => {
         const worker = leaderboard.find(w => w.id === workerId);
         if (!worker) return;
 
@@ -73,18 +73,14 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             rate_assemble: Number(worker.rate_assemble) || 0,
         };
 
-        // Перебиваємо старі дані новими, якщо вони були передані
-        if (overrideField) {
+        if (overrideField && overrideValue !== undefined) {
             payload[overrideField] = overrideValue;
         }
 
         try {
             await fetch(`/api/v1/admin/worker/${workerId}/specialization`, {
                 method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'admin-code': workerNumber
-                },
+                headers: { 'Content-Type': 'application/json', 'admin-code': workerNumber },
                 body: JSON.stringify(payload)
             });
         } catch (error) {
@@ -98,8 +94,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             const res = await fetch(`/api/v1/admin/export/daily_shift?target_date=${reportDate}`, {
                 headers: { 'admin-code': workerNumber }
             });
-            if (res.status === 403) { alert('У вас немає прав!'); setIsDownloading(false); return; }
-            if (!res.ok) { alert('Закритих змін не знайдено!'); setIsDownloading(false); return; }
+            if (res.status === 403) { alert('У вас немає прав!'); return; }
+            if (!res.ok) { alert('Закритих змін не знайдено!'); return; }
 
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);
@@ -126,7 +122,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         try {
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
-            window.location.href = '/';
+            clearAuth(); // ✅ Плавний вихід без перезавантаження сторінки
         }
     };
 
@@ -141,170 +137,150 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     }, [leaderboard, search]);
 
     return (
-        <div className="dashboard-view admin-mode" style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%', boxSizing: 'border-box' }}>
+        <div className="flex flex-col w-full min-h-screen bg-[#09090b] animate-fade-in">
 
-            <div className="dashboard-header">
-                <p className="welcome-subtext">Панель керування</p>
-                <h1 className="worker-name">{workerName}</h1>
-                <div className="code-badge admin-badge">
-                    {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
+            {/* Header */}
+            <div className="text-center mb-10">
+                <p className="text-sm text-[#a1a1aa] font-black uppercase tracking-widest mb-3">Панель керування</p>
+                <h1 className="text-4xl font-black text-white uppercase mb-4 leading-tight">{workerName}</h1>
+                <div className="inline-flex items-center bg-[#18181b] border-2 border-[#3f3f46] px-5 py-2.5 rounded-full">
+                    <span className="text-red-500 font-black text-sm tracking-widest uppercase">
+                        {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
+                    </span>
                 </div>
             </div>
 
-            <div className="admin-controls">
-                <input
-                    className="mobile-input search-input"
+            {/* Search */}
+            <div className="mb-8 w-full">
+                <Input
                     placeholder="Пошук (ім'я або ID)..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    style={{ marginBottom: '20px' }}
                 />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px', flexGrow: 1, width: '100%' }}>
+            {/* Workers List */}
+            <div className="flex flex-col gap-5 flex-grow w-full mb-10">
                 {isLoading ? (
-                    <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Завантаження...</div>
+                    <div className="text-center text-[#a1a1aa] font-bold py-10 uppercase tracking-widest animate-pulse">
+                        Завантаження...
+                    </div>
                 ) : filtered.length > 0 ? (
                     filtered.map(w => (
-                        <div key={w.id} style={{ background: '#18181b', padding: '20px', borderRadius: '20px', border: '1px solid #3f3f46', display: 'flex', flexDirection: 'column', gap: '16px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)', boxSizing: 'border-box', width: '100%' }}>
+                        <div key={w.id} className="bg-[#18181b] p-6 rounded-[24px] border border-[#3f3f46] flex flex-col gap-5 shadow-lg w-full">
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                                <div style={{ color: '#fff', fontWeight: 900, fontSize: '1.25rem', textTransform: 'uppercase', lineHeight: '1.3', letterSpacing: '0.5px' }}>
+                            <div className="flex flex-col gap-1.5">
+                                <h2 className="text-white font-black text-xl uppercase tracking-wide leading-tight">
                                     {w.full_name}
-                                </div>
-                                <div style={{ color: '#a1a1aa', fontSize: '0.95rem', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                </h2>
+                                <div className="text-[#a1a1aa] text-sm font-bold flex items-center gap-2">
                                     <span>ID: {w.unique_code}</span>
-                                    <span style={{ color: '#3f3f46' }}>|</span>
-                                    <span>Друк: <span style={{ color: '#eab308' }}>{w.today_total} шт.</span></span>
+                                    <span className="text-[#3f3f46]">|</span>
+                                    <span>Друк: <span className="text-[#eab308]">{w.today_total} шт.</span></span>
                                 </div>
                             </div>
 
-                            <div style={{ display: 'flex', gap: '12px', alignItems: 'stretch', width: '100%' }}>
+                            <div className="flex gap-3 items-stretch w-full">
                                 <select
                                     value={w.specialization || ''}
                                     onChange={(e) => {
                                         const newVal = e.target.value;
                                         handleFieldChange(w.id, 'specialization', newVal);
-                                        // 🔥 Відправляємо нове значення МИТТЄВО, не чекаючи State!
                                         saveWorkerData(w.id, 'specialization', newVal);
                                     }}
-                                    style={{
-                                        flex: 1, minWidth: 0, padding: '12px 10px', borderRadius: '12px',
-                                        background: '#27272a', color: w.specialization ? '#10b981' : '#a1a1aa',
-                                        border: `1px solid ${w.specialization ? '#10b981' : '#3f3f46'}`,
-                                        outline: 'none', fontSize: '1.1rem', fontWeight: 'bold', appearance: 'none',
-                                    }}
+                                    className={`flex-1 w-full px-4 py-3 rounded-2xl outline-none font-bold text-base border transition-colors cursor-pointer appearance-none
+                                        ${w.specialization ? 'bg-[#121214] text-[#10b981] border-[#10b981]/50' : 'bg-[#27272a] text-[#a1a1aa] border-[#3f3f46]'}
+                                    `}
                                 >
                                     {SPECIALIZATIONS.map(spec => (
-                                        <option key={spec.value} value={spec.value}>{spec.label}</option>
+                                        <option key={spec.value} value={spec.value} className="bg-[#18181b] text-white">
+                                            {spec.label}
+                                        </option>
                                     ))}
                                 </select>
 
-                                <button
-                                    onClick={() => onPrintClick(w.unique_code)}
-                                    style={{
-                                        flexShrink: 0, background: '#eab308', color: '#000', border: 'none',
-                                        borderRadius: '12px', padding: '0 16px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer',
-                                    }}
-                                >
-                                    🖨️ ДРУК
-                                </button>
+                                <Button size="sm" className="w-auto px-6 h-auto rounded-2xl" onClick={() => onPrintClick(w.unique_code)}>
+                                    🖨️ Друк
+                                </Button>
                             </div>
 
-                            {/* 🔥 ФІНАНСОВИЙ БЛОК (тільки для супер-адміна, щоб бригадири не бачили ЗП) */}
+                            {/* Financial Block (Super Admin Only) */}
                             {role === 'super_admin' && (
-                                <div style={{ background: '#09090b', borderRadius: '12px', padding: '15px', border: '1px solid #27272a', marginTop: '5px' }}>
-                                    <div style={{ color: '#10b981', fontSize: '0.9rem', fontWeight: '900', textTransform: 'uppercase', marginBottom: '10px', letterSpacing: '1px' }}>💳 Персональні ставки (грн)</div>
-                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <span style={{ fontSize: '0.8rem', color: '#a1a1aa', fontWeight: 'bold' }}>Погодинна (за 1 год)</span>
-                                            <input
-                                                type="number" value={w.hourly_rate}
-                                                onChange={e => handleFieldChange(w.id, 'hourly_rate', e.target.value)}
-                                                onBlur={() => saveWorkerData(w.id)}
-                                                className="mobile-input" style={{ padding: '10px', fontSize: '1rem', borderRadius: '8px' }}
-                                            />
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <span style={{ fontSize: '0.8rem', color: '#a1a1aa', fontWeight: 'bold' }}>Пайка (за 1 шт)</span>
-                                            <input
-                                                type="number" value={w.rate_solder}
-                                                onChange={e => handleFieldChange(w.id, 'rate_solder', e.target.value)}
-                                                onBlur={() => saveWorkerData(w.id)}
-                                                className="mobile-input" style={{ padding: '10px', fontSize: '1rem', borderRadius: '8px' }}
-                                            />
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <span style={{ fontSize: '0.8rem', color: '#a1a1aa', fontWeight: 'bold' }}>Сварка (за 1 шт)</span>
-                                            <input
-                                                type="number" value={w.rate_weld}
-                                                onChange={e => handleFieldChange(w.id, 'rate_weld', e.target.value)}
-                                                onBlur={() => saveWorkerData(w.id)}
-                                                className="mobile-input" style={{ padding: '10px', fontSize: '1rem', borderRadius: '8px' }}
-                                            />
-                                        </div>
-
-                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                            <span style={{ fontSize: '0.8rem', color: '#a1a1aa', fontWeight: 'bold' }}>Збірка (за 1 шт)</span>
-                                            <input
-                                                type="number" value={w.rate_assemble}
-                                                onChange={e => handleFieldChange(w.id, 'rate_assemble', e.target.value)}
-                                                onBlur={() => saveWorkerData(w.id)}
-                                                className="mobile-input" style={{ padding: '10px', fontSize: '1rem', borderRadius: '8px' }}
-                                            />
-                                        </div>
-
+                                <div className="bg-[#09090b] rounded-2xl p-5 border border-[#27272a] mt-2">
+                                    <div className="text-[#10b981] text-xs font-black uppercase tracking-widest mb-4">
+                                        💳 Персональні ставки (грн)
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        {[
+                                            { label: 'Погодинна (1 год)', field: 'hourly_rate' },
+                                            { label: 'Пайка (1 шт)', field: 'rate_solder' },
+                                            { label: 'Сварка (1 шт)', field: 'rate_weld' },
+                                            { label: 'Збірка (1 шт)', field: 'rate_assemble' }
+                                        ].map(item => (
+                                            <div key={item.field} className="flex flex-col gap-1.5">
+                                                <span className="text-[0.7rem] text-[#a1a1aa] font-black uppercase tracking-wider pl-2">
+                                                    {item.label}
+                                                </span>
+                                                <input
+                                                    type="number"
+                                                    value={w[item.field as keyof WorkerStats]}
+                                                    onChange={e => handleFieldChange(w.id, item.field as keyof WorkerStats, e.target.value)}
+                                                    onBlur={() => saveWorkerData(w.id)}
+                                                    className="w-full bg-[#18181b] text-white border border-[#3f3f46] rounded-xl px-4 py-3 text-base font-bold outline-none focus:border-[#10b981] transition-colors"
+                                                />
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
                             )}
                         </div>
                     ))
                 ) : (
-                    <div style={{ textAlign: 'center', color: '#a1a1aa', padding: '20px' }}>Співробітників не знайдено</div>
+                    <div className="text-center text-[#a1a1aa] font-bold py-10 uppercase tracking-widest">
+                        Співробітників не знайдено
+                    </div>
                 )}
             </div>
 
+            {/* Global Analytics Section */}
             {role === 'super_admin' && (
-                <div style={{ background: '#18181b', padding: '30px 20px', borderRadius: '24px', border: '2px solid #eab308', width: '100%', boxSizing: 'border-box', boxShadow: '0 15px 30px rgba(234, 179, 8, 0.1)', marginBottom: '30px' }}>
-                    <h2 style={{ fontSize: '1.4rem', color: '#eab308', marginBottom: '10px', marginTop: 0, textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px', textAlign: 'center' }}>
-                        📊 Глобальна Аналітика
-                    </h2>
-                    <p style={{ color: '#a1a1aa', fontSize: '1rem', marginBottom: '25px', textAlign: 'center' }}>Вивантаження зведеного звіту.</p>
-                    <div style={{ display: 'flex', gap: '15px', flexDirection: 'column' }}>
-                        <input type="date" value={reportDate} onChange={(e) => setReportDate(e.target.value)} style={{ width: '100%', padding: '18px', borderRadius: '12px', border: '1px solid #3f3f46', background: '#09090b', color: '#fff', fontSize: '1.2rem', outline: 'none', boxSizing: 'border-box', textAlign: 'center' }} />
-                        <button onClick={downloadExcelReport} disabled={isDownloading} style={{ width: '100%', padding: '20px', borderRadius: '12px', background: isDownloading ? '#3f3f46' : '#eab308', color: isDownloading ? '#a1a1aa' : '#000', border: 'none', fontSize: '1.2rem', fontWeight: '900', cursor: isDownloading ? 'not-allowed' : 'pointer' }}>
-                            {isDownloading ? '⏳ ФОРМУВАННЯ...' : 'ЗАВАНТАЖИТИ EXCEL'}
-                        </button>
+                <div className="bg-[#18181b] p-8 rounded-[24px] border border-[#eab308]/50 shadow-[0_15px_30px_rgba(234,179,8,0.05)] w-full mb-10 flex flex-col gap-6">
+                    <div className="text-center">
+                        <h2 className="text-xl text-[#eab308] uppercase font-black tracking-widest mb-2">
+                            📊 Глобальна Аналітика
+                        </h2>
+                        <p className="text-[#a1a1aa] text-sm font-bold">
+                            Вивантаження зведеного звіту.
+                        </p>
+                    </div>
+
+                    <div className="flex flex-col gap-4">
+                        <input
+                            type="date"
+                            value={reportDate}
+                            onChange={(e) => setReportDate(e.target.value)}
+                            className="w-full px-6 py-4 rounded-full bg-[#09090b] text-white border border-[#3f3f46] text-lg font-bold outline-none focus:border-[#eab308] text-center uppercase tracking-wider"
+                        />
+                        <Button variant="success" onClick={downloadExcelReport} isLoading={isDownloading}>
+                            Завантажити EXCEL
+                        </Button>
                     </div>
                 </div>
             )}
 
-            <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', paddingBottom: '10px', paddingTop: '30px' }}>
-                <button
-                    onClick={() => onPrintClick()}
-                    style={{
-                        width: '100%', maxWidth: '400px', padding: '16px', borderRadius: '14px', background: '#18181b', color: '#eab308',
-                        border: '1px solid #3f3f46', fontSize: '1.1rem', fontWeight: '800', textTransform: 'uppercase', cursor: 'pointer',
-                        display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px'
-                    }}
-                >
+            {/* Footer Buttons */}
+            <div className="flex flex-col items-center w-full gap-4 pt-4 pb-2 mt-auto">
+                <Button variant="outline" className="border-[#3f3f46] text-[#eab308] hover:border-[#eab308]" onClick={() => onPrintClick()}>
                     🖨️ Друкувати для себе
-                </button>
+                </Button>
 
-                <button
+                <Button
+                    variant="ghost"
+                    className={logoutConfirm ? "bg-red-500/10 text-red-500" : "text-[#71717a]"}
                     onClick={handleLogout}
-                    style={{
-                        marginTop: '25px', background: logoutConfirm ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
-                        color: logoutConfirm ? '#ef4444' : '#71717a', border: 'none', fontSize: '1rem',
-                        fontWeight: '800', cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px',
-                        display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 20px', borderRadius: '12px'
-                    }}
                 >
                     {logoutConfirm ? '⚠️ ТОЧНО ВИЙТИ?' : '🚪 Вийти з профілю'}
-                </button>
+                </Button>
             </div>
         </div>
     );

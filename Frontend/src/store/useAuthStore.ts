@@ -22,7 +22,6 @@ export const useAuthStore = create<AuthState>()(
 
             clearAuth: () => {
                 set({ workerCode: null, workerName: null, role: null, hasTg: false });
-                window.location.replace('/');
             }
         }),
         {
