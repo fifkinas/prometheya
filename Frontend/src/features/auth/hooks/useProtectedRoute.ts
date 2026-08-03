@@ -7,22 +7,24 @@ export function useProtectedRoute(allowedRoles?: string[]) {
     const navigate = useNavigate();
     const { workerCode, role, clearAuth } = useAuthStore();
 
-    // Проверяем сессию на бэкенде
     const { isLoading, isError } = useSessionQuery(workerCode || '');
 
     useEffect(() => {
-        // Ждем, пока закончится проверка
         if (!isLoading) {
-            // Если сессия протухла или нет кода — выкидываем на логин
-            if (isError || !workerCode) {
+            // Якщо сесія на сервері протухла — очищаємо дані та виходимо
+            if (isError) {
                 clearAuth();
+                return;
+            }
+
+            // Якщо ми вже вийшли (немає workerCode), просто редіректимо БЕЗ виклику clearAuth!
+            if (!workerCode) {
                 navigate('/', { replace: true });
                 return;
             }
 
-            // Если переданы разрешенные роли, и юзер не подходит — выкидываем
+            // Якщо юзеру сюди не можна за посадою — редіректимо
             if (allowedRoles && role && !allowedRoles.includes(role)) {
-                clearAuth();
                 navigate('/', { replace: true });
             }
         }
