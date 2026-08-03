@@ -30,9 +30,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         };
 
         const sizes = {
-            sm: "px-4 h-[40px] text-sm rounded-full",
-            md: "px-6 h-[50px] text-base rounded-full",
-            lg: "px-8 h-[60px] text-xl rounded-full w-full",
+            sm: "px-3 h-[30px] text-sm rounded-full",
+            md: "px-5 h-[40px] text-base rounded-full",
+            lg: "px-7 h-[50px] text-xl rounded-full w-full",
             icon: "w-[50px] h-[50px] rounded-full text-2xl"
         };
 

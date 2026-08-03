@@ -103,7 +103,7 @@ export default function MobileAuth() {
     }
 
     return (
-        <div className="mobile-container">
+        <div className="flex flex-col items-center justify-center min-h-screen w-full bg-[#09090b] p-6">
             <AuthForms
                 isSubmitting={isSubmitting}
                 onLogin={login}
