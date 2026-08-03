@@ -1,26 +1,22 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
+import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import '@/TabletApp/components/DirectorDashboard.scss';
 
 export default function HRDashboardDirect() {
-    const navigate = useNavigate();
-    const { workerCode, role, isAuthChecking, checkSession, logout } = useAuthStore();
+    // 1. Вся защита в одной строке! Передаем роли, которым сюда можно.
+    const { isLoading: isAuthChecking, workerCode } = useProtectedRoute(['hr', 'super_admin']);
+
+    // 2. Берем новую функцию выхода из стора
+    const { clearAuth } = useAuthStore();
+
     const [attDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const { data: dashboardData, isLoading: isDataLoading, isError } = useDirectorData(workerCode, attDate);
 
-    useEffect(() => {
-        checkSession().then(() => {
-            if (role !== 'hr' && role !== 'super_admin') {
-                navigate('/');
-            }
-        });
-    }, [checkSession, role, navigate]);
-
-    const { data: dashboardData, isLoading, isError } = useDirectorData(workerCode, attDate);
-
-    if (isAuthChecking || (isLoading && !dashboardData)) {
+    // Пока проверяем авторизацию или грузим данные — показываем лоадер
+    if (isAuthChecking || (isDataLoading && !dashboardData)) {
         return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
     }
 
@@ -31,7 +27,7 @@ export default function HRDashboardDirect() {
                     <h1 style={{ color: '#10b981' }}>HR-ПАНЕЛЬ</h1>
                 </div>
                 <div style={{ display: 'flex', gap: '10px' }}>
-                    <button className="nav-btn" onClick={() => logout()}>🚪 Вийти</button>
+                    <button className="nav-btn" onClick={() => clearAuth()}>🚪 Вийти</button>
                 </div>
             </header>
 
