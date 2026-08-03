@@ -1,5 +1,4 @@
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
-import './MobileAuth.scss';
 
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
