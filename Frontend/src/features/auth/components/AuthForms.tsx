@@ -41,11 +41,14 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
     };
 
     return (
-        <div className="w-full flex flex-col items-center">
+        <div className="w-full flex justify-center animate-fade-in">
             {view === 'login_phone' && (
-                <div className="w-full max-w-[360px] flex flex-col items-center gap-6">
-                    <h2 className="text-2xl font-black text-white uppercase tracking-wide">Вхід у систему</h2>
-                    <form onSubmit={handleLoginSubmit} className="w-full flex flex-col gap-4">
+                <div className="w-full max-w-sm flex flex-col gap-8">
+                    <h2 className="text-3xl font-black text-white uppercase tracking-widest text-center">
+                        Вхід у систему
+                    </h2>
+
+                    <form onSubmit={handleLoginSubmit} className="flex flex-col gap-5">
                         <Input
                             label="Номер телефону"
                             type="tel"
@@ -55,15 +58,16 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onChange={(e) => setContactInput(formatPhoneNumber(e.target.value))}
                         />
                         <Button variant="primary" size="lg" type="submit" isLoading={isSubmitting}>
-                            УВІЙТИ
+                            Увійти
                         </Button>
                     </form>
-                    <div className="flex flex-col items-center gap-4 mt-6">
+
+                    <div className="flex flex-col items-center gap-4 mt-4">
                         <Button variant="ghost" size="sm" onClick={() => setView('login_email')}>
                             Увійти за допомогою Email
                         </Button>
-                        <div className="w-10 h-1 rounded-full bg-[#3f3f46]"></div>
-                        <Button variant="ghost" size="sm" className="text-[#eab308]" onClick={() => setView('register')}>
+                        <div className="w-12 h-[2px] bg-[#27272a] rounded-full"></div>
+                        <Button variant="ghost" size="sm" className="text-[#eab308] hover:text-[#facc15]" onClick={() => setView('register')}>
                             Новий співробітник? Реєстрація
                         </Button>
                     </div>
@@ -71,9 +75,12 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
             )}
 
             {view === 'login_email' && (
-                <div className="w-full max-w-[360px] flex flex-col items-center gap-6">
-                    <h2 className="text-2xl font-black text-white uppercase tracking-wide">Вхід через Email</h2>
-                    <form onSubmit={handleLoginSubmit} className="w-full flex flex-col gap-4">
+                <div className="w-full max-w-sm flex flex-col gap-8">
+                    <h2 className="text-3xl font-black text-white uppercase tracking-widest text-center">
+                        Вхід через Email
+                    </h2>
+
+                    <form onSubmit={handleLoginSubmit} className="flex flex-col gap-5">
                         <Input
                             label="Електронна пошта"
                             type="email"
@@ -84,10 +91,11 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onChange={e => setContactInput(e.target.value)}
                         />
                         <Button variant="primary" size="lg" type="submit" isLoading={isSubmitting}>
-                            УВІЙТИ
+                            Увійти
                         </Button>
                     </form>
-                    <div className="flex flex-col items-center mt-6">
+
+                    <div className="flex flex-col items-center mt-4">
                         <Button variant="ghost" size="sm" onClick={() => setView('login_phone')}>
                             Повернутися до телефону
                         </Button>
@@ -96,9 +104,12 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
             )}
 
             {view === 'register' && (
-                <div className="w-full max-w-[360px] flex flex-col items-center gap-6">
-                    <h2 className="text-2xl font-black text-white uppercase tracking-wide">Новий співробітник</h2>
-                    <form onSubmit={handleRegisterSubmit} className="w-full flex flex-col gap-4">
+                <div className="w-full max-w-sm flex flex-col gap-8">
+                    <h2 className="text-3xl font-black text-white uppercase tracking-widest text-center">
+                        Новий співробітник
+                    </h2>
+
+                    <form onSubmit={handleRegisterSubmit} className="flex flex-col gap-5">
                         <Input
                             label="ПІБ"
                             type="text"
@@ -126,12 +137,13 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onChange={e => setFormData({...formData, phone: formatPhoneNumber(e.target.value)})}
                         />
                         <Button variant="primary" size="lg" type="submit" isLoading={isSubmitting} className="mt-2">
-                            ЗАРЕЄСТРУВАТИСЯ
+                            Зареєструватися
                         </Button>
                     </form>
-                    <div className="flex flex-col items-center mt-6">
-                        <div className="w-10 h-1 rounded-full bg-[#3f3f46] mb-4"></div>
-                        <Button variant="ghost" size="sm" className="text-[#eab308]" onClick={() => setView('login_phone')}>
+
+                    <div className="flex flex-col items-center mt-4 gap-4">
+                        <div className="w-12 h-[2px] bg-[#27272a] rounded-full"></div>
+                        <Button variant="ghost" size="sm" className="text-[#eab308] hover:text-[#facc15]" onClick={() => setView('login_phone')}>
                             Вже реєструвались? Вхід
                         </Button>
                     </div>

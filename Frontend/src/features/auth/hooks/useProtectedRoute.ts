@@ -11,28 +11,24 @@ export function useProtectedRoute(allowedRoles?: string[]) {
 
     useEffect(() => {
         if (!isLoading) {
-            // Якщо сесія на сервері протухла — очищаємо дані та виходимо
-            if (isError) {
+            // Якщо сесія протухла на бекенді
+            if (isError && workerCode) {
                 clearAuth();
                 return;
             }
 
-            // Якщо ми вже вийшли (немає workerCode), просто редіректимо БЕЗ виклику clearAuth!
+            // Якщо юзер розлогінений — просто кидаємо на вхід (БЕЗ clearAuth!)
             if (!workerCode) {
                 navigate('/', { replace: true });
                 return;
             }
 
-            // Якщо юзеру сюди не можна за посадою — редіректимо
+            // Якщо посада не підходить
             if (allowedRoles && role && !allowedRoles.includes(role)) {
                 navigate('/', { replace: true });
             }
         }
     }, [isLoading, isError, workerCode, role, allowedRoles, navigate, clearAuth]);
 
-    return {
-        isLoading,
-        workerCode,
-        role
-    };
+    return { isLoading, workerCode, role };
 }

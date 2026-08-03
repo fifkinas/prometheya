@@ -6,14 +6,25 @@ export const ROLE_PRIORITY: Record<string, number> = {
 };
 
 export const SPECIALIZATIONS = [
-    { value: '', label: 'Без посади' }, { value: 'director', label: 'Директор' },
-    { value: 'super_admin', label: 'Керівник' }, { value: 'hr', label: 'HR-Менеджер' },
-    { value: 'product_engineer', label: 'Продукт інженер' }, { value: 'industrial_engineer', label: 'Індастріал інженер' },
-    { value: 'senior_solderer', label: 'Старший пайщик' }, { value: 'senior_welder', label: 'Старший сварщик' },
-    { value: 'solderer', label: 'Пайщик' }, { value: 'welder', label: 'Сварщик' },
-    { value: 'assembler', label: 'Оператор позиції комплектування' }, { value: 'preparator', label: 'Препаратор' },
-    { value: 'feeder', label: 'Фідер' }, { value: 'packer', label: 'Упаковщик' },
-    { value: 'handyman', label: 'Різноробочий' }, { value: 'trainee', label: 'Стажер' },
+    { value: '', label: 'Без посади' },
+    { value: 'director', label: 'Директор' },
+    { value: 'super_admin', label: 'Керівник' },
+    { value: 'shift_supervisor', label: 'Керівник зміни' }, // ДОДАНО
+    { value: 'sub_admin', label: 'Бригадир' }, // ДОДАНО
+    { value: 'group_leader', label: 'Груп лідер' }, // ДОДАНО
+    { value: 'hr', label: 'HR-Менеджер' },
+    { value: 'product_engineer', label: 'Продукт інженер' },
+    { value: 'industrial_engineer', label: 'Індастріал інженер' },
+    { value: 'senior_solderer', label: 'Старший пайщик' },
+    { value: 'senior_welder', label: 'Старший сварщик' },
+    { value: 'solderer', label: 'Пайщик' },
+    { value: 'welder', label: 'Сварщик' },
+    { value: 'assembler', label: 'Оператор позиції комплектування' },
+    { value: 'preparator', label: 'Препаратор' },
+    { value: 'feeder', label: 'Фідер' },
+    { value: 'packer', label: 'Упаковщик' },
+    { value: 'handyman', label: 'Різноробочий' },
+    { value: 'trainee', label: 'Стажер' },
     { value: 'student', label: 'Студент' }
 ];
 

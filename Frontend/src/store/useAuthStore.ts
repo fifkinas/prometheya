@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 interface AuthState {
     workerCode: string | null;
@@ -9,17 +10,23 @@ interface AuthState {
     clearAuth: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
-    workerCode: null,
-    workerName: null,
-    role: null,
-    hasTg: false,
+export const useAuthStore = create<AuthState>()(
+    persist(
+        (set) => ({
+            workerCode: null,
+            workerName: null,
+            role: null,
+            hasTg: false,
 
-    setAuthData: (data) => set((state) => ({ ...state, ...data })),
+            setAuthData: (data) => set((state) => ({ ...state, ...data })),
 
-    clearAuth: () => {
-        set({ workerCode: null, workerName: null, role: null, hasTg: false });
-        // Жесткий редирект, как у тебя и было задумано, чтобы сбросить приложение
-        window.location.replace('/');
-    }
-}));
+            clearAuth: () => {
+                set({ workerCode: null, workerName: null, role: null, hasTg: false });
+                window.location.replace('/');
+            }
+        }),
+        {
+            name: 'auth-storage', // Зберігаємо сесію в пам'яті браузера
+        }
+    )
+);

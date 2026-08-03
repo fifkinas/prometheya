@@ -37,7 +37,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !hiddenWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, hiddenWorkers]);
 
     const filteredActiveWorkers = useMemo(() => {
-        let res = workers.filter((w: any) => !w.is_hidden);
+        let res = [...workers];
 
         if (searchQuery) res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchQuery.toLowerCase()) || String(w.unique_code).includes(searchQuery));
         if (selectedSpec) res = res.filter((w: any) => normalizeRoleKey(w.specialization) === selectedSpec);
