@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from core import crud
 from database.config import get_db
-from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
+from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
 from core.security import RequirePermission, Permission
 from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import KYIV_TZ, create_excel_response, generate_shift_report_buffer
@@ -81,20 +81,48 @@ def update_worker_specialization(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    worker.specialization = data.specialization if data.specialization else None
+    old_spec = worker.specialization
+    new_spec = data.specialization if data.specialization else None
 
+    changes = []
+
+    # Трекаємо зміну посади
+    if old_spec != new_spec:
+        changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
+
+    worker.specialization = new_spec
+
+    # Трекаємо дії Директора (ID, гроші, стелс)
     if current_user.system_role == "super_admin":
         if data.unique_code and data.unique_code != worker.unique_code:
             conflict = db.query(Worker).filter(Worker.unique_code == data.unique_code).first()
             if conflict:
                 raise HTTPException(status_code=400, detail=f"ID {data.unique_code} вже зайнятий!")
+            changes.append(f"ID-код з '{worker.unique_code}' на '{data.unique_code}'")
             worker.unique_code = data.unique_code
+
+        if worker.hourly_rate != data.hourly_rate or worker.rate_solder != data.rate_solder:
+            changes.append("фінансові ставки")
 
         worker.hourly_rate = data.hourly_rate
         worker.rate_solder = data.rate_solder
         worker.rate_weld = data.rate_weld
         worker.rate_assemble = data.rate_assemble
+
+        if worker.is_hidden != data.is_hidden:
+            status_hidden = "Увімкнено" if data.is_hidden else "Вимкнено"
+            changes.append(f"стелс-режим ({status_hidden})")
+
         worker.is_hidden = data.is_hidden
+
+    # 🔥 ЗАПИСУЄМО В ЖУРНАЛ АУДИТУ
+    if changes:
+        desc = f"Змінено профіль '{worker.full_name}': " + ", ".join(changes)
+        db.add(AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Профіль",
+            description=desc
+        ))
 
     db.commit()
     return {"status": "success"}
@@ -112,11 +140,20 @@ def delete_worker(
     if worker.id == current_user.id:
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
 
-    # 🔥 ФИКС: Теперь можно удалять директоров и админов, КРОМЕ главного Создателя (id=1)
+    # 🔥 ЗАЛІЗОБЕТОННИЙ ЗАХИСТ: Бригадир не може видаляти КЕРІВНИЦТВО
+    management_roles = ["super_admin", "director", "shift_supervisor", "sub_admin", "hr"]
+    if worker.system_role in management_roles and current_user.system_role != "super_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Відмова: Бригадирам заборонено видаляти керівництво! Це можна зробити лише з панелі Директора."
+        )
+
+    # 🔥 Захист найпершого творця системи
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Головного Адміністратора (творця)!")
 
     try:
+        # Видаляємо всі зв'язки працівника перед його видаленням
         db.query(Attendance).filter(Attendance.worker_id == worker.id).delete()
         db.query(WorkLog).filter(WorkLog.worker_id == worker.id).delete()
         db.query(PrintLog).filter(PrintLog.worker_id == worker.id).delete()
@@ -128,6 +165,7 @@ def delete_worker(
 
     except Exception as e:
         db.rollback()
+        import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
 

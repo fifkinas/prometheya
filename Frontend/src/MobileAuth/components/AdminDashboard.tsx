@@ -60,10 +60,23 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         ));
     };
 
-    // 🔥 ЗБЕРЕЖЕННЯ В БАЗУ ДАНИХ (викликається при зміні спеціальності або onBlur)
-    const saveWorkerData = async (workerId: number) => {
+    // 🔥 ФІКС: Тепер ми можемо примусово передати нове значення, не чекаючи React
+    const saveWorkerData = async (workerId: number, overrideField?: string, overrideValue?: string | number) => {
         const worker = leaderboard.find(w => w.id === workerId);
         if (!worker) return;
+
+        const payload: any = {
+            specialization: worker.specialization || '',
+            hourly_rate: Number(worker.hourly_rate) || 0,
+            rate_solder: Number(worker.rate_solder) || 0,
+            rate_weld: Number(worker.rate_weld) || 0,
+            rate_assemble: Number(worker.rate_assemble) || 0,
+        };
+
+        // Перебиваємо старі дані новими, якщо вони були передані
+        if (overrideField) {
+            payload[overrideField] = overrideValue;
+        }
 
         try {
             await fetch(`/api/v1/admin/worker/${workerId}/specialization`, {
@@ -72,13 +85,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     'Content-Type': 'application/json',
                     'admin-code': workerNumber
                 },
-                body: JSON.stringify({
-                    specialization: worker.specialization || '',
-                    hourly_rate: Number(worker.hourly_rate) || 0,
-                    rate_solder: Number(worker.rate_solder) || 0,
-                    rate_weld: Number(worker.rate_weld) || 0,
-                    rate_assemble: Number(worker.rate_assemble) || 0,
-                })
+                body: JSON.stringify(payload)
             });
         } catch (error) {
             console.error("Не вдалося оновити дані");
@@ -176,8 +183,10 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                 <select
                                     value={w.specialization || ''}
                                     onChange={(e) => {
-                                        handleFieldChange(w.id, 'specialization', e.target.value);
-                                        setTimeout(() => saveWorkerData(w.id), 0);
+                                        const newVal = e.target.value;
+                                        handleFieldChange(w.id, 'specialization', newVal);
+                                        // 🔥 Відправляємо нове значення МИТТЄВО, не чекаючи State!
+                                        saveWorkerData(w.id, 'specialization', newVal);
                                     }}
                                     style={{
                                         flex: 1, minWidth: 0, padding: '12px 10px', borderRadius: '12px',
