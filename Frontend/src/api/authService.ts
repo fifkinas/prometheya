@@ -10,7 +10,7 @@ export const authApi = {
   },
 
   // Регистрация с ФИО, почтой и телефоном
-  register: async (data: { session_id: string; full_name: string; email: string; phone: string }) => {
+  register: async (data: { session_id: string; full_name: string; email: string; phone: string; role: string }) => {
     const res = await fetch(`${API_BASE}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
