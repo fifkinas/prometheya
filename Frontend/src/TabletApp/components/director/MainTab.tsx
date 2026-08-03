@@ -49,15 +49,33 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 if (!record || record.marks.length === 0) return false;
                 const latestMark = record.marks[0];
                 if (latestMark.is_present) return false;
-                return latestMark.absence_reason === activeAbsenceFilter;
+
+                // 🔥 Якщо причина null, вважаємо це прогулом
+                const actualReason = latestMark.absence_reason || 'truancy';
+                return actualReason === activeAbsenceFilter;
             });
         }
 
         const conflictMap = new Map(liveAttendance.map((la: any) => [la.worker_name, la.has_conflict]));
+
+        // 🔥 Хелпер: чи відмічена людина хоча б одним бригадиром?
+        const isMarked = (workerName: string) => {
+            const record = liveAttendance.find((la: any) => la.worker_name === workerName);
+            return record && record.marks && record.marks.length > 0;
+        };
+
         return res.sort((a: any, b: any) => {
+            // 1. Конфлікти завжди на самому верху
             const conflictA = conflictMap.get(a.full_name) ? 1 : 0;
             const conflictB = conflictMap.get(b.full_name) ? 1 : 0;
             if (conflictA !== conflictB) return conflictB - conflictA;
+
+            // 2. 🔥 ФІКС СОРТУВАННЯ: Відмічені (1) йдуть вище, ніж "Не починав" (0)
+            const markedA = isMarked(a.full_name) ? 1 : 0;
+            const markedB = isMarked(b.full_name) ? 1 : 0;
+            if (markedA !== markedB) return markedB - markedA;
+
+            // 3. Тільки після цього сортуємо за пріоритетом посади
             return (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99);
         });
     }, [workers, searchQuery, selectedSpec, onlyWithPersonalRate, activeAbsenceFilter, liveAttendance]);
@@ -74,18 +92,17 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         const isStandard = mark.hours >= 9;
 
         if (!mark.is_present) {
-            if (mark.absence_reason) {
-                const reasonData = ABSENCE_FILTERS.find(f => f.id === mark.absence_reason);
-                // Фолбек: якщо в базі застрягла стара довга назва - перебиваємо її на "Відгул"
-                let labelText = reasonData ? reasonData.label : mark.absence_reason;
-                if (labelText.includes('сві')) labelText = 'Відгул';
+            // 🔥 ФІКС "ВІДСУТНІЙ": Якщо причина порожня (null), автоматично ставимо "Прогул"
+            const reasonKey = mark.absence_reason || 'truancy';
+            const reasonData = ABSENCE_FILTERS.find(f => f.id === reasonKey);
 
-                return {
-                    badge: <span className="badge" style={{ background: `${reasonData?.color}15`, color: reasonData?.color, border: `1px solid ${reasonData?.color}40` }}>{labelText}</span>,
-                    marker: mark.foreman
-                };
-            }
-            return { badge: <span className="badge error">ВІДСУТНІЙ</span>, marker: mark.foreman };
+            let labelText = reasonData ? reasonData.label : 'Прогул';
+            if (labelText.includes('сві')) labelText = 'Відгул';
+
+            return {
+                badge: <span className="badge" style={{ background: `${reasonData?.color}15`, color: reasonData?.color, border: `1px solid ${reasonData?.color}40` }}>{labelText}</span>,
+                marker: mark.foreman
+            };
         }
 
         return { badge: <span className={`badge ${isStandard ? 'success' : 'warning'}`}>{formatTime(displayHours, displayMinutes)}</span>, marker: mark.foreman };

@@ -20,8 +20,8 @@ import asyncio
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 class SpecUpdate(BaseModel):
-    unique_code: str
-    specialization: str
+    unique_code: str | None = None
+    specialization: str | None = None
     hourly_rate: float = 0.0
     rate_solder: float = 0.0
     rate_weld: float = 0.0
@@ -112,8 +112,9 @@ def delete_worker(
     if worker.id == current_user.id:
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
 
-    if worker.system_role == "super_admin":
-        raise HTTPException(status_code=403, detail="Неможливо видалити Головного Адміністратора (творця)!")
+    # 🔥 ФИКС: Теперь можно удалять директоров и админов, КРОМЕ главного Создателя (id=1)
+    if worker.system_role == "super_admin" and worker.id == 1:
+        raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Головного Адміністратора (творця)!")
 
     try:
         db.query(Attendance).filter(Attendance.worker_id == worker.id).delete()

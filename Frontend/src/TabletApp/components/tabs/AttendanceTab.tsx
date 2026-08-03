@@ -35,15 +35,20 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                     const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
                     const specLabel = getWorkerSpec(w);
 
-                    let statusBtnText = att.isPresent ? 'ПРИСУТНІЙ' : 'ВІДСУТНІЙ';
-                    let statusBtnBg = att.isPresent ? '#10b981' : '#27272a';
-                    let statusBtnColor = att.isPresent ? '#fff' : '#a1a1aa';
-                    let statusBorder = att.isPresent ? 'none' : `1px solid #a1a1aa`;
+                    let statusBtnText = att.isPresent ? 'ПРИСУТНІЙ' : 'ПРОГУЛ';
+                    let statusBtnBg = att.isPresent ? '#10b981' : 'rgba(239, 68, 68, 0.2)';
+                    let statusBtnColor = att.isPresent ? '#fff' : '#ef4444';
+                    let statusBorder = att.isPresent ? 'none' : `1px solid #ef4444`;
 
-                    if (!att.isPresent && att.absence_reason) {
-                        const reasonData = ABSENCE_FILTERS.find(f => f.id === att.absence_reason);
+                    // 🔥 ФИКС: Если человек отсутствует, подтягиваем красивый текст и цвет
+                    if (!att.isPresent) {
+                        const reasonKey = att.absence_reason || 'truancy'; // Если пусто - это Прогул
+                        const reasonData = ABSENCE_FILTERS.find(f => f.id === reasonKey);
                         if (reasonData) {
-                            statusBtnText = reasonData.label.toUpperCase();
+                            // Убираем эмодзи для красивого отображения на кнопке
+                            statusBtnText = reasonData.label.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|\p{Emoji_Presentation}/gu, '').trim().toUpperCase();
+                            if (statusBtnText.includes('СВІЙ')) statusBtnText = 'ВІДГУЛ'; // Короткое название
+
                             statusBtnBg = `${reasonData.color}20`;
                             statusBtnColor = reasonData.color;
                             statusBorder = `1px solid ${reasonData.color}`;

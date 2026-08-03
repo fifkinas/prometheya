@@ -23,10 +23,10 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
 };
 
 export const getWorkerSpec = (w: any): string => {
-    if (!w) return 'Різноробочий';
+    if (!w || !w.specialization) return 'Без посади'; // 🔥 ФИКС: Теперь пустые должности не пропадают!
     const spec = w.specialization;
-    if (spec && ROLE_TRANSLATIONS[spec]) return ROLE_TRANSLATIONS[spec];
-    return 'Різноробочий';
+    if (ROLE_TRANSLATIONS[spec]) return ROLE_TRANSLATIONS[spec];
+    return 'Без посади';
 };
 
 export const getShortSpecName = (spec: string): string => {
@@ -332,15 +332,17 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
             return searchMatches && filterMatches && attMatches;
         });
 
-        // Сортуємо: Присутні зверху, Відсутні знизу (згруповані за причиною)
+        // 🔥 СОРТУВАННЯ: Відмічені (Відсутні або змінені години) йдуть ВГОРУ!
         return res.sort((a, b) => {
-            const attA = attendance[a.id] || { isPresent: true, absence_reason: null };
-            const attB = attendance[b.id] || { isPresent: true, absence_reason: null };
+            const attA = attendance[a.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
+            const attB = attendance[b.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
 
-            // 1. Спочатку ПРИСУТНІ, потім ВІДСУТНІ
-            if (attA.isPresent !== attB.isPresent) {
-                return attA.isPresent ? -1 : 1;
-            }
+            // Визначаємо, чи чіпав бригадир цю людину
+            const isMarkedA = (!attA.isPresent || attA.hours !== 9 || attA.minutes !== 0) ? 1 : 0;
+            const isMarkedB = (!attB.isPresent || attB.hours !== 9 || attB.minutes !== 0) ? 1 : 0;
+
+            // 1. Відмічені йдуть ВГОРУ
+            if (isMarkedA !== isMarkedB) return isMarkedB - isMarkedA;
 
             // 2. Якщо обидва відсутні - сортуємо за типом відсутності
             if (!attA.isPresent && !attB.isPresent) {
@@ -350,7 +352,7 @@ export function useForemanDashboard({ workersList, foremanCode }: any) {
                 if (pA !== pB) return pA - pB;
             }
 
-            // 3. Якщо однаковий статус — за алфавітом
+            // 3. За алфавітом
             return (a.full_name || '').localeCompare(b.full_name || '');
         });
     }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);

@@ -135,9 +135,16 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
                     {activeAttRecord && activeAttRecord.marks.length > 0 ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {activeAttRecord.marks.map((m: any, i: number) => {
+                                // 🔥 ФІКС: Якщо null - це прогул. Визначаємо колір:
+                                const reasonKey = m.absence_reason || 'truancy';
+                                let absColor = '#ef4444'; // Червоний за замовчуванням (Прогул)
+                                if (reasonKey === 'sick') absColor = '#60a5fa';
+                                else if (reasonKey === 'vacation') absColor = '#10b981';
+                                else if (reasonKey === 'personal') absColor = '#eab308';
+
                                 const b = m.is_present
                                     ? { color: '#10b981', text: `Є (${formatTime(m.hours, m.minutes)})` }
-                                    : { color: m.absence_reason ? '#60a5fa' : '#ef4444', text: m.absence_reason ? REASON_LABELS[m.absence_reason] : 'Відсутній' };
+                                    : { color: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
 
                                 return (
                                     <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${b.color}` }}>

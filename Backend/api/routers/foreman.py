@@ -12,6 +12,7 @@ from database.models import BatteryConfig
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])

@@ -31,13 +31,13 @@ lockouts: Dict[int, datetime] = {}
 def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
     base_query = db.query(Worker).filter(Worker.is_hidden == False)
 
-    # 🔥 ФІКС ІЄРАРХІЇ:
-    # Якщо це звичайний бригадир, ховаємо від нього Керівника зміни та Директора.
-    if foreman.specialization != "shift_supervisor" and foreman.system_role not in ["super_admin", "director"]:
+    # 🔥 ТОТАЛЬНАЯ ИЗОЛЯЦИЯ: Бригадиры НИКОГДА не видят руководство
+    management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
+
+    if foreman.system_role not in ["super_admin", "director"]:
         base_query = base_query.filter(
-            Worker.specialization != "shift_supervisor",
-            Worker.system_role != "super_admin",
-            Worker.system_role != "director"
+            Worker.system_role.notin_(management_roles),
+            or_(Worker.specialization.notin_(management_roles), Worker.specialization.is_(None))
         )
 
     spec = foreman.specialization
