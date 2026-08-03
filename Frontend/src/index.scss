@@ -1,135 +1,60 @@
 @import "tailwindcss";
 
-:root {
-  /* Базові кольори */
-  --text: #374151;
-  --text-h: #111827;
-  --bg: #ffffff;
-  --border: #e5e4e7;
-  --code-bg: #f3f4f6;
-
-  /* Акценти */
-  --accent: #aa3bff;
-  --accent-gradient: linear-gradient(135deg, #eab308 0%, #facc15 100%);
-  --accent-bg: rgba(234, 179, 8, 0.08);
-  --accent-border: rgba(234, 179, 8, 0.3);
-  --social-bg: rgba(244, 243, 236, 0.6);
-
-  /* Тіні */
-  --shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01);
-  --glow: 0 0 20px rgba(234, 179, 8, 0.15);
-
-  /* Шрифти */
-  --sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --heading: 'Inter', system-ui, -apple-system, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, Consolas, monospace;
-
-  --transition-theme: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-hover: 0.2s ease-out;
-
-  font: 16px/1.4 var(--sans);
-  letter-spacing: normal;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 15px;
+/* =========================================
+   1. ГЛОБАЛЬНІ СКИДАННЯ ТА БАЗА
+   ========================================= */
+@layer base {
+  html, body, #root {
+    @apply m-0 p-0 w-full min-h-screen bg-[#09090b] text-white;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
-}
 
-/* Темна тема для старих компонентів */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #a1a1aa;
-    --text-h: #f9fafb;
-    --bg: #0d0e12;
-    --border: #27272a;
-    --code-bg: #18181b;
-    --accent: #eab308;
-    --accent-gradient: linear-gradient(135deg, #eab308 0%, #facc15 100%);
-    --accent-bg: rgba(234, 179, 8, 0.1);
-    --accent-border: rgba(234, 179, 8, 0.4);
-    --social-bg: rgba(39, 39, 42, 0.6);
-    --shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
-    --glow: 0 0 30px rgba(234, 179, 8, 0.2);
+  /* Прибираємо потворні стрілочки у числових полів */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none !important;
+    margin: 0 !important;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield !important;
   }
 }
 
 /* =========================================
-   ГЛОБАЛЬНЕ СКИДАННЯ (FIX СІТКИ)
+   2. ГЛОБАЛЬНІ УТИЛІТИ
+   (Залишаємо для дашбордів, поки не перепишемо їх на компоненти)
    ========================================= */
-body, html {
-  margin: 0;
-  padding: 0;
-  width: 100%;
-  min-height: 100vh;
-  background-color: var(--bg-base, #09090b) !important; /* Універсальний темний фон */
-  transition: background-color var(--transition-theme), color var(--transition-theme);
-}
+@layer utilities {
+  .modal-overlay {
+    @apply fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5;
+  }
 
-/* 🔥 ВБИТО ЖОРСТКІ ОБМЕЖЕННЯ #ROOT */
-#root {
-  width: 100%;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  /* Прибрано max-width: 1126px, borders та padding! Тепер екрани рендеряться вільно. */
+  .full-screen-loader {
+    @apply min-h-screen bg-[#09090b] flex flex-col justify-center items-center;
+  }
+
+  .loader-spinner {
+    @apply text-6xl animate-spin mb-5;
+  }
 }
 
 /* =========================================
-   ТИПОГРАФІКА ДЛЯ СТАРИХ ЕКРАНІВ (АВТОРИЗАЦІЯ)
+   3. АНІМАЦІЇ
    ========================================= */
-h1, h2 { font-family: var(--heading); font-weight: 700; color: var(--text-h); transition: color var(--transition-theme); }
-h1 { font-size: 46px; letter-spacing: -1px; margin: 24px 0 16px; background: var(--accent-gradient); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; opacity: 0; animation: fadeUpText 0.8s 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-h2 { font-size: 22px; line-height: 1.2; margin: 0 0 8px; opacity: 0; animation: fadeUpText 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-p { color: var(--text); font-size: 16px; margin-bottom: 24px; opacity: 0; animation: fadeUpText 0.8s 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-
-@media (max-width: 1024px) {
-  h1 { font-size: 32px; margin: 16px 0 12px; }
-  h2 { font-size: 20px; }
-  p { font-size: 15px; margin-bottom: 20px; }
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
 }
 
-button { font-family: var(--sans); cursor: pointer; }
-
-/* =========================================
-   АНІМАЦІЇ ТА ДОСТУПНІСТЬ
-   ========================================= */
-@keyframes fadeUp { 0% { opacity: 0; transform: translateY(15px); } 100% { opacity: 1; transform: translateY(0); } }
-@keyframes fadeUpText { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: translateY(0); } }
-
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-
-/* Фікс потворних стрілочок у Chrome/Firefox */
-input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none !important; margin: 0 !important; }
-input[type="number"] { -moz-appearance: textfield !important; }
-
-/* =========================================
-   ІДЕАЛЬНІ ПОРТАЛЬНІ МОДАЛКИ (ПОВЕРХ УСЬОГО)
-   ========================================= */
-.print-modal-overlay, .modal-overlay {
-  position: fixed !important;
-  inset: 0 !important; /* Розтягує від краю до краю монітора */
-  background-color: rgba(0, 0, 0, 0.85) !important;
-  backdrop-filter: blur(5px);
-  z-index: 999999 !important;
-  display: flex !important;
-  justify-content: center !important;
-  align-items: center !important;
-  padding: 20px !important;
+@keyframes pulse-glow {
+  0%, 100% { opacity: 1; text-shadow: 0 0 15px rgba(234, 179, 8, 0.25); }
+  50% { opacity: 0.7; text-shadow: none; }
 }
 
-.print-modal-content, .modal-content {
-  max-height: 90vh !important;
-  overflow-y: auto !important;
-  margin: auto !important;
-  position: relative !important;
-  z-index: 1000000 !important;
+.animate-fade-in {
+  animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

@@ -69,7 +69,7 @@ export function useWorkerAuth(sessionId: string | null) {
         );
     };
 
-    // 🔥 ИСПРАВЛЕННАЯ ЛОГИКА СТАТУСА
+    // 🔥 ЖОРСТКА ЛОГІКА СТАТУСУ: Пускаємо ТІЛЬКИ якщо є реальний код співробітника
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
 
     if (isCheckingSession) {
@@ -77,7 +77,6 @@ export function useWorkerAuth(sessionId: string | null) {
     } else if (isSessionError || sessionData?.status === 'error') {
         status = 'error';
     } else if (workerCode) {
-        // Пускаем ТОЛЬКО если Zustand получил реальный ID сотрудника
         status = 'success';
     } else {
         status = 'needs_interaction';
