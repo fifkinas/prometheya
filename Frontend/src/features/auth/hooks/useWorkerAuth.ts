@@ -76,7 +76,7 @@ export function useWorkerAuth(sessionId: string | null) {
         status = 'checking';
     } else if (isSessionError || sessionData?.status === 'error') {
         status = 'error';
-    } else if (workerCode) {
+    } else if (workerCode && workerName) {
         status = 'success';
     } else {
         status = 'needs_interaction';
