@@ -3,116 +3,150 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { WorkerInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
+import { useUpdateAttendanceMutation } from '@/features/foreman/api/foremanMutations';
+import { useForemanStore } from '@/store/useForemanStore';
+import { Button } from '@/components/ui/Button';
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
 const ABSENCE_REASONS = [
-    { id: 'sick', label: '🏥 Лікарняний', color: '#60a5fa', border: '#3b82f6', bg: 'rgba(59, 130, 246, 0.1)' },
-    { id: 'vacation', label: '🌴 Відпустка', color: '#10b981', border: '#10b981', bg: 'rgba(16, 185, 129, 0.1)' },
-    { id: 'personal', label: 'Відгул', color: '#eab308', border: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' },
-    { id: 'truancy', label: '🚫 Прогул (Без причини)', color: '#ef4444', border: '#ef4444', bg: 'rgba(239, 68, 68, 0.1)' },
+    { id: 'sick', label: '🏥 Лікарняний', textClass: 'text-blue-400', borderClass: 'border-blue-500', bgClass: 'bg-blue-500/10' },
+    { id: 'vacation', label: '🌴 Відпустка', textClass: 'text-emerald-500', borderClass: 'border-emerald-500', bgClass: 'bg-emerald-500/10' },
+    { id: 'personal', label: '🏃‍♂️ Відгул', textClass: 'text-yellow-500', borderClass: 'border-yellow-500', bgClass: 'bg-yellow-500/10' },
+    { id: 'truancy', label: '🚫 Прогул (Без причини)', textClass: 'text-red-500', borderClass: 'border-red-500', bgClass: 'bg-red-500/10' },
 ];
 
-export default function ForemanDashboard({ foremanCode, workersList, activeOrders, onLogout }: any) {
+export default function ForemanDashboard({ foremanCode, onLogout }: any) {
     const navigate = useNavigate();
-    const { state, actions, computed } = useForemanDashboard({ workersList, activeOrders, foremanCode });
+    const { state, actions, computed } = useForemanDashboard({ foremanCode });
+    const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
+
+    // 🔥 Використовуємо мутацію замість сирого fetch
+    const updateAttendanceMut = useUpdateAttendanceMutation();
+
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
-    const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const handleAbsenceReasonSelect = async (reason: string) => {
-        if (!selectedWorkerForAbsence || isSubmitting) return;
-        setIsSubmitting(true);
-        try {
-            // 🔥 ФІКС 1: Беремо ID зміни прямо зі стейту
-            const currentShiftId = state.currentShiftId;
-            if (!currentShiftId) throw new Error("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
+    const handleAbsenceReasonSelect = (reason: string) => {
+        if (!selectedWorkerForAbsence || updateAttendanceMut.isPending) return;
 
-            // 🔥 ФІКС 2: Прямий fetch з обов'язковою передачею admin-code
-            const res = await fetch(`/api/v1/foreman/shift/${currentShiftId}/attendance/${selectedWorkerForAbsence.id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'admin-code': foremanCode || ''
-                },
-                credentials: 'include',
-                body: JSON.stringify({
-                    is_present: false,
-                    hours: 0,
-                    minutes: 0,
-                    absence_reason: reason
-                })
-            });
-
-            // 🔥 ПРОЗОРА ОБРОБКА ПОМИЛОК
-            if (!res.ok) {
-                const errData = await res.json().catch(() => ({}));
-                let errorText = `HTTP ${res.status}`;
-
-                // Якщо FastAPI повертає список помилок валідації (422 Unprocessable Entity)
-                if (errData.detail && Array.isArray(errData.detail)) {
-                    errorText = errData.detail.map((d: any) => `${d.loc?.join('->')}: ${d.msg}`).join(' | ');
-                }
-                // Якщо це звичайна текстова помилка
-                else if (errData.detail) {
-                    errorText = errData.detail;
-                }
-
-                throw new Error(errorText);
-            }
-
-            setAbsenceModalOpen(false);
-            actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
-            setSelectedWorkerForAbsence(null);
-        } catch (error: any) {
-            // Тепер ми побачимо ТОЧНУ причину, чому запит не пройшов
-            alert(`❌ Помилка збереження: ${error.message}`);
-        } finally {
-            setIsSubmitting(false);
+        const currentShiftId = state.currentShiftId;
+        if (!currentShiftId) {
+            alert("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
+            return;
         }
+
+        updateAttendanceMut.mutate({
+            shiftId: currentShiftId,
+            workerId: selectedWorkerForAbsence.id,
+            isPresent: false,
+            hours: 0,
+            absenceReason: reason
+        }, {
+            onSuccess: () => {
+                setAbsenceModalOpen(false);
+                actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
+                setSelectedWorkerForAbsence(null);
+            },
+            onError: (error: any) => {
+                alert(`❌ Помилка збереження: ${error.message}`);
+            }
+        });
     };
 
     return (
-        <div style={{ display: 'flex', justifyContent: 'center', width: '100vw', maxWidth: '100%', overflowX: 'hidden', minHeight: '100vh', backgroundColor: '#000', fontFamily: 'system-ui, sans-serif' }}>
-            <div className="fade-in-up" style={{ margin: '0 auto', maxWidth: '700px', width: '100%', padding: '20px', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflowX: 'hidden' }}>
-                <ConfirmModal modalConfig={state.modalConfig} setModalConfig={actions.setModalConfig} executeCloseShift={actions.executeCloseShift} />
+        <div className="flex justify-center w-full min-h-screen bg-black font-sans overflow-x-hidden">
+            <div className="w-full max-w-[700px] p-5 flex flex-col animate-fade-in box-border">
+                <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
+                {/* Модалка причини відсутності */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
-                    <div className="print-modal-overlay" onClick={() => !isSubmitting && setAbsenceModalOpen(false)}>
-                        <div className="print-modal-content" onClick={e => e.stopPropagation()} style={{ border: '1px solid #ef4444', maxWidth: '340px', padding: '25px', borderRadius: '16px' }}>
-                            <h2 style={{ color: '#ef4444', margin: '0 0 5px 0', textTransform: 'uppercase', fontSize: '1.2rem' }}>Чому відсутній?</h2>
-                            <p style={{ color: '#a1a1aa', marginBottom: '20px', fontSize: '0.95rem' }}>{selectedWorkerForAbsence.full_name}</p>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div
+                        className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5"
+                        onClick={() => !updateAttendanceMut.isPending && setAbsenceModalOpen(false)}
+                    >
+                        <div className="bg-[#121214] border border-red-500 w-full max-w-[340px] p-6 rounded-2xl shadow-xl" onClick={e => e.stopPropagation()}>
+                            <h2 className="text-red-500 mb-1 text-lg font-black uppercase tracking-wider">Чому відсутній?</h2>
+                            <p className="text-[#a1a1aa] mb-5 text-base font-bold">{selectedWorkerForAbsence.full_name}</p>
+
+                            <div className="flex flex-col gap-3">
                                 {ABSENCE_REASONS.map((r) => (
-                                    <button key={r.id} disabled={isSubmitting} onClick={() => handleAbsenceReasonSelect(r.id)} style={{ background: r.bg, color: r.color, border: `1px solid ${r.border}`, padding: '14px', borderRadius: '8px', fontSize: '1rem', fontWeight: 'bold', cursor: isSubmitting ? 'not-allowed' : 'pointer' }}>{isSubmitting ? '⏳ Збереження...' : r.label}</button>
+                                    <button
+                                        key={r.id}
+                                        disabled={updateAttendanceMut.isPending}
+                                        onClick={() => handleAbsenceReasonSelect(r.id)}
+                                        className={`p-3 rounded-xl border ${r.bgClass} ${r.textClass} ${r.borderClass} font-bold text-base transition-transform active:scale-95 disabled:opacity-50`}
+                                    >
+                                        {updateAttendanceMut.isPending ? '⏳ Збереження...' : r.label}
+                                    </button>
                                 ))}
                             </div>
-                            <button disabled={isSubmitting} onClick={() => setAbsenceModalOpen(false)} style={{ marginTop: '15px', width: '100%', background: 'transparent', color: '#71717a', border: 'none', padding: '10px', fontSize: '1rem', fontWeight: 'bold', cursor: 'pointer' }}>СКАСУВАТИ</button>
+                            <button
+                                disabled={updateAttendanceMut.isPending}
+                                onClick={() => setAbsenceModalOpen(false)}
+                                className="mt-4 w-full bg-transparent text-[#71717a] py-3 text-base font-bold uppercase tracking-wider hover:text-white transition-colors cursor-pointer"
+                            >
+                                СКАСУВАТИ
+                            </button>
                         </div>
                     </div>, document.body
                 )}
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px', flexWrap: 'wrap', gap: '10px' }}>
-                    <h1 style={{ fontSize: '1.3rem', margin: 0, color: '#fff', textTransform: 'uppercase', fontWeight: '900', letterSpacing: '1px' }}>Бригадир</h1>
-                    <div style={{ display: 'flex', gap: '10px' }}>
-                        <button onClick={() => navigate('/director')} style={{ background: '#121214', color: '#eab308', border: '1px solid #27272a', padding: '8px 14px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem' }}>👑 Командний Центр</button>
-                        <button onClick={onLogout} style={{ background: 'transparent', color: '#71717a', border: 'none', padding: '8px 10px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem' }}>Вийти</button>
+                {/* Шапка */}
+                <div className="flex justify-between items-center mb-6 flex-wrap gap-3">
+                    <h1 className="text-xl m-0 text-white uppercase font-black tracking-widest">Бригадир</h1>
+                    <div className="flex gap-2">
+                        <Button variant="outline" size="sm" className="border-[#27272a] text-[#eab308] bg-[#121214] hover:bg-[#18181b]" onClick={() => navigate('/director')}>
+                            👑 Командний Центр
+                        </Button>
+                        <Button variant="ghost" size="sm" className="text-[#71717a]" onClick={onLogout}>
+                            Вийти
+                        </Button>
                     </div>
                 </div>
 
-                <button style={{ margin: '0 0 20px 0', padding: '16px', width: '100%', fontSize: '1rem', fontWeight: '900', textTransform: 'uppercase', borderRadius: '12px', border: 'none', cursor: 'pointer', background: state.shiftStatus === 'closed' ? '#ef4444' : '#10b981', color: '#fff' }} onClick={() => actions.setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}>
+                <Button
+                    variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
+                    size="lg"
+                    className="mb-5 rounded-xl h-[56px]"
+                    onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
+                >
                     {state.shiftStatus === 'closed' ? '🔄 Перезаписати зміну' : '💾 Зберегти зміну'}
-                </button>
+                </Button>
 
-                <div style={{ display: 'flex', background: '#121214', borderRadius: '12px', padding: '4px', marginBottom: '20px', border: '1px solid #27272a' }}>
-                    <button onClick={() => actions.setForemanStep('ATTENDANCE')} style={{ flex: 1, padding: '12px 0', fontSize: '0.95rem', fontWeight: 'bold', borderRadius: '8px', border: 'none', cursor: 'pointer', background: state.foremanStep === 'ATTENDANCE' ? '#eab308' : 'transparent', color: state.foremanStep === 'ATTENDANCE' ? '#000' : '#a1a1aa' }}>📋 Явка</button>
-                    <button onClick={() => actions.setForemanStep('WORK_LOGS')} style={{ flex: 1, padding: '12px 0', fontSize: '0.95rem', fontWeight: 'bold', borderRadius: '8px', border: 'none', cursor: 'pointer', background: state.foremanStep === 'WORK_LOGS' ? '#eab308' : 'transparent', color: state.foremanStep === 'WORK_LOGS' ? '#000' : '#a1a1aa' }}>⚙️ Виробіток</button>
+                {/* Перемикач вкладок */}
+                <div className="flex bg-[#121214] rounded-xl p-1 mb-5 border border-[#27272a]">
+                    <button
+                        onClick={() => setForemanStep('ATTENDANCE')}
+                        className={`flex-1 py-3 text-[0.95rem] font-bold rounded-lg cursor-pointer transition-colors ${foremanStep === 'ATTENDANCE' ? 'bg-[#eab308] text-black shadow-md' : 'bg-transparent text-[#a1a1aa] hover:text-white border-none'}`}
+                    >
+                        📋 Явка
+                    </button>
+                    <button
+                        onClick={() => setForemanStep('WORK_LOGS')}
+                        className={`flex-1 py-3 text-[0.95rem] font-bold rounded-lg cursor-pointer transition-colors ${foremanStep === 'WORK_LOGS' ? 'bg-[#eab308] text-black shadow-md' : 'bg-transparent text-[#a1a1aa] hover:text-white border-none'}`}
+                    >
+                        ⚙️ Виробіток
+                    </button>
                 </div>
 
-                <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
-                    {state.foremanStep === 'ATTENDANCE' && <AttendanceTab state={state} actions={actions} computed={computed} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
-                    {state.foremanStep === 'WORK_LOGS' && <WorkLogsTab state={state} actions={actions} />}
+                {/* Контент вкладок */}
+                <div className="flex-grow flex flex-col">
+                    {foremanStep === 'ATTENDANCE' && (
+                        <AttendanceTab
+                            attendance={state.attendance}
+                            filteredWorkers={computed.filteredWorkers}
+                            availableSpecs={computed.availableSpecs}
+                            toggleAttendance={actions.toggleAttendance}
+                            handleHoursChange={actions.handleHoursChange}
+                            handleHoursBlur={actions.handleHoursBlur}
+                            handleMinutesChange={actions.handleMinutesChange}
+                            deleteWorker={actions.deleteWorker}
+                            onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }}
+                        />
+                    )}
+                    {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
                 </div>
             </div>
         </div>

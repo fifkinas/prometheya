@@ -1,86 +1,98 @@
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec, getShortSpecName } from '@/TabletApp/components/useForemanDashboard';
 import { createPortal } from 'react-dom';
+import { useForemanStore } from '@/store/useForemanStore';
 
 const ABSENCE_FILTERS = [
-    { id: 'sick', label: 'Лікарняний', color: '#60a5fa' },
-    { id: 'vacation', label: 'Відпустка', color: '#10b981' },
-    { id: 'personal', label: 'Відгул / За свій рахунок', color: '#eab308' }, // 🔥 ПЕРЕЙМЕНОВАНО
-    { id: 'truancy', label: 'Прогул (Без причини)', color: '#ef4444' }
+    { id: 'sick', label: 'Лікарняний', color: 'text-blue-400', border: 'border-blue-500', bg: 'bg-blue-500/20' },
+    { id: 'vacation', label: 'Відпустка', color: 'text-emerald-500', border: 'border-emerald-500', bg: 'bg-emerald-500/20' },
+    { id: 'personal', label: 'Відгул', color: 'text-yellow-500', border: 'border-yellow-500', bg: 'bg-yellow-500/20' },
+    { id: 'truancy', label: 'Прогул', color: 'text-red-500', border: 'border-red-500', bg: 'bg-red-500/20' }
 ];
 
-export default function AttendanceTab({ state, actions, computed, onRequireAbsenceReason }: any) {
+export default function AttendanceTab({
+                                          attendance,
+                                          filteredWorkers,
+                                          availableSpecs,
+                                          toggleAttendance,
+                                          handleHoursChange,
+                                          handleHoursBlur,
+                                          handleMinutesChange,
+                                          deleteWorker,
+                                          onRequireAbsenceReason
+                                      }: any) {
+    // Дістаємо UI-стейт напряму з Zustand
+    const {
+        showPresent, setShowPresent,
+        showAbsent, setShowAbsent,
+        activeFilters, toggleFilter,
+        searchQuery, setSearchQuery,
+        infoModalWorker, setInfoModalWorker
+    } = useForemanStore();
+
     return (
-        <div style={{ width: '100%', display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '15px', alignItems: 'center' }}>
-                <div style={{ display: 'flex', gap: '8px', background: '#18181b', padding: '6px', borderRadius: '14px', border: '1px solid #3f3f46' }}>
-                    <button onClick={() => actions.setShowPresent(!state.showPresent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showPresent ? '#10b981' : 'transparent', color: state.showPresent ? '#000' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>Присутні</button>
-                    <button onClick={() => actions.setShowAbsent(!state.showAbsent)} style={{ padding: '10px 18px', borderRadius: '10px', background: state.showAbsent ? '#ef4444' : 'transparent', color: state.showAbsent ? '#fff' : '#a1a1aa', border: 'none', cursor: 'pointer', fontSize: '1.1rem', fontWeight: '900', transition: 'all 0.2s' }}>Відсутні</button>
+        <div className="w-full flex flex-col">
+            <div className="flex gap-2.5 flex-wrap mb-4 items-center">
+                <div className="flex gap-2 bg-[#18181b] p-1.5 rounded-2xl border border-[#3f3f46]">
+                    <button onClick={() => setShowPresent(!showPresent)} className={`px-4 py-2 rounded-xl text-lg font-black transition-all ${showPresent ? 'bg-[#10b981] text-black' : 'bg-transparent text-[#a1a1aa]'}`}>Присутні</button>
+                    <button onClick={() => setShowAbsent(!showAbsent)} className={`px-4 py-2 rounded-xl text-lg font-black transition-all ${showAbsent ? 'bg-[#ef4444] text-white' : 'bg-transparent text-[#a1a1aa]'}`}>Відсутні</button>
                 </div>
-                <div style={{ width: '2px', height: '30px', background: '#3f3f46', margin: '0 5px' }}></div>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    {computed.availableSpecs.map((spec: string) => (
-                        <button key={spec} onClick={() => actions.toggleFilter(spec)} style={{ padding: '8px 16px', borderRadius: '12px', background: state.activeFilters[spec] !== false ? '#eab308' : '#18181b', color: state.activeFilters[spec] !== false ? '#000' : '#a1a1aa', border: `1px solid ${state.activeFilters[spec] !== false ? '#eab308' : '#3f3f46'}`, cursor: 'pointer', fontSize: '1rem', fontWeight: 'bold', transition: 'all 0.2s' }}>
-                            {getShortSpecName(spec)} {state.activeFilters[spec] !== false ? '✓' : ''}
+                <div className="w-[2px] h-[30px] bg-[#3f3f46] mx-1"></div>
+                <div className="flex gap-2 flex-wrap">
+                    {availableSpecs.map((spec: string) => (
+                        <button key={spec} onClick={() => toggleFilter(spec)} className={`px-4 py-2 rounded-xl border text-base font-bold transition-all ${activeFilters[spec] !== false ? 'bg-[#eab308] text-black border-[#eab308]' : 'bg-[#18181b] text-[#a1a1aa] border-[#3f3f46]'}`}>
+                            {getShortSpecName(spec)} {activeFilters[spec] !== false ? '✓' : ''}
                         </button>
                     ))}
                 </div>
             </div>
 
-            <input type="text" className="kiosk-input search-input" placeholder="🔍 Пошук працівника..." value={state.searchQuery} onChange={(e) => actions.setSearchQuery(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', marginBottom: '20px', fontSize: '1.2rem', padding: '15px 20px', borderRadius: '12px', background: '#09090b', color: '#fff', border: '1px solid #3f3f46' }} />
+            <input type="text" placeholder="🔍 Пошук працівника..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full mb-5 text-lg px-5 py-4 rounded-xl bg-[#09090b] text-white border border-[#3f3f46] outline-none focus:border-[#eab308] transition-colors" />
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', paddingBottom: '20px' }}>
-                {computed.filteredWorkers.map((w: WorkerInfo) => {
+            <div className="flex flex-col gap-3 pb-5">
+                {filteredWorkers.map((w: WorkerInfo) => {
                     if (!w || !w.id) return null;
-                    const att = state.attendance[w.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
+                    const att = attendance[w.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
                     const specLabel = getWorkerSpec(w);
 
-                    let statusBtnText = att.isPresent ? 'ПРИСУТНІЙ' : 'ПРОГУЛ';
-                    let statusBtnBg = att.isPresent ? '#10b981' : 'rgba(239, 68, 68, 0.2)';
-                    let statusBtnColor = att.isPresent ? '#fff' : '#ef4444';
-                    let statusBorder = att.isPresent ? 'none' : `1px solid #ef4444`;
+                    let statusText = att.isPresent ? 'ПРИСУТНІЙ' : 'ПРОГУЛ';
+                    let statusClasses = att.isPresent ? 'bg-[#10b981] text-white border-transparent' : 'bg-red-500/20 text-red-500 border-red-500';
 
-                    // 🔥 ФИКС: Если человек отсутствует, подтягиваем красивый текст и цвет
                     if (!att.isPresent) {
-                        const reasonKey = att.absence_reason || 'truancy'; // Если пусто - это Прогул
+                        const reasonKey = att.absence_reason || 'truancy';
                         const reasonData = ABSENCE_FILTERS.find(f => f.id === reasonKey);
                         if (reasonData) {
-                            // Убираем эмодзи для красивого отображения на кнопке
-                            statusBtnText = reasonData.label.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|\p{Emoji_Presentation}/gu, '').trim().toUpperCase();
-                            if (statusBtnText.includes('СВІЙ')) statusBtnText = 'ВІДГУЛ'; // Короткое название
-
-                            statusBtnBg = `${reasonData.color}20`;
-                            statusBtnColor = reasonData.color;
-                            statusBorder = `1px solid ${reasonData.color}`;
+                            statusText = reasonData.label.toUpperCase();
+                            statusClasses = `${reasonData.bg} ${reasonData.color} ${reasonData.border}`;
                         }
                     }
 
                     return (
-                        <div key={w.id} style={{ display: 'flex', flexDirection: 'column', gap: '15px', background: '#18181b', padding: '18px', borderRadius: '16px', border: `1px solid ${att.isPresent ? '#eab308' : '#3f3f46'}`, transition: 'all 0.2s' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontSize: '1.2rem', fontWeight: '900', color: att.isPresent ? '#fff' : '#71717a', lineHeight: '1.2' }}>{w.full_name || 'Невідомо'}</span>
-                                    <span style={{ fontSize: '1rem', color: att.isPresent ? '#eab308' : '#52525b', fontWeight: 'bold', marginTop: '4px' }}>{getShortSpecName(specLabel)}</span>
+                        <div key={w.id} className={`flex flex-col gap-4 bg-[#18181b] p-4 rounded-2xl border transition-all ${att.isPresent ? 'border-[#eab308]' : 'border-[#3f3f46]'}`}>
+                            <div className="flex justify-between items-start">
+                                <div className="flex flex-col">
+                                    <span className={`text-xl font-black leading-tight ${att.isPresent ? 'text-white' : 'text-[#71717a]'}`}>{w.full_name || 'Невідомо'}</span>
+                                    <span className={`text-base font-bold mt-1 ${att.isPresent ? 'text-[#eab308]' : 'text-[#52525b]'}`}>{getShortSpecName(specLabel)}</span>
                                 </div>
-                                <button onClick={() => actions.setInfoModalWorker(w)} style={{ background: 'transparent', border: 'none', color: '#3b82f6', fontSize: '1.5rem', cursor: 'pointer', padding: 0 }}>ℹ️</button>
+                                <button onClick={() => setInfoModalWorker(w)} className="bg-transparent border-none text-[#3b82f6] text-2xl cursor-pointer p-0">ℹ️</button>
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                <div style={{ visibility: att.isPresent ? 'visible' : 'hidden', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ГОД:</span>
-                                    <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => actions.handleHoursChange(w.id, e.target.value)} onBlur={() => actions.handleHoursBlur(w.id)} style={{ width: '45px', height: '40px', fontSize: '1.2rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff' }} />
-                                    <span style={{ color: '#a1a1aa', fontSize: '1rem', fontWeight: 'bold' }}>ХВ:</span>
-                                    <select value={att.minutes || 0} onChange={(e) => actions.handleMinutesChange(w.id, parseInt(e.target.value))} style={{ width: '60px', height: '40px', fontSize: '1.1rem', fontWeight: 'bold', textAlign: 'center', borderRadius: '8px', border: '1px solid #3f3f46', background: '#27272a', color: '#fff', appearance: 'none', cursor: 'pointer', paddingLeft: '8px' }}>
+                            <div className="flex justify-between items-center">
+                                <div className={`flex items-center gap-2 ${att.isPresent ? 'visible' : 'invisible'}`}>
+                                    <span className="text-[#a1a1aa] text-base font-bold">ГОД:</span>
+                                    <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} className="w-[45px] h-[40px] text-lg font-bold text-center rounded-lg border border-[#3f3f46] bg-[#27272a] text-white outline-none focus:border-[#eab308]" />
+                                    <span className="text-[#a1a1aa] text-base font-bold ml-1">ХВ:</span>
+                                    <select value={att.minutes || 0} onChange={(e) => handleMinutesChange(w.id, parseInt(e.target.value))} className="w-[60px] h-[40px] text-lg font-bold text-center rounded-lg border border-[#3f3f46] bg-[#27272a] text-white outline-none appearance-none cursor-pointer px-2 focus:border-[#eab308]">
                                         <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
                                     </select>
                                 </div>
                                 <button
                                     onClick={() => {
                                         if (att.isPresent && onRequireAbsenceReason) onRequireAbsenceReason(w);
-                                        else actions.toggleAttendance(w.id);
+                                        else toggleAttendance(w.id);
                                     }}
-                                    style={{ padding: '10px 16px', fontSize: '1.1rem', fontWeight: '900', borderRadius: '10px', border: statusBorder, cursor: 'pointer', background: statusBtnBg, color: statusBtnColor, transition: '0.2s' }}
+                                    className={`px-4 py-2 text-lg font-black rounded-xl border cursor-pointer transition-all active:scale-95 ${statusClasses}`}
                                 >
-                                    {statusBtnText}
+                                    {statusText}
                                 </button>
                             </div>
                         </div>
@@ -88,24 +100,23 @@ export default function AttendanceTab({ state, actions, computed, onRequireAbsen
                 })}
             </div>
 
-            {/* 🔥 ПОВЕРНУТА КНОПКА ВИДАЛЕННЯ У МОДАЛЦІ */}
-            {state.infoModalWorker && createPortal(
-                <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.85)', zIndex: 999999, display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '20px' }}>
-                    <div className="fade-in-up" style={{ background: '#18181b', padding: '30px', borderRadius: '24px', width: '100%', maxWidth: '400px', border: '1px solid #3f3f46', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}>
-                        <div style={{ fontSize: '4rem', marginBottom: '15px' }}>👤</div>
-                        <h2 style={{ color: '#fff', marginBottom: '10px', textTransform: 'uppercase', fontSize: '1.4rem' }}>{state.infoModalWorker.full_name}</h2>
-                        <p style={{ color: '#eab308', fontSize: '1.1rem', marginBottom: '5px', fontWeight: 'bold' }}>{getWorkerSpec(state.infoModalWorker)}</p>
-                        <p style={{ color: '#a1a1aa', fontSize: '1.1rem', marginBottom: '30px', fontWeight: 'bold' }}>ID: {state.infoModalWorker.unique_code}</p>
+            {infoModalWorker && createPortal(
+                <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5">
+                    <div className="bg-[#18181b] p-8 rounded-3xl w-full max-w-[400px] border border-[#3f3f46] text-center shadow-[0_25px_50px_-12px_rgba(0,0,0,0.5)] animate-fade-in">
+                        <div className="text-6xl mb-4">👤</div>
+                        <h2 className="text-white mb-2 text-2xl font-black uppercase">{infoModalWorker.full_name}</h2>
+                        <p className="text-[#eab308] text-lg mb-1 font-bold">{getWorkerSpec(infoModalWorker)}</p>
+                        <p className="text-[#a1a1aa] text-lg mb-8 font-bold">ID: {infoModalWorker.unique_code}</p>
 
-                        <div style={{ display: 'flex', gap: '10px' }}>
-                            <button onClick={() => actions.setInfoModalWorker(null)} style={{ flex: 1, padding: '16px', background: '#27272a', color: '#fff', border: 'none', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}>Закрити</button>
+                        <div className="flex gap-3">
+                            <button onClick={() => setInfoModalWorker(null)} className="flex-1 p-4 bg-[#27272a] text-white border-none rounded-2xl text-lg font-black uppercase cursor-pointer active:scale-95 transition-transform">Закрити</button>
                             <button
                                 onClick={() => {
-                                    if(window.confirm(`⚠️ Ви дійсно хочете видалити працівника ${state.infoModalWorker.full_name}?`)) {
-                                        actions.deleteWorker(state.infoModalWorker.id, true);
+                                    if(window.confirm(`⚠️ Ви дійсно хочете видалити працівника ${infoModalWorker.full_name}?`)) {
+                                        deleteWorker(infoModalWorker.id, true);
                                     }
                                 }}
-                                style={{ flex: 1, padding: '16px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '14px', fontSize: '1.1rem', fontWeight: '900', cursor: 'pointer', textTransform: 'uppercase' }}
+                                className="flex-1 p-4 bg-red-500/10 text-red-500 border border-red-500/30 rounded-2xl text-lg font-black uppercase cursor-pointer active:scale-95 transition-transform"
                             >
                                 🗑️ Видалити
                             </button>
