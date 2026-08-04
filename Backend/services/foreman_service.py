@@ -301,9 +301,12 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
             att.is_present = a.is_present
             att.hours = a.hours if a.is_present else 0
             att.minutes = getattr(a, "minutes", 0) if a.is_present else 0
-            # Якщо людина раптом стала присутньою, скидаємо причину відсутності
+
+            # 🔥 ФІКС: ЗБЕРІГАЄМО ПРИЧИНУ ВІДСУТНОСТІ!
             if a.is_present:
                 att.absence_reason = None
+            else:
+                att.absence_reason = getattr(a, "absence_reason", None)
         else:
             # Створюємо новий запис
             new_att = Attendance(
@@ -311,7 +314,9 @@ def process_offline_sync(payload: SyncShiftRequest, db: Session, background_task
                 worker_id=a.worker_id,
                 is_present=a.is_present,
                 hours=a.hours if a.is_present else 0,
-                minutes=getattr(a, "minutes", 0) if a.is_present else 0
+                minutes=getattr(a, "minutes", 0) if a.is_present else 0,
+                # 🔥 ФІКС: ПЕРЕДАЄМО ПРИЧИНУ ПРИ СТВОРЕННІ!
+                absence_reason=getattr(a, "absence_reason", None) if not a.is_present else None
             )
             db.add(new_att)
 
