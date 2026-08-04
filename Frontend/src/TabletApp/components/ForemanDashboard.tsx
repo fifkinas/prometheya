@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import type { WorkerInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
+import { Button } from '@/components/ui/Button';
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
@@ -50,12 +51,14 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                                     </button>
                                 ))}
                             </div>
-                            <button
+                            <Button
+                                variant="ghost"
+                                size="md"
                                 onClick={() => setAbsenceModalOpen(false)}
-                                className="mt-3 w-full bg-transparent text-[#0a84ff] py-3 text-sm font-semibold tracking-wide hover:opacity-80 transition-opacity cursor-pointer"
+                                className="mt-3 w-full text-[#0a84ff]"
                             >
                                 СКАСУВАТИ
-                            </button>
+                            </Button>
                         </div>
                     </div>, document.body
                 )}
@@ -67,42 +70,51 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                         <span className="text-[#8e8e93] text-sm font-medium">Керування зміною та виробітком</span>
                     </div>
                     <div className="flex w-full sm:w-auto gap-2">
-                        <button className="flex-1 sm:flex-none px-5 py-2.5 bg-[#1c1c1e] border border-[#2c2c2e] text-[#eab308] text-sm font-bold rounded-xl hover:bg-[#2c2c2e] transition-colors active:scale-95" onClick={() => navigate('/director')}>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex-1 sm:flex-none text-[#eab308] border-[#2c2c2e]"
+                            onClick={() => navigate('/director')}
+                        >
                             АДМІН
-                        </button>
-                        <button className="flex-1 sm:flex-none px-5 py-2.5 bg-red-500/10 border border-red-500/20 text-red-500 text-sm font-bold rounded-xl hover:bg-red-500/20 transition-colors active:scale-95" onClick={onLogout}>
+                        </Button>
+                        <Button
+                            variant="danger"
+                            size="sm"
+                            className="flex-1 sm:flex-none"
+                            onClick={onLogout}
+                        >
                             ВИЙТИ
-                        </button>
+                        </Button>
                     </div>
                 </div>
 
                 {/* Voluminous Main Action Button */}
-                <button
-                    className={`w-full h-[56px] text-[16px] font-black tracking-widest rounded-2xl transition-all duration-200 active:scale-[0.98] flex items-center justify-center
-                        ${state.shiftStatus === 'closed'
-                        ? 'bg-gradient-to-b from-[#3f3f46] to-[#27272a] text-red-500 border border-red-500/30 shadow-[0_4px_12px_rgba(239,68,68,0.15)]'
-                        : 'bg-gradient-to-b from-[#10b981] to-[#059669] text-white border border-[#047857] shadow-[0_8px_20px_rgba(16,185,129,0.3)] hover:shadow-[0_8px_25px_rgba(16,185,129,0.4)] hover:brightness-110'}`}
+                <Button
+                    variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
+                    size="lg"
+                    className="w-full tracking-widest font-black"
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
                     {state.shiftStatus === 'closed' ? 'ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
-                </button>
+                </Button>
 
                 {/* Segmented Control */}
                 <div className="flex bg-[#1c1c1e] rounded-2xl p-1 border border-[#2c2c2e] shadow-inner mt-2">
-                    <button
+                    <Button
+                        variant={foremanStep === 'ATTENDANCE' ? 'secondary' : 'ghost'}
                         onClick={() => setForemanStep('ATTENDANCE')}
-                        className={`flex-1 py-2.5 text-[14px] font-bold tracking-wide rounded-xl transition-all duration-200 
-                            ${foremanStep === 'ATTENDANCE' ? 'bg-[#2c2c2e] text-white shadow-sm border border-[#3a3a3c]' : 'bg-transparent text-[#8e8e93] hover:text-white border border-transparent'}`}
+                        className={`flex-1 !h-10 text-[14px] font-bold tracking-wide transition-all duration-200 ${foremanStep === 'ATTENDANCE' ? 'shadow-sm border border-[#3a3a3c]' : 'text-[#8e8e93]'}`}
                     >
                         📋 ЯВКА
-                    </button>
-                    <button
+                    </Button>
+                    <Button
+                        variant={foremanStep === 'WORK_LOGS' ? 'secondary' : 'ghost'}
                         onClick={() => setForemanStep('WORK_LOGS')}
-                        className={`flex-1 py-2.5 text-[14px] font-bold tracking-wide rounded-xl transition-all duration-200 
-                            ${foremanStep === 'WORK_LOGS' ? 'bg-[#2c2c2e] text-white shadow-sm border border-[#3a3a3c]' : 'bg-transparent text-[#8e8e93] hover:text-white border border-transparent'}`}
+                        className={`flex-1 !h-10 text-[14px] font-bold tracking-wide transition-all duration-200 ${foremanStep === 'WORK_LOGS' ? 'shadow-sm border border-[#3a3a3c]' : 'text-[#8e8e93]'}`}
                     >
                         ⚙️ ВИРОБІТОК
-                    </button>
+                    </Button>
                 </div>
 
                 {/* Tab Content */}
