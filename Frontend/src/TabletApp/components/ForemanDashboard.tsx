@@ -10,18 +10,16 @@ import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
 const ABSENCE_REASONS = [
-    { id: 'sick', label: '🏥 Лікарняний', textClass: 'text-blue-400', borderClass: 'border-blue-500', bgClass: 'bg-blue-500/10' },
-    { id: 'vacation', label: '🌴 Відпустка', textClass: 'text-emerald-500', borderClass: 'border-emerald-500', bgClass: 'bg-emerald-500/10' },
-    { id: 'personal', label: 'Відгул', textClass: 'text-yellow-500', borderClass: 'border-yellow-500', bgClass: 'bg-yellow-500/10' },
-    { id: 'truancy', label: '🚫 Прогул (Без причини)', textClass: 'text-red-500', borderClass: 'border-red-500', bgClass: 'bg-red-500/10' },
+    { id: 'sick', label: 'Лікарняний', textClass: 'text-blue-400', borderClass: 'border-blue-500/30', bgClass: 'bg-blue-500/10' },
+    { id: 'vacation', label: 'Відпустка', textClass: 'text-emerald-500', borderClass: 'border-emerald-500/30', bgClass: 'bg-emerald-500/10' },
+    { id: 'personal', label: 'За свій рахунок', textClass: 'text-yellow-500', borderClass: 'border-yellow-500/30', bgClass: 'bg-yellow-500/10' },
+    { id: 'truancy', label: 'Прогул (Без пов.)', textClass: 'text-red-500', borderClass: 'border-red-500/30', bgClass: 'bg-red-500/10' },
 ];
 
 export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCode: string, onLogout: () => void }) {
     const navigate = useNavigate();
     const { state, actions, computed } = useForemanDashboard({ foremanCode });
-
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
-
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
 
@@ -33,23 +31,21 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
     };
 
     return (
-        <div className="flex justify-center w-full min-h-screen bg-[#000000] font-sans overflow-x-hidden pb-24">
-            <div className="w-full max-w-[960px] p-6 flex flex-col gap-8 animate-fade-in box-border">
-
+        <div className="flex justify-center w-full min-h-screen bg-black font-sans overflow-x-hidden pb-12 sm:pb-24">
+            <div className="w-full max-w-[1024px] p-4 sm:p-6 flex flex-col gap-6 animate-fade-in box-border">
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
                     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5" onClick={() => setAbsenceModalOpen(false)}>
-                        <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[380px] p-8 rounded-[32px] shadow-2xl" onClick={e => e.stopPropagation()}>
-                            <h2 className="text-white mb-2 text-2xl font-black uppercase tracking-widest text-center">Причина відсутності</h2>
-                            <p className="text-[#a1a1aa] mb-8 text-[18px] font-bold text-center">{selectedWorkerForAbsence.full_name}</p>
-
-                            <div className="flex flex-col gap-4">
+                        <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[380px] p-6 sm:p-8 rounded-[24px] shadow-2xl" onClick={e => e.stopPropagation()}>
+                            <h2 className="text-white mb-2 text-xl font-semibold tracking-wide text-center">Оберіть причину</h2>
+                            <p className="text-[#8e8e93] mb-6 text-sm text-center">{selectedWorkerForAbsence.full_name}</p>
+                            <div className="flex flex-col gap-3">
                                 {ABSENCE_REASONS.map((r) => (
                                     <button
                                         key={r.id}
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`p-5 rounded-[20px] border ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-[17px] uppercase tracking-wider transition-transform active:scale-95`}
+                                        className={`p-4 rounded-xl border ${r.bgClass} ${r.textClass} ${r.borderClass} font-semibold text-sm tracking-wide transition-transform active:scale-95`}
                                     >
                                         {r.label}
                                     </button>
@@ -57,7 +53,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                             </div>
                             <button
                                 onClick={() => setAbsenceModalOpen(false)}
-                                className="mt-6 w-full bg-transparent text-[#71717a] py-4 text-[17px] font-bold uppercase tracking-wider hover:text-white transition-colors cursor-pointer"
+                                className="mt-4 w-full bg-transparent text-[#0a84ff] py-4 text-sm font-semibold tracking-wide hover:opacity-80 transition-opacity cursor-pointer"
                             >
                                 СКАСУВАТИ
                             </button>
@@ -65,46 +61,49 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </div>, document.body
                 )}
 
-                {/* ШАПКА */}
-                <div className="flex justify-between items-center flex-wrap gap-5 bg-[#1c1c1e] p-6 rounded-[32px] border border-[#2c2c2e]">
-                    <h1 className="text-3xl m-0 text-white uppercase font-black tracking-widest">Бригадир</h1>
-                    <div className="flex gap-3">
-                        <Button variant="outline" size="lg" className="border-[#3a3a3c] text-[#eab308] bg-[#1c1c1e] hover:bg-[#2c2c2e] rounded-[20px]" onClick={() => navigate('/director')}>
-                            👑 Командний Центр
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-[#1c1c1e] p-5 rounded-2xl border border-[#2c2c2e]">
+                    <h1 className="text-xl sm:text-2xl m-0 text-white font-semibold tracking-wide">Панель бригадира</h1>
+                    <div className="flex w-full sm:w-auto gap-3">
+                        <Button variant="outline" size="sm" className="flex-1 sm:flex-none border-[#3a3a3c] text-[#eab308] bg-[#2c2c2e] hover:bg-[#3a3a3c] rounded-xl" onClick={() => navigate('/director')}>
+                            Адмін
                         </Button>
-                        <Button variant="ghost" size="lg" className="text-[#71717a] hover:text-white bg-[#1c1c1e] hover:bg-[#2c2c2e] rounded-[20px]" onClick={onLogout}>
+                        <Button variant="ghost" size="sm" className="flex-1 sm:flex-none text-[#ef4444] bg-[#2c2c2e] hover:bg-red-500/20 rounded-xl" onClick={onLogout}>
                             Вийти
                         </Button>
                     </div>
                 </div>
 
-                {/* ВЕЛИЧЕЗНА КНОПКА СОХРАНЕНИЯ (size="xl") */}
-                <Button
-                    variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
-                    size="xl"
-                    className="h-[88px] text-[24px] rounded-[32px] shadow-[0_15px_40px_rgba(16,185,129,0.25)] tracking-widest"
+                {/* Main Action Button */}
+                <button
+                    className={`w-full py-4 text-lg font-semibold tracking-wide rounded-2xl transition-all shadow-sm active:scale-[0.98]
+                        ${state.shiftStatus === 'closed'
+                        ? 'bg-red-500/10 text-red-500 border border-red-500/30'
+                        : 'bg-[#10b981] text-black border border-[#10b981] shadow-[0_4px_14px_0_rgba(16,185,129,0.39)] hover:bg-[#059669]'}`}
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
-                    {state.shiftStatus === 'closed' ? '🔄 Перезаписати зміну' : '💾 Зберегти зміну'}
-                </Button>
+                    {state.shiftStatus === 'closed' ? 'ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
+                </button>
 
-                {/* ТОВСТІ ТАБИ */}
-                <div className="flex bg-[#1c1c1e] rounded-[36px] p-3 border border-[#2c2c2e] shadow-inner gap-3">
+                {/* Segmented Control (Apple Style) */}
+                <div className="flex bg-[#1c1c1e] rounded-[14px] p-1 border border-[#2c2c2e] shadow-inner">
                     <button
                         onClick={() => setForemanStep('ATTENDANCE')}
-                        className={`flex-1 py-6 text-[20px] font-black uppercase tracking-widest rounded-[28px] cursor-pointer transition-all duration-300 ${foremanStep === 'ATTENDANCE' ? 'bg-[#eab308] text-black shadow-[0_8px_20px_rgba(234,179,8,0.25)] scale-[1.02]' : 'bg-transparent text-[#71717a] hover:text-white border-none'}`}
+                        className={`flex-1 py-2.5 text-[15px] font-semibold tracking-wide rounded-[10px] transition-all duration-200 
+                            ${foremanStep === 'ATTENDANCE' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-white'}`}
                     >
                         📋 ЯВКА
                     </button>
                     <button
                         onClick={() => setForemanStep('WORK_LOGS')}
-                        className={`flex-1 py-6 text-[20px] font-black uppercase tracking-widest rounded-[28px] cursor-pointer transition-all duration-300 ${foremanStep === 'WORK_LOGS' ? 'bg-[#eab308] text-black shadow-[0_8px_20px_rgba(234,179,8,0.25)] scale-[1.02]' : 'bg-transparent text-[#71717a] hover:text-white border-none'}`}
+                        className={`flex-1 py-2.5 text-[15px] font-semibold tracking-wide rounded-[10px] transition-all duration-200 
+                            ${foremanStep === 'WORK_LOGS' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-white'}`}
                     >
                         ⚙️ ВИРОБІТОК
                     </button>
                 </div>
 
-                {/* КОНТЕНТ */}
+                {/* Tab Content */}
                 <div className="flex-grow flex flex-col w-full">
                     {foremanStep === 'ATTENDANCE' && <AttendanceTab attendance={state.attendance} filteredWorkers={computed.filteredWorkers} availableSpecs={computed.availableSpecs} toggleAttendance={actions.toggleAttendance} handleHoursChange={actions.handleHoursChange} handleHoursBlur={actions.handleHoursBlur} handleMinutesChange={actions.handleMinutesChange} deleteWorker={actions.deleteWorker} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
                     {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
