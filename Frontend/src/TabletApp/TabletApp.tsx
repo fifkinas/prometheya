@@ -74,8 +74,6 @@ export default function TabletApp() {
             {state.viewMode === 'foreman_dashboard' && (
                 <ForemanDashboard
                     foremanCode={state.foremanCode}
-                    workersList={[]} // Оптимизация: Дашборд загрузит их сам
-                    activeOrders={[]}
                     onLogout={() => {
                         actions.setViewMode('main');
                         actions.setForemanCode('');

@@ -49,20 +49,7 @@ def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
-    try:
-        recent_atts = db.query(Attendance.is_present).join(
-            Shift, Attendance.shift_id == Shift.id
-        ).filter(
-            Attendance.worker_id == worker_id,
-            Shift.date < date.today()
-        ).order_by(Shift.date.desc()).limit(2).all()
-
-        if len(recent_atts) == 2 and not recent_atts[0][0] and not recent_atts[1][0]:
-            return False
-        return True
-    except Exception as e:
-        logger.error(f"Помилка визначення дефолтної явки для {worker_id}: {e}")
-        return True
+    return True
 
 
 # ==========================================

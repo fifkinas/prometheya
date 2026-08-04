@@ -13,16 +13,15 @@ import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 const ABSENCE_REASONS = [
     { id: 'sick', label: '🏥 Лікарняний', textClass: 'text-blue-400', borderClass: 'border-blue-500', bgClass: 'bg-blue-500/10' },
     { id: 'vacation', label: '🌴 Відпустка', textClass: 'text-emerald-500', borderClass: 'border-emerald-500', bgClass: 'bg-emerald-500/10' },
-    { id: 'personal', label: '🏃‍♂️ Відгул', textClass: 'text-yellow-500', borderClass: 'border-yellow-500', bgClass: 'bg-yellow-500/10' },
+    { id: 'personal', label: 'Відгул', textClass: 'text-yellow-500', borderClass: 'border-yellow-500', bgClass: 'bg-yellow-500/10' },
     { id: 'truancy', label: '🚫 Прогул (Без причини)', textClass: 'text-red-500', borderClass: 'border-red-500', bgClass: 'bg-red-500/10' },
 ];
 
-export default function ForemanDashboard({ foremanCode, onLogout }: any) {
+export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCode: string, onLogout: () => void }) {
     const navigate = useNavigate();
     const { state, actions, computed } = useForemanDashboard({ foremanCode });
-    const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
 
-    // 🔥 Використовуємо мутацію замість сирого fetch
+    const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
     const updateAttendanceMut = useUpdateAttendanceMutation();
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
@@ -60,7 +59,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: any) {
             <div className="w-full max-w-[700px] p-5 flex flex-col animate-fade-in box-border">
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
-                {/* Модалка причини відсутності */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
                     <div
                         className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5"
@@ -93,7 +91,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: any) {
                     </div>, document.body
                 )}
 
-                {/* Шапка */}
                 <div className="flex justify-between items-center mb-6 flex-wrap gap-3">
                     <h1 className="text-xl m-0 text-white uppercase font-black tracking-widest">Бригадир</h1>
                     <div className="flex gap-2">
@@ -115,7 +112,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: any) {
                     {state.shiftStatus === 'closed' ? '🔄 Перезаписати зміну' : '💾 Зберегти зміну'}
                 </Button>
 
-                {/* Перемикач вкладок */}
                 <div className="flex bg-[#121214] rounded-xl p-1 mb-5 border border-[#27272a]">
                     <button
                         onClick={() => setForemanStep('ATTENDANCE')}
@@ -131,21 +127,8 @@ export default function ForemanDashboard({ foremanCode, onLogout }: any) {
                     </button>
                 </div>
 
-                {/* Контент вкладок */}
                 <div className="flex-grow flex flex-col">
-                    {foremanStep === 'ATTENDANCE' && (
-                        <AttendanceTab
-                            attendance={state.attendance}
-                            filteredWorkers={computed.filteredWorkers}
-                            availableSpecs={computed.availableSpecs}
-                            toggleAttendance={actions.toggleAttendance}
-                            handleHoursChange={actions.handleHoursChange}
-                            handleHoursBlur={actions.handleHoursBlur}
-                            handleMinutesChange={actions.handleMinutesChange}
-                            deleteWorker={actions.deleteWorker}
-                            onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }}
-                        />
-                    )}
+                    {foremanStep === 'ATTENDANCE' && <AttendanceTab attendance={state.attendance} filteredWorkers={computed.filteredWorkers} availableSpecs={computed.availableSpecs} toggleAttendance={actions.toggleAttendance} handleHoursChange={actions.handleHoursChange} handleHoursBlur={actions.handleHoursBlur} handleMinutesChange={actions.handleMinutesChange} deleteWorker={actions.deleteWorker} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
                     {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
                 </div>
             </div>

@@ -121,7 +121,7 @@ export default function WorkLogsTab() {
             taskType: taskType as TaskType,
             amount: Number(amount),
             timePeriod: activePeriod
-        });
+        } as any);
 
         const currentIndex = filteredWorkers.findIndex((w: any) => w.id === Number(workerId));
         if (currentIndex >= 0 && currentIndex < filteredWorkers.length - 1) setWorkerId(filteredWorkers[currentIndex + 1].id);
