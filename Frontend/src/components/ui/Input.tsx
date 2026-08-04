@@ -18,6 +18,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             xl: 'px-8 py-5 text-[19px] rounded-[24px]'
         };
 
+        // 🔥 ФІКС: Додано обов'язкові пробіли між ${sizes[inputSize]} та ${error...}, щоб класи не склеювались!
         return (
             <div className="flex flex-col gap-2 w-full">
                 {label && (
@@ -29,12 +30,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                 <input
                     ref={ref}
                     id={inputId}
-                    className={`w-full border bg-[#121214] text-white outline-none focus:ring-0 transition-all placeholder:text-[#52525b] disabled:opacity-50
-                    ${sizes[inputSize]}${error
-                        ? 'border-red-500/50 focus:border-red-500 shadow-sm'
-                        : 'border-[#27272a] focus:border-[#eab308]/50 focus:shadow-[0_0_15px_rgba(234,179,8,0.1)]'
-                    }
-                    ${className}`}
+                    className={`w-full border bg-[#121214] text-white outline-none focus:ring-0 transition-all placeholder:text-[#52525b] disabled:opacity-50 ${sizes[inputSize]} ${error ? 'border-red-500/50 focus:border-red-500 shadow-sm' : 'border-[#27272a] focus:border-[#eab308]/50 focus:shadow-[0_0_15px_rgba(234,179,8,0.1)]'} ${className}`}
                     {...props}
                 />
             </div>
