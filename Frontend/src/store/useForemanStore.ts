@@ -18,6 +18,7 @@ interface ForemanUIState {
     setShowPresent: (show: boolean) => void;
     setShowAbsent: (show: boolean) => void;
     toggleFilter: (spec: string) => void;
+    setFiltersBatch: (updates: Record<string, boolean>) => void; // НОВА ФУНКЦІЯ
     setSelectedWorkerId: (id: string) => void;
     setModalConfig: (config: { show: boolean; type: 'initial' | 'overwrite' | null }) => void;
     setInfoModalWorker: (worker: WorkerInfo | null) => void;
@@ -43,6 +44,9 @@ export const useForemanStore = create<ForemanUIState>()(
             setShowAbsent: (show) => set({ showAbsent: show }),
             toggleFilter: (spec) => set((state) => ({
                 activeFilters: { ...state.activeFilters, [spec]: state.activeFilters[spec] !== false ? false : true }
+            })),
+            setFiltersBatch: (updates) => set((state) => ({
+                activeFilters: { ...state.activeFilters, ...updates }
             })),
             setSelectedWorkerId: (id) => set({ selectedWorkerId: id }),
             setModalConfig: (config) => set({ modalConfig: config }),
