@@ -28,30 +28,12 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
 
     const handleAbsenceReasonSelect = (reason: string) => {
-        if (!selectedWorkerForAbsence || updateAttendanceMut.isPending) return;
+        if (!selectedWorkerForAbsence) return;
 
-        const currentShiftId = state.currentShiftId;
-        if (!currentShiftId) {
-            alert("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
-            return;
-        }
-
-        updateAttendanceMut.mutate({
-            shiftId: currentShiftId,
-            workerId: selectedWorkerForAbsence.id,
-            isPresent: false,
-            hours: 0,
-            absenceReason: reason
-        }, {
-            onSuccess: () => {
-                setAbsenceModalOpen(false);
-                actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
-                setSelectedWorkerForAbsence(null);
-            },
-            onError: (error: any) => {
-                alert(`❌ Помилка збереження: ${error.message}`);
-            }
-        });
+        // 🔥 ФИКС: Убрали мутацию на сервер! Теперь всё сохраняется только локально.
+        setAbsenceModalOpen(false);
+        actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
+        setSelectedWorkerForAbsence(null);
     };
 
     return (
