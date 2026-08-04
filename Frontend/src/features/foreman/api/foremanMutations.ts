@@ -3,13 +3,9 @@ import { foremanApi } from '@/api/foreman.api';
 import type { TaskType } from '@/types';
 
 export const useUpdateAttendanceMutation = () => {
-    const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ shiftId, workerId, isPresent, hours, absenceReason }: { shiftId: number, workerId: number, isPresent: boolean, hours: number | string, absenceReason?: string | null }) =>
-            foremanApi.updateAttendance(shiftId, workerId, isPresent, hours, absenceReason),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['foreman', 'shift', 'current'] });
-        }
+        mutationFn: ({ shiftId, workerId, isPresent, hours, minutes, absenceReason }: { shiftId: number, workerId: number, isPresent: boolean, hours: number | string, minutes: number, absenceReason?: string | null }) =>
+            foremanApi.updateAttendance(shiftId, workerId, isPresent, hours, minutes, absenceReason)
     });
 };
 
