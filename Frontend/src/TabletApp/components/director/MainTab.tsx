@@ -72,7 +72,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         return (ROLE_PRIORITY[normalizeRoleKey(a.specialization)] || 99) - (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99);
     };
 
-    const filteredActiveWorkers = useMemo(() => filterWorkerList(workers.filter(w => !w.is_hidden)).sort(sortWorkers), [workers, searchQuery, selectedSpec, activeAbsenceFilter, liveAttendance]);
+    const filteredActiveWorkers = useMemo(() => filterWorkerList(workers.filter((w: any) => !w.is_hidden)).sort(sortWorkers), [workers, searchQuery, selectedSpec, activeAbsenceFilter, liveAttendance]);
     const filteredStealthWorkers = useMemo(() => filterWorkerList(stealthWorkers).sort((a: any, b: any) => (a.full_name || '').localeCompare(b.full_name || '')), [stealthWorkers, searchQuery, selectedSpec, activeAbsenceFilter]);
 
     const uniqueSpecsRaw = useMemo(() => Array.from(new Set(workers.map((w: any) => normalizeRoleKey(w.specialization)).filter(Boolean))), [workers]);
@@ -255,7 +255,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-90 hover:opacity-100 transition-opacity">
                             {filteredStealthWorkers.map((w: any) => {
-                                const { badge, marker } = getAttendanceStatus(w.full_name);
+                                const { badge } = getAttendanceStatus(w.full_name); // 🔥 Прибрали marker тут, бо він не використовується для стелс-працівників
                                 const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
                                 const hasConflict = record?.has_conflict || false;
 
