@@ -28,53 +28,33 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
 
     const handleAbsenceReasonSelect = (reason: string) => {
-        if (!selectedWorkerForAbsence || updateAttendanceMut.isPending) return;
+        if (!selectedWorkerForAbsence) return;
 
-        const currentShiftId = state.currentShiftId;
-        if (!currentShiftId) {
-            alert("Зміну не знайдено в системі. Спробуйте перезавантажити сторінку.");
-            return;
-        }
-
-        updateAttendanceMut.mutate({
-            shiftId: currentShiftId,
-            workerId: selectedWorkerForAbsence.id,
-            isPresent: false,
-            hours: 0,
-            absenceReason: reason
-        }, {
-            onSuccess: () => {
-                setAbsenceModalOpen(false);
-                actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
-                setSelectedWorkerForAbsence(null);
-            },
-            onError: (error: any) => {
-                alert(`❌ Помилка збереження: ${error.message}`);
-            }
-        });
+        setAbsenceModalOpen(false);
+        actions.setAbsenceReasonLocally(selectedWorkerForAbsence.id, reason);
+        setSelectedWorkerForAbsence(null);
     };
 
     return (
-        <div className="flex justify-center w-full min-h-screen bg-black font-sans overflow-x-hidden">
-            <div className="w-full max-w-[700px] p-5 flex flex-col animate-fade-in box-border">
+        <div className="flex justify-center w-full min-h-screen bg-[#000000] font-sans overflow-x-hidden pb-24">
+            {/* 🔥 ЗБІЛЬШЕНО КОНТЕЙНЕР І ДОДАНО GAP-8 ДЛЯ ІДЕАЛЬНИХ ВІДСТУПІВ */}
+            <div className="w-full max-w-[960px] p-6 flex flex-col gap-8 animate-fade-in box-border">
+
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
-                    <div
-                        className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5"
-                        onClick={() => !updateAttendanceMut.isPending && setAbsenceModalOpen(false)}
-                    >
-                        <div className="bg-[#121214] border border-red-500 w-full max-w-[340px] p-6 rounded-2xl shadow-xl" onClick={e => e.stopPropagation()}>
-                            <h2 className="text-red-500 mb-1 text-lg font-black uppercase tracking-wider">Чому відсутній?</h2>
-                            <p className="text-[#a1a1aa] mb-5 text-base font-bold">{selectedWorkerForAbsence.full_name}</p>
+                    <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5" onClick={() => !updateAttendanceMut.isPending && setAbsenceModalOpen(false)}>
+                        <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[380px] p-8 rounded-[32px] shadow-2xl" onClick={e => e.stopPropagation()}>
+                            <h2 className="text-white mb-2 text-2xl font-black uppercase tracking-widest text-center">Причина відсутності</h2>
+                            <p className="text-[#a1a1aa] mb-8 text-[18px] font-bold text-center">{selectedWorkerForAbsence.full_name}</p>
 
-                            <div className="flex flex-col gap-3">
+                            <div className="flex flex-col gap-4">
                                 {ABSENCE_REASONS.map((r) => (
                                     <button
                                         key={r.id}
                                         disabled={updateAttendanceMut.isPending}
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`p-3 rounded-xl border ${r.bgClass} ${r.textClass} ${r.borderClass} font-bold text-base transition-transform active:scale-95 disabled:opacity-50`}
+                                        className={`p-5 rounded-[20px] border ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-[17px] uppercase tracking-wider transition-transform active:scale-95 disabled:opacity-50`}
                                     >
                                         {updateAttendanceMut.isPending ? '⏳ Збереження...' : r.label}
                                     </button>
@@ -83,7 +63,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                             <button
                                 disabled={updateAttendanceMut.isPending}
                                 onClick={() => setAbsenceModalOpen(false)}
-                                className="mt-4 w-full bg-transparent text-[#71717a] py-3 text-base font-bold uppercase tracking-wider hover:text-white transition-colors cursor-pointer"
+                                className="mt-6 w-full bg-transparent text-[#71717a] py-4 text-[17px] font-bold uppercase tracking-wider hover:text-white transition-colors cursor-pointer"
                             >
                                 СКАСУВАТИ
                             </button>
@@ -91,44 +71,47 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </div>, document.body
                 )}
 
-                <div className="flex justify-between items-center mb-8 flex-wrap gap-4">
-                    <h1 className="text-2xl m-0 text-white uppercase font-black tracking-widest">Бригадир</h1>
+                {/* ШАПКА */}
+                <div className="flex justify-between items-center flex-wrap gap-5 bg-[#1c1c1e] p-6 rounded-[32px] border border-[#2c2c2e]">
+                    <h1 className="text-3xl m-0 text-white uppercase font-black tracking-widest">Бригадир</h1>
                     <div className="flex gap-3">
-                        <Button variant="outline" size="sm" className="border-[#27272a] text-[#eab308] bg-[#121214] hover:bg-[#18181b] px-4 py-5 rounded-xl" onClick={() => navigate('/director')}>
+                        <Button variant="outline" size="lg" className="border-[#3a3a3c] text-[#eab308] bg-[#1c1c1e] hover:bg-[#2c2c2e] rounded-[20px]" onClick={() => navigate('/director')}>
                             👑 Командний Центр
                         </Button>
-                        <Button variant="ghost" size="sm" className="text-[#71717a] hover:text-white px-4 py-5 rounded-xl" onClick={onLogout}>
+                        <Button variant="ghost" size="lg" className="text-[#71717a] hover:text-white bg-[#1c1c1e] hover:bg-[#2c2c2e] rounded-[20px]" onClick={onLogout}>
                             Вийти
                         </Button>
                     </div>
                 </div>
 
+                {/* ВЕЛИЧЕЗНА КНОПКА */}
                 <Button
                     variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
-                    size="lg"
-                    className="mb-8 rounded-[24px] h-[72px] text-xl tracking-widest shadow-lg"
+                    size="xl"
+                    className="h-[88px] text-[24px] rounded-[32px] shadow-[0_15px_40px_rgba(16,185,129,0.25)] tracking-widest"
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
                     {state.shiftStatus === 'closed' ? '🔄 Перезаписати зміну' : '💾 Зберегти зміну'}
                 </Button>
 
-                {/* Великі та красиві вкладки */}
-                <div className="flex bg-[#1c1c1e] rounded-[24px] p-2 mb-8 border border-[#2c2c2e] shadow-inner">
+                {/* ТОВСТІ ТАБИ */}
+                <div className="flex bg-[#1c1c1e] rounded-[36px] p-3 border border-[#2c2c2e] shadow-inner gap-3">
                     <button
                         onClick={() => setForemanStep('ATTENDANCE')}
-                        className={`flex-1 py-4 text-[16px] font-black uppercase tracking-widest rounded-[20px] cursor-pointer transition-all duration-300 ${foremanStep === 'ATTENDANCE' ? 'bg-[#eab308] text-black shadow-[0_4px_15px_rgba(234,179,8,0.2)] scale-[1.02]' : 'bg-transparent text-[#8e8e93] hover:text-white hover:bg-[#2c2c2e]/50 border-none'}`}
+                        className={`flex-1 py-5 text-[18px] font-black uppercase tracking-widest rounded-[28px] cursor-pointer transition-all duration-300 ${foremanStep === 'ATTENDANCE' ? 'bg-[#eab308] text-black shadow-[0_8px_20px_rgba(234,179,8,0.25)] scale-[1.02]' : 'bg-transparent text-[#71717a] hover:text-white border-none'}`}
                     >
                         📋 Явка
                     </button>
                     <button
                         onClick={() => setForemanStep('WORK_LOGS')}
-                        className={`flex-1 py-4 text-[16px] font-black uppercase tracking-widest rounded-[20px] cursor-pointer transition-all duration-300 ${foremanStep === 'WORK_LOGS' ? 'bg-[#eab308] text-black shadow-[0_4px_15px_rgba(234,179,8,0.2)] scale-[1.02]' : 'bg-transparent text-[#8e8e93] hover:text-white hover:bg-[#2c2c2e]/50 border-none'}`}
+                        className={`flex-1 py-5 text-[18px] font-black uppercase tracking-widest rounded-[28px] cursor-pointer transition-all duration-300 ${foremanStep === 'WORK_LOGS' ? 'bg-[#eab308] text-black shadow-[0_8px_20px_rgba(234,179,8,0.25)] scale-[1.02]' : 'bg-transparent text-[#71717a] hover:text-white border-none'}`}
                     >
                         ⚙️ Виробіток
                     </button>
                 </div>
 
-                <div className="flex-grow flex flex-col">
+                {/* КОНТЕНТ */}
+                <div className="flex-grow flex flex-col w-full">
                     {foremanStep === 'ATTENDANCE' && <AttendanceTab attendance={state.attendance} filteredWorkers={computed.filteredWorkers} availableSpecs={computed.availableSpecs} toggleAttendance={actions.toggleAttendance} handleHoursChange={actions.handleHoursChange} handleHoursBlur={actions.handleHoursBlur} handleMinutesChange={actions.handleMinutesChange} deleteWorker={actions.deleteWorker} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
                     {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
                 </div>
