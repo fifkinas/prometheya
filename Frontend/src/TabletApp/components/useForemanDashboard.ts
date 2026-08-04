@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import type { WorkerInfo, WorkLogItem, TaskType } from '@/types';
+import type { WorkerInfo } from '@/types';
 import { get, set as setIDB } from 'idb-keyval';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
-import { useAddWorkLogMutation, useDeleteWorkLogMutation } from '@/features/foreman/api/foremanMutations';
+import { useUpdateAttendanceMutation } from '@/features/foreman/api/foremanMutations';
 import { useForemanStore } from '@/store/useForemanStore';
 
 export const ROLE_PRIORITY: Record<string, number> = {
@@ -26,34 +26,23 @@ export const getWorkerSpec = (w: any): string => {
     return ROLE_TRANSLATIONS[w.specialization] || 'Без посади';
 };
 
-export const getShortSpecName = (spec: string): string => {
-    const words = spec.split(' ');
-    if (words.length === 2) return `${words[0][0].toUpperCase()}. ${words[1].charAt(0).toUpperCase() + words[1].slice(1)}`;
-    if (words.length > 2) return words.map(w => w[0].toUpperCase()).join('');
-    return spec;
-};
-
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const { data: workersList = [] } = useWorkersQuery(foremanCode);
     const { data: shiftData, isSuccess: isShiftLoaded, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
-
-    const addWorkLogMut = useAddWorkLogMutation();
-    const deleteWorkLogMut = useDeleteWorkLogMutation();
+    const updateAttendanceMut = useUpdateAttendanceMutation();
 
     const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
     const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
 
     const [attendance, setAttendance] = useState<Record<number, any>>({});
-    const [workLogs, setWorkLogs] = useState<(WorkLogItem & { id?: number })[]>([]);
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
     const {
-        searchQuery, showPresent, showAbsent, activeFilters, selectedWorkerId,
-        setSelectedWorkerId, setModalConfig, setInfoModalWorker, setDeleteConfirmWorkerId
+        searchQuery, showPresent, showAbsent, activeFilters,
+        setModalConfig, setInfoModalWorker, setDeleteConfirmWorkerId
     } = useForemanStore();
 
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
-
     const showStatus = useCallback((text: string, type: 'success' | 'error' | 'warning' | '') => setStatusMsg({ text, type }), []);
 
     useEffect(() => {
@@ -75,24 +64,20 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 });
             }
             setAttendance(cloudAtt);
-            if (Array.isArray(shiftData.work_logs)) {
-                setWorkLogs(shiftData.work_logs.map((l: any) => ({ ...l, battery_name: l.battery_name || 'Невідомо', time_period: l.time_period || 'MORNING', is_defect: l.is_defect || false })));
-            }
         }
     }, [shiftData, isShiftLoaded, isShiftError, showStatus]);
 
-    useEffect(() => {
-        if (safeWorkers.length > 0 && isShiftLoaded && safeWorkers[0]?.id && !selectedWorkerId) setSelectedWorkerId(String(safeWorkers[0].id));
-    }, [safeWorkers, isShiftLoaded, selectedWorkerId, setSelectedWorkerId]);
-
-    // 🔥 ФІКС 1: ПОВНІСТЮ ПРИБРАНО АВТОЗБЕРЕЖЕННЯ (updateAttendanceMut.mutate)
+    // 🔥 ФИКС: Возвращаем моментальное сохранение (авто-сохранение) на сервер
     const toggleAttendance = useCallback((workerId: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
             const newIsPresent = !current.isPresent;
+            if (currentShiftId && foremanCode) {
+                updateAttendanceMut.mutate({ shiftId: currentShiftId, workerId, isPresent: newIsPresent, hours: newIsPresent ? 9 : 0, absenceReason: null });
+            }
             return { ...prev, [workerId]: { isPresent: newIsPresent, hours: newIsPresent ? 9 : 0, minutes: 0, absence_reason: null } };
         });
-    }, []);
+    }, [currentShiftId, foremanCode, updateAttendanceMut]);
 
     const setAbsenceReasonLocally = useCallback((workerId: number, reason: string) => {
         setAttendance(prev => ({ ...prev, [workerId]: { ...(prev[workerId] || {}), isPresent: false, hours: 0, minutes: 0, absence_reason: reason } }));
@@ -109,38 +94,23 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const handleHoursBlur = useCallback((workerId: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
-            return { ...prev, [workerId]: { ...current, hours: current.hours === '' ? 0 : current.hours } };
+            const finalHours = current.hours === '' ? 0 : current.hours;
+            if (currentShiftId && current.isPresent && foremanCode) {
+                updateAttendanceMut.mutate({ shiftId: currentShiftId, workerId, isPresent: true, hours: finalHours, absenceReason: null });
+            }
+            return { ...prev, [workerId]: { ...current, hours: finalHours } };
         });
-    }, []);
+    }, [currentShiftId, foremanCode, updateAttendanceMut]);
 
     const handleMinutesChange = useCallback((workerId: number, value: number) => {
         setAttendance(prev => {
             const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
+            if (currentShiftId && current.isPresent && foremanCode) {
+                updateAttendanceMut.mutate({ shiftId: currentShiftId, workerId, isPresent: true, hours: current.hours === '' ? 0 : current.hours, absenceReason: null });
+            }
             return { ...prev, [workerId]: { ...current, minutes: value } };
         });
-    }, []);
-
-    const handleAddLog = useCallback((workerId: number, batteryName: string, taskType: TaskType, amount: number, timePeriod: 'MORNING' | 'AFTERNOON' | 'EVENING', isDefect: boolean = false) => {
-        if (!currentShiftId || !foremanCode) return;
-        const newLogPayload = { worker_id: workerId, battery_name: batteryName, task_type: taskType, amount: amount, time_period: timePeriod, is_defect: isDefect };
-        addWorkLogMut.mutate({ shiftId: currentShiftId, workerId, orderId: 0, taskType, amount, timePeriod } as any, {
-            onSuccess: (data: any) => {
-                if (data.status === 'success') {
-                    setWorkLogs(prev => [{ ...newLogPayload, id: data.log_id }, ...prev]);
-                    showStatus(isDefect ? 'Брак записано' : 'Успішно додано', isDefect ? 'error' : 'success');
-                } else showStatus(`Помилка: ${data.detail}`, 'error');
-            },
-            onError: () => {
-                setWorkLogs(prev => [{ ...newLogPayload, id: -Date.now() }, ...prev]);
-                showStatus('Збережено (Офлайн)', 'success');
-            }
-        });
-    }, [currentShiftId, foremanCode, showStatus, addWorkLogMut]);
-
-    const handleDeleteLog = useCallback(async (logId: number) => {
-        setWorkLogs(prev => prev.filter(log => log.id !== logId));
-        if (logId > 0) deleteWorkLogMut.mutate(logId);
-    }, [deleteWorkLogMut]);
+    }, [currentShiftId, foremanCode, updateAttendanceMut]);
 
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
@@ -152,31 +122,29 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             hours: data.hours === '' ? 0 : Number(data.hours), minutes: data.minutes || 0, absence_reason: data.absence_reason || null
         }));
 
-        const logsPayload = workLogs.map(log => ({
-            worker_id: log.worker_id, battery_name: log.battery_name, task_type: log.task_type,
-            amount: log.amount, time_period: log.time_period || 'MORNING', is_defect: Boolean(log.is_defect)
-        }));
-
-        const payload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: logsPayload };
+        const payload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: [] };
 
         try {
-            const res = await fetch(`/api/v1/foreman/sync-shift`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode }, credentials: 'include', body: JSON.stringify(payload) });
-            const data = await res.json().catch(() => ({}));
+            const res = await fetch(`/api/v1/foreman/sync-shift`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
+                credentials: 'include', body: JSON.stringify(payload)
+            });
             if (res.ok) {
                 setShiftStatus('closed');
                 useForemanStore.getState().setSearchQuery('');
                 showStatus('Звіт відправлено!', 'success');
-            } else showStatus(`Помилка: ${data.detail || 'Невідома помилка'}`, 'error');
+            } else showStatus('Помилка відправки', 'error');
         } catch (err) {
             try {
                 const queue: any[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
                 await setIDB('pending_shifts', queue);
                 setShiftStatus('closed');
+                useForemanStore.getState().setSearchQuery('');
                 showStatus('Офлайн. Відправиться пізніше!', 'warning');
             } catch { showStatus('Помилка пам\'яті', 'error'); }
         }
-    }, [attendance, workLogs, foremanCode, setModalConfig, showStatus]);
+    }, [attendance, foremanCode, setModalConfig, showStatus]);
 
     const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
         if (!confirmed) return;
@@ -184,13 +152,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             const res = await fetch(`/api/v1/admin/worker/${workerId}`, { method: 'DELETE', headers: { 'admin-code': foremanCode } });
             if (res.ok) {
                 setInfoModalWorker(null); setDeleteConfirmWorkerId(null); showStatus('Працівника видалено', 'success');
-            } else {
-                const data = await res.json();
-                setInfoModalWorker(null); setDeleteConfirmWorkerId(null); showStatus(`Помилка: ${data.detail}`, 'error');
-            }
-        } catch (e) {
-            setInfoModalWorker(null); setDeleteConfirmWorkerId(null); showStatus('Помилка мережі', 'error');
-        }
+            } else showStatus(`Помилка`, 'error');
+        } catch (e) { showStatus('Помилка мережі', 'error'); }
     };
 
     const availableSpecs = useMemo(() => {
@@ -211,7 +174,6 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             return true;
         });
 
-        // 🔥 ФІКС 2: ПРИБРАНО СТРИБКИ. Тепер сортується ЗАВЖДИ стабільно: Посада -> Ім'я.
         return res.sort((a, b) => {
             const pA = ROLE_PRIORITY[a.specialization || ''] || 99;
             const pB = ROLE_PRIORITY[b.specialization || ''] || 99;
@@ -221,8 +183,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
 
     return {
-        state: { shiftStatus, statusMsg, workLogs, attendance, currentShiftId },
-        actions: { toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, handleAddLog, handleDeleteLog, showStatus, executeCloseShift, setAbsenceReasonLocally, deleteWorker },
+        state: { shiftStatus, statusMsg, attendance, currentShiftId },
+        actions: { toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, showStatus, executeCloseShift, setAbsenceReasonLocally, deleteWorker },
         computed: { filteredWorkers, availableSpecs }
     };
 }

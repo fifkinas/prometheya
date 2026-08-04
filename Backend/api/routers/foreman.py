@@ -105,26 +105,24 @@ def update_attendance(
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
 
-    # 🔥 РОЗУМНЕ ВИРІШЕННЯ КОНФЛІКТІВ:
-    # Оновлюємо табель цього працівника у ВСІХ відкритих змінах за сьогодні!
-    today = datetime.now(KYIV_TZ).date()
-    shifts_today = db.query(Shift).filter(Shift.date == today).all()
-    shift_ids = [s.id for s in shifts_today]
+    # 🔥 ФИКС КАТАСТРОФЫ: Обновляем ТОЛЬКО текущую смену бригадира.
+    # Никакой синхронизации по всему заводу!
+    current_att = db.query(Attendance).filter(
+        Attendance.worker_id == worker_id,
+        Attendance.shift_id == shift_id
+    ).first()
 
-    attendances = db.query(Attendance).filter(Attendance.worker_id == worker_id, Attendance.shift_id.in_(shift_ids)).all()
-
-    # Якщо запису в поточній зміні ще немає, створюємо його
-    current_att = next((a for a in attendances if a.shift_id == shift_id), None)
     if not current_att:
-        new_att = Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=final_hours, minutes=final_minutes, absence_reason=final_reason)
+        new_att = Attendance(
+            shift_id=shift_id, worker_id=worker_id, is_present=data.is_present,
+            hours=final_hours, minutes=final_minutes, absence_reason=final_reason
+        )
         db.add(new_att)
-
-    # Оновлюємо всі існуючі записи (синхронізуємо завод)
-    for att in attendances:
-        att.is_present = data.is_present
-        att.hours = final_hours
-        att.minutes = final_minutes
-        att.absence_reason = final_reason
+    else:
+        current_att.is_present = data.is_present
+        current_att.hours = final_hours
+        current_att.minutes = final_minutes
+        current_att.absence_reason = final_reason
 
     db.commit()
     return {"status": "success"}

@@ -49,6 +49,7 @@ def get_allowed_workers(db: Session, foreman: Worker) -> List[Worker]:
     return base_query.all()
 
 def get_worker_default_attendance(db: Session, worker_id: int) -> bool:
+    # 🔥 БИГТЕХ ФИКС: Люди ВСЕГДА по умолчанию присутствуют. Убрали авто-прогулы.
     return True
 
 
