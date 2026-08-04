@@ -9,7 +9,6 @@ import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 
-// Улучшенные стили: мягкие фоны и четкие рамки
 const ABSENCE_REASONS = [
     { id: 'sick', label: 'Лікарняний', textClass: 'text-[#60a5fa]', borderClass: 'border-[#60a5fa]/50', bgClass: 'bg-[#60a5fa]/10 hover:bg-[#60a5fa]/20' },
     { id: 'vacation', label: 'Відпустка', textClass: 'text-[#10b981]', borderClass: 'border-[#10b981]/50', bgClass: 'bg-[#10b981]/10 hover:bg-[#10b981]/20' },
@@ -36,7 +35,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
             <div className="w-full max-w-[1024px] p-4 sm:p-6 flex flex-col gap-6 animate-fade-in box-border">
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
-                {/* 🔥 ВЫТЯНУТАЯ И КРАСИВАЯ МОДАЛКА */}
+                {/* МОДАЛКА ПРИЧИНИ ВІДСУТНОСТІ */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
                     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
                         <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[400px] p-6 sm:p-8 rounded-[32px] shadow-2xl" onClick={e => e.stopPropagation()}>
@@ -48,7 +47,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                                     <button
                                         key={r.id}
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        // min-h-[4rem] (64px) для сочной высоты
                                         className={`w-full min-h-[4rem] rounded-[20px] border-2 ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-[18px] tracking-wide transition-all active:scale-95 shadow-sm`}
                                     >
                                         {r.label}
@@ -56,11 +54,12 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                                 ))}
                             </div>
 
+                            {/* 🔥 ВЕЛИКИЙ ВІДСТУП mt-[2rem] ПЕРЕД КНОПКОЮ СКАСУВАТИ */}
                             <Button
                                 variant="secondary"
                                 size="lg"
                                 onClick={() => setAbsenceModalOpen(false)}
-                                className="mt-5 w-full bg-[#2c2c2e] text-[#a1a1aa] hover:text-white !h-[3.5rem] rounded-[20px] font-bold border-transparent"
+                                className="mt-[2rem] w-full bg-[#2c2c2e] text-[#a1a1aa] hover:text-white min-h-[4rem] rounded-[20px] font-black border-transparent text-[18px]"
                             >
                                 СКАСУВАТИ
                             </Button>
