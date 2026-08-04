@@ -39,8 +39,6 @@ export default function ForemanDashboardDirect() {
     return (
         <ForemanDashboard
             foremanCode={foremanCode}
-            workersList={[]}
-            activeOrders={[]}
             onLogout={() => navigate(-1)}
         />
     );
