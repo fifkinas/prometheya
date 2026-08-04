@@ -17,7 +17,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
     return (
         <div className="w-full flex flex-col md:flex-row gap-8 items-start">
 
-            {/* 🔥 ЛІВИЙ СТОВПЕЦЬ: САЙДБАР З ФІЛЬТРАМИ (Ідеально для планшетів) */}
+            {/* 🔥 ЛІВИЙ СТОВПЕЦЬ: САЙДБАР З ФІЛЬТРАМИ */}
             <div className="w-full md:w-[280px] shrink-0 flex flex-col gap-8 bg-[#1c1c1e] p-7 rounded-[32px] border border-[#2c2c2e] sticky top-6 shadow-lg">
                 <div>
                     <h3 className="text-[#71717a] text-[13px] font-black uppercase tracking-widest mb-4">Статус</h3>
@@ -45,15 +45,16 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                 </div>
             </div>
 
-            {/* 🔥 ПРАВИЙ СТОВПЕЦЬ: ПОШУК ТА СПИСОК (Розтягується на весь вільний простір) */}
+            {/* 🔥 ПРАВИЙ СТОВПЕЦЬ: ПОШУК ТА СПИСОК */}
             <div className="flex-1 min-w-0 flex flex-col gap-8 w-full">
 
+                {/* Величезний інпут (inputSize="xl") */}
                 <Input
-                    inputSize="lg"
+                    inputSize="xl"
                     placeholder="🔍 Пошук працівника..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="bg-[#1c1c1e] border-[#2c2c2e] focus:bg-[#2c2c2e] rounded-[24px]"
+                    className="bg-[#1c1c1e] border-[#2c2c2e] focus:bg-[#2c2c2e] rounded-[24px] shadow-sm"
                 />
 
                 <div className="flex flex-col gap-5 pb-10">
@@ -92,19 +93,18 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                                         </div>
                                     )}
 
-                                    {/* 🔥 КНОПКИ ПОМІНЯЛИ МІСЦЯМИ */}
-                                    {/* 1. Синя кнопка "Інфо" тепер ЗЛІВА від статусу */}
-                                    <button onClick={() => setInfoModalWorker(w)} className="flex items-center justify-center w-[56px] h-[56px] rounded-full bg-[#0a84ff]/10 text-[#0a84ff] border border-[#0a84ff]/30 hover:bg-[#0a84ff]/20 transition-colors shrink-0 ml-2">
+                                    {/* 1. Синя кнопка "Інфо" В СЕРЕДИНІ (зліва від статусу) */}
+                                    <button onClick={() => setInfoModalWorker(w)} className="flex items-center justify-center w-[56px] h-[56px] rounded-full bg-[#0a84ff]/10 text-[#0a84ff] border border-[#0a84ff]/30 hover:bg-[#0a84ff]/20 transition-colors shrink-0">
                                         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
                                     </button>
 
-                                    {/* 2. Кнопка статусу (Присутній/Відсутній) тепер на САМОМУ КРАЮ справа */}
+                                    {/* 2. Кнопка статусу (Присутній/Відсутній) на КРАЮ */}
                                     <button
                                         onClick={() => {
                                             if (att.isPresent && onRequireAbsenceReason) onRequireAbsenceReason(w);
                                             else toggleAttendance(w.id);
                                         }}
-                                        className={`w-[140px] h-[56px] rounded-[20px] text-[16px] font-black uppercase tracking-wider transition-transform active:scale-95 border ${statusClasses}`}
+                                        className={`w-[140px] h-[56px] rounded-[20px] text-[18px] font-black uppercase tracking-wider transition-transform active:scale-95 border ${statusClasses}`}
                                     >
                                         {statusText}
                                     </button>

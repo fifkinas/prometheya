@@ -2,7 +2,7 @@ import React from 'react';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
     variant?: 'primary' | 'secondary' | 'danger' | 'success' | 'outline' | 'ghost';
-    size?: 'sm' | 'md' | 'lg' | 'xl' | 'icon'; // 🔥 ДОБАВЛЕН xl
+    size?: 'sm' | 'md' | 'lg' | 'xl' | 'icon';
     isLoading?: boolean;
 }
 
@@ -24,7 +24,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             sm: "px-4 h-[36px] text-sm rounded-xl",
             md: "px-6 h-[44px] text-base rounded-2xl",
             lg: "px-8 h-[56px] text-lg rounded-[20px] w-full",
-            xl: "px-10 h-[72px] text-xl rounded-[24px] w-full", // 🔥 ДОБАВЛЕН xl
+            xl: "px-10 h-[72px] text-xl rounded-[24px] w-full",
             icon: "w-[44px] h-[44px] rounded-full text-xl"
         };
 
