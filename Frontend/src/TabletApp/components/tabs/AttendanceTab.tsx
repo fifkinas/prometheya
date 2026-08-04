@@ -1,5 +1,5 @@
 import type { WorkerInfo } from '@/types';
-import { getWorkerSpec, getShortSpecName } from '@/TabletApp/components/useForemanDashboard';
+import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
 import { createPortal } from 'react-dom';
 import { useForemanStore } from '@/store/useForemanStore';
 
