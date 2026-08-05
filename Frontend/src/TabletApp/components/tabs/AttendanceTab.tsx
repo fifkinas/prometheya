@@ -13,6 +13,7 @@ const ABSENCE_FILTERS = [
     { id: 'truancy', label: 'Прогул', color: 'text-[#ef4444]', border: 'border-[#ef4444]/50', bg: 'bg-[#ef4444]/10' }
 ];
 
+// Групування посад (Макро-фільтри)
 const MACRO_CATS = {
     MANAGEMENT: ['director', 'super_admin', 'shift_supervisor', 'sub_admin', 'group_leader', 'hr'],
     SOLDERERS: ['senior_solderer', 'solderer'],
@@ -23,13 +24,14 @@ const getMacroCategory = (spec: string) => {
     if (MACRO_CATS.MANAGEMENT.includes(spec)) return 'MANAGEMENT';
     if (MACRO_CATS.SOLDERERS.includes(spec)) return 'SOLDERERS';
     if (MACRO_CATS.WELDERS.includes(spec)) return 'WELDERS';
-    return 'WORKERS';
+    return 'WORKERS'; // Всі інші автоматично йдуть сюди
 };
 
 export default function AttendanceTab({ attendance, filteredWorkers, availableSpecs, toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, deleteWorker, onRequireAbsenceReason }: any) {
     const { showPresent, setShowPresent, showAbsent, setShowAbsent, activeFilters, toggleFilter, setFiltersBatch, searchQuery, setSearchQuery, infoModalWorker, setInfoModalWorker } = useForemanStore();
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
+    // Логіка визначення приналежності посад до макро-груп
     const categorySpecs = useMemo(() => {
         const cats: Record<string, string[]> = { MANAGEMENT: [], SOLDERERS: [], WELDERS: [], WORKERS: [] };
         availableSpecs.forEach((spec: string) => {
@@ -41,6 +43,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
     const isCategoryActive = (catKey: string) => {
         const specs = categorySpecs[catKey];
         if (!specs || specs.length === 0) return false;
+        // Категорія вважається активною, якщо ХОЧА Б ОДНА посада в ній увімкнена
         return specs.some(s => activeFilters[s] !== false);
     };
 
@@ -49,6 +52,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
         if (!specs || specs.length === 0) return;
         const currentlyActive = isCategoryActive(catKey);
         const updates: Record<string, boolean> = {};
+        // Якщо увімкнено - вимикаємо ВСІ в групі. Якщо вимкнено - вмикаємо ВСІ.
         specs.forEach(s => { updates[s] = !currentlyActive; });
         setFiltersBatch(updates);
     };
@@ -127,7 +131,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                         placeholder="Пошук працівника..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="bg-[#1c1c1e] border-[#2c2c2e] focus:border-[#0a84ff] focus:bg-[#2c2c2e] rounded-[20px] shadow-sm text-lg py-5 font-bold px-6"
+                        className="bg-[#1c1c1e] border-[#2c2c2e] focus:border-[#0a84ff] focus:bg-[#2c2c2e] rounded-2xl shadow-sm text-lg py-5 font-bold px-6"
                     />
                 </div>
 
@@ -150,35 +154,32 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                         }
 
                         return (
-                            // 🔥 Картка: Встановлено внутрішній p-5 та sm:px-6 для повітря
-                            <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 sm:px-6 sm:py-4 rounded-[24px] border transition-all ${att.isPresent ? 'bg-[#1c1c1e] border-[#2c2c2e]' : 'bg-[#1c1c1e]/40 border-red-500/20'}`}>
+                            <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 sm:p-5 sm:px-6 rounded-[20px] border transition-all ${att.isPresent ? 'bg-[#1c1c1e] border-[#2c2c2e]' : 'bg-[#1c1c1e]/40 border-red-500/20'}`}>
 
-                                {/* Info Section */}
-                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto">
+                                {/* ДОБАВЛЕН pl-5 ДЛЯ ОТСТУПА ИМЕНИ */}
+                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto ml-3 pl-5">
                                     <div className="flex justify-between items-center w-full">
-                                        {/* 🔥 ДОДАНО ml-2 для відступу перед ПІБ */}
-                                        <span className={`ml-2 text-[18px] font-black tracking-wide truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>{w.full_name}</span>
+                                        <span className={`text-[17px] font-black tracking-wide truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>{w.full_name}</span>
                                         {/* Mobile Info Button */}
                                         <Button
                                             variant="secondary"
                                             size="icon"
                                             onClick={() => setInfoModalWorker(w)}
-                                            className="sm:hidden !w-9 !h-9 text-[#a1a1aa] ml-2 shrink-0 bg-[#2c2c2e]"
+                                            className="sm:hidden !w-8 !h-8 text-[#a1a1aa] ml-2 shrink-0 bg-[#2c2c2e]"
                                         >
                                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
                                         </Button>
                                     </div>
-                                    <span className={`ml-2 text-[13px] font-black uppercase tracking-widest mt-1.5 ${att.isPresent ? 'text-[#eab308]' : 'text-[#52525b]'}`}>{specLabel}</span>
+                                    <span className={`text-[12px] font-black uppercase tracking-widest mt-1 ${att.isPresent ? 'text-[#eab308]' : 'text-[#52525b]'}`}>{specLabel}</span>
                                 </div>
 
                                 {/* Controls Section */}
-                                {/* 🔥 ДОДАНО gap-4 та sm:ml-6 для відступу між іменем і кнопками */}
-                                <div className="flex items-center justify-between sm:justify-end gap-4 w-full sm:w-auto shrink-0 mt-5 sm:mt-0 sm:ml-6">
+                                <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-4 sm:mt-0">
                                     {att.isPresent && (
-                                        <div className="flex items-center justify-center bg-[#09090b] rounded-[16px] px-4 py-1 border border-[#3a3a3c] shadow-inner h-[52px]">
-                                            <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} className="w-10 h-full bg-transparent text-center text-[18px] font-black text-white outline-none" />
-                                            <span className="text-[#8e8e93] font-black text-xl mx-1">:</span>
-                                            <select value={att.minutes} onChange={(e) => handleMinutesChange(w.id, parseInt(e.target.value))} className="w-14 h-full bg-transparent text-center text-[18px] font-black text-white outline-none appearance-none cursor-pointer">
+                                        <div className="flex items-center justify-center bg-[#09090b] rounded-2xl px-4 border border-[#3a3a3c] shadow-inner h-[48px] ml-4 sm:ml-8 mr-1 sm:mr-4">
+                                            <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} className="w-10 h-full bg-transparent text-center text-lg font-black text-white outline-none" />
+                                            <span className="text-[#8e8e93] font-black text-lg">:</span>
+                                            <select value={att.minutes} onChange={(e) => handleMinutesChange(w.id, parseInt(e.target.value))} className="w-14 h-full bg-transparent text-center text-lg font-black text-white outline-none appearance-none cursor-pointer">
                                                 <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
                                             </select>
                                         </div>
@@ -197,12 +198,12 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                                     {/* Action Button */}
                                     <Button
                                         variant={att.isPresent ? 'success' : 'danger'}
-                                        size="lg"
+                                        size="md"
                                         onClick={() => {
                                             if (att.isPresent && onRequireAbsenceReason) onRequireAbsenceReason(w);
                                             else toggleAttendance(w.id);
                                         }}
-                                        className={`w-full sm:w-[160px] !h-[52px] text-[14px] font-black tracking-widest ${customAbsenceClasses}`}
+                                        className={`flex-1 sm:flex-none sm:w-[150px] !h-12 text-[13px] font-black tracking-widest ${customAbsenceClasses}`}
                                     >
                                         {statusText}
                                     </Button>

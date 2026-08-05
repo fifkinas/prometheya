@@ -35,33 +35,37 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
             <div className="w-full max-w-[1024px] p-4 sm:p-6 flex flex-col gap-6 animate-fade-in box-border">
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
-                {/* МОДАЛКА ПРИЧИНИ ВІДСУТНОСТІ */}
+                {/* МОДАЛКА ПРИЧИНИ ВІДСУТНОСТІ (Glassmorphism & Apple UI) */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
-                    <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
-                        <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[400px] p-8 rounded-[32px] shadow-2xl" onClick={e => e.stopPropagation()}>
-                            <h2 className="text-white mb-2 text-2xl font-black tracking-wide text-center">Причина відсутності</h2>
-                            <p className="text-[#8e8e93] mb-8 text-[16px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
+                    <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
+                        <div className="bg-[#1c1c1e]/85 backdrop-blur-2xl border border-white/10 w-full max-w-[400px] p-6 rounded-[32px] shadow-[0_10px_40px_rgba(0,0,0,0.5)]" onClick={e => e.stopPropagation()}>
+                            <h2 className="text-white mb-1 text-xl font-bold tracking-tight text-center">Причина відсутності</h2>
+                            <p className="text-[#8e8e93] mb-6 text-[14px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
 
-                            <div className="flex flex-col gap-3">
+                            <div className="flex flex-col gap-2">
                                 {ABSENCE_REASONS.map((r) => (
-                                    <button
+                                    <Button
                                         key={r.id}
+                                        variant="secondary"
+                                        size="lg"
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`w-full min-h-[4rem] rounded-[20px] border-2 ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-[18px] tracking-wide transition-all active:scale-95 shadow-sm`}
+                                        className={`w-full !rounded-2xl !bg-[#2c2c2e]/60 hover:!bg-[#3a3a3c] !border-none ${r.textClass}`}
                                     >
                                         {r.label}
-                                    </button>
+                                    </Button>
                                 ))}
                             </div>
 
-                            {/* 🔥 ЖИРНИЙ ВІДСТУП mt-8 ПЕРЕД КНОПКОЮ СКАСУВАТИ */}
-                            <div className="mt-8">
-                                <button
+                            {/* Відступ mt-6 для СКАСУВАТИ */}
+                            <div className="mt-6">
+                                <Button
+                                    variant="secondary"
+                                    size="lg"
                                     onClick={() => setAbsenceModalOpen(false)}
-                                    className="w-full bg-[#2c2c2e] text-[#a1a1aa] hover:text-white min-h-[4rem] rounded-[20px] font-black border-transparent text-[18px] transition-colors cursor-pointer active:scale-95"
+                                    className="w-full !rounded-2xl !bg-[#3a3a3c]/80 hover:!bg-[#48484a] text-white !border-none font-bold tracking-wide"
                                 >
                                     СКАСУВАТИ
-                                </button>
+                                </Button>
                             </div>
                         </div>
                     </div>, document.body
