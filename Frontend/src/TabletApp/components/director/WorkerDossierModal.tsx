@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { directorApi } from '@/api/director.api';
+import { api } from '@/api/client';
 import { SPECIALIZATIONS, REASON_LABELS, normalizeRoleKey, formatTime, shortenName } from '@/TabletApp/components/director/director.utils';
 
-export default function WorkerDossierModal({ worker, onClose, adminCode, loadData, liveAttendance }: any) {
+export default function WorkerDossierModal({ worker, onClose, loadData, liveAttendance }: any) {
     const [editData, setEditData] = useState({ ...worker, specialization: normalizeRoleKey(worker.specialization) });
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
@@ -28,26 +29,17 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
     const handleSaveWorker = async () => {
         setModalError(null);
         try {
-            const res = await fetch(`/api/v1/admin/worker/${editData.id}/specialization`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'admin-code': adminCode },
-                body: JSON.stringify({
-                    unique_code: editData.unique_code,
-                    specialization: editData.specialization || '',
-                    hourly_rate: editData.hourly_rate || 0,
-                    rate_solder: editData.rate_solder || 0,
-                    rate_weld: editData.rate_weld || 0,
-                    rate_assemble: editData.rate_assemble || 0,
-                    is_hidden: editData.is_hidden || false
-                })
+            await api.put(`/api/v1/admin/worker/${editData.id}/specialization`, {
+                unique_code: editData.unique_code,
+                specialization: editData.specialization || '',
+                hourly_rate: editData.hourly_rate || 0,
+                rate_solder: editData.rate_solder || 0,
+                rate_weld: editData.rate_weld || 0,
+                rate_assemble: editData.rate_assemble || 0,
+                is_hidden: editData.is_hidden || false
             });
-            if (res.ok) {
-                onClose();
-                loadData();
-            } else {
-                const errorData = await res.json();
-                setModalError(`❌ Помилка: ${errorData.detail}`);
-            }
+            onClose();
+            loadData();
         } catch (e: any) {
             const errorMsg = e.message || "Помилка з'єднання з сервером";
             setModalError(typeof errorMsg === 'string' ? `❌ ${errorMsg}` : "❌ Системна помилка");
@@ -60,16 +52,9 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
         if (!window.confirm(`⚠️ ВИ ВПЕВНЕНІ? Ви назавжди видалите ${worker.full_name}?`)) return;
 
         try {
-            const res = await fetch(`/api/v1/admin/worker/${worker.id}`, {
-                method: 'DELETE',
-                headers: { 'admin-code': adminCode }
-            });
-            if (res.ok) {
-                onClose();
-                loadData();
-            } else {
-                setModalError('❌ Помилка видалення!');
-            }
+            await api.delete(`/api/v1/admin/worker/${worker.id}`);
+            onClose();
+            loadData();
         } catch (e) {
             setModalError('❌ Помилка сервера');
         }
@@ -81,9 +66,8 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
         setModalError(null);
 
         try {
-            await directorApi.overrideAttendance(adminCode, overrideData.att_id, {
+            await directorApi.overrideAttendance(overrideData.att_id, {
                 is_present: overrideData.is_present,
-                // 🔥 ЗАХИСТ ВІД ПУСТИХ ІНПУТІВ: Якщо пусто, буде 0
                 hours: overrideData.is_present ? (Number(overrideData.hours) || 0) : 0,
                 minutes: overrideData.is_present ? (Number(overrideData.minutes) || 0) : 0,
                 absence_reason: overrideData.is_present ? null : (overrideData.absence_reason || 'sick')
@@ -92,7 +76,6 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
             loadData();
             onClose();
         } catch (e: any) {
-            // 🔥 ЗАХИСТ ВІД КРАШУ REACT: Переконуємося, що помилка - це ТЕКСТ, а не об'єкт
             const errorMsg = e.message || e.response?.data?.detail || "Помилка перезапису";
             setModalError(typeof errorMsg === 'string' ? `❌ ${errorMsg}` : "❌ Перевірте правильність введених даних");
         } finally {
@@ -100,62 +83,62 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
         }
     };
 
-    // 🔥 ФІКС АРХІТЕКТУРИ: Виносимо весь контент у змінну, щоб потім телепортувати її через Portal
     const modalContent = (
-        <div className="modal-overlay" onClick={onClose}>
-            <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[999999] flex justify-center items-center p-4" onClick={onClose}>
+            <div className="bg-[#1c1c1e] w-full max-w-[500px] max-h-[90vh] overflow-y-auto rounded-[32px] p-6 sm:p-8 border border-[#2c2c2e] shadow-2xl animate-fade-in-up scrollbar-hide" onClick={e => e.stopPropagation()}>
 
                 {modalError && (
-                    <div style={{ background: 'rgba(239,68,68,0.1)', color: '#ef4444', padding: '12px', borderRadius: '8px', marginBottom: '15px', border: '1px solid rgba(239,68,68,0.3)' }}>
+                    <div className="bg-red-500/10 text-red-500 p-3 rounded-xl mb-4 border border-red-500/30 text-sm font-bold">
                         {modalError}
                     </div>
                 )}
 
-                <h2 style={{ margin: '0 0 15px 0', fontSize: '1.2rem', color: '#fff', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>🕵️‍♂️ ДОСЬЄ: {shortenName(worker.full_name)}</span>
-                    <span style={{ cursor: 'pointer', color: '#71717a' }} onClick={onClose}>✕</span>
-                </h2>
+                <div className="flex justify-between items-start mb-6">
+                    <h2 className="text-xl text-white font-black m-0 uppercase tracking-widest leading-tight pr-4">
+                        🕵️‍♂️ ДОСЬЄ:<br/><span className="text-[#eab308]">{shortenName(worker.full_name)}</span>
+                    </h2>
+                    <button className="bg-[#2c2c2e] hover:bg-[#3a3a3c] border-none text-[#a1a1aa] hover:text-white w-10 h-10 rounded-full flex items-center justify-center cursor-pointer transition-colors" onClick={onClose}>✕</button>
+                </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '15px' }}>
-                    <div>
-                        <span className="modal-label">ID-код ✎</span>
-                        <input className="modal-input" style={{ borderColor: '#eab308', color: '#eab308', fontWeight: '900' }} value={editData.unique_code} onChange={e => setEditData({ ...editData, unique_code: e.target.value })} />
+                <div className="grid grid-cols-2 gap-4 mb-6">
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-xs text-[#a1a1aa] font-black uppercase tracking-widest">ID-код ✎</span>
+                        <input className="w-full bg-[#09090b] text-[#eab308] border border-[#eab308]/50 rounded-xl px-4 py-3 font-black outline-none focus:border-[#eab308] transition-colors" value={editData.unique_code} onChange={e => setEditData({ ...editData, unique_code: e.target.value })} />
                     </div>
-                    <div>
-                        <span className="modal-label">Посада</span>
-                        <select className="modal-input" value={editData.specialization || ''} onChange={e => setEditData({ ...editData, specialization: e.target.value })}>
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-xs text-[#a1a1aa] font-black uppercase tracking-widest">Посада</span>
+                        <select className="w-full bg-[#09090b] text-white border border-[#3f3f46] rounded-xl px-4 py-3 font-bold outline-none focus:border-[#eab308] transition-colors cursor-pointer" value={editData.specialization || ''} onChange={e => setEditData({ ...editData, specialization: e.target.value })}>
                             {SPECIALIZATIONS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                         </select>
                     </div>
                 </div>
 
                 {/* ІСТОРІЯ ВІДМІТОК */}
-                <div style={{ background: '#18181b', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid #27272a' }}>
-                    <span className="modal-label" style={{ color: '#60a5fa' }}>📋 Історія відміток (Сьогодні)</span>
+                <div className="bg-[#18181b] p-4 rounded-2xl border border-[#27272a] mb-6 shadow-inner">
+                    <span className="text-xs text-[#0a84ff] font-black uppercase tracking-widest mb-3 block">📋 Історія відміток (Сьогодні)</span>
                     {activeAttRecord && activeAttRecord.marks.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div className="flex flex-col gap-2">
                             {activeAttRecord.marks.map((m: any, i: number) => {
-                                // 🔥 ФІКС: Якщо null - це прогул. Визначаємо колір:
                                 const reasonKey = m.absence_reason || 'truancy';
-                                let absColor = '#ef4444'; // Червоний за замовчуванням (Прогул)
-                                if (reasonKey === 'sick') absColor = '#60a5fa';
-                                else if (reasonKey === 'vacation') absColor = '#10b981';
-                                else if (reasonKey === 'personal') absColor = '#eab308';
+                                let absColor = 'border-red-500 text-red-500';
+                                if (reasonKey === 'sick') absColor = 'border-blue-400 text-blue-400';
+                                else if (reasonKey === 'vacation') absColor = 'border-emerald-500 text-emerald-500';
+                                else if (reasonKey === 'personal') absColor = 'border-yellow-500 text-yellow-500';
 
                                 const b = m.is_present
-                                    ? { color: '#10b981', text: `Є (${formatTime(m.hours, m.minutes)})` }
-                                    : { color: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
+                                    ? { classes: 'border-[#10b981] text-[#10b981]', text: `Є (${formatTime(m.hours, m.minutes)})` }
+                                    : { classes: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
 
                                 return (
-                                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', background: '#09090b', padding: '8px 12px', borderRadius: '8px', borderLeft: `3px solid ${b.color}` }}>
-                                        <span style={{ color: '#a1a1aa', fontSize: '0.85rem' }}>{shortenName(m.foreman)}</span>
-                                        <span style={{ color: b.color, fontWeight: 'bold', fontSize: '0.85rem' }}>{b.text}</span>
+                                    <div key={i} className={`flex justify-between items-center bg-[#09090b] px-4 py-2.5 rounded-xl border-l-4 ${b.classes}`}>
+                                        <span className="text-[#a1a1aa] text-sm font-bold">{shortenName(m.foreman)}</span>
+                                        <span className="font-black text-sm">{b.text}</span>
                                     </div>
                                 );
                             })}
                         </div>
                     ) : (
-                        <div style={{ color: '#71717a', fontSize: '0.85rem', fontStyle: 'italic' }}>
+                        <div className="text-[#71717a] text-sm font-bold italic text-center py-2">
                             Ніхто з бригадирів ще не відмітив працівника.
                         </div>
                     )}
@@ -163,27 +146,29 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
 
                 {/* КОРЕКЦІЯ ЯВКИ */}
                 {overrideData && (
-                    <div style={{ background: 'rgba(234, 179, 8, 0.05)', padding: '15px', borderRadius: '10px', marginBottom: '15px', border: '1px solid rgba(234, 179, 8, 0.3)' }}>
-                        <span className="modal-label" style={{ color: '#eab308' }}>🔧 Корекція явки (Директор)</span>
-                        <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
-                            <button className="action-btn" style={{ flex: 1, background: overrideData.is_present ? '#10b981' : '#27272a', opacity: overrideData.is_present ? 1 : 0.6 }} onClick={() => setOverrideData({ ...overrideData, is_present: true, absence_reason: '' })}>Присутній</button>
-                            <button className="action-btn" style={{ flex: 1, background: !overrideData.is_present ? '#ef4444' : '#27272a', opacity: !overrideData.is_present ? 1 : 0.6 }} onClick={() => setOverrideData({ ...overrideData, is_present: false, hours: 0, minutes: 0 })}>Відсутній</button>
+                    <div className="bg-[#eab308]/5 p-5 rounded-2xl border border-[#eab308]/30 mb-6">
+                        <span className="text-xs text-[#eab308] font-black uppercase tracking-widest mb-4 block">🔧 Корекція явки (Директор)</span>
+
+                        <div className="flex gap-3 mb-4">
+                            <button className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${overrideData.is_present ? 'bg-[#10b981] text-black' : 'bg-[#27272a] text-[#a1a1aa]'}`} onClick={() => setOverrideData({ ...overrideData, is_present: true, absence_reason: '' })}>Присутній</button>
+                            <button className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${!overrideData.is_present ? 'bg-[#ef4444] text-white' : 'bg-[#27272a] text-[#a1a1aa]'}`} onClick={() => setOverrideData({ ...overrideData, is_present: false, hours: 0, minutes: 0 })}>Відсутній</button>
                         </div>
+
                         {overrideData.is_present ? (
-                            <div style={{ display: 'flex', gap: '10px' }}>
-                                <div style={{ flex: 1 }}>
-                                    <small style={{ color: '#a1a1aa', fontWeight: 'bold' }}>Годин:</small>
-                                    <input type="number" className="modal-input" value={overrideData.hours === 0 ? '' : overrideData.hours} onChange={e => setOverrideData({ ...overrideData, hours: Number(e.target.value) })} />
+                            <div className="flex gap-3">
+                                <div className="flex-1">
+                                    <small className="text-xs text-[#a1a1aa] font-bold block mb-1">Годин:</small>
+                                    <input type="number" className="w-full bg-[#000] text-white border border-[#3f3f46] rounded-xl px-4 py-3 font-black outline-none focus:border-[#eab308]" value={overrideData.hours === 0 ? '' : overrideData.hours} onChange={e => setOverrideData({ ...overrideData, hours: Number(e.target.value) })} />
                                 </div>
-                                <div style={{ flex: 1 }}>
-                                    <small style={{ color: '#a1a1aa', fontWeight: 'bold' }}>Хвилин:</small>
-                                    <input type="number" className="modal-input" value={overrideData.minutes === 0 ? '' : overrideData.minutes} onChange={e => setOverrideData({ ...overrideData, minutes: Number(e.target.value) })} />
+                                <div className="flex-1">
+                                    <small className="text-xs text-[#a1a1aa] font-bold block mb-1">Хвилин:</small>
+                                    <input type="number" className="w-full bg-[#000] text-white border border-[#3f3f46] rounded-xl px-4 py-3 font-black outline-none focus:border-[#eab308]" value={overrideData.minutes === 0 ? '' : overrideData.minutes} onChange={e => setOverrideData({ ...overrideData, minutes: Number(e.target.value) })} />
                                 </div>
                             </div>
                         ) : (
-                            <div style={{ marginTop: '10px' }}>
-                                <small style={{ color: '#a1a1aa', display: 'block', marginBottom: '5px', fontWeight: 'bold' }}>Причина відсутності:</small>
-                                <select className="modal-input" value={overrideData.absence_reason || 'sick'} onChange={e => setOverrideData({ ...overrideData, absence_reason: e.target.value })}>
+                            <div className="mt-2">
+                                <small className="text-xs text-[#a1a1aa] font-bold block mb-1">Причина відсутності:</small>
+                                <select className="w-full bg-[#000] text-white border border-[#3f3f46] rounded-xl px-4 py-3 font-bold outline-none focus:border-[#eab308]" value={overrideData.absence_reason || 'sick'} onChange={e => setOverrideData({ ...overrideData, absence_reason: e.target.value })}>
                                     <option value="sick">{REASON_LABELS['sick']}</option>
                                     <option value="vacation">{REASON_LABELS['vacation']}</option>
                                     <option value="personal">{REASON_LABELS['personal']}</option>
@@ -191,44 +176,54 @@ export default function WorkerDossierModal({ worker, onClose, adminCode, loadDat
                                 </select>
                             </div>
                         )}
-                        <button className="action-btn" style={{ width: '100%', marginTop: '15px', background: 'transparent', border: '1px solid #eab308', color: '#eab308' }} onClick={handleOverrideSubmit} disabled={isOverriding}>
+
+                        <button className="w-full mt-5 bg-transparent border-2 border-[#eab308] text-[#eab308] hover:bg-[#eab308] hover:text-black py-3 rounded-xl font-black uppercase tracking-wider transition-colors disabled:opacity-50" onClick={handleOverrideSubmit} disabled={isOverriding}>
                             {isOverriding ? '⏳ ЗАПИС...' : 'ПЕРЕЗАПИСАТИ ТАБЕЛЬ'}
                         </button>
                     </div>
                 )}
 
-                {/* ФІНАНСИ ТА СТЕЛС */}
-                <div style={{ background: '#09090b', padding: '12px', borderRadius: '10px', marginBottom: '20px', border: '1px solid #27272a' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', paddingBottom: showPersonalRates ? '10px' : '0' }} onClick={() => setShowPersonalRates(!showPersonalRates)}>
-                        <span className="modal-label" style={{ color: '#eab308', margin: 0 }}>💳 Персональні фінанси (грн)</span>
-                        <span style={{ color: '#a1a1aa' }}>{showPersonalRates ? '▲' : '▼'}</span>
+                {/* ФІНАНСИ */}
+                <div className="bg-[#09090b] p-4 rounded-2xl border border-[#27272a] mb-6">
+                    <div className="flex justify-between items-center cursor-pointer select-none" onClick={() => setShowPersonalRates(!showPersonalRates)}>
+                        <span className="text-xs text-[#eab308] font-black uppercase tracking-widest">💳 Персональні фінанси (грн)</span>
+                        <span className="text-[#a1a1aa]">{showPersonalRates ? '▲' : '▼'}</span>
                     </div>
                     {showPersonalRates && (
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                            <div><small style={{ color: '#71717a' }}>Годинна ставка:</small><input type="number" className="modal-input" value={editData.hourly_rate ?? 0} onChange={e => setEditData({ ...editData, hourly_rate: Number(e.target.value) })} /></div>
-                            <div><small style={{ color: '#71717a' }}>За 1 Пайку:</small><input type="number" className="modal-input" value={editData.rate_solder ?? 0} onChange={e => setEditData({ ...editData, rate_solder: Number(e.target.value) })} /></div>
-                            <div><small style={{ color: '#71717a' }}>За 1 Сварку:</small><input type="number" className="modal-input" value={editData.rate_weld ?? 0} onChange={e => setEditData({ ...editData, rate_weld: Number(e.target.value) })} /></div>
-                            <div><small style={{ color: '#71717a' }}>За 1 Збірку:</small><input type="number" className="modal-input" value={editData.rate_assemble ?? 0} onChange={e => setEditData({ ...editData, rate_assemble: Number(e.target.value) })} /></div>
+                        <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-[#27272a]">
+                            <div><small className="text-xs text-[#71717a] font-bold mb-1 block">Годинна ставка:</small><input type="number" className="w-full bg-[#18181b] text-white border border-[#3f3f46] rounded-lg px-3 py-2 font-bold outline-none focus:border-[#0a84ff]" value={editData.hourly_rate ?? 0} onChange={e => setEditData({ ...editData, hourly_rate: Number(e.target.value) })} /></div>
+                            <div><small className="text-xs text-[#71717a] font-bold mb-1 block">За 1 Пайку:</small><input type="number" className="w-full bg-[#18181b] text-white border border-[#3f3f46] rounded-lg px-3 py-2 font-bold outline-none focus:border-[#0a84ff]" value={editData.rate_solder ?? 0} onChange={e => setEditData({ ...editData, rate_solder: Number(e.target.value) })} /></div>
+                            <div><small className="text-xs text-[#71717a] font-bold mb-1 block">За 1 Сварку:</small><input type="number" className="w-full bg-[#18181b] text-white border border-[#3f3f46] rounded-lg px-3 py-2 font-bold outline-none focus:border-[#0a84ff]" value={editData.rate_weld ?? 0} onChange={e => setEditData({ ...editData, rate_weld: Number(e.target.value) })} /></div>
+                            <div><small className="text-xs text-[#71717a] font-bold mb-1 block">За 1 Збірку:</small><input type="number" className="w-full bg-[#18181b] text-white border border-[#3f3f46] rounded-lg px-3 py-2 font-bold outline-none focus:border-[#0a84ff]" value={editData.rate_assemble ?? 0} onChange={e => setEditData({ ...editData, rate_assemble: Number(e.target.value) })} /></div>
                         </div>
                     )}
                 </div>
 
-                <label style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#27272a', padding: '12px', borderRadius: '10px', cursor: 'pointer', marginBottom: '25px' }}>
-                    <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({ ...editData, is_hidden: e.target.checked })} style={{ width: '22px', height: '22px', accentColor: '#eab308' }} />
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                        <span style={{ color: '#fff', fontWeight: 'bold' }}>👁️‍🗨️ Стелс-режим</span>
-                        <span style={{ fontSize: '0.75rem', color: '#a1a1aa' }}>Сховати людину з табелів бригадирів</span>
+                {/* СТЕЛС РЕЖИМ */}
+                <label className="flex items-center gap-4 bg-[#2c2c2e]/40 p-4 rounded-2xl cursor-pointer mb-8 border border-[#3a3a3c] hover:border-[#bf5af2]/50 transition-colors">
+                    <input type="checkbox" checked={editData.is_hidden} onChange={e => setEditData({ ...editData, is_hidden: e.target.checked })} className="w-6 h-6 accent-[#bf5af2] cursor-pointer" />
+                    <div className="flex flex-col">
+                        <span className="text-white font-black text-sm uppercase tracking-wider">👁️‍🗨️ Стелс-режим</span>
+                        <span className="text-[#a1a1aa] text-xs font-medium mt-0.5">Сховати людину з табелів бригадирів</span>
                     </div>
                 </label>
 
-                <div style={{ display: 'flex', gap: '10px' }}>
-                    <button className="action-btn" style={{ flex: 1, background: '#10b981', padding: '14px' }} onClick={handleSaveWorker}>💾 ЗБЕРЕГТИ ДАНІ</button>
-                    <button className="action-btn" disabled={worker.system_role === 'super_admin'} style={{ background: worker.system_role === 'super_admin' ? '#3f3f46' : '#ef4444', padding: '14px' }} onClick={handleDeleteWorker}>{worker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️'}</button>
+                {/* КНОПКИ ДІЙ */}
+                <div className="flex gap-3">
+                    <button className="flex-[2] bg-[#10b981] hover:bg-[#059669] text-black py-4 rounded-xl font-black uppercase tracking-widest transition-transform active:scale-95" onClick={handleSaveWorker}>
+                        💾 ЗБЕРЕГТИ ДАНІ
+                    </button>
+                    <button
+                        disabled={worker.system_role === 'super_admin'}
+                        className={`flex-1 py-4 rounded-xl font-black uppercase tracking-widest transition-transform active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-[#3f3f46] text-[#71717a]' : 'bg-[#ef4444] hover:bg-[#dc2626] text-white'}`}
+                        onClick={handleDeleteWorker}
+                    >
+                        {worker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️ ВИДАЛИТИ'}
+                    </button>
                 </div>
             </div>
         </div>
     );
 
-    // 🔥 ФІКС ТЕЛЕПОРТАЦІЇ: Тепер модалка рендериться прямо в <body> і не обрізається!
     return createPortal(modalContent, document.body);
 }

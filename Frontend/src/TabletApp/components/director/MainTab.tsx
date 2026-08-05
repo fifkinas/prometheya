@@ -3,11 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import WorkerDossierModal from './WorkerDossierModal';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from './director.utils';
+import { api } from '@/api/client';
 
 interface MainTabProps {
     data: { liveShifts: any[]; analytics: any; liveAttendance: any[]; workers: any[]; phasesData: any[]; };
-    adminCode: string; loadData: () => void; attDate: string; setAttDate: (date: string) => void;
-    rateHigh: number; setRateHigh: (rate: number) => void; rateLow: number; setRateLow: (rate: number) => void;
+    loadData: () => void;
+    attDate: string;
+    setAttDate: (date: string) => void;
+    rateHigh: number;
+    setRateHigh: (rate: number) => void;
+    rateLow: number;
+    setRateLow: (rate: number) => void;
 }
 
 const ABSENCE_FILTERS = [
@@ -17,7 +23,7 @@ const ABSENCE_FILTERS = [
     { id: 'truancy', label: 'Прогул', color: 'text-red-500', bg: 'bg-red-500/10', border: 'border-red-500/30' }
 ];
 
-export default function MainTab({ data, adminCode, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: MainTabProps) {
+export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: MainTabProps) {
     const navigate = useNavigate();
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
@@ -32,7 +38,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
-    // 🔥 Изолируем Стелс-сотрудников
     const stealthWorkers = useMemo(() => workers.filter((w: any) => w.is_hidden), [workers]);
     const visibleLiveShifts = useMemo(() => liveShifts.filter((s: any) => !stealthWorkers.some((hw: any) => hw.id === s.foreman_id)), [liveShifts, stealthWorkers]);
 
@@ -109,16 +114,20 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
         if (!window.confirm("Увага: це почує весь цех! Відправляємо?")) return;
         setIsBroadcasting(true);
         try {
-            const res = await fetch('/api/v1/director/broadcast', { method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': adminCode }, body: JSON.stringify({ text: broadcastText, target }) });
-            if (res.ok) { alert(`Відправлено!`); setBroadcastText(''); } else alert(`Помилка`);
-        } catch (e) { alert("Збій мережі"); } finally { setIsBroadcasting(false); }
+            await api.post('/api/v1/director/broadcast', { text: broadcastText, target });
+            alert(`Відправлено!`);
+            setBroadcastText('');
+        } catch (e) {
+            alert("Збій мережі");
+        } finally {
+            setIsBroadcasting(false);
+        }
     };
 
     return (
         <div className="flex flex-col gap-8 animate-fade-in pb-12">
-            {selectedWorker && <WorkerDossierModal worker={selectedWorker} onClose={() => setSelectedWorker(null)} adminCode={adminCode} loadData={loadData} liveAttendance={liveAttendance} liveShifts={liveShifts} />}
+            {selectedWorker && <WorkerDossierModal worker={selectedWorker} onClose={() => setSelectedWorker(null)} loadData={loadData} liveAttendance={liveAttendance} liveShifts={liveShifts} />}
 
-            {/* МЕТРИКИ */}
             <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-3xl p-6 flex justify-between items-center shadow-lg">
                     <span className="text-[#8e8e93] text-[13px] font-black uppercase tracking-widest">Друк сьогодні</span>
@@ -134,7 +143,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 </div>
             </section>
 
-            {/* ГРАФІК */}
             <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg">
                 <h2 className="text-xl font-black text-[#eab308] uppercase tracking-widest mb-8">📈 Динаміка по фазах (Сьогодні)</h2>
                 <div className="w-full h-[280px]">
@@ -151,7 +159,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* СТАТУСИ БРИГАДИРІВ */}
                 <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg flex flex-col max-h-[450px]">
                     <h2 className="text-lg font-black text-white uppercase tracking-widest mb-6 pb-4 border-b border-[#2c2c2e]">📋 Статуси Бригадирів</h2>
                     <div className="flex flex-col gap-3 overflow-y-auto pr-2 scrollbar-hide">
@@ -170,7 +177,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     </div>
                 </div>
 
-                {/* МАТРИЦЯ ДРУКУ */}
                 <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg flex flex-col max-h-[450px]">
                     <h2 className="text-lg font-black text-white uppercase tracking-widest mb-6 pb-4 border-b border-[#2c2c2e]">🖨 Матриця Друку</h2>
                     <div className="flex flex-col gap-4 overflow-y-auto pr-2 scrollbar-hide">
@@ -194,11 +200,9 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 </div>
             </div>
 
-            {/* ПЕРСОНАЛ ТА ЯВКА */}
             <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg">
                 <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-5 border-b border-[#2c2c2e] pb-6">
                     <h2 className="text-xl font-black text-white uppercase tracking-widest m-0 shrink-0">👥 Персонал та Явка</h2>
-
                     <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
                         <input type="date" value={attDate} onChange={e => setAttDate(e.target.value)} className="px-4 py-3 rounded-2xl bg-[#2c2c2e]/50 text-white border border-[#3a3a3c] outline-none focus:border-[#eab308] text-[15px] font-bold transition-colors shadow-sm" />
                         <select value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)} className="px-4 py-3 rounded-2xl bg-[#2c2c2e]/50 text-white border border-[#3a3a3c] outline-none focus:border-[#eab308] text-[15px] font-bold transition-colors appearance-none cursor-pointer shadow-sm">
@@ -217,7 +221,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     ))}
                 </div>
 
-                {/* Основний список працівників */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredActiveWorkers.length === 0 ? (
                         <div className="col-span-full text-[#71717a] text-center p-10 font-black text-sm uppercase tracking-widest">Співробітників не знайдено</div>
@@ -246,7 +249,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                     )}
                 </div>
 
-                {/* 🕵️‍♂️ СТЕЛС ВІДДІЛ */}
                 {filteredStealthWorkers.length > 0 && (
                     <div className="mt-10 pt-8 border-t border-[#3a3a3c]">
                         <h3 className="text-xl font-black text-[#bf5af2] uppercase tracking-widest mb-6 flex items-center gap-3">
@@ -255,7 +257,7 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                         </h3>
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-90 hover:opacity-100 transition-opacity">
                             {filteredStealthWorkers.map((w: any) => {
-                                const { badge } = getAttendanceStatus(w.full_name); // 🔥 Прибрали marker тут, бо він не використовується для стелс-працівників
+                                const { badge } = getAttendanceStatus(w.full_name);
                                 const record = liveAttendance.find((la: any) => la.worker_name === w.full_name);
                                 const hasConflict = record?.has_conflict || false;
 
@@ -279,7 +281,6 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 )}
             </div>
 
-            {/* ФІНАНСИ */}
             <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 pb-4 border-b border-[#2c2c2e] gap-4">
                     <h2 className="text-xl font-black text-white uppercase tracking-widest m-0">💰 Ставки Зарплати</h2>
@@ -310,14 +311,13 @@ export default function MainTab({ data, adminCode, loadData, attDate, setAttDate
                 </div>
             </div>
 
-            {/* ТЕЛЕГРАМ РОЗСИЛКА */}
             <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg">
                 <h2 className="text-[14px] font-black text-[#a1a1aa] uppercase tracking-widest m-0 mb-5">📢 Гучномовець цеху / Telegram-розсилка</h2>
                 <div className="flex flex-col lg:flex-row gap-5 items-stretch lg:items-center">
                     <textarea className="flex-1 h-[60px] px-5 py-4 rounded-2xl bg-[#2c2c2e]/50 text-white border border-[#3a3a3c] text-[16px] font-medium resize-none outline-none focus:border-[#eab308] transition-colors shadow-inner" placeholder="Введіть текст оголошення..." value={broadcastText} onChange={e => setBroadcastText(e.target.value)} disabled={isBroadcasting} />
                     <div className="flex gap-3 shrink-0">
-                        <button className="flex-1 lg:flex-none bg-[#0a84ff] hover:bg-[#007aff] text-white border-none px-6 py-4 rounded-2xl font-black text-[14px] uppercase tracking-widest cursor-pointer transition-colors disabled:opacity-50 shadow-md" onClick={() => handleBroadcast('telegram')} disabled={isBroadcasting}>📨 Telegram</button>
-                        <button className="flex-1 lg:flex-none bg-[#bf5af2] hover:bg-[#af52de] text-white border-none px-6 py-4 rounded-2xl font-black text-[14px] uppercase tracking-widest cursor-pointer transition-colors disabled:opacity-50 shadow-md" onClick={() => handleBroadcast('audio')} disabled={isBroadcasting}>🔊 Колонки</button>
+                        <button className="flex-1 lg:flex-none bg-[#0a84ff] hover:bg-[#007aff] text-white px-6 py-4 rounded-2xl font-black text-[14px] uppercase tracking-widest transition-colors disabled:opacity-50 shadow-md" onClick={() => handleBroadcast('telegram')} disabled={isBroadcasting}>📨 Telegram</button>
+                        <button className="flex-1 lg:flex-none bg-[#bf5af2] hover:bg-[#af52de] text-white px-6 py-4 rounded-2xl font-black text-[14px] uppercase tracking-widest transition-colors disabled:opacity-50 shadow-md" onClick={() => handleBroadcast('audio')} disabled={isBroadcasting}>🔊 Колонки</button>
                     </div>
                 </div>
             </div>

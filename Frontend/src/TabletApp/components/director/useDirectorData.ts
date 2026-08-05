@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
+import { api } from '@/api/client';
 
 // Жорстка типізація того, що ми віддаємо компоненту
 export interface DashboardData {
@@ -12,21 +13,22 @@ export interface DashboardData {
     specs: any[];
 }
 
-export const useDirectorData = (adminCode: string | null, attDate: string) => {
+export const useDirectorData = (workerCode: string | null, attDate: string) => {
     return useQuery<DashboardData | null>({
-        queryKey: ['director_dashboard', adminCode, attDate],
+        // Кеш тепер залежить тільки від дати
+        queryKey: ['director_dashboard', attDate],
         queryFn: async () => {
-            if (!adminCode) return null;
+            if (!workerCode) return null;
 
-            // Виконуємо всі запити паралельно
+            // Виконуємо всі запити паралельно через захищений API клієнт
             const [shiftsRes, analyticsRes, attRes, workersRes, phasesRes, matRes, specRes] = await Promise.all([
-                directorApi.getLiveShifts(adminCode),
-                directorApi.getAnalytics(adminCode),
-                fetch(`/api/v1/director/shifts/live-attendance?date=${attDate}`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
-                fetch(`/api/v1/admin/leaderboard`, { headers: { 'admin-code': adminCode } }).then(r => r.json()),
-                directorApi.getPhasesAnalytics(adminCode).catch(() => ({ status: 'error', data: [] })),
-                directorApi.getMaterials(adminCode).catch(() => []),
-                directorApi.getSpecs(adminCode).catch(() => [])
+                directorApi.getLiveShifts().catch(() => ({ status: 'error', data: [] })),
+                directorApi.getAnalytics().catch(() => null),
+                directorApi.getLiveAttendance(attDate).catch(() => ({ status: 'error', is_empty: true, data: [] })),
+                api.get<{ status: string; data: any[] }>('/api/v1/admin/leaderboard').catch(() => ({ status: 'error', data: [] })),
+                directorApi.getPhasesAnalytics().catch(() => ({ status: 'error', data: [] })),
+                directorApi.getMaterials().catch(() => []),
+                directorApi.getSpecs().catch(() => [])
             ]);
 
             return {
@@ -35,13 +37,11 @@ export const useDirectorData = (adminCode: string | null, attDate: string) => {
                 liveAttendance: attRes?.status === 'success' ? (attRes.data || []) : [],
                 workers: workersRes?.status === 'success' ? (workersRes.data || []) : [],
                 phasesData: phasesRes?.status === 'success' ? (phasesRes.data || []) : [],
-
-                // 🔥 ФІКС: api.getMaterials та api.getSpecs вже повертають чистий масив!
                 materials: matRes || [],
                 specs: specRes || []
             };
         },
-        enabled: !!adminCode, // Запит не полетить, поки немає токена
+        enabled: !!workerCode, // Запит не полетить, поки немає сесії (захист від 401 спаму)
         refetchInterval: 15000, // React Query сам оновлюватиме дані кожні 15с
         staleTime: 10000,
     });
