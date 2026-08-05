@@ -35,34 +35,32 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
             <div className="w-full max-w-[1024px] p-4 sm:p-6 flex flex-col gap-6 animate-fade-in box-border">
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
-                {/* МОДАЛКА ПРИЧИНИ ВІДСУТНОСТІ (Glassmorphism & Apple UI) */}
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
                     <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
                         <div className="bg-[#1c1c1e]/85 backdrop-blur-2xl border border-white/10 w-full max-w-[400px] p-6 rounded-[32px] shadow-[0_10px_40px_rgba(0,0,0,0.5)]" onClick={e => e.stopPropagation()}>
                             <h2 className="text-white mb-1 text-xl font-bold tracking-tight text-center">Причина відсутності</h2>
                             <p className="text-[#8e8e93] mb-6 text-[14px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
 
-                            <div className="flex flex-col gap-2">
+                            <div className="flex flex-col gap-3">
                                 {ABSENCE_REASONS.map((r) => (
                                     <Button
                                         key={r.id}
-                                        variant="secondary"
+                                        variant="ghost"
                                         size="lg"
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`w-full !rounded-2xl !bg-[#2c2c2e]/60 hover:!bg-[#3a3a3c] !border-none ${r.textClass}`}
+                                        className={`w-full !rounded-[20px] !border-2 ${r.borderClass} ${r.bgClass} ${r.textClass} font-black text-lg tracking-wide`}
                                     >
                                         {r.label}
                                     </Button>
                                 ))}
                             </div>
 
-                            {/* Відступ mt-6 для СКАСУВАТИ */}
-                            <div className="mt-6">
+                            <div className="mt-8">
                                 <Button
                                     variant="secondary"
                                     size="lg"
                                     onClick={() => setAbsenceModalOpen(false)}
-                                    className="w-full !rounded-2xl !bg-[#3a3a3c]/80 hover:!bg-[#48484a] text-white !border-none font-bold tracking-wide"
+                                    className="w-full !rounded-[20px] !bg-[#3a3a3c]/80 hover:!bg-[#48484a] text-white !border-none font-bold text-lg tracking-wide"
                                 >
                                     СКАСУВАТИ
                                 </Button>
@@ -71,7 +69,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </div>, document.body
                 )}
 
-                {/* Big Tech Header */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-2 pl-2">
                     <h1 className="text-3xl sm:text-4xl m-0 text-white font-black tracking-tight">Панель бригадира</h1>
                     <div className="flex w-full sm:w-auto gap-3">
@@ -94,7 +91,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </div>
                 </div>
 
-                {/* Voluminous Main Action Button */}
                 <Button
                     variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
                     size="xl"
@@ -104,7 +100,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     {state.shiftStatus === 'closed' ? 'ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
                 </Button>
 
-                {/* Segmented Control */}
                 <div className="flex bg-[#1c1c1e] rounded-2xl p-1.5 border border-[#2c2c2e] shadow-inner mt-2">
                     <Button
                         variant={foremanStep === 'ATTENDANCE' ? 'secondary' : 'ghost'}
@@ -122,7 +117,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </Button>
                 </div>
 
-                {/* Tab Content */}
                 <div className="flex-grow flex flex-col w-full mt-2">
                     {foremanStep === 'ATTENDANCE' && <AttendanceTab attendance={state.attendance} filteredWorkers={computed.filteredWorkers} availableSpecs={computed.availableSpecs} toggleAttendance={actions.toggleAttendance} handleHoursChange={actions.handleHoursChange} handleHoursBlur={actions.handleHoursBlur} handleMinutesChange={actions.handleMinutesChange} deleteWorker={actions.deleteWorker} onRequireAbsenceReason={(worker: any) => { setSelectedWorkerForAbsence(worker); setAbsenceModalOpen(true); }} />}
                     {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
