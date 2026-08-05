@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -45,9 +45,10 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     const [isDownloading, setIsDownloading] = useState<boolean>(false);
     const [logoutConfirm, setLogoutConfirm] = useState(false);
 
+    // 🔥 Загрузка данных: IDOR исправлен (используем куки вместо admin-code)
     useEffect(() => {
         fetch('/api/v1/admin/leaderboard', {
-            headers: { 'admin-code': workerNumber }
+            credentials: 'include'
         })
             .then(res => res.json())
             .then(data => {
@@ -55,12 +56,13 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             })
             .catch(err => console.error("Помилка завантаження:", err))
             .finally(() => setIsLoading(false));
-    }, [workerNumber]);
+    }, []);
 
-    const handleFieldChange = (workerId: number, field: keyof WorkerStats, value: string | number) => {
+    const handleFieldChange = useCallback((workerId: number, field: keyof WorkerStats, value: string | number) => {
         setLeaderboard(prev => prev.map(w => w.id === workerId ? { ...w, [field]: value } : w));
-    };
+    }, []);
 
+    // 🔥 Сохранение: IDOR исправлен
     const saveWorkerData = async (workerId: number, overrideField?: keyof WorkerStats, overrideValue?: string | number) => {
         const worker = leaderboard.find(w => w.id === workerId);
         if (!worker) return;
@@ -80,7 +82,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         try {
             await fetch(`/api/v1/admin/worker/${workerId}/specialization`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'admin-code': workerNumber },
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
                 body: JSON.stringify(payload)
             });
         } catch (error) {
@@ -88,11 +91,12 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         }
     };
 
+    // 🔥 Экспорт: IDOR исправлен
     const downloadExcelReport = async () => {
         setIsDownloading(true);
         try {
             const res = await fetch(`/api/v1/admin/export/daily_shift?target_date=${reportDate}`, {
-                headers: { 'admin-code': workerNumber }
+                credentials: 'include'
             });
             if (res.status === 403) { alert('У вас немає прав!'); return; }
             if (!res.ok) { alert('Закритих змін не знайдено!'); return; }
@@ -122,7 +126,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         try {
             await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
         } finally {
-            clearAuth(); // ✅ Плавний вихід без перезавантаження сторінки
+            clearAuth();
         }
     };
 
@@ -138,7 +142,6 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
 
     return (
         <div className="flex flex-col w-full min-h-screen bg-[#09090b] animate-fade-in">
-
             {/* Header */}
             <div className="text-center mb-10">
                 <p className="text-sm text-[#a1a1aa] font-black uppercase tracking-widest mb-3">Панель керування</p>

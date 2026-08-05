@@ -36,14 +36,16 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
-                    <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[999999] flex flex-col justify-end items-center p-4 pb-10" onClick={() => setAbsenceModalOpen(false)}>
+                    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[999999] flex flex-col justify-end items-center p-4 pb-8" onClick={() => setAbsenceModalOpen(false)}>
                         <div className="w-full max-w-[400px] animate-fade-in-up" onClick={e => e.stopPropagation()}>
 
-                            {/* Основной блок с причинами */}
-                            <div className="bg-[#1c1c1e]/90 backdrop-blur-xl rounded-[20px] overflow-hidden">
+                            {/* Основной блок с причинами (Apple Action Sheet style) */}
+                            <div className="bg-[#1c1c1e]/85 backdrop-blur-2xl rounded-[14px] overflow-hidden mb-2">
                                 <div className="px-4 py-3 border-b border-white/10 text-center">
-                                    <h2 className="text-[#8e8e93] text-sm font-semibold tracking-tight">{selectedWorkerForAbsence.full_name}</h2>
-                                    <p className="text-white/50 text-xs mt-0.5">Оберіть причину відсутності</p>
+                                    <h2 className="text-[#8e8e93] text-[13px] font-semibold tracking-tight">
+                                        {selectedWorkerForAbsence.full_name}
+                                    </h2>
+                                    <p className="text-[#8e8e93] text-xs mt-0.5">Оберіть причину відсутності</p>
                                 </div>
 
                                 <div className="flex flex-col">
@@ -51,7 +53,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                                         <button
                                             key={r.id}
                                             onClick={() => handleAbsenceReasonSelect(r.id)}
-                                            className={`w-full py-4 text-[17px] font-medium bg-transparent border-b border-white/10 last:border-0 hover:bg-white/10 active:bg-white/20 transition-colors ${r.textClass}`}
+                                            className={`w-full py-4 text-[20px] font-normal bg-transparent border-b border-white/10 last:border-0 hover:bg-white/10 active:bg-white/20 transition-colors ${r.textClass}`}
                                         >
                                             {r.label}
                                         </button>
@@ -59,15 +61,13 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                                 </div>
                             </div>
 
-                            {/* Кнопка отмены с правильным эппловским отступом */}
-                            <div className="mt-2">
-                                <button
-                                    onClick={() => setAbsenceModalOpen(false)}
-                                    className="w-full py-4 bg-[#1c1c1e]/90 backdrop-blur-xl hover:bg-[#2c2c2e] rounded-[20px] text-white text-[17px] font-semibold transition-colors active:scale-[0.98]"
-                                >
-                                    СКАСУВАТИ
-                                </button>
-                            </div>
+                            {/* Изолированная кнопка отмены с правильным зазором (mb-2 выше) */}
+                            <button
+                                onClick={() => setAbsenceModalOpen(false)}
+                                className="w-full py-4 bg-[#1c1c1e]/90 backdrop-blur-2xl rounded-[14px] text-[#0a84ff] text-[20px] font-semibold transition-colors active:bg-[#2c2c2e]"
+                            >
+                                Скасувати
+                            </button>
                         </div>
                     </div>, document.body
                 )}

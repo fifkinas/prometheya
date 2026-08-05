@@ -146,11 +146,11 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                             <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 sm:px-6 sm:py-4 rounded-[20px] transition-all duration-300 ${att.isPresent ? 'bg-[#1c1c1e] shadow-sm' : 'bg-transparent border border-red-500/30'}`}>
 
                                 {/* Блок ПИБ с нормальными отступами */}
-                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto pl-2">
+                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto pl-4 sm:pl-5">
                                     <div className="flex justify-between items-center w-full">
-            <span className={`text-[17px] font-semibold tracking-tight truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>
-                {w.full_name}
-            </span>
+                                        <span className={`text-[18px] font-semibold tracking-tight truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>
+                                            {w.full_name}
+                                        </span>
                                         <Button
                                             variant="ghost"
                                             size="icon"

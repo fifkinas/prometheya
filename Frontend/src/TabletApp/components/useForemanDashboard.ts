@@ -147,7 +147,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         const payload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: [] };
         try {
             const res = await fetch(`/api/v1/foreman/sync-shift`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json', 'admin-code': foremanCode },
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
                 credentials: 'include', body: JSON.stringify(payload)
             });
             if (res.ok) {
