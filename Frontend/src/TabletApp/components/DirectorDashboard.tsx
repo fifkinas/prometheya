@@ -16,15 +16,15 @@ import BatteriesTab from '@/TabletApp/components/director/BatteriesTab';
 
 import '@/TabletApp/components/DirectorDashboard.scss';
 
-// Временно оставляем здесь, но позже вынесем в отдельный файл
-function AuditTab({ adminCode }: { adminCode: string }) {
+function AuditTab() {
     const [logs, setLogs] = useState<any[]>([]);
 
+    // 🔥 IDOR исправлен
     useEffect(() => {
-        fetch('/api/v1/director/action-logs', { headers: { 'admin-code': adminCode } })
+        fetch('/api/v1/director/action-logs', { credentials: 'include' })
             .then(res => res.json())
             .then(d => setLogs(d.data || []));
-    }, [adminCode]);
+    }, []);
 
     return (
         <div className="panel max-w-[800px] mx-auto">
@@ -51,7 +51,6 @@ function AuditTab({ adminCode }: { adminCode: string }) {
 export default function DirectorDashboard() {
     const navigate = useNavigate();
 
-    // 1. Вся защита сессии теперь здесь!
     const { isLoading: isAuthChecking, workerCode: adminCode } = useProtectedRoute(['super_admin']);
     const { clearAuth } = useAuthStore();
 
@@ -75,7 +74,7 @@ export default function DirectorDashboard() {
         if (!salaryStart || !salaryEnd) return setSalaryError("Оберіть дати!");
         setIsDownloading(true);
         try {
-            const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, { headers: { 'admin-code': adminCode! } });
+            const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, { credentials: 'include' });
             if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Немає закритих змін.`);
             const url = window.URL.createObjectURL(await res.blob());
             const link = document.createElement('a'); link.href = url; link.download = `Salary_${salaryStart}_to_${salaryEnd}.xlsx`;
@@ -154,11 +153,12 @@ export default function DirectorDashboard() {
 
             {isError && <div className="text-red-500 text-center mb-5 font-bold">⚠️ Втрачено зв'язок із сервером.</div>}
 
-            {activeTab === 'main' && dashboardData && <MainTab data={dashboardData} adminCode={adminCode!} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
-            {activeTab === 'warehouse' && dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} adminCode={adminCode!} loadData={loadData} />}
+            {/* 🔥 Убрали лишние adminCode из пропсов */}
+            {activeTab === 'main' && dashboardData && <MainTab data={dashboardData} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
+            {activeTab === 'warehouse' && dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} loadData={loadData} />}
             {activeTab === 'hr' && dashboardData && <HRTab data={dashboardData} />}
-            {activeTab === 'batteries' && <BatteriesTab adminCode={adminCode!} />}
-            {activeTab === 'audit' && <AuditTab adminCode={adminCode!} />}
+            {activeTab === 'batteries' && <BatteriesTab />}
+            {activeTab === 'audit' && <AuditTab />}
         </div>
     );
 }

@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
-export default function BatteriesTab({ adminCode }: { adminCode: string }) {
+export default function BatteriesTab() {
     const [batteries, setBatteries] = useState<any[]>([]);
     const [modalOpen, setModalOpen] = useState(false);
     const [editData, setEditData] = useState<any>({ id: null, name: '', norm: 1, weight: '', is_active: true });
 
     const loadData = () => {
-        fetch('/api/v1/director/batteries', { headers: { 'admin-code': adminCode } })
+        fetch('/api/v1/director/batteries', { credentials: 'include' })
             .then(res => res.json()).then(d => setBatteries(d.data || []));
     };
 
@@ -16,7 +16,7 @@ export default function BatteriesTab({ adminCode }: { adminCode: string }) {
     const handleSave = async () => {
         const url = editData.id ? `/api/v1/director/batteries/${editData.id}` : '/api/v1/director/batteries';
         const method = editData.id ? 'PUT' : 'POST';
-        await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'admin-code': adminCode }, body: JSON.stringify(editData) });
+        await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(editData) });
         setModalOpen(false); loadData();
     };
 

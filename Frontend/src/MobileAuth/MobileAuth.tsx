@@ -14,7 +14,8 @@ export default function MobileAuth() {
 
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
-    const printLogic = useMobilePrint(workerNumber, fetchStats);
+    // 🔥 Обновили вызов
+    const printLogic = useMobilePrint(fetchStats);
 
     if (status === 'checking') return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
     if (status === 'error') return <div className="error-screen"><div className="error-card-alert"><div className="error-icon">❌</div><h2 className="error-title">Помилка</h2><div className="error-description">{message}</div></div></div>;
@@ -36,7 +37,6 @@ export default function MobileAuth() {
         );
     }
 
-    // 🔥 ФІКС ЦЕНТРУВАННЯ
     return (
         <div className="flex flex-col min-h-screen w-full bg-[#09090b] p-6">
             <div className="w-full max-w-[380px] m-auto">

@@ -3,7 +3,6 @@ import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth';
 import { useAuthStore } from '@/store/useAuthStore';
 import { AuthForms } from '@/features/auth/components/AuthForms';
 
-// Ці компоненти теж згодом переїдуть у свої папки у features/
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { useStats } from '@/MobileAuth/hooks/useStats';
@@ -13,15 +12,12 @@ export default function MobileAuthPage() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
 
-    // 1. Логіка авторизації (хук відповідає лише за процеси)
     const { status, message, isSubmitting, login, register } = useWorkerAuth(sessionId);
-
-    // 2. Глобальний стан (дістаємо дані користувача напряму зі стору!)
     const { workerCode, workerName, role } = useAuthStore();
 
-    // Локальні хуки для інших фіч (поки залишаємо як є)
     const { stats, fetchStats } = useStats(workerCode || '');
-    const printLogic = useMobilePrint(workerCode || '', fetchStats);
+    // 🔥 Обновили вызов
+    const printLogic = useMobilePrint(fetchStats);
 
     if (status === 'checking') {
         return (
@@ -45,13 +41,11 @@ export default function MobileAuthPage() {
     }
 
     if (status === 'success') {
-        // ТЕЛЕПОРТАЦІЯ ДИРЕКТОРА ТА HR
         if (role === 'super_admin') return <Navigate to="/director" replace />;
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
 
         return (
             <div className="flex flex-col gap-4 items-center min-h-screen bg-[#09090b] p-6 pb-24 animate-fade-in">
-                {/* ... (Тут залишається код відображення PrintModal, Dashboard та AdminDashboard) ... */}
                 {role === 'sub_admin' ? (
                     <AdminDashboard
                         workerName={workerName!}

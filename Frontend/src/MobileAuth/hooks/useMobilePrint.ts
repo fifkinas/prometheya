@@ -4,7 +4,7 @@ const PRINT_API_BASE = '/api/v1/print';
 
 export type PrintStep = 'ROLE' | 'AMOUNT' | 'PRINTING' | 'RESULT';
 
-export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
+export function useMobilePrint(onSuccess: () => void) {
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
     const [printStep, setPrintStep] = useState<PrintStep>('ROLE');
     const [printRole, setPrintRole] = useState<'welder' | 'solderer' | null>(null);
@@ -29,7 +29,7 @@ export function useMobilePrint(workerNumber: string, onSuccess: () => void) {
                 headers: {
                     'Content-Type': 'application/json'
                 },
-                credentials: 'include', // 🔥 IDOR исправлен. Бекенд проверяет сессию по кукам.
+                credentials: 'include',
                 body: JSON.stringify({
                     role: printRole,
                     amount: parseInt(printAmount, 10) || 1,
