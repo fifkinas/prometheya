@@ -1,10 +1,12 @@
 import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
-import { createPortal } from 'react-dom';
 import { useForemanStore } from '@/store/useForemanStore';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
+
+import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
+import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
 
 const ABSENCE_FILTERS = [
     { id: 'sick', label: 'Лікарняний', color: 'text-[#60a5fa]', border: 'border-[#60a5fa]/50', bg: 'bg-[#60a5fa]/10' },
@@ -55,24 +57,33 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
     return (
         <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
+
+            {/* 🧩 Чистые компоненты модалок */}
+            <AdvancedFiltersModal
+                isOpen={showAdvancedFilters}
+                onClose={() => setShowAdvancedFilters(false)}
+                availableSpecs={availableSpecs}
+                activeFilters={activeFilters}
+                toggleFilter={toggleFilter}
+            />
+
+            <WorkerInfoModal
+                worker={infoModalWorker}
+                onClose={() => setInfoModalWorker(null)}
+                onDelete={(id) => {
+                    deleteWorker(id, true);
+                    setInfoModalWorker(null);
+                }}
+            />
+
             <div className="w-full lg:w-[260px] shrink-0 flex flex-col gap-4 lg:sticky lg:top-6">
                 <div className="flex flex-col gap-2 bg-[#1c1c1e] p-4 rounded-2xl border border-[#2c2c2e] shadow-lg">
                     <h3 className="text-[#8e8e93] text-[12px] font-bold uppercase tracking-wider mb-1 hidden lg:block">Статус</h3>
                     <div className="flex lg:flex-col gap-2">
-                        <Button
-                            variant={showPresent ? 'success' : 'secondary'}
-                            size="md"
-                            onClick={() => setShowPresent(!showPresent)}
-                            className={`flex-1 lg:w-full font-bold tracking-wide ${!showPresent ? '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent' : ''}`}
-                        >
+                        <Button variant={showPresent ? 'success' : 'secondary'} size="md" onClick={() => setShowPresent(!showPresent)} className={`flex-1 lg:w-full font-bold tracking-wide ${!showPresent ? '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent' : ''}`}>
                             Присутні
                         </Button>
-                        <Button
-                            variant={showAbsent ? 'danger' : 'secondary'}
-                            size="md"
-                            onClick={() => setShowAbsent(!showAbsent)}
-                            className={`flex-1 lg:w-full font-bold tracking-wide ${!showAbsent ? '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent' : ''}`}
-                        >
+                        <Button variant={showAbsent ? 'danger' : 'secondary'} size="md" onClick={() => setShowAbsent(!showAbsent)} className={`flex-1 lg:w-full font-bold tracking-wide ${!showAbsent ? '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent' : ''}`}>
                             Відсутні
                         </Button>
                     </div>
@@ -89,25 +100,13 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                         ].map(cat => {
                             const isActive = isCategoryActive(cat.key);
                             return (
-                                <Button
-                                    key={cat.key}
-                                    variant={isActive ? 'primary' : 'ghost'}
-                                    size="md"
-                                    onClick={() => toggleCategory(cat.key)}
-                                    className={`justify-between text-left border tracking-wide whitespace-nowrap ${isActive ? '!bg-[#eab308]/10 !text-[#eab308] border-[#eab308]/40' : '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent hover:!bg-[#3a3a3c] hover:!text-white'}`}
-                                >
+                                <Button key={cat.key} variant={isActive ? 'primary' : 'ghost'} size="md" onClick={() => toggleCategory(cat.key)} className={`justify-between text-left border tracking-wide whitespace-nowrap ${isActive ? '!bg-[#eab308]/10 !text-[#eab308] border-[#eab308]/40' : '!bg-[#2c2c2e] !text-[#8e8e93] border-transparent hover:!bg-[#3a3a3c] hover:!text-white'}`}>
                                     <span>{cat.label}</span>
                                     {isActive && <span className="text-[#eab308]">✓</span>}
                                 </Button>
                             );
                         })}
-
-                        <Button
-                            variant="secondary"
-                            size="md"
-                            onClick={() => setShowAdvancedFilters(true)}
-                            className="mt-2 w-full text-[#0a84ff] border-[#0a84ff]/30 bg-[#0a84ff]/10 hover:bg-[#0a84ff]/20 font-bold whitespace-nowrap"
-                        >
+                        <Button variant="secondary" size="md" onClick={() => setShowAdvancedFilters(true)} className="mt-2 w-full text-[#0a84ff] border-[#0a84ff]/30 bg-[#0a84ff]/10 hover:bg-[#0a84ff]/20 font-bold whitespace-nowrap">
                             ⚙️ Розширені фільтри
                         </Button>
                     </div>
@@ -116,13 +115,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
             <div className="flex-1 min-w-0 flex flex-col gap-5 w-full">
                 <div className="sticky top-0 z-10 bg-black py-2 lg:py-0 lg:static">
-                    <Input
-                        inputSize="xl"
-                        placeholder="Пошук працівника..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="bg-[#1c1c1e] border-[#2c2c2e] focus:border-[#0a84ff] focus:bg-[#2c2c2e] rounded-2xl shadow-sm text-lg py-5 font-bold px-6"
-                    />
+                    <Input inputSize="xl" placeholder="Пошук працівника..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="bg-[#1c1c1e] border-[#2c2c2e] focus:border-[#0a84ff] focus:bg-[#2c2c2e] rounded-2xl shadow-sm text-lg py-5 font-bold px-6" />
                 </div>
 
                 <div className="flex flex-col gap-3 pb-10">
@@ -144,28 +137,20 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
                         return (
                             <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 sm:px-6 sm:py-4 rounded-[20px] transition-all duration-300 ${att.isPresent ? 'bg-[#1c1c1e] shadow-sm' : 'bg-transparent border border-red-500/30'}`}>
-
-                                {/* Блок ПИБ с нормальными отступами */}
                                 <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto pl-4 sm:pl-5">
                                     <div className="flex justify-between items-center w-full">
                                         <span className={`text-[18px] font-semibold tracking-tight truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>
                                             {w.full_name}
                                         </span>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => setInfoModalWorker(w)}
-                                            className="sm:hidden !w-8 !h-8 text-[#a1a1aa] ml-2 shrink-0"
-                                        >
+                                        <Button variant="ghost" size="icon" onClick={() => setInfoModalWorker(w)} className="sm:hidden !w-8 !h-8 text-[#a1a1aa] ml-2 shrink-0">
                                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
                                         </Button>
                                     </div>
                                     <span className={`text-[13px] font-medium tracking-wide mt-1 ${att.isPresent ? 'text-[#a1a1aa]' : 'text-[#52525b]'}`}>
-            {specLabel}
-        </span>
+                                        {specLabel}
+                                    </span>
                                 </div>
 
-                                {/* Правый блок управления */}
                                 <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-4 sm:mt-0">
                                     {att.isPresent && (
                                         <div className="flex items-center justify-center bg-[#2c2c2e] rounded-[14px] px-3 h-[44px] ml-2 sm:ml-4 mr-1">
@@ -192,56 +177,6 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                     })}
                 </div>
             </div>
-
-            {showAdvancedFilters && createPortal(
-                <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-4" onClick={() => setShowAdvancedFilters(false)}>
-                    <div className="bg-[#1c1c1e] p-6 sm:p-8 rounded-[24px] w-full max-w-[460px] border border-[#2c2c2e] shadow-2xl animate-fade-in" onClick={e => e.stopPropagation()}>
-                        <h2 className="text-white mb-6 text-2xl font-black tracking-wide text-center">Розширені фільтри</h2>
-                        <div className="flex flex-wrap gap-2.5 mb-8 max-h-[50vh] overflow-y-auto scrollbar-hide pr-2">
-                            {availableSpecs.map((spec: string) => {
-                                const isActive = activeFilters[spec] !== false;
-                                const translatedSpec = getWorkerSpec({ specialization: spec });
-                                return (
-                                    <button
-                                        key={spec}
-                                        onClick={() => toggleFilter(spec)}
-                                        className={`px-4 py-2.5 rounded-xl border text-[13px] font-bold tracking-wide transition-all ${isActive ? 'bg-[#eab308]/10 text-[#eab308] border-[#eab308]/40' : 'bg-[#2c2c2e] text-[#8e8e93] border-transparent hover:bg-[#3a3a3c] hover:text-white'}`}
-                                    >
-                                        {translatedSpec} {isActive && '✓'}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                        <Button variant="secondary" size="lg" onClick={() => setShowAdvancedFilters(false)} className="w-full text-white bg-[#2c2c2e] hover:bg-[#3a3a3c] border-transparent">
-                            ГОТОВО
-                        </Button>
-                    </div>
-                </div>, document.body
-            )}
-
-            {infoModalWorker && createPortal(
-                <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-4">
-                    <div className="bg-[#1c1c1e] p-6 sm:p-8 rounded-[24px] w-full max-w-[360px] border border-[#2c2c2e] text-center shadow-2xl animate-fade-in">
-                        <div className="text-6xl mb-4">👤</div>
-                        <h2 className="text-white mb-2 text-xl font-black tracking-wide">{infoModalWorker.full_name}</h2>
-                        <p className="text-[#eab308] text-sm mb-1 font-bold uppercase tracking-widest">{getWorkerSpec(infoModalWorker)}</p>
-                        <p className="text-[#8e8e93] text-sm mb-8 font-medium">ID: {infoModalWorker.unique_code}</p>
-                        <div className="flex flex-col gap-3">
-                            <Button variant="secondary" size="lg" onClick={() => setInfoModalWorker(null)} className="w-full border-transparent bg-[#2c2c2e] hover:bg-[#3a3a3c]">
-                                ЗАКРИТИ
-                            </Button>
-                            <Button
-                                variant="danger"
-                                size="lg"
-                                onClick={() => { if(window.confirm(`Видалити працівника ${infoModalWorker.full_name}?`)) { deleteWorker(infoModalWorker.id, true); } }}
-                                className="w-full !bg-red-500/10 !text-red-500 border-transparent hover:!bg-red-500/20"
-                            >
-                                ВИДАЛИТИ ПРАЦІВНИКА
-                            </Button>
-                        </div>
-                    </div>
-                </div>, document.body
-            )}
         </div>
     );
 }

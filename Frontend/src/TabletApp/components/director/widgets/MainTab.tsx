@@ -1,9 +1,12 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import WorkerDossierModal from './WorkerDossierModal';
-import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from './director.utils';
+import WorkerDossierModal from '@/TabletApp/components/director/WorkerDossierModal';
+import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from '@/TabletApp/components/director/director.utils';
 import { api } from '@/api/client';
+
+// Импорт новых виджетов
+import StatsRow from '@/TabletApp/components/director/widgets/StatsRow';
+import LiveShiftsPanel from '@/TabletApp/components/director/widgets/LiveShiftsPanel';
 
 interface MainTabProps {
     data: { liveShifts: any[]; analytics: any; liveAttendance: any[]; workers: any[]; phasesData: any[]; };
@@ -24,7 +27,6 @@ const ABSENCE_FILTERS = [
 ];
 
 export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh, setRateHigh, rateLow, setRateLow }: MainTabProps) {
-    const navigate = useNavigate();
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
     const [searchQuery, setSearchQuery] = useState('');
@@ -128,20 +130,8 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
         <div className="flex flex-col gap-8 animate-fade-in pb-12">
             {selectedWorker && <WorkerDossierModal worker={selectedWorker} onClose={() => setSelectedWorker(null)} loadData={loadData} liveAttendance={liveAttendance} liveShifts={liveShifts} />}
 
-            <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-3xl p-6 flex justify-between items-center shadow-lg">
-                    <span className="text-[#8e8e93] text-[13px] font-black uppercase tracking-widest">Друк сьогодні</span>
-                    <h2 className="text-4xl font-black m-0 text-white">{analytics?.global_trends.today || 0}<span className="text-sm text-[#71717a] ml-1">шт.</span></h2>
-                </div>
-                <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-3xl p-6 flex justify-between items-center shadow-lg">
-                    <span className="text-[#8e8e93] text-[13px] font-black uppercase tracking-widest">Останні 3 дні</span>
-                    <h2 className="text-4xl font-black m-0 text-white">{analytics?.global_trends.last_3_days || 0}<span className="text-sm text-[#71717a] ml-1">шт.</span></h2>
-                </div>
-                <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-3xl p-6 flex justify-between items-center shadow-lg">
-                    <span className="text-[#8e8e93] text-[13px] font-black uppercase tracking-widest">За тиждень</span>
-                    <h2 className="text-4xl font-black m-0 text-white">{analytics?.global_trends.last_7_days || 0}<span className="text-sm text-[#71717a] ml-1">шт.</span></h2>
-                </div>
-            </section>
+            {/* Вынесенный виджет */}
+            <StatsRow analytics={analytics} />
 
             <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg">
                 <h2 className="text-xl font-black text-[#eab308] uppercase tracking-widest mb-8">📈 Динаміка по фазах (Сьогодні)</h2>
@@ -159,23 +149,8 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg flex flex-col max-h-[450px]">
-                    <h2 className="text-lg font-black text-white uppercase tracking-widest mb-6 pb-4 border-b border-[#2c2c2e]">📋 Статуси Бригадирів</h2>
-                    <div className="flex flex-col gap-3 overflow-y-auto pr-2 scrollbar-hide">
-                        {visibleLiveShifts.map((shift: any) => (
-                            <div key={shift.foreman_id} className="flex justify-between items-center bg-[#2c2c2e]/40 p-4 rounded-[20px] border border-[#3a3a3c]">
-                                <div className="flex flex-col min-w-0 pr-3">
-                                    <div className="text-[16px] font-black text-white truncate">{shortenName(shift.foreman_name)}</div>
-                                    <div className="text-[12px] font-bold text-[#8e8e93] mt-1 tracking-wide">{shift.submitted_at !== '-' ? `Оновлено: ${shift.submitted_at}` : 'Оновлень немає'}</div>
-                                </div>
-                                <div className="flex items-center gap-3 shrink-0">
-                                    {shift.status === 'closed' || shift.status === 'exported' ? <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-[#10b981]/50 bg-[#10b981]/10 text-[#10b981]">✅ ЗБЕРЕЖЕНО</span> : shift.status === 'draft' ? <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-[#eab308]/50 bg-[#eab308]/10 text-[#eab308]">✍️ ВІДКРИТО</span> : <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-[#3f3f46] bg-[#27272a] text-[#a1a1aa]">🔴 НЕ ПОЧИНАВ</span>}
-                                    {shift.shift_id && shift.status !== 'not_started' && <button className="w-10 h-10 flex items-center justify-center bg-[#3a3a3c] hover:bg-[#48484a] text-[#0a84ff] border-none rounded-full cursor-pointer transition-colors" onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
+                {/* Вынесенный виджет */}
+                <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
 
                 <div className="bg-[#1c1c1e] border border-[#2c2c2e] rounded-[32px] p-8 shadow-lg flex flex-col max-h-[450px]">
                     <h2 className="text-lg font-black text-white uppercase tracking-widest mb-6 pb-4 border-b border-[#2c2c2e]">🖨 Матриця Друку</h2>

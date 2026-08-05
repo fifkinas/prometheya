@@ -1,8 +1,13 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import type { WorkerInfo } from '@/types';
 import { get, set as setIDB } from 'idb-keyval';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
-import { useUpdateAttendanceMutation } from '@/features/foreman/api/foremanMutations';
+import {
+    useUpdateAttendanceMutation,
+    useSyncShiftMutation,
+    useDeleteWorkerMutation
+} from '@/features/foreman/api/foremanMutations';
 import { useForemanStore } from '@/store/useForemanStore';
 
 export const ROLE_PRIORITY: Record<string, number> = {
@@ -34,14 +39,14 @@ export const getShortSpecName = (spec: string): string => {
 };
 
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
+    const queryClient = useQueryClient();
     const { data: workersList = [] } = useWorkersQuery(foremanCode);
-    const { data: shiftData, isSuccess: isShiftLoaded, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
+    const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
 
-    const [currentShiftId, setCurrentShiftId] = useState<number | null>(null);
-    const shiftIdRef = useRef<number | null>(null); // 🔥 Реф для швидкого доступу в автозбереженні
+    const updateAttMut = useUpdateAttendanceMutation();
+    const syncShiftMut = useSyncShiftMutation();
+    const deleteWorkerMut = useDeleteWorkerMutation();
 
-    const [shiftStatus, setShiftStatus] = useState<'draft' | 'closed' | 'exported'>('draft');
-    const [attendance, setAttendance] = useState<Record<number, any>>({});
     const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'warning' | '' }>({ text: '', type: '' });
 
     const {
@@ -52,21 +57,24 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
     const showStatus = useCallback((text: string, type: 'success' | 'error' | 'warning' | '') => setStatusMsg({ text, type }), []);
 
-    // 🔥 Хук для автозбереження на бекенд
-    const updateAttMut = useUpdateAttendanceMutation();
+    const shiftStatus = shiftData?.shift_status || 'draft';
+    const currentShiftId = shiftData?.shift_id || null;
 
-    const autoSaveAtt = useCallback((workerId: number, data: any) => {
-        if (shiftIdRef.current) {
-            updateAttMut.mutate({
-                shiftId: shiftIdRef.current,
-                workerId,
-                isPresent: data.isPresent,
-                hours: data.hours === '' ? 0 : Number(data.hours),
-                minutes: data.minutes || 0,
-                absenceReason: data.absence_reason
+    // 🔥 Читаємо явку НАПРЯМУ з кешу React Query (більше ніяких useState!)
+    const attendance = useMemo(() => {
+        const cloudAtt: Record<number, any> = {};
+        if (shiftData?.attendances && Array.isArray(shiftData.attendances)) {
+            shiftData.attendances.forEach((a: any) => {
+                cloudAtt[a.worker_id] = {
+                    isPresent: a.is_present,
+                    hours: a.hours,
+                    minutes: a.minutes || 0,
+                    absence_reason: a.absence_reason || null
+                };
             });
         }
-    }, [updateAttMut]);
+        return cloudAtt;
+    }, [shiftData]);
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
@@ -76,117 +84,130 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [statusMsg]);
 
     useEffect(() => {
-        if (isShiftError) return showStatus('Помилка завантаження зміни', 'error');
-        if (isShiftLoaded && shiftData && shiftData.status === 'success') {
-            setCurrentShiftId(shiftData.shift_id);
-            shiftIdRef.current = shiftData.shift_id; // Оновлюємо реф
-            setShiftStatus(shiftData.shift_status || 'draft');
-            const cloudAtt: Record<number, any> = {};
-            if (Array.isArray(shiftData.attendances)) {
-                shiftData.attendances.forEach((a: any) => {
-                    cloudAtt[a.worker_id] = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0, absence_reason: a.absence_reason || null };
-                });
-            }
-            setAttendance(cloudAtt);
-        }
-    }, [shiftData, isShiftLoaded, isShiftError, showStatus]);
+        if (isShiftError) showStatus('Помилка завантаження зміни', 'error');
+    }, [isShiftError, showStatus]);
+
+    // 🔥 ОПТИМІСТИЧНЕ ОНОВЛЕННЯ (Миттєва зміна UI до відповіді сервера)
+    const updateCacheOptimistically = useCallback((workerId: number, updater: (prev: any) => any) => {
+        queryClient.setQueryData(['foreman', 'shift', 'current'], (oldData: any) => {
+            if (!oldData) return oldData;
+            const attendances = oldData.attendances || [];
+
+            const exists = attendances.some((a: any) => a.worker_id === workerId);
+            const newAttendances = exists ? [...attendances] : [...attendances, { worker_id: workerId, is_present: true, hours: 9, minutes: 0, absence_reason: null }];
+
+            return {
+                ...oldData,
+                attendances: newAttendances.map((a: any) => {
+                    if (a.worker_id === workerId) {
+                        const currentMapped = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0, absence_reason: a.absence_reason || null };
+                        const updatedMapped = updater(currentMapped);
+                        return {
+                            ...a,
+                            is_present: updatedMapped.isPresent,
+                            hours: updatedMapped.hours,
+                            minutes: updatedMapped.minutes,
+                            absence_reason: updatedMapped.absence_reason
+                        };
+                    }
+                    return a;
+                })
+            };
+        });
+    }, [queryClient]);
 
     const toggleAttendance = useCallback((workerId: number) => {
-        setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
+        let newData: any;
+        updateCacheOptimistically(workerId, (current) => {
             const newIsPresent = !current.isPresent;
-            const newData = { isPresent: newIsPresent, hours: newIsPresent ? 9 : 0, minutes: 0, absence_reason: null };
-            autoSaveAtt(workerId, newData); // 🔥 Автозбереження
-            return { ...prev, [workerId]: newData };
+            newData = { isPresent: newIsPresent, hours: newIsPresent ? 9 : 0, minutes: 0, absence_reason: null };
+            return newData;
         });
-    }, [autoSaveAtt]);
+        if (currentShiftId && newData) {
+            updateAttMut.mutate({ shiftId: currentShiftId, workerId, ...newData, absenceReason: newData.absence_reason });
+        }
+    }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const setAbsenceReasonLocally = useCallback((workerId: number, reason: string) => {
-        setAttendance(prev => {
-            const newData = { ...(prev[workerId] || {}), isPresent: false, hours: 0, minutes: 0, absence_reason: reason };
-            autoSaveAtt(workerId, newData); // 🔥 Автозбереження
-            return { ...prev, [workerId]: newData };
+        let newData: any;
+        updateCacheOptimistically(workerId, (current) => {
+            newData = { ...current, isPresent: false, hours: 0, minutes: 0, absence_reason: reason };
+            return newData;
         });
-    }, [autoSaveAtt]);
+        if (currentShiftId && newData) {
+            updateAttMut.mutate({ shiftId: currentShiftId, workerId, ...newData, absenceReason: newData.absence_reason });
+        }
+    }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const handleHoursChange = useCallback((workerId: number, value: string) => {
-        setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
+        updateCacheOptimistically(workerId, (current) => {
             let newHours: number | string = value !== '' ? Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24) : '';
-            return { ...prev, [workerId]: { ...current, hours: newHours } };
+            return { ...current, hours: newHours };
         });
-    }, []);
+    }, [updateCacheOptimistically]);
 
     const handleHoursBlur = useCallback((workerId: number) => {
-        setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
-            const newHours = current.hours === '' ? 0 : current.hours;
-            const newData = { ...current, hours: newHours };
-            autoSaveAtt(workerId, newData); // 🔥 Автозбереження при втраті фокуса
-            return { ...prev, [workerId]: newData };
+        let newData: any;
+        updateCacheOptimistically(workerId, (current) => {
+            newData = { ...current, hours: current.hours === '' ? 0 : current.hours };
+            return newData;
         });
-    }, [autoSaveAtt]);
+        if (currentShiftId && newData) {
+            updateAttMut.mutate({ shiftId: currentShiftId, workerId, ...newData, absenceReason: newData.absence_reason });
+        }
+    }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const handleMinutesChange = useCallback((workerId: number, value: number) => {
-        setAttendance(prev => {
-            const current = prev[workerId] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
-            const newData = { ...current, minutes: value };
-            autoSaveAtt(workerId, newData); // 🔥 Автозбереження
-            return { ...prev, [workerId]: newData };
+        let newData: any;
+        updateCacheOptimistically(workerId, (current) => {
+            newData = { ...current, minutes: value };
+            return newData;
         });
-    }, [autoSaveAtt]);
+        if (currentShiftId && newData) {
+            updateAttMut.mutate({ shiftId: currentShiftId, workerId, ...newData, absenceReason: newData.absence_reason });
+        }
+    }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
         setModalConfig({ show: false, type: null });
         showStatus('Збереження...', 'warning');
-        const attPayload = Object.entries(attendance).map(([wId, data]) => ({
+
+        const attPayload = Object.entries(attendance).map(([wId, data]: [string, any]) => ({
             worker_id: parseInt(wId), is_present: data.isPresent,
             hours: data.hours === '' ? 0 : Number(data.hours), minutes: data.minutes || 0, absence_reason: data.absence_reason || null
         }));
+
         const payload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: [] };
+
         try {
-            const res = await fetch(`/api/v1/foreman/sync-shift`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                credentials: 'include', body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-                setShiftStatus('closed');
-                useForemanStore.getState().setSearchQuery('');
-                showStatus('Успішно збережено!', 'success');
-            } else {
-                showStatus('Помилка сервера', 'error');
-            }
+            await syncShiftMut.mutateAsync(payload);
+            useForemanStore.getState().setSearchQuery('');
+            showStatus('Успішно збережено!', 'success');
         } catch (err) {
             try {
                 const queue: any[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
                 await setIDB('pending_shifts', queue);
-                setShiftStatus('closed');
+                queryClient.setQueryData(['foreman', 'shift', 'current'], (old: any) => old ? { ...old, shift_status: 'closed' } : old);
                 useForemanStore.getState().setSearchQuery('');
                 showStatus('Збережено локально!', 'warning');
             } catch { showStatus('Критична помилка', 'error'); }
         }
-    }, [attendance, foremanCode, setModalConfig, showStatus]);
+    }, [attendance, foremanCode, setModalConfig, showStatus, syncShiftMut, queryClient]);
 
     const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
         if (!confirmed) return;
         try {
-            const res = await fetch(`/api/v1/admin/worker/${workerId}`, { method: 'DELETE', headers: { 'admin-code': foremanCode } });
-            if (res.ok) {
-                setInfoModalWorker(null);
-                setDeleteConfirmWorkerId(null);
-                showStatus('Співробітника видалено', 'success');
-            } else {
-                const data = await res.json();
-                setInfoModalWorker(null);
-                setDeleteConfirmWorkerId(null);
-                showStatus(`Помилка: ${data.detail}`, 'error');
-            }
-        } catch (e) {
+            await deleteWorkerMut.mutateAsync(workerId);
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            showStatus('Помилка видалення', 'error');
+            showStatus('Співробітника видалено', 'success');
+        } catch (e: any) {
+            setInfoModalWorker(null);
+            setDeleteConfirmWorkerId(null);
+            const detail = e.response?.data?.detail || e.message || 'Помилка видалення';
+            showStatus(`Помилка: ${detail}`, 'error');
         }
     };
 

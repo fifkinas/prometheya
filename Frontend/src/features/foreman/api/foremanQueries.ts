@@ -18,3 +18,11 @@ export const useCurrentShiftQuery = (workerCode: string | null) => {
         enabled: !!workerCode,
     });
 };
+
+export const useActiveBatteriesQuery = () => {
+    return useQuery({
+        queryKey: ['foreman', 'batteries', 'active'],
+        queryFn: () => foremanApi.getActiveBatteries(),
+        staleTime: 1000 * 60 * 60, // Кешуємо на 1 годину, вони рідко змінюються
+    });
+};

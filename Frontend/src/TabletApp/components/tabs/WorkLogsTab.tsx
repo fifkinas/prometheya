@@ -1,27 +1,27 @@
 import { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import type { TaskType } from '@/types';
 import { TASK_TYPES } from '@/types';
 import { useAuthStore } from '@/store/useAuthStore';
-import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
+import { useWorkersQuery, useCurrentShiftQuery, useActiveBatteriesQuery } from '@/features/foreman/api/foremanQueries';
 import { useAddWorkLogMutation, useDeleteWorkLogMutation } from '@/features/foreman/api/foremanMutations';
 
+import WorkLogHistoryModal from '@/TabletApp/components/modals/WorkLogHistoryModal';
+
 const PERIODS = [
-    { id: 'MORNING', label: '🌅 Ранок (до обіду)', color: '#3b82f6' },
-    { id: 'AFTERNOON', label: '☀️ День (після обіду)', color: '#eab308' },
-    { id: 'EVENING', label: '🌙 Вечір (додатково)', color: '#8b5cf6' }
+    { id: 'MORNING', label: '🌅 Ранок (до обіду)', bgClass: 'bg-blue-500', textClass: 'text-blue-500', borderClass: 'border-blue-500/40' },
+    { id: 'AFTERNOON', label: '☀️ День (після обіду)', bgClass: 'bg-yellow-500', textClass: 'text-yellow-500', borderClass: 'border-yellow-500/40' },
+    { id: 'EVENING', label: '🌙 Вечір (додатково)', bgClass: 'bg-purple-500', textClass: 'text-purple-500', borderClass: 'border-purple-500/40' }
 ] as const;
 
 const BAT_TAGS = ['Всі', 'EVE', 'Samsung', 'Molicel'];
 const WORKER_TAGS = ['Всі', 'Пайщик', 'Сварщик', 'Збірка', 'Різноробочий'];
 
 export default function WorkLogsTab() {
-    // 1. Самостійно дістаємо токен та дані з кешу
     const { workerCode: foremanCode } = useAuthStore();
     const { data: workersList = [] } = useWorkersQuery(foremanCode || '');
     const { data: shiftData } = useCurrentShiftQuery(foremanCode || '');
+    const { data: dbBatteries = [] } = useActiveBatteriesQuery();
 
-    // 2. Підключаємо мутації
     const addWorkLogMut = useAddWorkLogMutation();
     const deleteWorkLogMut = useDeleteWorkLogMutation();
 
@@ -30,8 +30,6 @@ export default function WorkLogsTab() {
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
 
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
-    const [dbBatteries, setDbBatteries] = useState<any[]>([]);
-
     const [workerId, setWorkerId] = useState<number | ''>('');
     const [searchWorker, setSearchWorker] = useState<string>('');
     const [activeWorkerTag, setActiveWorkerTag] = useState<string>('Всі');
@@ -42,15 +40,7 @@ export default function WorkLogsTab() {
 
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState<string>('');
-
     const [selectedAggLog, setSelectedAggLog] = useState<any>(null);
-    const [defectAmount, setDefectAmount] = useState('');
-
-    useEffect(() => {
-        fetch('/api/v1/foreman/batteries/active', { credentials: 'include' })
-            .then(res => res.json()).then(data => setDbBatteries(Array.isArray(data) ? data : []))
-            .catch(() => setDbBatteries([]));
-    }, []);
 
     useEffect(() => {
         if (workerId) {
@@ -130,18 +120,18 @@ export default function WorkLogsTab() {
         setAmount('');
     };
 
-    const handleAddDefect = () => {
-        if (!defectAmount || Number(defectAmount) <= 0 || !currentShiftId) return;
+    const handleAddDefect = (amountStr: string) => {
+        if (!amountStr || Number(amountStr) <= 0 || !currentShiftId || !selectedAggLog) return;
         addWorkLogMut.mutate({
             shiftId: currentShiftId,
             workerId: selectedAggLog.worker_id,
             orderId: 0,
             taskType: selectedAggLog.task_type,
-            amount: Number(defectAmount),
+            amount: Number(amountStr),
             timePeriod: activePeriod,
-            is_defect: true // Передаємо що це брак
+            is_defect: true
         } as any);
-        setDefectAmount(''); setSelectedAggLog(null);
+        setSelectedAggLog(null);
     };
 
     const handleDelete = async (logId: number) => {
@@ -151,54 +141,29 @@ export default function WorkLogsTab() {
         }
     };
 
-    const activeColor = PERIODS.find(p => p.id === activePeriod)?.color || '#eab308';
+    const activePeriodData = PERIODS.find(p => p.id === activePeriod) || PERIODS[0];
     const btnStyle = (isActive: boolean) => `px-3 py-1.5 rounded-lg text-sm font-bold border-none cursor-pointer transition-colors ${isActive ? 'bg-[#eab308] text-black' : 'bg-[#27272a] text-[#a1a1aa]'}`;
 
     return (
         <div className="flex flex-col gap-5 w-full animate-fade-in">
-            {/* МОДАЛКА БРАКУ ТА ІСТОРІЇ */}
-            {selectedAggLog && createPortal(
-                <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-5" onClick={() => setSelectedAggLog(null)}>
-                    <div className="bg-[#121214] border border-[#3f3f46] p-6 rounded-2xl w-full max-w-[420px]" onClick={e => e.stopPropagation()}>
-                        <h2 className="text-white text-xl mt-0 uppercase font-black">{selectedAggLog.worker_name}</h2>
-                        <div className="text-[#eab308] font-bold mb-4">{selectedAggLog.battery_name} ({selectedAggLog.task_type})</div>
+            <WorkLogHistoryModal
+                aggLog={selectedAggLog}
+                onClose={() => setSelectedAggLog(null)}
+                onDelete={handleDelete}
+                onAddDefect={handleAddDefect}
+                isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
+            />
 
-                        <div className="bg-[#09090b] rounded-xl p-3 mb-5 border border-[#27272a] max-h-[200px] overflow-y-auto">
-                            <div className="text-xs text-[#a1a1aa] uppercase mb-2 font-bold">Історія записів:</div>
-                            {selectedAggLog.history.map((log: any) => (
-                                <div key={log.id} className="flex justify-between items-center py-2 border-b border-[#18181b] last:border-0">
-                                    <div className="flex gap-2 items-center">
-                                        <span className={`font-black text-lg ${log.is_defect ? 'text-red-500' : 'text-[#10b981]'}`}>{log.is_defect ? '-' : '+'}{log.amount} шт.</span>
-                                        {log.is_defect && <span className="bg-red-500/20 text-red-500 px-2 py-0.5 rounded text-[0.7rem] font-bold">БРАК</span>}
-                                    </div>
-                                    <button disabled={deleteWorkLogMut.isPending} onClick={() => handleDelete(log.id)} className="bg-transparent border border-[#3f3f46] text-[#71717a] rounded-lg px-2 py-1 cursor-pointer hover:bg-[#27272a] transition-colors disabled:opacity-50">Видалити</button>
-                                </div>
-                            ))}
-                        </div>
-
-                        <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4">
-                            <div className="text-red-500 font-bold mb-3 text-sm uppercase">Зафіксувати брак</div>
-                            <div className="flex gap-3">
-                                <input type="number" placeholder="Кількість..." value={defectAmount} onChange={e => setDefectAmount(e.target.value)} className="w-full bg-[#000] text-white border border-red-500 rounded-lg px-3 py-2 text-lg text-center outline-none"/>
-                                <button onClick={handleAddDefect} disabled={addWorkLogMut.isPending} className="bg-red-500 text-white border-none rounded-lg px-6 font-bold cursor-pointer disabled:opacity-50">Додати</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>, document.body
-            )}
-
-            {/* Вибір періоду */}
             <div className="flex bg-[#09090b] rounded-2xl p-1.5 border border-[#27272a]">
                 {PERIODS.map(p => (
-                    <button key={p.id} onClick={() => setActivePeriod(p.id as any)} className={`flex-1 py-3 text-sm font-black rounded-xl border-none cursor-pointer transition-all ${activePeriod === p.id ? 'text-white shadow-lg' : 'bg-transparent text-[#71717a]'}`} style={{ backgroundColor: activePeriod === p.id ? p.color : 'transparent' }}>
+                    <button key={p.id} onClick={() => setActivePeriod(p.id as any)} className={`flex-1 py-3 text-sm font-black rounded-xl border-none cursor-pointer transition-all ${activePeriod === p.id ? `${p.bgClass} text-white shadow-lg` : 'bg-transparent text-[#71717a]'}`}>
                         {p.label}
                     </button>
                 ))}
             </div>
 
-            {/* Додавання виробітку */}
-            <div className="bg-[#18181b] p-4 rounded-2xl border transition-colors" style={{ borderColor: `${activeColor}40` }}>
-                <h3 className="m-0 mb-3 text-base uppercase font-black" style={{ color: activeColor }}>➕ Додати виробіток</h3>
+            <div className={`bg-[#18181b] p-4 rounded-2xl border transition-colors ${activePeriodData.borderClass}`}>
+                <h3 className={`m-0 mb-3 text-base uppercase font-black ${activePeriodData.textClass}`}>➕ Додати виробіток</h3>
 
                 <div className="bg-[#09090b] border border-[#3f3f46] rounded-xl p-3 mb-3">
                     <div className="flex gap-2 mb-2 pb-2 border-b border-[#27272a] overflow-x-auto whitespace-nowrap scrollbar-hide">
@@ -248,9 +213,8 @@ export default function WorkLogsTab() {
                 </div>
             </div>
 
-            {/* СПИСОК */}
             <div className="bg-[#18181b] rounded-2xl p-4 border border-[#27272a]">
-                <h3 className="m-0 mb-3 text-sm text-[#a1a1aa] uppercase font-black">📋 ЗАПИСИ ({PERIODS.find(p => p.id === activePeriod)?.label})</h3>
+                <h3 className="m-0 mb-3 text-sm text-[#a1a1aa] uppercase font-black">📋 ЗАПИСИ ({activePeriodData.label})</h3>
                 {aggregatedLogs.length === 0 ? <div className="text-center p-4 text-[#71717a] italic text-sm">Немає записів</div> : (
                     <div className="flex flex-col gap-2">
                         {aggregatedLogs.map((aggLog: any) => (

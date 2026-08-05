@@ -9,7 +9,6 @@ export default function HRTab({ data }: HRTabProps) {
     const { liveAttendance, workers } = data;
     const [searchQuery, setSearchQuery] = useState('');
 
-    // Фільтруємо тих, хто сьогодні відсутній
     const absentees = useMemo(() => {
         let result: any[] = [];
         liveAttendance.forEach((record: any) => {
@@ -35,7 +34,6 @@ export default function HRTab({ data }: HRTabProps) {
         return result;
     }, [liveAttendance, workers, searchQuery]);
 
-    // Рахуємо статистику
     const stats = useMemo(() => {
         return {
             sick: absentees.filter(a => a.reason === 'sick').length,
@@ -46,10 +44,9 @@ export default function HRTab({ data }: HRTabProps) {
         };
     }, [absentees]);
 
-    // Кольорова палітра під загальний темний стиль додатку
     const getReasonBadge = (reason: string) => {
         switch (reason) {
-            case 'sick': return <span className="badge" style={{background: 'rgba(96, 165, 250, 0.15)', color: '#60a5fa', border: '1px solid #60a5fa'}}>Лікарняний</span>;
+            case 'sick': return <span className="badge bg-blue-400/15 text-blue-400 border border-blue-400">Лікарняний</span>;
             case 'vacation': return <span className="badge success">Відпустка</span>;
             case 'personal': return <span className="badge warning">Відгул</span>;
             case 'truancy': return <span className="badge error">Прогул</span>;
@@ -58,41 +55,37 @@ export default function HRTab({ data }: HRTabProps) {
     };
 
     return (
-        <div style={{ animation: 'fadeIn 0.3s ease', display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0 }}>
-
-            {/* 📊 СТАТИСТИКА */}
+        <div className="animate-fade-in flex flex-col gap-5 min-w-0">
             <div className="metrics-grid">
-                <div className="metric-card" style={{ flexDirection: 'column', alignItems: 'center' }}>
+                <div className="metric-card flex-col items-center">
                     <span className="metric-title">Всього</span>
-                    <h2 className="metric-value">{stats.total}</h2>
+                    <h2 className="metric-value text-white">{stats.total}</h2>
                 </div>
-                <div className="metric-card" style={{ flexDirection: 'column', alignItems: 'center' }}>
-                    <span className="metric-title" style={{color: '#60a5fa'}}>Лікарняні</span>
-                    <h2 className="metric-value" style={{color: '#60a5fa'}}>{stats.sick}</h2>
+                <div className="metric-card flex-col items-center">
+                    <span className="metric-title text-blue-400">Лікарняні</span>
+                    <h2 className="metric-value text-blue-400">{stats.sick}</h2>
                 </div>
-                <div className="metric-card" style={{ flexDirection: 'column', alignItems: 'center' }}>
-                    <span className="metric-title" style={{color: '#10b981'}}>Відпустки</span>
-                    <h2 className="metric-value" style={{color: '#10b981'}}>{stats.vacation}</h2>
+                <div className="metric-card flex-col items-center">
+                    <span className="metric-title text-emerald-500">Відпустки</span>
+                    <h2 className="metric-value text-emerald-500">{stats.vacation}</h2>
                 </div>
-                <div className="metric-card" style={{ flexDirection: 'column', alignItems: 'center' }}>
-                    <span className="metric-title" style={{color: '#eab308'}}>Свій рахунок</span>
-                    <h2 className="metric-value" style={{color: '#eab308'}}>{stats.personal}</h2>
+                <div className="metric-card flex-col items-center">
+                    <span className="metric-title text-yellow-500">Свій рахунок</span>
+                    <h2 className="metric-value text-yellow-500">{stats.personal}</h2>
                 </div>
-                <div className="metric-card" style={{ flexDirection: 'column', alignItems: 'center' }}>
-                    <span className="metric-title" style={{color: '#ef4444'}}>Прогули</span>
-                    <h2 className="metric-value" style={{color: '#ef4444'}}>{stats.truancy}</h2>
+                <div className="metric-card flex-col items-center">
+                    <span className="metric-title text-red-500">Прогули</span>
+                    <h2 className="metric-value text-red-500">{stats.truancy}</h2>
                 </div>
             </div>
 
-            {/* 📋 СПИСОК ВІДСУТНІХ (Використовує глобальні стилі workers-grid) */}
-            <div className="panel" style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '15px' }}>
-                    <h2 className="panel-title" style={{ margin: 0, border: 'none', padding: 0 }}>📅 Календар відсутностей (Сьогодні)</h2>
+            <div className="panel min-w-0">
+                <div className="flex justify-between items-center mb-5 flex-wrap gap-4">
+                    <h2 className="panel-title !mb-0 !border-none !pb-0">📅 Календар відсутностей (Сьогодні)</h2>
                     <input
                         type="text"
                         placeholder="🔍 Пошук..."
-                        className="modal-input"
-                        style={{ width: '100%', maxWidth: '300px' }}
+                        className="modal-input max-w-[300px]"
                         value={searchQuery}
                         onChange={e => setSearchQuery(e.target.value)}
                     />
@@ -100,20 +93,20 @@ export default function HRTab({ data }: HRTabProps) {
 
                 <div className="workers-grid">
                     {absentees.length === 0 ? (
-                        <div style={{ color: '#71717a', textAlign: 'center', width: '100%', padding: '20px', gridColumn: '1 / -1' }}>
+                        <div className="text-[#71717a] text-center w-full p-5 col-span-full font-bold">
                             Сьогодні відсутніх немає. Усі на заводі! 🎉
                         </div>
                     ) : (
                         absentees.map((person) => (
-                            <div key={person.id} className="worker-card" style={{ cursor: 'default' }}>
+                            <div key={person.id} className="worker-card cursor-default">
                                 <div className="w-header">
                                     <div className="w-name">{person.name}</div>
-                                    <div style={{ flexShrink: 0 }}>{getReasonBadge(person.reason)}</div>
+                                    <div className="shrink-0">{getReasonBadge(person.reason)}</div>
                                 </div>
                                 <div className="w-bottom">
                                     <div className="w-spec-wrapper">
                                         <span className="w-spec">{getRoleLabel(person.role)}</span>
-                                        <span className="w-marker">Відмітив: <span style={{color: '#fff'}}>{shortenName(person.foreman)}</span></span>
+                                        <span className="w-marker">Відмітив: <span className="text-white">{shortenName(person.foreman)}</span></span>
                                     </div>
                                 </div>
                             </div>

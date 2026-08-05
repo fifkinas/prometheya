@@ -1,15 +1,13 @@
-import { api } from './client'; // Убрали расширение .ts
+import { api } from '@/api/client';
 import type { WorkerInfo, OrderInfo, TaskType } from '@/types';
 
 export const foremanApi = {
-    // 1. Базові GET-запити (БЕЗ admin-code!)
     getWorkers: () =>
         api.get<WorkerInfo[]>('/api/v1/foreman/workers'),
 
     getCurrentShift: () =>
         api.get<any>(`/api/v1/foreman/shift/current?t=${Date.now()}`),
 
-    // 2. Операції зі зміною
     getActiveOrders: () =>
         api.get<OrderInfo[]>('/api/v1/foreman/orders/active'),
 
@@ -37,5 +35,16 @@ export const foremanApi = {
         api.delete(`/api/v1/foreman/shift/log/${logId}`),
 
     checkSession: () =>
-        api.get<{ status: string, role: string, worker_id: string }>('/api/v1/foreman/check-session')
+        api.get<{ status: string, role: string, worker_id: string }>('/api/v1/foreman/check-session'),
+
+    // 🔥 ДОБАВЛЕНО: Синхронизация/закрытие смены (IDOR исправлен)
+    syncShift: (payload: any) =>
+        api.post<{ status: string, detail?: string }>('/api/v1/foreman/sync-shift', payload),
+
+    // 🔥 ДОБАВЛЕНО: Удаление сотрудника (IDOR исправлен)
+    deleteWorker: (workerId: number) =>
+        api.delete<{ status: string, detail?: string }>(`/api/v1/admin/worker/${workerId}`),
+
+    getActiveBatteries: () =>
+        api.get<any[]>('/api/v1/foreman/batteries/active'),
 };

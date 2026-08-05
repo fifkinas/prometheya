@@ -9,7 +9,7 @@ import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 
-import MainTab from '@/TabletApp/components/director/MainTab';
+import MainTab from '@/TabletApp/components/director/widgets/MainTab.tsx';
 import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import BatteriesTab from '@/TabletApp/components/director/BatteriesTab';
