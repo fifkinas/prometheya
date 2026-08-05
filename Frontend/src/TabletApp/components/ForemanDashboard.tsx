@@ -36,34 +36,37 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                 <ConfirmModal modalConfig={modalConfig} setModalConfig={setModalConfig} executeCloseShift={actions.executeCloseShift} />
 
                 {absenceModalOpen && selectedWorkerForAbsence && createPortal(
-                    <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
-                        <div className="bg-[#1c1c1e]/85 backdrop-blur-2xl border border-white/10 w-full max-w-[400px] p-6 rounded-[32px] shadow-[0_10px_40px_rgba(0,0,0,0.5)]" onClick={e => e.stopPropagation()}>
-                            <h2 className="text-white mb-1 text-xl font-bold tracking-tight text-center">Причина відсутності</h2>
-                            <p className="text-[#8e8e93] mb-6 text-[14px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
+                    <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-[999999] flex flex-col justify-end items-center p-4 pb-10" onClick={() => setAbsenceModalOpen(false)}>
+                        <div className="w-full max-w-[400px] animate-fade-in-up" onClick={e => e.stopPropagation()}>
 
-                            <div className="flex flex-col gap-3">
-                                {ABSENCE_REASONS.map((r) => (
-                                    <Button
-                                        key={r.id}
-                                        variant="ghost"
-                                        size="lg"
-                                        onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`w-full !rounded-[20px] !border-2 ${r.borderClass} ${r.bgClass} ${r.textClass} font-black text-lg tracking-wide`}
-                                    >
-                                        {r.label}
-                                    </Button>
-                                ))}
+                            {/* Основной блок с причинами */}
+                            <div className="bg-[#1c1c1e]/90 backdrop-blur-xl rounded-[20px] overflow-hidden">
+                                <div className="px-4 py-3 border-b border-white/10 text-center">
+                                    <h2 className="text-[#8e8e93] text-sm font-semibold tracking-tight">{selectedWorkerForAbsence.full_name}</h2>
+                                    <p className="text-white/50 text-xs mt-0.5">Оберіть причину відсутності</p>
+                                </div>
+
+                                <div className="flex flex-col">
+                                    {ABSENCE_REASONS.map((r) => (
+                                        <button
+                                            key={r.id}
+                                            onClick={() => handleAbsenceReasonSelect(r.id)}
+                                            className={`w-full py-4 text-[17px] font-medium bg-transparent border-b border-white/10 last:border-0 hover:bg-white/10 active:bg-white/20 transition-colors ${r.textClass}`}
+                                        >
+                                            {r.label}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
 
-                            <div className="mt-8">
-                                <Button
-                                    variant="secondary"
-                                    size="lg"
+                            {/* Кнопка отмены с правильным эппловским отступом */}
+                            <div className="mt-2">
+                                <button
                                     onClick={() => setAbsenceModalOpen(false)}
-                                    className="w-full !rounded-[20px] !bg-[#3a3a3c]/80 hover:!bg-[#48484a] text-white !border-none font-bold text-lg tracking-wide"
+                                    className="w-full py-4 bg-[#1c1c1e]/90 backdrop-blur-xl hover:bg-[#2c2c2e] rounded-[20px] text-white text-[17px] font-semibold transition-colors active:scale-[0.98]"
                                 >
                                     СКАСУВАТИ
-                                </Button>
+                                </button>
                             </div>
                         </div>
                     </div>, document.body

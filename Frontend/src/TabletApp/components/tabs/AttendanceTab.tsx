@@ -143,52 +143,46 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                         }
 
                         return (
-                            <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 sm:p-6 rounded-[24px] border transition-all ${att.isPresent ? 'bg-[#1c1c1e] border-[#2c2c2e]' : 'bg-[#1c1c1e]/40 border-red-500/20'}`}>
+                            <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-4 sm:px-6 sm:py-4 rounded-[20px] transition-all duration-300 ${att.isPresent ? 'bg-[#1c1c1e] shadow-sm' : 'bg-transparent border border-red-500/30'}`}>
 
-                                {/* ЖЕЛЕЗОБЕТОННЫЙ ОТСТУП СЛЕВА: pl-6 sm:pl-8 */}
-                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto pl-6 sm:pl-8 py-1">
+                                {/* Блок ПИБ с нормальными отступами */}
+                                <div className="flex flex-col min-w-0 flex-1 w-full sm:w-auto pl-2">
                                     <div className="flex justify-between items-center w-full">
-                                        <span className={`text-[17px] font-black tracking-wide truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>{w.full_name}</span>
+            <span className={`text-[17px] font-semibold tracking-tight truncate ${att.isPresent ? 'text-white' : 'text-[#8e8e93]'}`}>
+                {w.full_name}
+            </span>
                                         <Button
-                                            variant="secondary"
+                                            variant="ghost"
                                             size="icon"
                                             onClick={() => setInfoModalWorker(w)}
-                                            className="sm:hidden !w-8 !h-8 text-[#a1a1aa] ml-2 shrink-0 bg-[#2c2c2e]"
+                                            className="sm:hidden !w-8 !h-8 text-[#a1a1aa] ml-2 shrink-0"
                                         >
-                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+                                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
                                         </Button>
                                     </div>
-                                    <span className={`text-[12px] font-black uppercase tracking-widest mt-1 ${att.isPresent ? 'text-[#eab308]' : 'text-[#52525b]'}`}>{specLabel}</span>
+                                    <span className={`text-[13px] font-medium tracking-wide mt-1 ${att.isPresent ? 'text-[#a1a1aa]' : 'text-[#52525b]'}`}>
+            {specLabel}
+        </span>
                                 </div>
 
+                                {/* Правый блок управления */}
                                 <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-4 sm:mt-0">
                                     {att.isPresent && (
-                                        <div className="flex items-center justify-center bg-[#09090b] rounded-2xl px-4 border border-[#3a3a3c] shadow-inner h-[48px] ml-4 sm:ml-8 mr-1 sm:mr-4">
-                                            <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} className="w-10 h-full bg-transparent text-center text-lg font-black text-white outline-none" />
-                                            <span className="text-[#8e8e93] font-black text-lg">:</span>
-                                            <select value={att.minutes} onChange={(e) => handleMinutesChange(w.id, parseInt(e.target.value))} className="w-14 h-full bg-transparent text-center text-lg font-black text-white outline-none appearance-none cursor-pointer">
+                                        <div className="flex items-center justify-center bg-[#2c2c2e] rounded-[14px] px-3 h-[44px] ml-2 sm:ml-4 mr-1">
+                                            <input type="text" inputMode="numeric" pattern="[0-9]*" value={att.hours} onChange={(e) => handleHoursChange(w.id, e.target.value)} onBlur={() => handleHoursBlur(w.id)} className="w-8 bg-transparent text-center text-[17px] font-semibold text-white outline-none" />
+                                            <span className="text-[#8e8e93] font-semibold text-[17px]">:</span>
+                                            <select value={att.minutes} onChange={(e) => handleMinutesChange(w.id, parseInt(e.target.value))} className="w-12 bg-transparent text-center text-[17px] font-semibold text-white outline-none appearance-none cursor-pointer">
                                                 <option value={0}>00</option><option value={15}>15</option><option value={30}>30</option><option value={45}>45</option>
                                             </select>
                                         </div>
                                     )}
-
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={() => setInfoModalWorker(w)}
-                                        className="hidden sm:flex !w-12 !h-12 bg-transparent text-[#71717a] hover:!bg-[#2c2c2e] hover:!text-white shrink-0"
-                                    >
-                                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
-                                    </Button>
-
                                     <Button
                                         variant={att.isPresent ? 'success' : 'danger'}
-                                        size="md"
                                         onClick={() => {
                                             if (att.isPresent && onRequireAbsenceReason) onRequireAbsenceReason(w);
                                             else toggleAttendance(w.id);
                                         }}
-                                        className={`flex-1 sm:flex-none sm:w-[150px] !h-12 text-[13px] font-black tracking-widest ${customAbsenceClasses}`}
+                                        className={`w-full sm:w-[130px] !h-[44px] !rounded-[14px] text-[14px] font-semibold tracking-wide transition-transform active:scale-95 ${customAbsenceClasses}`}
                                     >
                                         {statusText}
                                     </Button>
