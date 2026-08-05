@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import type { WorkerInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Button } from '@/components/ui/Button';
 
 // Импорты вкладок и модалок
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
@@ -28,9 +27,9 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
 
     return (
         <div className="flex justify-center w-full min-h-screen bg-black font-sans overflow-x-hidden pb-12 sm:pb-24">
-            <div className="w-full max-w-[1024px] p-4 sm:p-6 flex flex-col gap-6 animate-fade-in box-border">
+            {/* Уменьшили ширину контейнера и внутренние отступы для компактности */}
+            <div className="w-full max-w-[900px] px-3 sm:px-6 pt-4 sm:pt-6 flex flex-col gap-4 animate-fade-in box-border">
 
-                {/* 🧩 Чистые компоненты модалок вместо лапши кода */}
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -44,36 +43,49 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     onSelect={handleAbsenceReasonSelect}
                 />
 
-                {/* Шапка дашборда */}
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-2 pl-2">
-                    <h1 className="text-3xl sm:text-4xl m-0 text-white font-black tracking-tight">Панель бригадира</h1>
-                    <div className="flex w-full sm:w-auto gap-3">
-                        <Button variant="outline" size="md" className="flex-1 sm:flex-none text-[#eab308] border-[#eab308]/30 hover:border-[#eab308] bg-[#1c1c1e]" onClick={() => navigate('/director')}>
-                            АДМІН
-                        </Button>
-                        <Button variant="danger" size="md" className="flex-1 sm:flex-none !bg-red-500/10 !text-red-500 border border-red-500/20 hover:!bg-red-500/20" onClick={onLogout}>
-                            ВИЙТИ
-                        </Button>
+                {/* Шапка дашборда (Минимализм Apple) */}
+                <div className="flex justify-between items-center mb-1">
+                    <h1 className="text-[22px] sm:text-2xl m-0 text-white/90 font-semibold tracking-tight">
+                        Панель бригадира
+                    </h1>
+                    <div className="flex gap-2">
+                        <button
+                            onClick={() => navigate('/director')}
+                            className="px-3.5 py-1.5 bg-[#eab308]/15 text-[#eab308] border border-[#eab308]/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-[#eab308]/25 cursor-pointer"
+                        >
+                            Адмін
+                        </button>
+                        <button
+                            onClick={onLogout}
+                            className="px-3.5 py-1.5 bg-[#ff3b30]/15 text-[#ff3b30] border border-[#ff3b30]/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-[#ff3b30]/25 cursor-pointer"
+                        >
+                            Вийти
+                        </button>
                     </div>
                 </div>
 
-                <Button
-                    variant={state.shiftStatus === 'closed' ? 'danger' : 'success'}
-                    size="xl"
-                    className="w-full tracking-widest font-black !h-[64px]"
+                {/* Акцентная кнопка сохранения */}
+                <button
+                    className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-[#ff3b30] text-white' : 'bg-[#34c759] text-black hover:bg-[#28a745]'}`}
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
-                    {state.shiftStatus === 'closed' ? 'ПЕРЕЗАПИСАТИ ЗМІНУ' : '💾 ЗБЕРЕГТИ ЗМІНУ'}
-                </Button>
+                    {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : '💾 Зберегти зміну'}
+                </button>
 
-                {/* Переключатель вкладок */}
-                <div className="flex bg-[#1c1c1e] rounded-2xl p-1.5 border border-[#2c2c2e] shadow-inner mt-2">
-                    <Button variant={foremanStep === 'ATTENDANCE' ? 'secondary' : 'ghost'} onClick={() => setForemanStep('ATTENDANCE')} className={`flex-1 !h-12 text-[16px] font-black tracking-widest transition-all duration-200 ${foremanStep === 'ATTENDANCE' ? 'shadow-md border border-[#3a3a3c]' : 'text-[#8e8e93]'}`}>
-                        📋 ЯВКА
-                    </Button>
-                    <Button variant={foremanStep === 'WORK_LOGS' ? 'secondary' : 'ghost'} onClick={() => setForemanStep('WORK_LOGS')} className={`flex-1 !h-12 text-[16px] font-black tracking-widest transition-all duration-200 ${foremanStep === 'WORK_LOGS' ? 'shadow-md border border-[#3a3a3c]' : 'text-[#8e8e93]'}`}>
-                        ⚙️ ВИРОБІТОК
-                    </Button>
+                {/* Переключатель вкладок (iOS Segmented Control) */}
+                <div className="flex bg-[#1c1c1e] rounded-[16px] p-1 border border-white/5 shadow-inner mt-1">
+                    <button
+                        onClick={() => setForemanStep('ATTENDANCE')}
+                        className={`flex-1 h-[40px] text-[13px] font-semibold rounded-[12px] transition-all border-none cursor-pointer ${foremanStep === 'ATTENDANCE' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-[#a1a1aa]'}`}
+                    >
+                        📋 Явка
+                    </button>
+                    <button
+                        onClick={() => setForemanStep('WORK_LOGS')}
+                        className={`flex-1 h-[40px] text-[13px] font-semibold rounded-[12px] transition-all border-none cursor-pointer ${foremanStep === 'WORK_LOGS' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-[#a1a1aa]'}`}
+                    >
+                        ⚙️ Виробіток
+                    </button>
                 </div>
 
                 <div className="flex-grow flex flex-col w-full mt-2">
