@@ -161,7 +161,7 @@ export default function WorkLogsTab() {
                         <button
                             key={p.id}
                             onClick={() => setActivePeriod(p.id as any)}
-                            className={`flex-1 py-3.5 text-[15px] font-black rounded-xl border-none cursor-pointer transition-all duration-300 tracking-wide ${isActive ? `${p.bgClass} text-white shadow-md` : 'bg-transparent text-[#71717a] hover:text-[#a1a1aa]'}`}
+                            className={`flex-1 py-3.5 text-[15px] font-black rounded-xl border-none cursor-pointer transition-all duration-300 tracking-wide ${isActive ? `${p.bgActive} text-white shadow-md` : 'bg-transparent text-[#71717a] hover:text-[#a1a1aa]'}`}
                         >
                             {p.label}
                         </button>
