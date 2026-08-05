@@ -40,27 +40,29 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[999999] flex justify-center items-center p-4" onClick={() => setAbsenceModalOpen(false)}>
                         <div className="bg-[#1c1c1e] border border-[#2c2c2e] w-full max-w-[400px] p-8 rounded-[32px] shadow-2xl" onClick={e => e.stopPropagation()}>
                             <h2 className="text-white mb-2 text-2xl font-black tracking-wide text-center">Причина відсутності</h2>
-                            <p className="text-[#8e8e93] mb-8 text-[15px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
+                            <p className="text-[#8e8e93] mb-8 text-[16px] font-medium text-center truncate">{selectedWorkerForAbsence.full_name}</p>
 
                             <div className="flex flex-col gap-3">
                                 {ABSENCE_REASONS.map((r) => (
                                     <button
                                         key={r.id}
                                         onClick={() => handleAbsenceReasonSelect(r.id)}
-                                        className={`w-full min-h-[4rem] rounded-[20px] border-2 ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-lg tracking-wide transition-all active:scale-95 shadow-sm`}
+                                        className={`w-full min-h-[4rem] rounded-[20px] border-2 ${r.bgClass} ${r.textClass} ${r.borderClass} font-black text-[18px] tracking-wide transition-all active:scale-95 shadow-sm`}
                                     >
                                         {r.label}
                                     </button>
                                 ))}
                             </div>
 
-                            {/* 🔥 ВЕЛИКИЙ ВІДСТУП mt-8 (32px) ПЕРЕД КНОПКОЮ СКАСУВАТИ */}
-                            <button
-                                onClick={() => setAbsenceModalOpen(false)}
-                                className="mt-8 w-full bg-[#2c2c2e] text-[#a1a1aa] hover:text-white min-h-[4rem] rounded-[20px] font-black border-transparent text-lg transition-colors cursor-pointer active:scale-95"
-                            >
-                                СКАСУВАТИ
-                            </button>
+                            {/* 🔥 ЖИРНИЙ ВІДСТУП mt-8 ПЕРЕД КНОПКОЮ СКАСУВАТИ */}
+                            <div className="mt-8">
+                                <button
+                                    onClick={() => setAbsenceModalOpen(false)}
+                                    className="w-full bg-[#2c2c2e] text-[#a1a1aa] hover:text-white min-h-[4rem] rounded-[20px] font-black border-transparent text-[18px] transition-colors cursor-pointer active:scale-95"
+                                >
+                                    СКАСУВАТИ
+                                </button>
+                            </div>
                         </div>
                     </div>, document.body
                 )}
