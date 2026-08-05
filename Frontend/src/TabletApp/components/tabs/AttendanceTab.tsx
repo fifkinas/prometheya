@@ -17,7 +17,7 @@ const MACRO_CATS = [
     { key: 'MANAGEMENT', label: 'Керівництво', specs: ['director', 'super_admin', 'shift_supervisor', 'sub_admin', 'group_leader', 'hr'] },
     { key: 'SOLDERERS', label: 'Пайщики', specs: ['senior_solderer', 'solderer'] },
     { key: 'WELDERS', label: 'Сварщики', specs: ['senior_welder', 'welder'] },
-    { key: 'WORKERS', label: 'Інші', specs: [] } // Fallback
+    { key: 'WORKERS', label: 'Інші', specs: [] }
 ];
 
 const getMacroCategory = (spec: string) => {
@@ -27,7 +27,37 @@ const getMacroCategory = (spec: string) => {
     return 'WORKERS';
 };
 
-export default function AttendanceTab({ attendance, filteredWorkers, availableSpecs, toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, deleteWorker, onRequireAbsenceReason }: any) {
+// 🛡️ СТРОГАЯ ТИПИЗАЦИЯ
+export interface AttendanceRecord {
+    isPresent: boolean;
+    hours: number | string; // Строка нужна, когда пользователь стирает инпут (пустое поле)
+    minutes: number;
+    absence_reason: string | null;
+}
+
+interface AttendanceTabProps {
+    attendance: Record<number, AttendanceRecord>;
+    filteredWorkers: WorkerInfo[];
+    availableSpecs: string[];
+    toggleAttendance: (workerId: number) => void;
+    handleHoursChange: (workerId: number, value: string) => void;
+    handleHoursBlur: (workerId: number) => void;
+    handleMinutesChange: (workerId: number, value: number) => void;
+    deleteWorker: (workerId: number, confirmed?: boolean) => void;
+    onRequireAbsenceReason?: (worker: WorkerInfo) => void;
+}
+
+export default function AttendanceTab({
+                                          attendance,
+                                          filteredWorkers,
+                                          availableSpecs,
+                                          toggleAttendance,
+                                          handleHoursChange,
+                                          handleHoursBlur,
+                                          handleMinutesChange,
+                                          deleteWorker,
+                                          onRequireAbsenceReason
+                                      }: AttendanceTabProps) {
     const { showPresent, setShowPresent, showAbsent, setShowAbsent, activeFilters, toggleFilter, setFiltersBatch, searchQuery, setSearchQuery, infoModalWorker, setInfoModalWorker } = useForemanStore();
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
@@ -56,14 +86,12 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
     return (
         <div className="w-full flex flex-col lg:flex-row gap-6 items-start animate-fade-in">
-
             <AdvancedFiltersModal isOpen={showAdvancedFilters} onClose={() => setShowAdvancedFilters(false)} availableSpecs={availableSpecs} activeFilters={activeFilters} toggleFilter={toggleFilter} />
             <WorkerInfoModal worker={infoModalWorker} onClose={() => setInfoModalWorker(null)} onDelete={(id) => { deleteWorker(id, true); setInfoModalWorker(null); }} />
 
             {/* ЛІВА КОЛОНКА (ФІЛЬТРИ) */}
             <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
-
-                {/* Статус (Зроблено більшим) */}
+                {/* Статус */}
                 <div className="flex flex-col gap-2">
                     <span className="text-[#8e8e93] text-[11px] font-bold uppercase tracking-widest pl-1">Статус</span>
                     <div className="flex bg-black/50 p-1.5 rounded-[16px] border border-white/5">
@@ -76,7 +104,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                     </div>
                 </div>
 
-                {/* Групи (Зроблено компактними чіпами) */}
+                {/* Групи */}
                 <div className="flex flex-col gap-2">
                     <span className="text-[#8e8e93] text-[11px] font-bold uppercase tracking-widest pl-1">Групи посад</span>
                     <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto scrollbar-hide pb-1">
@@ -98,8 +126,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
             {/* ПРАВА КОЛОНКА (СПИСОК) */}
             <div className="flex-1 min-w-0 flex flex-col gap-4 w-full">
-
-                {/* ПОШУК (Фікс іконки) */}
+                {/* ПОШУК */}
                 <div className="sticky top-0 z-10 bg-black/90 backdrop-blur-md pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">
                         <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
@@ -114,7 +141,7 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                     </div>
                 </div>
 
-                {/* СПИСОК (Компактний) */}
+                {/* СПИСОК */}
                 <div className="flex flex-col gap-2.5 pb-12">
                     {filteredWorkers.length === 0 && (
                         <div className="text-center py-10 text-[#71717a] font-bold uppercase tracking-widest text-sm bg-[#1c1c1e] rounded-[16px] border border-dashed border-white/10">
@@ -140,8 +167,6 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
 
                         return (
                             <div key={w.id} className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:px-4 rounded-[16px] transition-all duration-200 border shadow-sm ${att.isPresent ? 'bg-[#1c1c1e] border-white/5' : 'bg-[#1c1c1e]/40 border-[#ff3b30]/20'}`}>
-
-                                {/* Інфо та ПІБ (Іконка зліва дає ідеальний відступ) */}
                                 <div className="flex items-center gap-3 w-full sm:w-auto">
                                     <button onClick={() => setInfoModalWorker(w)} className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/10 text-[#a1a1aa] flex items-center justify-center shrink-0 border-none cursor-pointer transition-colors text-[13px]">
                                         ℹ️
@@ -156,7 +181,6 @@ export default function AttendanceTab({ attendance, filteredWorkers, availableSp
                                     </div>
                                 </div>
 
-                                {/* Управління (Час та Кнопка) */}
                                 <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-3 sm:mt-0 pl-11 sm:pl-0">
                                     {att.isPresent && (
                                         <div className="flex items-center justify-center bg-black/40 rounded-[12px] px-2.5 h-[36px] border border-white/5 focus-within:border-[#34c759] transition-colors">
