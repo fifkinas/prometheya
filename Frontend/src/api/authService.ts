@@ -1,6 +1,7 @@
+// src/api/authService.ts
 import { api } from '@/api/client';
 
-// 🔥 Жорстко описуємо, що саме нам повертає бекенд
+// 🔥 Жорстко описуємо структуру відповіді
 export interface AuthResponse {
   status: string;
   worker_id?: string;
@@ -13,7 +14,6 @@ export interface AuthResponse {
 
 export const authApi = {
   checkSession: async (sessionId: string) => {
-    // Вказуємо <AuthResponse>, щоб TypeScript знав структуру даних
     return api.get<AuthResponse>(`/api/v1/auth/check?session_id=${sessionId}`);
   },
 

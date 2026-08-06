@@ -1,23 +1,18 @@
+// src/features/auth/hooks/useWorkerAuth.ts
 import { useEffect } from 'react';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 
 export function useWorkerAuth(sessionId: string | null) {
-    // Достаем функцию обновления глобального стейта
     const setAuthData = useAuthStore(state => state.setAuthData);
-
-    // Получаем данные из глобального стейта (чтобы вернуть их компонентам)
     const { workerCode, workerName, role } = useAuthStore();
 
-    // 1. Автоматический запрос проверки сессии через React Query
     const { data: sessionData, isLoading: isCheckingSession, isError: isSessionError } = useSessionQuery(sessionId || '');
 
-    // 2. Мутации
     const loginMutation = useLoginMutation();
     const registerMutation = useRegisterMutation();
 
-    // Синхронизируем успешный ответ сессии с глобальным Zustand-стором
     useEffect(() => {
         if (sessionData?.status === 'success') {
             setAuthData({
@@ -44,6 +39,10 @@ export function useWorkerAuth(sessionId: string | null) {
                     } else {
                         alert(data.detail || data.message || 'Співробітника не знайдено');
                     }
+                },
+                // 🔥 ФІКС: Тепер UI не буде "зависати" при невірному номері!
+                onError: (error: any) => {
+                    alert(`❌ Помилка входу: ${error.message || 'Сервер не відповідає'}`);
                 }
             }
         );
@@ -64,12 +63,15 @@ export function useWorkerAuth(sessionId: string | null) {
                     } else {
                         alert(`❌ ${data.detail || data.message || 'Помилка сервера'}`);
                     }
+                },
+                // 🔥 ФІКС: Виводимо помилку валідації реєстрації
+                onError: (error: any) => {
+                    alert(`❌ Помилка реєстрації: ${error.message || 'Сервер не відповідає'}`);
                 }
             }
         );
     };
 
-    // 🔥 ЖОРСТКА ЛОГІКА СТАТУСУ: Пускаємо ТІЛЬКИ якщо є реальний код співробітника
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
 
     if (isCheckingSession) {
