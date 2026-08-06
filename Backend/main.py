@@ -40,7 +40,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Prometheya API", lifespan=lifespan)
 
-# 🔥 Глобальний обробник помилок (Щоб сервер ніколи не падав 500-ю з білим екраном)
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error(f"Необроблена помилка сервера: {exc}", exc_info=True)

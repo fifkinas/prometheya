@@ -19,9 +19,6 @@ from core.redis_client import redis_client
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# ==========================================
-# ДОПОМІЖНІ ФУНКЦІЇ
-# ==========================================
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]:
     stmt = select(Worker).where(Worker.is_hidden == False)
     management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
@@ -39,11 +36,8 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]
         stmt = stmt.where(Worker.specialization == "solderer")
 
     result = await db.execute(stmt)
-    return result.scalars().all()
+    return list(result.scalars().all())
 
-# ==========================================
-# АВТОРИЗАЦІЯ БРИГАДИРА (REDIS STATE)
-# ==========================================
 async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSession, background_tasks) -> str:
     res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
     foreman = res.scalar_one_or_none()
@@ -55,7 +49,7 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
-    # 1. Перевірка блокування
+    # 1. Перевірка блокування у Redis
     is_locked = await redis_client.get(f"lockout:{foreman.id}")
     if is_locked:
         raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!")
@@ -64,7 +58,7 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     rate_key = f"rate:{foreman.id}"
     attempts = await redis_client.incr(rate_key)
     if attempts == 1:
-        await redis_client.expire(rate_key, 1800)  # 30 хвилин вікно
+        await redis_client.expire(rate_key, 1800)
     elif attempts > 5:
         raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
 
@@ -116,9 +110,6 @@ async def confirm_session(session_id: str):
     await redis_client.setex(f"auth_session:{session_id}", 3600, json.dumps(session))
     return True
 
-# ==========================================
-# УПРАВЛІННЯ ЗМІНОЮ (АСИНХРОННО)
-# ==========================================
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     foreman = res.scalar_one_or_none()
@@ -209,7 +200,7 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     other_admins = res_a.scalars().all()
 
     if other_admins and foreman:
-        background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)
+        background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, list(other_admins))
 
 async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
@@ -321,6 +312,6 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
 
     res_a = await db.execute(select(Worker).where(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.id != foreman.id, Worker.tg_chat_id.isnot(None)))
     other_admins = res_a.scalars().all()
-    if other_admins: background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, other_admins)
+    if other_admins: background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, list(other_admins))
 
     return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}

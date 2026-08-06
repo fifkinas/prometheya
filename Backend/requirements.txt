@@ -16,3 +16,4 @@ google-auth-oauthlib
 apscheduler>=3.10.0
 pyserial
 gTTS>=2.3.2
+redis>=5.0.0
