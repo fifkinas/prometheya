@@ -1,20 +1,18 @@
-# services/stats_service.py
 from fastapi import HTTPException
 from datetime import datetime, timedelta
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from database.models import PrintLog, Worker
 from core.security import Permission, ROLE_PERMISSIONS
 
-def get_worker_stats_data(target_worker_code: str, db: Session, current_user: Worker) -> dict:
+async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, current_user: Worker) -> dict:
     if current_user.unique_code != target_worker_code:
         user_permissions = ROLE_PERMISSIONS.get(current_user.system_role, [])
         if Permission.VIEW_ALL_LOGS not in user_permissions:
-            raise HTTPException(
-                status_code=403,
-                detail="Відмова в доступі. Немає прав для перегляду чужої статистики."
-            )
+            raise HTTPException(status_code=403, detail="Відмова в доступі.")
 
-    target_worker = db.query(Worker).filter(Worker.unique_code == target_worker_code).first()
+    res = await db.execute(select(Worker).where(Worker.unique_code == target_worker_code))
+    target_worker = res.scalar_one_or_none()
     if not target_worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
@@ -22,10 +20,11 @@ def get_worker_stats_data(target_worker_code: str, db: Session, current_user: Wo
     seven_days_ago = seven_days_ago.replace(hour=0, minute=0, second=0, microsecond=0)
     today_date = datetime.now().date()
 
-    logs = db.query(PrintLog.timestamp, PrintLog.amount).filter(
-        PrintLog.worker_id == target_worker.id,
-        PrintLog.timestamp >= seven_days_ago
-    ).all()
+    logs_res = await db.execute(
+        select(PrintLog.timestamp, PrintLog.amount)
+        .where(PrintLog.worker_id == target_worker.id, PrintLog.timestamp >= seven_days_ago)
+    )
+    logs = logs_res.all()
 
     daily_totals = {}
     for timestamp, amount in logs:
@@ -34,9 +33,7 @@ def get_worker_stats_data(target_worker_code: str, db: Session, current_user: Wo
             daily_totals[d] = daily_totals.get(d, 0) + amount
 
     today_total = daily_totals.get(today_date, 0)
-
-    past_dates = [d for d in daily_totals.keys() if d < today_date]
-    past_dates.sort(reverse=True)
+    past_dates = sorted([d for d in daily_totals.keys() if d < today_date], reverse=True)
     last_active_total = daily_totals[past_dates[0]] if past_dates else None
 
     week_totals = list(daily_totals.values())
@@ -54,15 +51,9 @@ def get_worker_stats_data(target_worker_code: str, db: Session, current_user: Wo
     elif today_total > 0 and (week_avg == "-" or week_avg == 0):
         trend_week = 100
 
-    display_today = today_total if today_total > 0 else "-"
-    display_last_active = last_active_total if last_active_total is not None and last_active_total > 0 else "-"
-
     return {
-        "today": display_today,
-        "last_active": display_last_active,
+        "today": today_total if today_total > 0 else "-",
+        "last_active": last_active_total if last_active_total is not None and last_active_total > 0 else "-",
         "week_avg": week_avg,
-        "trends": {
-            "vs_last_active": trend_yesterday,
-            "vs_week_avg": trend_week
-        }
+        "trends": {"vs_last_active": trend_yesterday, "vs_week_avg": trend_week}
     }

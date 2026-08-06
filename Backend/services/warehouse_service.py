@@ -1,35 +1,32 @@
-# services/warehouse_service.py
 from fastapi import HTTPException, BackgroundTasks
-from sqlalchemy.orm import Session
-
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from database.models import Material, MaterialTransaction, BatterySpec, Worker
 from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
 from services.telegram_service import send_warehouse_confirmation
 
-def get_all_materials(db: Session):
-    """Повертає список всіх матеріалів на складі."""
-    return db.query(Material).all()
+async def get_all_materials(db: AsyncSession):
+    res = await db.execute(select(Material))
+    return res.scalars().all()
 
-def create_new_material(db: Session, data: MaterialCreate):
-    """Створює новий матеріал."""
-    existing = db.query(Material).filter(Material.name == data.name).first()
-    if existing:
+async def create_new_material(db: AsyncSession, data: MaterialCreate):
+    res = await db.execute(select(Material).where(Material.name == data.name))
+    if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
 
     new_mat = Material(name=data.name, unit=data.unit, current_stock=data.initial_stock)
     db.add(new_mat)
-    db.commit()
-    db.refresh(new_mat)
+    await db.commit()
+    await db.refresh(new_mat)
     return new_mat
 
-def process_transaction(db: Session, data: MaterialTxCreate, background_tasks: BackgroundTasks) -> float:
-    """Обробляє прихід/розхід матеріалу та смикає Телеграм-сповіщення."""
-    mat = db.query(Material).filter(Material.id == data.material_id).first()
+async def process_transaction(db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks) -> float:
+    res = await db.execute(select(Material).where(Material.id == data.material_id))
+    mat = res.scalar_one_or_none()
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
 
     mat.current_stock += data.amount
-
     tx = MaterialTransaction(
         material_id=data.material_id,
         amount=data.amount,
@@ -37,30 +34,24 @@ def process_transaction(db: Session, data: MaterialTxCreate, background_tasks: B
         comment=data.comment
     )
     db.add(tx)
-    db.commit()
-    db.refresh(tx)
+    await db.commit()
+    await db.refresh(tx)
 
-    # МАГІЯ ТЕЛЕГРАМУ: Якщо це видача і вказано бригадира
     if data.tx_type == 'OUT' and data.target_foreman_id:
-        foreman = db.query(Worker).filter(Worker.id == data.target_foreman_id).first()
+        f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))
+        foreman = f_res.scalar_one_or_none()
         if foreman and foreman.tg_chat_id:
-            # Беремо abs(amount), бо при OUT воно від'ємне
-            background_tasks.add_task(
-                send_warehouse_confirmation,
-                foreman.tg_chat_id,
-                tx.id,
-                mat.name,
-                abs(data.amount)
-            )
+            background_tasks.add_task(send_warehouse_confirmation, foreman.tg_chat_id, tx.id, mat.name, abs(data.amount))
 
     return mat.current_stock
 
-def get_all_specs(db: Session) -> list[dict]:
-    """Формує список специфікацій (BOM)."""
-    specs = db.query(BatterySpec).all()
+async def get_all_specs(db: AsyncSession) -> list[dict]:
+    res = await db.execute(select(BatterySpec))
+    specs = res.scalars().all()
     result = []
     for spec in specs:
-        mat = db.query(Material).filter(Material.id == spec.material_id).first()
+        m_res = await db.execute(select(Material).where(Material.id == spec.material_id))
+        mat = m_res.scalar_one_or_none()
         result.append({
             "id": spec.id,
             "battery_name": spec.battery_name,
@@ -70,31 +61,23 @@ def get_all_specs(db: Session) -> list[dict]:
         })
     return result
 
-def create_or_update_spec(db: Session, data: BatterySpecCreate):
-    """Створює або оновлює специфікацію для батареї."""
-    existing = db.query(BatterySpec).filter(
-        BatterySpec.battery_name == data.battery_name,
-        BatterySpec.material_id == data.material_id
-    ).first()
+async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
+    res = await db.execute(select(BatterySpec).where(BatterySpec.battery_name == data.battery_name, BatterySpec.material_id == data.material_id))
+    existing = res.scalar_one_or_none()
 
     if existing:
         existing.quantity_per_unit = data.quantity_per_unit
     else:
-        spec = BatterySpec(
-            battery_name=data.battery_name,
-            material_id=data.material_id,
-            quantity_per_unit=data.quantity_per_unit
-        )
+        spec = BatterySpec(battery_name=data.battery_name, material_id=data.material_id, quantity_per_unit=data.quantity_per_unit)
         db.add(spec)
+    await db.commit()
 
-    db.commit()
-
-def update_material_info(db: Session, material_id: int, data):
-    """Оновлює назву або одиниці виміру матеріалу."""
-    mat = db.query(Material).filter(Material.id == material_id).first()
+async def update_material_info(db: AsyncSession, material_id: int, data):
+    res = await db.execute(select(Material).where(Material.id == material_id))
+    mat = res.scalar_one_or_none()
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
 
     mat.name = data.name
     mat.unit = data.unit
-    db.commit()
+    await db.commit()
