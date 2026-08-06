@@ -1,3 +1,4 @@
+# services/scheduler_service.py
 import asyncio
 import os
 import io
@@ -8,13 +9,14 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from database.config import SessionLocal
+from database.config import AsyncSessionLocal
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
+from sqlalchemy.future import select
+from sqlalchemy import func, case, delete
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
 from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
 from services.gdrive_service import upload_excel_to_drive
-from sqlalchemy import func, case
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -43,24 +45,20 @@ async def _notify_foremen(chat_ids: set, text: str, document: Optional[tuple] = 
 # 🔥 ТІЛЬКИ ОДНЕ НАГАДУВАННЯ (17:30) ТИМ, У КОГО ЧЕРНЕТКА
 async def draft_reminder_to_foremen():
     """17:30 - Нагадування ТІЛЬКИ для тих, у кого є активна чернетка (draft)"""
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         try:
             target_date = date.today()
 
-            draft_shifts = db.query(Shift).filter(
-                Shift.date == target_date,
-                Shift.status == "draft"
-            ).all()
+            res_shifts = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status == "draft"))
+            draft_shifts = res_shifts.scalars().all()
 
             if not draft_shifts:
                 return # Нікого не турбуємо, якщо чернеток немає
 
             foreman_ids = [s.foreman_id for s in draft_shifts]
 
-            draft_foremen = db.query(Worker).filter(
-                Worker.id.in_(foreman_ids),
-                Worker.tg_chat_id.isnot(None)
-            ).all()
+            res_workers = await db.execute(select(Worker).where(Worker.id.in_(foreman_ids), Worker.tg_chat_id.isnot(None)))
+            draft_foremen = res_workers.scalars().all()
 
             if not draft_foremen:
                 return
@@ -78,19 +76,23 @@ async def check_and_spam_conflicts():
     if now.hour != 17:
         return
 
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         try:
             target_date = now.date()
-            closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
+            res_shifts = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status == "closed"))
+            closed_shifts = res_shifts.scalars().all()
             if len(closed_shifts) < 2:
                 return
 
             shift_ids = [s.id for s in closed_shifts]
             foreman_ids = [s.foreman_id for s in closed_shifts]
-            foremen = db.query(Worker).filter(Worker.id.in_(foreman_ids)).all()
+
+            res_foremen = await db.execute(select(Worker).where(Worker.id.in_(foreman_ids)))
+            foremen = res_foremen.scalars().all()
             foreman_dict = {f.id: f.full_name for f in foremen}
 
-            attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+            res_att = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
+            attendances = res_att.all()
 
             worker_records = {}
             for att, worker in attendances:
@@ -105,6 +107,7 @@ async def check_and_spam_conflicts():
                     'is_present': att.is_present,
                     'hours': att.hours,
                     'minutes': minutes,
+                    'absence_reason': getattr(att, "absence_reason", None),
                     'foreman_name': foreman_dict.get(shift.foreman_id, "Невідомий бригадир")
                 }
 
@@ -118,12 +121,12 @@ async def check_and_spam_conflicts():
                     if mark['is_present']:
                         unique_marks.add((True, mark['hours'], mark['minutes'], None))
                     else:
-                        unique_marks.add((False, 0, 0, mark.get('absence_reason')))
+                        unique_marks.add((False, 0, 0, mark['absence_reason']))
 
                 if len(unique_marks) > 1:
                     variants = {}
                     for mark in marks:
-                        val = (mark['is_present'], mark['hours'], mark['minutes'], mark.get('absence_reason'))
+                        val = (mark['is_present'], mark['hours'], mark['minutes'], mark['absence_reason'])
                         if val not in variants:
                             variants[val] = []
                         variants[val].append(mark['foreman_name'])
@@ -142,7 +145,8 @@ async def check_and_spam_conflicts():
                         involved_foreman_ids.update(data['marks'].keys())
 
             if conflict_messages:
-                foremen_to_notify = db.query(Worker).filter(Worker.id.in_(involved_foreman_ids)).all()
+                res_warn = await db.execute(select(Worker).where(Worker.id.in_(involved_foreman_ids)))
+                foremen_to_notify = res_warn.scalars().all()
                 chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
                 chunk_size = 15
                 for i in range(0, len(conflict_messages), chunk_size):
@@ -156,14 +160,16 @@ async def check_and_spam_conflicts():
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка детектора конфліктів: {e}")
 
 async def execute_export_for_date(target_date: date, is_catchup: bool = False):
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         try:
-            closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status == "closed").all()
+            res_shifts = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status == "closed"))
+            closed_shifts = res_shifts.scalars().all()
             if not closed_shifts:
                 return
 
             shift_ids = [s.id for s in closed_shifts]
-            attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+            res_att = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
+            attendances = res_att.all()
             shift_time_map = {s.id: s.submitted_at or datetime.min for s in closed_shifts}
 
             worker_attendances = {}
@@ -174,7 +180,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "is_present": att.is_present,
                     "hours": att.hours,
                     "minutes": getattr(att, "minutes", 0),
-                    "absence_reason": getattr(att, "absence_reason", None), # 🔥 ДОДАНО
+                    "absence_reason": getattr(att, "absence_reason", None),
                     "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
                 })
 
@@ -189,7 +195,6 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     if r["is_present"]:
                         unique_records.add((True, r["hours"], r["minutes"], None))
                     else:
-                        # 🔥 ФІКС АВТОЗЛИТТЯ: Враховуємо причину
                         unique_records.add((False, 0, 0, r.get("absence_reason")))
 
                 if len(unique_records) > 1: conflict_flag = True
@@ -197,7 +202,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 records.sort(key=lambda x: x["submitted_at"], reverse=True)
                 latest_record = records[0]
                 final_is_present = latest_record["is_present"]
-                final_absence_reason = latest_record.get("absence_reason") # 🔥 ДОДАНО
+                final_absence_reason = latest_record.get("absence_reason")
 
                 if final_is_present:
                     present_records = [r for r in records if r["is_present"]]
@@ -212,9 +217,11 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     final_hours = 0
                     final_minutes = 0
 
-                consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason} # 🔥 ДОДАНО
+                consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason}
 
-            work_logs = db.query(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).filter(WorkLog.shift_id.in_(shift_ids)).all()
+            res_logs = await db.execute(select(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).where(WorkLog.shift_id.in_(shift_ids)))
+            work_logs = res_logs.all()
+
             consolidated_logs = {}
             for log, worker, order in work_logs:
                 task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
@@ -242,7 +249,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 att_data.append({
                     "Працівник": data["Працівник"],
                     "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-                    "Явка": presence_status, # 🔥 ТУТ
+                    "Явка": presence_status,
                     "Відпрацьований час": time_str
                 })
 
@@ -264,24 +271,22 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             if GDRIVE_FOLDER_ID:
                 drive_link = await asyncio.to_thread(upload_excel_to_drive, io.BytesIO(output_buffer.getvalue()), file_name, GDRIVE_FOLDER_ID)
 
-            # 2. 🔥 Завантажуємо КОРПОРАТИВНИЙ ЗВІТ ВИРОБІТКУ (нова папка)
             worklog_drive_link = None
-            # Генеруємо звіт виробітку тільки якщо є реальні дані (log_data не порожній)
             if log_data and GDRIVE_WORKLOG_FOLDER_ID:
                 worklog_buffer = generate_corporate_worklog_buffer(log_data, target_date=target_date, foreman_name="Об'єднаний звіт")
                 worklog_filename = f"Виробіток_Цеху_{target_date}.xlsx"
                 worklog_drive_link = await asyncio.to_thread(upload_excel_to_drive, io.BytesIO(worklog_buffer.getvalue()), worklog_filename, GDRIVE_WORKLOG_FOLDER_ID)
 
-            admins = db.query(Worker).filter(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.tg_chat_id.isnot(None)).all()
+            res_admins = await db.execute(select(Worker).where(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.tg_chat_id.isnot(None)))
+            admins = res_admins.scalars().all()
             chat_ids = {a.tg_chat_id for a in admins}
 
             conflict_warn = "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала статус із <b>найсвіжішого звіту</b>, застосувавши мінімальні відмічені години." if conflict_flag else ""
             catchup_warn = "🔄 <b>ВІДНОВЛЕННЯ ДАНИХ:</b> Це пропущений звіт, який не був вивантажений раніше.\n\n" if is_catchup else ""
 
             for s in closed_shifts: s.status = "exported"
-            db.commit()
+            await db.commit()
 
-            # 3. 🔥 Відправляємо красиве повідомлення в Telegram з двома посиланнями
             if drive_link or worklog_drive_link:
                 msg = f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальні звіти за {target_date} вивантажено на Google Drive:{conflict_warn}\n"
 
@@ -303,45 +308,46 @@ async def scheduled_daily_export():
 
 async def catch_up_missed_exports():
     await asyncio.sleep(15)
-    with SessionLocal() as db:
-        unexported_dates = db.query(Shift.date).filter(Shift.status == "closed").distinct().all()
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(Shift.date).where(Shift.status == "closed").distinct())
+        unexported_dates = res.all()
         now = datetime.now(KYIV_TZ)
         for (d,) in unexported_dates:
             if d == now.date() and now.hour < 18: continue
             await execute_export_for_date(d, is_catchup=True)
 
 async def cleanup_old_shifts():
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         cutoff_date = date.today() - timedelta(days=60)
-        db.query(Shift).filter(Shift.date <= cutoff_date).delete()
-        db.commit()
+        await db.execute(delete(Shift).where(Shift.date <= cutoff_date))
+        await db.commit()
 
 async def analyze_stock_and_predict():
     """🤖 AI-Аналітика: Рахує, на скільки днів вистачить матеріалів, і попереджає Директора."""
     from database.models import Material, MaterialTransaction
     from sqlalchemy import func
 
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         try:
-            materials = db.query(Material).all()
+            res_mat = await db.execute(select(Material))
+            materials = res_mat.scalars().all()
             if not materials: return
 
             alerts = []
-            for mat in materials:
-                # Рахуємо витрати за останні 7 днів
-                seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
-                usage = db.query(func.sum(MaterialTransaction.amount)).filter(
-                    MaterialTransaction.material_id == mat.id,
-                    MaterialTransaction.amount < 0, # Беремо тільки витрати (від'ємні значення)
-                    MaterialTransaction.timestamp >= seven_days_ago
-                ).scalar() or 0
+            seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
 
+            for mat in materials:
+                res_usage = await db.execute(select(func.sum(MaterialTransaction.amount)).where(
+                    MaterialTransaction.material_id == mat.id,
+                    MaterialTransaction.amount < 0,
+                    MaterialTransaction.timestamp >= seven_days_ago
+                ))
+                usage = res_usage.scalar() or 0
                 usage = abs(usage)
-                avg_daily_usage = usage / 7.0 # Швидкість спалювання матеріалу в день
+                avg_daily_usage = usage / 7.0
 
                 if avg_daily_usage > 0:
                     days_left = mat.current_stock / avg_daily_usage
-                    # Якщо матеріалу вистачить менше ніж на 3 дні — б'ємо на сполох
                     if days_left <= 3.0:
                         alerts.append(
                             f"⚠️ <b>{mat.name}</b>: Залишок {mat.current_stock:.1f} {mat.unit}.\n"
@@ -351,8 +357,8 @@ async def analyze_stock_and_predict():
                     alerts.append(f"🚨 <b>{mat.name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
 
             if alerts:
-                # Знаходимо директорів (super_admin)
-                directors = db.query(Worker).filter(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)).all()
+                res_dir = await db.execute(select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)))
+                directors = res_dir.scalars().all()
                 chat_ids = {d.tg_chat_id for d in directors}
 
                 msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
@@ -364,8 +370,6 @@ async def analyze_stock_and_predict():
         except Exception as e:
             logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
 
-import subprocess
-
 async def auto_backup_database():
     """Автоматичний бекап PostgreSQL о 04:00"""
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
@@ -375,13 +379,10 @@ async def auto_backup_database():
             logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
             return
 
-        # 1. Формуємо імена та шляхи
         date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
         file_name = f"prometheya_db_backup_{date_str}.sql"
         dump_path = f"/tmp/{file_name}"
 
-        # 2. Робимо дамп через системний виклик pg_dump
-        # Прапорець -c додає команди очищення таблиць перед їхнім створенням при відновленні
         process = await asyncio.create_subprocess_shell(
             f"pg_dump {db_url} -c -f {dump_path}",
             stdout=asyncio.subprocess.PIPE,
@@ -393,25 +394,19 @@ async def auto_backup_database():
             logger.error(f"[BACKUP ERROR] Помилка pg_dump: {stderr.decode()}")
             return
 
-        # 3. Читаємо створений файл у буфер
         with open(dump_path, 'rb') as f:
             file_buffer = io.BytesIO(f.read())
 
-        # 4. Відправляємо на Google Drive
         from services.gdrive_service import upload_backup_to_drive
         link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_FOLDER_ID)
 
-        # 5. Прибираємо локальний файл, щоб не забивати диск сервера
         if os.path.exists(dump_path):
             os.remove(dump_path)
 
-        # 6. Сповіщаємо Директора (тільки супер-адмінів)
         if link:
-            with SessionLocal() as db:
-                admins = db.query(Worker).filter(
-                    Worker.system_role == "super_admin",
-                    Worker.tg_chat_id.isnot(None)
-                ).all()
+            async with AsyncSessionLocal() as db:
+                res_adm = await db.execute(select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)))
+                admins = res_adm.scalars().all()
                 chat_ids = {a.tg_chat_id for a in admins}
 
                 await _notify_foremen(
@@ -425,23 +420,24 @@ async def auto_backup_database():
 async def weekly_defect_report():
     """Аналітика браку: відправляється щоп'ятниці о 18:30"""
     logger.info("[АНАЛІТИКА] Запуск щотижневого аналізу браку...")
-    with SessionLocal() as db:
+    async with AsyncSessionLocal() as db:
         try:
-            # Беремо всі зміни за останні 7 днів
             seven_days_ago = date.today() - timedelta(days=7)
 
-            # Рахуємо хороші деталі та брак по кожному працівнику
-            stats = db.query(
-                Worker.full_name,
-                func.sum(case((WorkLog.is_defect == False, WorkLog.amount), else_=0)).label('good'),
-                func.sum(case((WorkLog.is_defect == True, WorkLog.amount), else_=0)).label('bad')
-            ).join(
-                WorkLog, Worker.id == WorkLog.worker_id
-            ).join(
-                Shift, WorkLog.shift_id == Shift.id
-            ).filter(
-                Shift.date >= seven_days_ago
-            ).group_by(Worker.id).all()
+            res_stats = await db.execute(
+                select(
+                    Worker.full_name,
+                    func.sum(case((WorkLog.is_defect == False, WorkLog.amount), else_=0)).label('good'),
+                    func.sum(case((WorkLog.is_defect == True, WorkLog.amount), else_=0)).label('bad')
+                ).join(
+                    WorkLog, Worker.id == WorkLog.worker_id
+                ).join(
+                    Shift, WorkLog.shift_id == Shift.id
+                ).where(
+                    Shift.date >= seven_days_ago
+                ).group_by(Worker.id)
+            )
+            stats = res_stats.all()
 
             alerts = []
             for full_name, good, bad in stats:
@@ -451,18 +447,16 @@ async def weekly_defect_report():
 
                 if total > 0:
                     defect_rate = (bad / total) * 100
-                    # Якщо браку більше 5% — додаємо у "чорний список"
                     if defect_rate >= 5.0 and bad > 0:
                         alerts.append(f"⚠️ <b>{full_name}</b>: {defect_rate:.1f}% браку ({bad} шт. зіпсовано)")
 
-            # Якщо є порушники, відправляємо звіт
             if alerts:
                 msg = "📉 <b>ЩОТИЖНЕВА АНАЛІТИКА БРАКУ</b>\n\nСпівробітники з найвищим відсотком браку за тиждень:\n\n"
                 msg += "\n".join(alerts)
                 msg += "\n\n<i>Зверніть увагу на ці показники при нарахуванні премій.</i>"
 
-                # Відправляємо тільки Директору (super_admin)
-                admins = db.query(Worker).filter(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)).all()
+                res_adm = await db.execute(select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)))
+                admins = res_adm.scalars().all()
                 chat_ids = {a.tg_chat_id for a in admins}
                 await _notify_foremen(chat_ids, msg)
 
@@ -470,7 +464,6 @@ async def weekly_defect_report():
             logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}")
 
 def start_scheduler():
-    # 🔥 ОСЬ ВАШ ПЛАНУВАЛЬНИК: тільки 17:30, спам про конфлікти та експорт о 18:00
     scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
     scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
     scheduler.add_job(scheduled_daily_export, CronTrigger(hour=17, minute=40))

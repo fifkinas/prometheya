@@ -1,36 +1,32 @@
+# core/crud.py
 import logging
-from sqlalchemy import select, or_, func
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy import or_, func
 from sqlalchemy.exc import SQLAlchemyError
 
 from database.models import Worker, PrintLog
 
 logger = logging.getLogger("db_crud")
 
-def get_next_worker_code(db: Session) -> str:
-    """
-    Генерує наступний унікальний код, ЗАПОВНЮЮЧИ ПРОГАЛИНИ.
-    Шукає найменше вільне число від 1 і вище.
-    """
+async def get_next_worker_code(db: AsyncSession) -> str:
     try:
-        # Отримуємо всі існуючі коди
-        existing_codes = db.query(Worker.unique_code).all()
+        res = await db.execute(select(Worker.unique_code))
+        existing_codes = res.scalars().all()
 
         numeric_codes = []
-        for code_tuple in existing_codes:
-            code_str = code_tuple[0]
+        for code_str in existing_codes:
             if code_str and code_str.isdigit():
                 numeric_codes.append(int(code_str))
 
         numeric_codes.sort()
 
-        # Шукаємо першу вільну дірку, починаючи з 1
         next_code = 1
         for code in numeric_codes:
             if code == next_code:
                 next_code += 1
             elif code > next_code:
-                break # Знайшли прогалину!
+                break
 
         return f"{next_code:03d}"
 
@@ -38,8 +34,9 @@ def get_next_worker_code(db: Session) -> str:
         logger.error(f"[БАЗА ДАНИХ] Помилка генерації нового коду співробітника: {e}")
         raise
 
-def create_print_log(db: Session, worker_code: str, role: str, amount: int) -> tuple[Worker | None, PrintLog | None]:
-    worker = db.scalar(select(Worker).where(Worker.unique_code == worker_code))
+async def create_print_log(db: AsyncSession, worker_code: str, role: str, amount: int) -> tuple[Worker | None, PrintLog | None]:
+    res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
+    worker = res.scalar_one_or_none()
 
     if not worker:
         return None, None
@@ -48,25 +45,20 @@ def create_print_log(db: Session, worker_code: str, role: str, amount: int) -> t
     db.add(new_log)
 
     try:
-        db.commit()
-        db.refresh(new_log)
+        await db.commit()
+        await db.refresh(new_log)
         return worker, new_log
     except SQLAlchemyError as e:
-        db.rollback()
+        await db.rollback()
         logger.error(f"[БАЗА ДАНИХ] Помилка при збереженні логу: {e}")
         return None, None
 
-def get_worker_by_contact(db: Session, contact_info: str) -> Worker | None:
+async def get_worker_by_contact(db: AsyncSession, contact_info: str) -> Worker | None:
     stmt = select(Worker).where(
         or_(
             Worker.phone == contact_info,
             Worker.email == contact_info
         )
     )
-    return db.scalar(stmt)
-
-def get_logs_for_export(db: Session):
-    return db.query(PrintLog, Worker).outerjoin(Worker, PrintLog.worker_id == Worker.id).yield_per(1000)
-
-def get_workers_for_export(db: Session):
-    return db.query(Worker).yield_per(100)
+    res = await db.execute(stmt)
+    return res.scalar_one_or_none()
