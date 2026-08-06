@@ -114,13 +114,13 @@ The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api
 
 These are present in the current code; don't assume they're your change breaking things.
 
-- **`requirements.txt` is incomplete.** `passlib` (`core/security.py`), `PyJWT` (`core/security.py`), and `asyncpg` (`database/config.py` rewrites the URL to `postgresql+asyncpg://`) are all needed but unlisted. `psycopg[binary]` is listed instead.
-- **`api/routers/foreman.py` imports `create_secure_token` / `verify_secure_token` from `core.security`, which do not exist there** (it has `create_access_token` / `verify_token`). This is an import error at startup.
-- **`api/routers/print.py` calls `printer_service.submit_mobile_print_job` / `submit_battery_print_job`**, neither of which is defined in `services/printer_service.py`.
-- **`api/routers/stats.py` is never registered** in `main.py`.
-- **`src/api/director.api.ts` calls endpoints that don't exist**: `/analytics/prints`, `/analytics/phases`, `/attendance/{id}/override`. `director.py` only implements `shifts/live`, `shifts/live-attendance`, and `export/salary`.
+- **`api/routers/stats.py` is never registered** in `main.py`, so the whole `/api/v1/stats/*` surface is unreachable — even though `stats_service.py` holds the only correct "own data or `VIEW_ALL_LOGS`" check in the codebase.
+- **`src/api/director.api.ts` and the director widgets call endpoints that don't exist** (all 404): `/analytics/prints`, `/analytics/phases`, `/attendance/{id}/override`, `/director/broadcast`, `/director/batteries`, `/director/action-logs`. `director.py` implements only `shifts/live`, `shifts/live-attendance`, `export/salary`. `useDirectorData.ts` wraps every call in `.catch()`, so these degrade to empty widgets rather than blanking the page.
 - **`zod` is imported by `director.api.ts` but is not in `package.json`** — it currently resolves only as a transitive dependency.
-- **Mixed sync/async DB access.** `api/routers/director.py`, `services/director_service.py`, and `services/broadcast_service.py` still use sync `Session` / `db.query(...)` against the `AsyncSession` that `get_db` yields. Everything else (auth, admin, foreman, warehouse) is fully async. Write new code async.
-- **Hardcoded network addresses**: CORS origins in `main.py`, the Windows print-agent URL `192.168.0.208:8001` in `scheduler_service.py`, and `192.168.0.109` in `.env.production` / `auth_bot.py`.
-- **`Backend/credentials.json` and `Backend/token.json` are committed** — Google OAuth client secrets and a refresh token. `.gitignore` covers `.env` but not these.
+- **`WorkLog.order_id` is never written** (`foreman.py` builds `WorkLog` without it) but `admin_service.py` and `scheduler_service.py` inner-join on it — so the "Виробіток" sheet in every export is silently empty.
+- **Alembic is not the source of truth.** Migrations know 5 of 11 tables, create `attendance` where the model says `attendances`, and omit `pin_code`, `tg_chat_id`, `hourly_rate`, `hours`, `minutes`, `submitted_at`, and the whole warehouse. The real schema exists only because `main.py` runs `create_all` on boot.
+- **`is_hidden` has no NOT NULL/backfill**, so rows predating the column hold NULL. Filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. This is what emptied the director's foreman list.
+- **Hardcoded network addresses**: the Windows print-agent URL `192.168.0.208:8001` in `scheduler_service.py`, and `192.168.0.109` in `.env.production` / `auth_bot.py`. (CORS origins now come from `CORS_ORIGINS`.)
+- **`Backend/credentials.json` and `Backend/token.json` are committed** — Google OAuth client secrets and a live refresh token. `.gitignore` covers `.env` but not these.
 - Auth cookies are set `secure=False` throughout; the code comments flag this as pending HTTPS.
+- **The backend image bakes the code in via `COPY . .` with no source volume**, so `docker-compose restart backend` runs the *old* code. Use `docker-compose up -d --build backend` after every backend edit.

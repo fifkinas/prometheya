@@ -7,8 +7,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 
 from database.config import get_db
@@ -48,26 +47,32 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 # ==========================================
 
 @router.get("/shifts/live")
-def get_live_shifts_status(db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def get_live_shifts_status(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     # 🔥 Роутер просто викликає сервіс
-    data = director_service.get_live_shifts_status(db)
+    data = await director_service.get_live_shifts_status(db)
     return {"status": "success", "data": data}
 
 @router.get("/shifts/live-attendance")
-def get_live_attendance_board(
+async def get_live_attendance_board(
         target_date_str: str = Query(None, alias="date"),
-        db: Session = Depends(get_db),
+        db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date() if target_date_str else datetime.now(KYIV_TZ).date()
+    if target_date_str:
+        try:
+            target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Невірний формат дати. Очікується РРРР-ММ-ДД")
+    else:
+        target_date = datetime.now(KYIV_TZ).date()
     # 🔥 Роутер просто викликає сервіс
-    is_empty, data = director_service.get_live_attendance_board(db, target_date)
+    is_empty, data = await director_service.get_live_attendance_board(db, target_date)
     return {"status": "success", "is_empty": is_empty, "data": data}
 
 @router.get("/export/salary")
 async def export_salary_report(
         start_date: str, end_date: str, rate_high: float = Query(180), rate_low: float = Query(150),
-        db: Session = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+        db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
     try:
         # 🔥 Роутер просто викликає сервіс

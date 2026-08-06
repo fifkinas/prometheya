@@ -20,7 +20,8 @@ from core.redis_client import redis_client
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]:
-    stmt = select(Worker).where(Worker.is_hidden == False)
+    # isnot(True), а не == False: NULL у is_hidden інакше ховає працівника геть.
+    stmt = select(Worker).where(Worker.is_hidden.isnot(True))
     management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
 
     if foreman.system_role not in ["super_admin", "director"]:

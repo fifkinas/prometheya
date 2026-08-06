@@ -4,13 +4,18 @@ import pandas as pd
 import xlsxwriter.utility
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
-from sqlalchemy.orm import Session
-from sqlalchemy import or_, func
+from sqlalchemy import select, or_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Worker, Shift, Attendance
 from core.schemas import ROLE_TRANSLATIONS
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+# Межа сортування для змін, які ще не здані: aware-значення, щоб не змішувати
+# наївний datetime.min з timestamptz із бази (інакше sorted() падає з TypeError,
+# щойно хоча б в однієї зміни submitted_at порожній).
+_EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
 ROLE_PRIORITY = {
     'Директор': 1, 'Керівник': 2, 'Керівник зміни': 3, 'Бригадир': 4,
@@ -24,18 +29,27 @@ def _to_kyiv_time(dt: datetime) -> datetime:
     if not dt: return None
     return dt.astimezone(KYIV_TZ) if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
 
-def get_live_shifts_status(db: Session):
+async def get_live_shifts_status(db: AsyncSession):
     target_date = datetime.now(KYIV_TZ).date()
 
-    admins = db.query(Worker).filter(
-        or_(
-            Worker.system_role.in_(["sub_admin", "super_admin", "director"]),
-            Worker.specialization == "shift_supervisor"
-        ),
-        Worker.is_hidden == False
-    ).all()
+    # shift_supervisor трапляється і як system_role, і як specialization —
+    # перевіряємо обидва поля, інакше керівник зміни зникає зі зведення.
+    # is_hidden.isnot(True) замість == False: у SQL `NULL = false` дає NULL,
+    # тому рядки з незаповненим is_hidden (колонки немає в жодній міграції,
+    # у старих записів вона порожня) мовчки випадали зі списку бригадирів.
+    res_admins = await db.execute(
+        select(Worker).where(
+            or_(
+                Worker.system_role.in_(["sub_admin", "super_admin", "director", "shift_supervisor"]),
+                Worker.specialization.in_(["shift_supervisor", "director"])
+            ),
+            Worker.is_hidden.isnot(True)
+        )
+    )
+    admins = res_admins.scalars().all()
 
-    shifts = db.query(Shift).filter(Shift.date == target_date).all()
+    res_shifts = await db.execute(select(Shift).where(Shift.date == target_date))
+    shifts = res_shifts.scalars().all()
     shift_map = {s.foreman_id: s for s in shifts}
 
     result = []
@@ -59,16 +73,26 @@ def get_live_shifts_status(db: Session):
     result.sort(key=lambda x: x["foreman_name"])
     return result
 
-def get_live_attendance_board(db: Session, target_date: date):
-    closed_shifts = db.query(Shift).filter(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])).all()
+async def get_live_attendance_board(db: AsyncSession, target_date: date):
+    res_shifts = await db.execute(
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(['closed', 'exported']))
+    )
+    closed_shifts = res_shifts.scalars().all()
     if not closed_shifts:
         return True, []
 
     shift_ids = [s.id for s in closed_shifts]
     shift_map = {s.id: s for s in closed_shifts}
-    foremen_dict = {f.id: f.full_name for f in db.query(Worker.id, Worker.full_name).all()}
 
-    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids)).all()
+    res_foremen = await db.execute(select(Worker.id, Worker.full_name))
+    foremen_dict = {f.id: f.full_name for f in res_foremen.all()}
+
+    res_att = await db.execute(
+        select(Attendance, Worker)
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids))
+    )
+    attendances = res_att.all()
 
     worker_data = {}
     now = datetime.now(KYIV_TZ)
@@ -171,32 +195,45 @@ def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, tot
     output.seek(0)
     return output
 
-async def generate_salary_report(db: Session, start_date: str, end_date: str, rate_high: float, rate_low: float) -> io.BytesIO:
+async def generate_salary_report(db: AsyncSession, start_date: str, end_date: str, rate_high: float, rate_low: float) -> io.BytesIO:
     s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
     e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
 
-    shifts = db.query(Shift).filter(Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(['closed', 'exported'])).all()
+    res_shifts = await db.execute(
+        select(Shift).where(
+            Shift.date >= s_date, Shift.date <= e_date,
+            Shift.status.in_(['closed', 'exported'])
+        )
+    )
+    shifts = res_shifts.scalars().all()
     if not shifts:
         raise ValueError("Немає закритих змін за цей період")
 
     shift_ids = [s.id for s in shifts]
-    attendances = db.query(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).filter(Attendance.shift_id.in_(shift_ids), Attendance.is_present == True).all()
+    res_att = await db.execute(
+        select(Attendance, Worker)
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present == True)
+    )
+    attendances = res_att.all()
 
     worker_hours = {}
     worker_specs = {}
     worker_names = {}
-    shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
+    # Пошук зміни за id через словник, а не лінійним перебором у циклі.
+    shift_by_id = {s.id: s for s in shifts}
+    shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
     daily_records = {}
 
     for att, w in attendances:
-        shift = next((s for s in shifts if s.id == att.shift_id), None)
+        shift = shift_by_id.get(att.shift_id)
         if not shift: continue
 
         key = f"{w.id}_{shift.date}"
         if key not in daily_records: daily_records[key] = []
 
         daily_records[key].append({
-            "worker_id": w.id, "hours": att.hours, "minutes": getattr(att, "minutes", 0), "submitted_at": shift_time_map.get(att.shift_id, datetime.min),
+            "worker_id": w.id, "hours": att.hours, "minutes": getattr(att, "minutes", 0), "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
             "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "Різноробочий",
             "name": w.full_name
         })
