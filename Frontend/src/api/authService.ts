@@ -1,15 +1,27 @@
 import { api } from '@/api/client';
 
+// 🔥 Жорстко описуємо, що саме нам повертає бекенд
+export interface AuthResponse {
+  status: string;
+  worker_id?: string;
+  worker_name?: string;
+  role?: string;
+  has_tg?: boolean;
+  detail?: string;
+  message?: string;
+}
+
 export const authApi = {
   checkSession: async (sessionId: string) => {
-    return api.get(`/api/v1/auth/check?session_id=${sessionId}`);
+    // Вказуємо <AuthResponse>, щоб TypeScript знав структуру даних
+    return api.get<AuthResponse>(`/api/v1/auth/check?session_id=${sessionId}`);
   },
 
   login: async (data: { session_id: string; contact_info: string }) => {
-    return api.post('/api/v1/auth/login', data);
+    return api.post<AuthResponse>('/api/v1/auth/login', data);
   },
 
   register: async (data: { session_id: string; full_name: string; email: string; phone: string; role: string }) => {
-    return api.post('/api/v1/auth/register', data);
+    return api.post<AuthResponse>('/api/v1/auth/register', data);
   }
 };
