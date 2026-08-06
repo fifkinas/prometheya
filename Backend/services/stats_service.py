@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from database.models import PrintLog, Worker
 from core.security import Permission, ROLE_PERMISSIONS
+from core.timeutils import days_ago_start, today_kyiv, to_kyiv
 
 async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, current_user: Worker) -> dict:
     if current_user.unique_code != target_worker_code:
@@ -16,9 +17,11 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
     if not target_worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    seven_days_ago = datetime.now() - timedelta(days=7)
-    seven_days_ago = seven_days_ago.replace(hour=0, minute=0, second=0, microsecond=0)
-    today_date = datetime.now().date()
+    # Aware-межа за київським часом: раніше наївне значення порівнювалося з
+    # timestamptz як UTC, а дата логу бралася в UTC і зіставлялася з локальним
+    # «сьогодні» — статистика збивалася на межі доби.
+    seven_days_ago = days_ago_start(7)
+    today_date = today_kyiv()
 
     logs_res = await db.execute(
         select(PrintLog.timestamp, PrintLog.amount)
@@ -29,7 +32,7 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
     daily_totals = {}
     for timestamp, amount in logs:
         if timestamp:
-            d = timestamp.date()
+            d = to_kyiv(timestamp).date()
             daily_totals[d] = daily_totals.get(d, 0) + amount
 
     today_total = daily_totals.get(today_date, 0)

@@ -4,6 +4,8 @@ from typing import List, Optional
 from datetime import date
 from pydantic import BaseModel, Field
 
+from database.models import TaskType
+
 ROLE_TRANSLATIONS = {
     'solderer': 'Пайщик', 'welder': 'Сварщик', 'handyman': 'Різноробочий',
     'packer': 'Упаковщик', 'preparator': 'Препаратор', 'feeder': 'Фідер',
@@ -46,7 +48,9 @@ class WorkLogCreate(BaseModel):
     worker_id: int
     battery_name: str = "Невідомо"
     order_id: Optional[int] = None
-    task_type: str
+    # Валідуємо енумом на вході: невідома фаза тепер дає 422, а не
+    # необроблений ValueError -> 500 усередині роутера.
+    task_type: TaskType
     amount: int = Field(gt=0)
     time_period: str = "MORNING"
     is_defect: bool = False

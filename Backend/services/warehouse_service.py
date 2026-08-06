@@ -26,16 +26,36 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
 
-    mat.current_stock += data.amount
+    if data.tx_type not in ("IN", "OUT", "AUTO_SPEND"):
+        raise HTTPException(status_code=422, detail="Невідомий тип операції")
+    if data.amount == 0:
+        raise HTTPException(status_code=422, detail="Кількість не може дорівнювати нулю")
+
+    # Знак визначає сервер за типом операції, а не клієнт. Раніше сума
+    # додавалася як є, тому «розхід» із додатною сумою ЗБІЛЬШУВАВ залишок.
+    delta = abs(data.amount) if data.tx_type == "IN" else -abs(data.amount)
+
+    new_stock = (mat.current_stock or 0) + delta
+    if new_stock < 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Недостатньо на складі: залишок {mat.current_stock:.2f} {mat.unit}, потрібно {abs(delta):.2f}"
+        )
+
+    mat.current_stock = new_stock
     tx = MaterialTransaction(
         material_id=data.material_id,
-        amount=data.amount,
+        amount=delta,
         tx_type=data.tx_type,
         comment=data.comment
     )
     db.add(tx)
-    await db.commit()
-    await db.refresh(tx)
+    try:
+        await db.commit()
+        await db.refresh(tx)
+    except Exception:
+        await db.rollback()
+        raise
 
     if data.tx_type == 'OUT' and data.target_foreman_id:
         f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))

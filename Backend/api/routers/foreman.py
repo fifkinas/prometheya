@@ -119,7 +119,11 @@ async def update_attendance(
 
 @router.post("/shift/{shift_id}/log")
 async def add_work_log(shift_id: int, data: WorkLogCreate, db: AsyncSession = Depends(get_db)):
-    new_log = WorkLog(shift_id=shift_id, worker_id=data.worker_id, battery_name=data.battery_name, task_type=TaskType(data.task_type), amount=data.amount, time_period=data.time_period, is_defect=data.is_defect)
+    # .value, а не сам енум: колонка має тип String, і без цього в базу
+    # потрапляли два несумісні формати запису однієї й тієї ж фази.
+    new_log = WorkLog(shift_id=shift_id, worker_id=data.worker_id, battery_name=data.battery_name,
+                      order_id=data.order_id, task_type=data.task_type.value, amount=data.amount,
+                      time_period=data.time_period, is_defect=data.is_defect)
     db.add(new_log)
     await db.commit()
     await db.refresh(new_log)

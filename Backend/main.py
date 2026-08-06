@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from api.routers import auth, admin, websocket, print as print_router, foreman, director, warehouse
+from api.routers import auth, admin, websocket, print as print_router, foreman, director, warehouse, stats
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
@@ -77,6 +77,7 @@ app.include_router(websocket.router)
 app.include_router(print_router.router)
 app.include_router(foreman.router)
 app.include_router(director.router)
+app.include_router(stats.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 
 @app.get("/")

@@ -14,6 +14,7 @@ from services.telegram_service import send_tg_alert, send_tg_confirmation, notif
 from core.logger import logger
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.schemas import SyncShiftRequest
+from core.timeutils import today_kyiv
 from database.models import Material, MaterialTransaction, BatterySpec
 from core.redis_client import redis_client
 
@@ -116,7 +117,7 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     foreman = res.scalar_one_or_none()
     if not foreman: raise HTTPException(status_code=403, detail="Не авторизовано")
 
-    today = date.today()
+    today = today_kyiv()
     allowed_workers = await get_allowed_workers(db, foreman)
 
     try:
@@ -193,6 +194,12 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     res_f = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
     foreman = res_f.scalar_one_or_none()
 
+    # Раніше foreman.id читався до перевірки на None (нижче у гілці if) —
+    # якщо бригадира видалили, закриття зміни падало з AttributeError.
+    if not foreman:
+        logger.warning(f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено")
+        return
+
     res_a = await db.execute(select(Worker).where(
         Worker.system_role.in_(["sub_admin", "super_admin"]),
         Worker.id != foreman.id,
@@ -200,7 +207,7 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     ))
     other_admins = res_a.scalars().all()
 
-    if other_admins and foreman:
+    if other_admins:
         background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, list(other_admins))
 
 async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
@@ -291,7 +298,13 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
     for old_log in res_wl.scalars().all():
         await db.delete(old_log)
 
-    new_logs = [WorkLog(shift_id=shift.id, worker_id=w.worker_id, battery_name=getattr(w, "battery_name", "Невідомо"), order_id=getattr(w, "order_id", None), task_type=w.task_type, amount=w.amount, time_period=getattr(w, "time_period", "MORNING"), is_defect=getattr(w, "is_defect", False)) for w in payload.work_logs]
+    # task_type приходить енумом (WorkLogItem успадковує WorkLogCreate) —
+    # зберігаємо .value, щоб у колонці був той самий формат, що й у роутері.
+    new_logs = [WorkLog(shift_id=shift.id, worker_id=w.worker_id, battery_name=getattr(w, "battery_name", "Невідомо"),
+                        order_id=getattr(w, "order_id", None),
+                        task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
+                        amount=w.amount, time_period=getattr(w, "time_period", "MORNING"),
+                        is_defect=getattr(w, "is_defect", False)) for w in payload.work_logs]
     if new_logs: db.add_all(new_logs)
 
     if new_logs:

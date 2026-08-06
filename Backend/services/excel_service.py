@@ -6,6 +6,8 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import xlsxwriter
 
+from core.timeutils import content_disposition
+
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 def _generate_excel_response(df, base_filename) -> tuple[io.BytesIO, str]:
@@ -19,7 +21,7 @@ def _generate_excel_response(df, base_filename) -> tuple[io.BytesIO, str]:
 
 async def create_excel_response(df: pd.DataFrame, base_filename: str) -> StreamingResponse:
     output, final_filename = await asyncio.to_thread(_generate_excel_response, df, base_filename)
-    headers = {'Content-Disposition': f'attachment; filename="{final_filename}"'}
+    headers = content_disposition(final_filename)
     return StreamingResponse(
         output,
         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

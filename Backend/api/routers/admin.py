@@ -9,6 +9,7 @@ from database.config import get_db
 from database.models import Worker
 from core.security import RequirePermission, Permission
 from services.excel_service import create_excel_response, generate_shift_report_buffer
+from core.timeutils import content_disposition
 from services import admin_service
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
@@ -57,5 +58,5 @@ async def export_daily_shift(target_date: date, db: AsyncSession = Depends(get_d
     att_data, log_data = await admin_service.get_daily_shift_data(db, target_date)
     output_buffer = await asyncio.to_thread(generate_shift_report_buffer, att_data, log_data, target_date)
     output_buffer.seek(0)
-    headers = {'Content-Disposition': f'attachment; filename="Звіт_виробництва_{target_date}.xlsx"'}
+    headers = content_disposition(f"Звіт_виробництва_{target_date}.xlsx")
     return StreamingResponse(output_buffer, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)

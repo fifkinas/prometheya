@@ -15,6 +15,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func, case, delete
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
+from core.timeutils import as_aware, EPOCH, today_kyiv
 from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
 from services.gdrive_service import upload_excel_to_drive
 
@@ -47,7 +48,7 @@ async def draft_reminder_to_foremen():
     """17:30 - Нагадування ТІЛЬКИ для тих, у кого є активна чернетка (draft)"""
     async with AsyncSessionLocal() as db:
         try:
-            target_date = date.today()
+            target_date = today_kyiv()
 
             res_shifts = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status == "draft"))
             draft_shifts = res_shifts.scalars().all()
@@ -170,7 +171,8 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             shift_ids = [s.id for s in closed_shifts]
             res_att = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
             attendances = res_att.all()
-            shift_time_map = {s.id: s.submitted_at or datetime.min for s in closed_shifts}
+            # as_aware: наївний datetime.min поруч з timestamptz валив сортування нижче.
+            shift_time_map = {s.id: as_aware(s.submitted_at) for s in closed_shifts}
 
             worker_attendances = {}
             for att, worker in attendances:
@@ -219,15 +221,23 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
                 consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason}
 
-            res_logs = await db.execute(select(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).where(WorkLog.shift_id.in_(shift_ids)))
+            # outerjoin: WorkLog.order_id завжди NULL, внутрішнє з'єднання
+            # викидало весь виробіток зі щоденного звіту.
+            res_logs = await db.execute(
+                select(WorkLog, Worker, ProductionOrder)
+                .join(Worker, WorkLog.worker_id == Worker.id)
+                .outerjoin(ProductionOrder, WorkLog.order_id == ProductionOrder.id)
+                .where(WorkLog.shift_id.in_(shift_ids))
+            )
             work_logs = res_logs.all()
 
             consolidated_logs = {}
             for log, worker, order in work_logs:
                 task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
-                key = (worker.id, order.id, task_name)
+                label = order.order_number if order else (getattr(log, "battery_name", None) or "Без замовлення")
+                key = (worker.id, label, task_name)
                 if key not in consolidated_logs:
-                    consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": order.order_number, "Тип роботи": task_name, "Кількість (шт)": log.amount}
+                    consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
                 else:
                     consolidated_logs[key]["Кількість (шт)"] += log.amount
 
@@ -317,10 +327,30 @@ async def catch_up_missed_exports():
             await execute_export_for_date(d, is_catchup=True)
 
 async def cleanup_old_shifts():
+    """
+    Прибирає зміни, старші за 60 днів.
+
+    Спершу видаляємо дочірні записи вручну: у WorkLog.shift_id немає ondelete,
+    тому пряме видалення Shift падало з ForeignKeyViolation щоночі, а помилка
+    лише потрапляла в лог.
+    """
     async with AsyncSessionLocal() as db:
-        cutoff_date = date.today() - timedelta(days=60)
-        await db.execute(delete(Shift).where(Shift.date <= cutoff_date))
-        await db.commit()
+        try:
+            cutoff_date = datetime.now(KYIV_TZ).date() - timedelta(days=60)
+
+            res = await db.execute(select(Shift.id).where(Shift.date <= cutoff_date))
+            old_ids = [row for row in res.scalars().all()]
+            if not old_ids:
+                return
+
+            await db.execute(delete(WorkLog).where(WorkLog.shift_id.in_(old_ids)))
+            await db.execute(delete(Attendance).where(Attendance.shift_id.in_(old_ids)))
+            await db.execute(delete(Shift).where(Shift.id.in_(old_ids)))
+            await db.commit()
+            logger.info(f"[ОЧИЩЕННЯ] Видалено застарілих змін: {len(old_ids)} (до {cutoff_date})")
+        except Exception as e:
+            await db.rollback()
+            logger.error(f"[ОЧИЩЕННЯ] Помилка видалення старих змін: {e}")
 
 async def analyze_stock_and_predict():
     """🤖 AI-Аналітика: Рахує, на скільки днів вистачить матеріалів, і попереджає Директора."""
@@ -422,7 +452,7 @@ async def weekly_defect_report():
     logger.info("[АНАЛІТИКА] Запуск щотижневого аналізу браку...")
     async with AsyncSessionLocal() as db:
         try:
-            seven_days_ago = date.today() - timedelta(days=7)
+            seven_days_ago = today_kyiv() - timedelta(days=7)
 
             res_stats = await db.execute(
                 select(

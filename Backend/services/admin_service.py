@@ -9,6 +9,7 @@ from sqlalchemy import func, delete
 
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
 from core.schemas import ROLE_TRANSLATIONS
+from core.timeutils import start_of_day_kyiv, as_aware, EPOCH
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -16,7 +17,9 @@ async def get_leaderboard_data(db: AsyncSession):
     try:
         w_res = await db.execute(select(Worker))
         workers = w_res.scalars().all()
-        today_start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        # Aware-опівніч за Києвом: наївне значення порівнювалося з timestamptz
+        # як UTC, і вікно рейтингу зсувалося на 2-3 години.
+        today_start = start_of_day_kyiv()
 
         logs_res = await db.execute(
             select(PrintLog.worker_id, func.sum(PrintLog.amount).label('total'))
@@ -139,7 +142,9 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
     attendances = a_res.all()
-    shift_time_map = {s.id: s.submitted_at or datetime.min for s in shifts}
+    # as_aware/EPOCH замість datetime.min: наївна межа поруч з timestamptz
+    # валила sorted() з TypeError, щойно в однієї зі змін не було submitted_at.
+    shift_time_map = {s.id: as_aware(s.submitted_at) for s in shifts}
 
     worker_attendances = {}
     for att, worker in attendances:
@@ -147,7 +152,7 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
             worker_attendances[worker.id] = {"Працівник": worker.full_name, "Спеціалізація": worker.specialization or worker.system_role, "records": []}
         worker_attendances[worker.id]["records"].append({
             "is_present": att.is_present, "hours": att.hours, "minutes": getattr(att, "minutes", 0),
-            "absence_reason": getattr(att, "absence_reason", None), "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
+            "absence_reason": getattr(att, "absence_reason", None), "submitted_at": shift_time_map.get(att.shift_id, EPOCH)
         })
 
     consolidated_att = {}
@@ -161,12 +166,25 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
         else:
             consolidated_att[wid] = {**w_data, "is_present": False, "hours": 0, "minutes": 0, "absence_reason": latest["absence_reason"]}
 
-    w_res = await db.execute(select(WorkLog, Worker, ProductionOrder).join(Worker, WorkLog.worker_id == Worker.id).join(ProductionOrder, WorkLog.order_id == ProductionOrder.id).where(WorkLog.shift_id.in_(shift_ids)))
+    # outerjoin, а не join: order_id у WorkLog завжди порожній (бригадирська панель
+    # його не заповнює), тому внутрішнє з'єднання відкидало ВЕСЬ виробіток —
+    # лист «Виробіток» у звітах виходив порожнім. За відсутності замовлення
+    # підписуємо рядок назвою батареї, яку бригадир фактично обрав.
+    w_res = await db.execute(
+        select(WorkLog, Worker, ProductionOrder)
+        .join(Worker, WorkLog.worker_id == Worker.id)
+        .outerjoin(ProductionOrder, WorkLog.order_id == ProductionOrder.id)
+        .where(WorkLog.shift_id.in_(shift_ids))
+    )
     consolidated_logs = {}
     for log, worker, order in w_res.all():
-        key = (worker.id, order.id, log.task_type)
-        if key not in consolidated_logs: consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": order.order_number, "Тип роботи": log.task_type, "Кількість (шт)": log.amount}
-        else: consolidated_logs[key]["Кількість (шт)"] += log.amount
+        label = order.order_number if order else (getattr(log, "battery_name", None) or "Без замовлення")
+        task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
+        key = (worker.id, label, task_name)
+        if key not in consolidated_logs:
+            consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
+        else:
+            consolidated_logs[key]["Кількість (шт)"] += log.amount
 
     att_data = []
     reason_map = {'sick': 'Лікарняний', 'vacation': 'Відпустка', 'personal': 'Відгул', 'truancy': 'Прогул'}

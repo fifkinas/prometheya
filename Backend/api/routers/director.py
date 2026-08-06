@@ -1,21 +1,17 @@
-import os
 import asyncio
-import traceback
-from datetime import datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
+from typing import Literal
 
-import httpx
-from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from database.config import get_db
 from core.security import RequirePermission, Permission
-from database.models import (
-    Worker, Shift, PrintLog, Attendance,
-    WorkLog, AdminActionLog, BatteryConfig
-)
+from database.models import Worker
+from core.timeutils import content_disposition
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
 from services import director_service  # 🔥 НАШ НОВИЙ СЕРВІС
 
@@ -23,24 +19,20 @@ router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 class BroadcastRequest(BaseModel):
-    text: str
-    target: str
+    text: str = Field(min_length=1, max_length=1000)
+    target: Literal["telegram", "audio"]
 
 class DirectorAttendanceUpdate(BaseModel):
     is_present: bool
-    hours: int
-    minutes: int
+    hours: int = Field(default=0, ge=0, le=24)
+    minutes: int = Field(default=0, ge=0, le=59)
     absence_reason: str | None = None
 
 class BatteryConfigPayload(BaseModel):
-    name: str
-    norm: int
-    weight: str = None
+    name: str = Field(min_length=1, max_length=120)
+    norm: int = Field(default=1, gt=0)
+    weight: str | None = None
     is_active: bool = True
-
-def _to_kyiv_time(dt: datetime) -> datetime:
-    if not dt: return None
-    return dt.astimezone(KYIV_TZ) if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
 
 # ==========================================
 # ДАШБОРД ТА АНАЛІТИКА
@@ -69,6 +61,22 @@ async def get_live_attendance_board(
     is_empty, data = await director_service.get_live_attendance_board(db, target_date)
     return {"status": "success", "is_empty": is_empty, "data": data}
 
+@router.get("/analytics/prints")
+async def get_print_analytics(
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    data = await director_service.get_print_analytics(db)
+    return {"status": "success", **data}
+
+@router.get("/analytics/phases")
+async def get_phases_analytics(
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    data = await director_service.get_phases_analytics(db)
+    return {"status": "success", "data": data}
+
 @router.get("/export/salary")
 async def export_salary_report(
         start_date: str, end_date: str, rate_high: float = Query(180), rate_low: float = Query(150),
@@ -77,8 +85,86 @@ async def export_salary_report(
     try:
         # 🔥 Роутер просто викликає сервіс
         output = await director_service.generate_salary_report(db, start_date, end_date, rate_high, rate_low)
-        safe_filename = f"Salary_{start_date}_to_{end_date}.xlsx"
-        headers = {'Content-Disposition': f'attachment; filename="{safe_filename}"'}
+        headers = content_disposition(f"Зарплата_{start_date}_{end_date}.xlsx")
         return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+# ==========================================
+# ПЕРЕЗАПИС ТАБЕЛЯ
+# ==========================================
+
+@router.put("/attendance/{att_id}/override")
+async def override_attendance(
+        att_id: int,
+        data: DirectorAttendanceUpdate,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    await director_service.override_attendance(db, att_id, data, current_user)
+    return {"status": "success", "message": "Табель перезаписано"}
+
+# ==========================================
+# ОПОВІЩЕННЯ В ЦЕХ
+# ==========================================
+
+@router.post("/broadcast")
+async def broadcast(
+        payload: BroadcastRequest,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))
+):
+    if payload.target == "telegram":
+        await send_telegram_broadcast(current_user.full_name, payload.text, db)
+        return {"status": "success", "message": "Повідомлення надіслано в Telegram"}
+
+    # Озвучка блокує потік (mpg123 + gTTS), тому виносимо її в окремий тред.
+    try:
+        await asyncio.to_thread(play_factory_announcement, payload.text)
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Не вдалося озвучити: {e}")
+    return {"status": "success", "message": "Оголошення відтворено в цеху"}
+
+# ==========================================
+# ДОВІДНИК БАТАРЕЙ
+# ==========================================
+
+@router.get("/batteries")
+async def list_batteries(
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    data = await director_service.list_battery_configs(db)
+    return {"status": "success", "data": data}
+
+@router.post("/batteries")
+async def create_battery(
+        payload: BatteryConfigPayload,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))
+):
+    data = await director_service.create_battery_config(db, payload, current_user)
+    return {"status": "success", "data": data}
+
+@router.put("/batteries/{battery_id}")
+async def update_battery(
+        battery_id: int,
+        payload: BatteryConfigPayload,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM))
+):
+    await director_service.update_battery_config(db, battery_id, payload, current_user)
+    return {"status": "success"}
+
+# ==========================================
+# ЖУРНАЛ ДІЙ
+# ==========================================
+
+@router.get("/action-logs")
+async def get_action_logs(
+        limit: int = Query(50, ge=1, le=200),
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    data = await director_service.get_action_logs(db, limit)
+    return {"status": "success", "data": data}

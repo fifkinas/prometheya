@@ -2,12 +2,17 @@ import io
 import asyncio
 import pandas as pd
 import xlsxwriter.utility
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, func, case, desc
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import HTTPException
 
-from database.models import Worker, Shift, Attendance
+from database.models import (
+    Worker, Shift, Attendance, PrintLog, WorkLog,
+    AttendanceAudit, BatteryConfig, AdminActionLog
+)
 from core.schemas import ROLE_TRANSLATIONS
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -155,6 +160,231 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
     for item in sorted_data: del item["_priority"]
 
     return False, sorted_data
+
+# ==========================================
+# АНАЛІТИКА ДРУКУ
+# ==========================================
+
+async def get_print_analytics(db: AsyncSession) -> dict:
+    """
+    Зведення для дашборда директора:
+      - global_trends — скільки етикеток надруковано сьогодні / за 3 / за 7 днів;
+      - worker_totals — скільки надруковано на кожного працівника (з розбивкою по ролях);
+      - print_matrix  — хто саме натискав кнопку і для кого друкував.
+    """
+    now = datetime.now(KYIV_TZ)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    d3_start = today_start - timedelta(days=2)   # сьогодні + 2 попередні дні
+    d7_start = today_start - timedelta(days=6)
+
+    res_trends = await db.execute(
+        select(
+            func.coalesce(func.sum(case((PrintLog.timestamp >= today_start, PrintLog.amount), else_=0)), 0),
+            func.coalesce(func.sum(case((PrintLog.timestamp >= d3_start, PrintLog.amount), else_=0)), 0),
+            func.coalesce(func.sum(PrintLog.amount), 0),
+        ).where(PrintLog.timestamp >= d7_start)
+    )
+    today_sum, d3_sum, d7_sum = res_trends.one()
+
+    # Дві окремі ролі таблиці workers: для кого друкували і хто друкував.
+    Target = aliased(Worker)
+    Author = aliased(Worker)
+
+    res_logs = await db.execute(
+        select(PrintLog.role, PrintLog.amount, Target.full_name, Author.full_name)
+        .join(Target, PrintLog.worker_id == Target.id)
+        .outerjoin(Author, PrintLog.printed_by_id == Author.id)
+        .where(PrintLog.timestamp >= today_start)
+    )
+
+    worker_totals: dict = {}
+    matrix: dict = {}
+
+    for role, amount, target_name, author_name in res_logs.all():
+        amount = amount or 0
+        role = role or "—"
+        target_name = target_name or "Невідомий"
+        # Друк із планшета не має автора — показуємо як самостійний друк.
+        author_name = author_name or target_name
+
+        entry = worker_totals.setdefault(target_name, {"total": 0, "roles": {}})
+        entry["total"] += amount
+        entry["roles"][role] = entry["roles"].get(role, 0) + amount
+
+        author_entry = matrix.setdefault(author_name, {"targets": {}, "total": 0})
+        author_entry["targets"][target_name] = author_entry["targets"].get(target_name, 0) + amount
+        author_entry["total"] += amount
+
+    print_matrix = [
+        {
+            "author": author,
+            "printed_for": sorted(
+                [{"target": t, "amount": a} for t, a in data["targets"].items()],
+                key=lambda x: x["amount"], reverse=True
+            ),
+            "total_by_author": data["total"],
+        }
+        for author, data in matrix.items()
+    ]
+    print_matrix.sort(key=lambda x: x["total_by_author"], reverse=True)
+
+    return {
+        "global_trends": {
+            "today": int(today_sum or 0),
+            "last_3_days": int(d3_sum or 0),
+            "last_7_days": int(d7_sum or 0),
+        },
+        "worker_totals": worker_totals,
+        "print_matrix": print_matrix,
+    }
+
+
+async def get_phases_analytics(db: AsyncSession) -> list[dict]:
+    """Скільки одиниць виробітку зроблено сьогодні в розрізі фаз (Пайка/Сварка/Збірка)."""
+    target_date = datetime.now(KYIV_TZ).date()
+
+    res = await db.execute(
+        select(WorkLog.task_type, func.coalesce(func.sum(WorkLog.amount), 0))
+        .join(Shift, WorkLog.shift_id == Shift.id)
+        .where(Shift.date == target_date, WorkLog.is_defect.isnot(True))
+        .group_by(WorkLog.task_type)
+    )
+
+    data = []
+    for task_type, total in res.all():
+        name = task_type.value if hasattr(task_type, "value") else str(task_type or "—")
+        data.append({"name": name, "Кількість": int(total or 0)})
+
+    data.sort(key=lambda x: x["Кількість"], reverse=True)
+    return data
+
+
+# ==========================================
+# ПЕРЕЗАПИС ТАБЕЛЯ ДИРЕКТОРОМ (з аудитом)
+# ==========================================
+
+async def override_attendance(db: AsyncSession, att_id: int, data, director: Worker) -> None:
+    res = await db.execute(select(Attendance).where(Attendance.id == att_id))
+    att = res.scalar_one_or_none()
+    if not att:
+        raise HTTPException(status_code=404, detail="Відмітку не знайдено")
+
+    new_hours = data.hours if data.is_present else 0
+    new_minutes = data.minutes if data.is_present else 0
+    new_reason = None if data.is_present else (data.absence_reason or "truancy")
+
+    # Спершу фіксуємо, що саме змінюється — інакше старі значення буде втрачено.
+    db.add(AttendanceAudit(
+        attendance_id=att.id,
+        director_id=director.id,
+        old_is_present=att.is_present,
+        new_is_present=data.is_present,
+        old_hours=att.hours,
+        new_hours=new_hours,
+        old_reason=att.absence_reason,
+        new_reason=new_reason,
+    ))
+
+    att.is_present = data.is_present
+    att.hours = new_hours
+    att.minutes = new_minutes
+    att.absence_reason = new_reason
+    att.edited_by_id = director.id
+
+    db.add(AdminActionLog(
+        admin_name=director.full_name,
+        action_type="Редагування",
+        description=f"Перезаписав табель (відмітка #{att.id}): присутній={data.is_present}, {new_hours} год {new_minutes} хв",
+    ))
+
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
+# ==========================================
+# ДОВІДНИК БАТАРЕЙ
+# ==========================================
+
+async def list_battery_configs(db: AsyncSession) -> list[dict]:
+    res = await db.execute(select(BatteryConfig).order_by(BatteryConfig.name))
+    return [
+        {"id": b.id, "name": b.name, "norm": b.norm, "weight": b.weight, "is_active": b.is_active}
+        for b in res.scalars().all()
+    ]
+
+
+async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
+    exists = await db.execute(select(BatteryConfig).where(BatteryConfig.name == data.name))
+    if exists.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail=f"Батарея «{data.name}» вже існує")
+
+    bat = BatteryConfig(name=data.name, norm=data.norm, weight=data.weight, is_active=data.is_active)
+    db.add(bat)
+    db.add(AdminActionLog(
+        admin_name=director.full_name,
+        action_type="Створення",
+        description=f"Додав батарею «{data.name}» (норма {data.norm} шт.)",
+    ))
+    try:
+        await db.commit()
+        await db.refresh(bat)
+    except Exception:
+        await db.rollback()
+        raise
+    return {"id": bat.id, "name": bat.name, "norm": bat.norm, "weight": bat.weight, "is_active": bat.is_active}
+
+
+async def update_battery_config(db: AsyncSession, battery_id: int, data, director: Worker) -> None:
+    res = await db.execute(select(BatteryConfig).where(BatteryConfig.id == battery_id))
+    bat = res.scalar_one_or_none()
+    if not bat:
+        raise HTTPException(status_code=404, detail="Батарею не знайдено")
+
+    clash = await db.execute(
+        select(BatteryConfig).where(BatteryConfig.name == data.name, BatteryConfig.id != battery_id)
+    )
+    if clash.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail=f"Назва «{data.name}» вже зайнята")
+
+    bat.name = data.name
+    bat.norm = data.norm
+    bat.weight = data.weight
+    bat.is_active = data.is_active
+
+    db.add(AdminActionLog(
+        admin_name=director.full_name,
+        action_type="Редагування",
+        description=f"Змінив батарею «{bat.name}» (норма {data.norm} шт., активна={data.is_active})",
+    ))
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
+# ==========================================
+# ЖУРНАЛ ДІЙ АДМІНІСТРАЦІЇ
+# ==========================================
+
+async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
+    res = await db.execute(
+        select(AdminActionLog).order_by(desc(AdminActionLog.timestamp)).limit(limit)
+    )
+    logs = res.scalars().all()
+    return [
+        {
+            "admin": log.admin_name,
+            "action": log.action_type,
+            "desc": log.description,
+            "time": _to_kyiv_time(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-",
+        }
+        for log in logs
+    ]
+
 
 def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, total_hours_sum: float, total_salary_sum: float) -> io.BytesIO:
     output = io.BytesIO()
