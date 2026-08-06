@@ -6,7 +6,6 @@ import { useWorkersQuery, useCurrentShiftQuery, useActiveBatteriesQuery } from '
 import { useAddWorkLogMutation, useDeleteWorkLogMutation } from '@/features/foreman/api/foremanMutations';
 import WorkLogHistoryModal from '@/TabletApp/components/modals/WorkLogHistoryModal';
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
 
 const PERIODS = [
     { id: 'MORNING', label: 'РАНОК' },
@@ -15,12 +14,12 @@ const PERIODS = [
 ] as const;
 
 const BAT_TAGS = ['УСІ', 'EVE', 'Samsung', 'Molicel'];
-const WORKER_TAGS = ['УСІ', 'ПАЙКА', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'РІЗНОРОБОЧИЙ'];
+const WORKER_TAGS = ['УСІ', 'ПАЙКА', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
 
 export default function WorkLogsTab() {
     const { workerCode: foremanCode } = useAuthStore();
 
-    // 1. СТРОГОЕ ЧТЕНИЕ ДАННЫХ ИЗ REACT QUERY
+    // СТРОГЕ ЧИТАННЯ З REACT QUERY
     const { data: workersList = [] } = useWorkersQuery(foremanCode || '');
     const { data: shiftData } = useCurrentShiftQuery(foremanCode || '');
     const { data: dbBatteries = [] } = useActiveBatteriesQuery();
@@ -32,19 +31,17 @@ export default function WorkLogsTab() {
     const workLogs = shiftData?.status === 'success' ? shiftData.work_logs || [] : [];
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
 
-    // 2. ЛОКАЛЬНЫЙ СТЕЙТ ТОЛЬКО ДЛЯ UI (ВЫБОР ПОЛЬЗОВАТЕЛЯ)
+    // ЛОКАЛЬНИЙ СТЕЙТ UI
     const [activePeriod, setActivePeriod] = useState<'MORNING' | 'AFTERNOON' | 'EVENING'>('MORNING');
     const [workerId, setWorkerId] = useState<number | ''>('');
-    const [searchWorker, setSearchWorker] = useState<string>('');
     const [activeWorkerTag, setActiveWorkerTag] = useState<string>('УСІ');
     const [batteryId, setBatteryId] = useState<string>('');
-    const [searchBat, setSearchBat] = useState<string>('');
     const [activeBatTag, setActiveBatTag] = useState<string>('УСІ');
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState<string>('');
     const [selectedAggLog, setSelectedAggLog] = useState<any>(null);
 
-    // Авто-определение типа задачи по специализации работника
+    // Авто-визначення типу задачі за спеціалізацією
     useEffect(() => {
         if (workerId) {
             const worker = safeWorkers.find((w: any) => w.id === Number(workerId));
@@ -57,16 +54,14 @@ export default function WorkLogsTab() {
         }
     }, [workerId, safeWorkers]);
 
-    // Фильтрация без лишних ререндеров
     const filteredWorkers = useMemo(() => {
         let res = safeWorkers;
         if (activeWorkerTag !== 'УСІ') {
-            const map: Record<string, string> = { 'ПАЙКА': 'solderer', 'ЗВАРЮВАННЯ': 'welder', 'ЗБІРКА': 'assembler', 'РІЗНОРОБОЧИЙ': 'handyman' };
+            const map: Record<string, string> = { 'ПАЙКА': 'solderer', 'ЗВАРЮВАННЯ': 'welder', 'ЗБІРКА': 'assembler', 'ІНШІ': 'handyman' };
             res = res.filter((w: any) => (w.specialization || '').includes(map[activeWorkerTag]));
         }
-        if (searchWorker) res = res.filter((w: any) => w.full_name.toLowerCase().includes(searchWorker.toLowerCase()));
         return res;
-    }, [safeWorkers, searchWorker, activeWorkerTag]);
+    }, [safeWorkers, activeWorkerTag]);
 
     const filteredBatteries = useMemo(() => {
         let res = dbBatteries;
@@ -75,15 +70,14 @@ export default function WorkLogsTab() {
             else if (activeBatTag === 'Molicel') res = res.filter(b => b.name.includes('P42A'));
             else res = res.filter(b => b.name.includes(activeBatTag));
         }
-        if (searchBat) res = res.filter(b => b.name.toLowerCase().includes(searchBat.toLowerCase()));
         return res;
-    }, [dbBatteries, searchBat, activeBatTag]);
+    }, [dbBatteries, activeBatTag]);
 
-    // Агрегация истории
     const aggregatedLogs = useMemo(() => {
         if (!workLogs) return [];
         const phaseLogs = workLogs.filter((log: any) => (log.time_period || 'MORNING') === activePeriod);
         const result: Record<string, any> = {};
+
         phaseLogs.forEach((log: any) => {
             const key = `${log.worker_id}_${log.battery_name}_${log.task_type}`;
             if (!result[key]) {
@@ -97,7 +91,6 @@ export default function WorkLogsTab() {
         return Object.values(result).sort((a: any, b: any) => a.worker_name.localeCompare(b.worker_name));
     }, [workLogs, safeWorkers, activePeriod]);
 
-    // Обработчики мутаций
     const handleAdd = () => {
         if (!workerId || !batteryId || !taskType || !amount || !currentShiftId) return alert('Заповніть всі поля!');
         addWorkLogMut.mutate({
@@ -107,7 +100,7 @@ export default function WorkLogsTab() {
             taskType: taskType as TaskType,
             amount: Number(amount),
             timePeriod: activePeriod
-        } as any);
+        });
         setAmount('');
     };
 
@@ -118,38 +111,35 @@ export default function WorkLogsTab() {
         }
     };
 
+    const setInputAmount = (val: string) => {
+        const num = val.replace(/\D/g, '');
+        setAmount(num);
+    };
+
     return (
-        <div className="flex flex-col gap-6 w-full animate-fade-in pb-12 overflow-x-hidden">
+        <div className="flex flex-col gap-5 w-full animate-fade-in pb-12">
             <WorkLogHistoryModal
                 aggLog={selectedAggLog}
                 onClose={() => setSelectedAggLog(null)}
                 onDelete={handleDelete}
-                onAddDefect={() => {}} // Реалізація браку залишається такою ж
+                onAddDefect={() => {}}
                 isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
             />
 
-            {/* Apple-style Segmented Control (UI-Kit) */}
-            <div className="grid grid-cols-3 gap-2 bg-[#18181b] p-2 rounded-2xl border border-[#27272a]">
+            {/* ПЕРЕМИКАЧ ЧАСУ */}
+            <div className="grid grid-cols-3 gap-2 bg-[#18181b] p-1.5 rounded-2xl border border-[#27272a]">
                 {PERIODS.map(p => (
-                    <Button
-                        key={p.id}
-                        variant={activePeriod === p.id ? 'primary' : 'ghost'}
-                        onClick={() => setActivePeriod(p.id as any)}
-                        size="md"
-                    >
+                    <Button key={p.id} variant={activePeriod === p.id ? 'primary' : 'ghost'} onClick={() => setActivePeriod(p.id as any)} size="md">
                         {p.label}
                     </Button>
                 ))}
             </div>
 
-            {/* ОСНОВНАЯ КАРТОЧКА */}
-            <div className="bg-[#18181b] p-6 sm:p-8 rounded-3xl shadow-xl flex flex-col gap-8 border border-[#27272a]">
+            <div className="bg-[#18181b] p-5 sm:p-8 rounded-[24px] shadow-xl flex flex-col gap-8 border border-[#27272a]">
 
-                {/* 1. ВЫБОР РАБОТНИКА (Grid) */}
-                <div className="flex flex-col gap-4">
-                    <span className="text-[#a1a1aa] font-black uppercase tracking-widest text-xs">1. Працівник</span>
-                    <Input placeholder="Пошук..." value={searchWorker} onChange={(e) => setSearchWorker(e.target.value)} inputSize="lg" />
-
+                {/* 1. ПРАЦІВНИК */}
+                <div className="flex flex-col gap-3">
+                    <span className="text-[#a1a1aa] font-black uppercase tracking-widest text-xs border-b border-[#27272a] pb-2">1. Працівник</span>
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                         {WORKER_TAGS.map(tag => (
                             <Button key={tag} size="sm" variant={activeWorkerTag === tag ? 'primary' : 'secondary'} onClick={() => setActiveWorkerTag(tag)}>
@@ -157,23 +147,18 @@ export default function WorkLogsTab() {
                             </Button>
                         ))}
                     </div>
-
-                    {/* Адаптивный Grid вместо горизонтального скролла */}
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 max-h-[240px] overflow-y-auto pr-2 custom-scrollbar">
-                        {filteredWorkers.length === 0 && <span className="text-[#71717a] text-sm font-bold col-span-full text-center">Не знайдено</span>}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
                         {filteredWorkers.map((w: any) => (
-                            <Button key={w.id} variant={workerId === w.id ? 'success' : 'secondary'} onClick={() => setWorkerId(w.id)} className="h-auto py-4 text-[14px] leading-tight break-words">
+                            <Button key={w.id} variant={workerId === w.id ? 'success' : 'secondary'} onClick={() => setWorkerId(w.id)} className="h-auto py-3 text-[13px] leading-tight">
                                 {w.full_name}
                             </Button>
                         ))}
                     </div>
                 </div>
 
-                {/* 2. ВЫБОР БАТАРЕИ (Grid) */}
-                <div className="flex flex-col gap-4 pt-6 border-t border-[#27272a]">
-                    <span className="text-[#a1a1aa] font-black uppercase tracking-widest text-xs">2. Батарея</span>
-                    <Input placeholder="Пошук батареї..." value={searchBat} onChange={(e) => setSearchBat(e.target.value)} inputSize="lg" />
-
+                {/* 2. БАТАРЕЯ */}
+                <div className="flex flex-col gap-3 pt-2">
+                    <span className="text-[#a1a1aa] font-black uppercase tracking-widest text-xs border-b border-[#27272a] pb-2">2. Батарея</span>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                         {BAT_TAGS.map(tag => (
                             <Button key={tag} size="sm" variant={activeBatTag === tag ? 'primary' : 'secondary'} onClick={() => setActiveBatTag(tag)}>
@@ -181,19 +166,19 @@ export default function WorkLogsTab() {
                             </Button>
                         ))}
                     </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 max-h-[240px] overflow-y-auto pr-2 custom-scrollbar">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
                         {filteredBatteries.map((b: any) => (
-                            <Button key={b.id} variant={String(batteryId) === String(b.id) ? 'primary' : 'secondary'} onClick={() => setBatteryId(String(b.id))} className="h-auto py-4 text-[14px] leading-tight break-words">
+                            <Button key={b.id} variant={String(batteryId) === String(b.id) ? 'primary' : 'secondary'} onClick={() => setBatteryId(String(b.id))} className="h-auto py-3 text-[13px] leading-tight">
                                 {b.name}
                             </Button>
                         ))}
                     </div>
                 </div>
 
-                {/* 3. ОГРОМНЫЙ ИНПУТ И КНОПКА (Центр внимания) */}
-                <div className="flex flex-col gap-5 pt-8 border-t border-[#27272a]">
-                    <div className="grid grid-cols-3 gap-3">
+                {/* 3. КІЛЬКІСТЬ ТА ДІЯ */}
+                <div className="flex flex-col gap-4 pt-2">
+                    <span className="text-[#a1a1aa] font-black uppercase tracking-widest text-xs border-b border-[#27272a] pb-2">3. Процес та Кількість</span>
+                    <div className="grid grid-cols-3 gap-2">
                         {TASK_TYPES.map(t => (
                             <Button key={t} variant={taskType === t ? 'primary' : 'secondary'} onClick={() => setTaskType(t)} size="lg">
                                 {t}
@@ -201,15 +186,14 @@ export default function WorkLogsTab() {
                         ))}
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-4 w-full mt-4 items-center bg-[#09090b] p-4 rounded-[24px] border border-[#27272a]">
-                        <div className="w-full flex-1">
-                            {/* Инпут без лейбла, максимально крупный шрифт */}
-                            <Input
-                                type="number"
-                                inputSize="xl"
+                    <div className="flex flex-col sm:flex-row gap-3 w-full mt-2">
+                        <div className="flex-1 bg-[#09090b] rounded-[20px] border border-[#27272a] overflow-hidden flex items-center">
+                            <input
+                                type="tel"
+                                inputMode="numeric"
                                 value={amount}
-                                onChange={(e) => setAmount(e.target.value)}
-                                className="text-center text-5xl font-black h-[72px] bg-transparent border-none focus:shadow-none placeholder:text-[#3f3f46]"
+                                onChange={(e) => setInputAmount(e.target.value)}
+                                className="w-full h-[64px] bg-transparent text-center text-4xl font-black text-white outline-none placeholder:text-[#3f3f46]"
                                 placeholder="0"
                             />
                         </div>
@@ -219,7 +203,7 @@ export default function WorkLogsTab() {
                             onClick={handleAdd}
                             disabled={addWorkLogMut.isPending || !workerId || !batteryId || !taskType || !amount}
                             isLoading={addWorkLogMut.isPending}
-                            className="w-full sm:w-[220px] text-xl tracking-widest"
+                            className="w-full sm:w-[200px] text-xl h-[64px] rounded-[20px]"
                         >
                             ДОДАТИ
                         </Button>
@@ -227,27 +211,25 @@ export default function WorkLogsTab() {
                 </div>
             </div>
 
-            {/* ИСТОРИЯ ВЫРАБОТКИ */}
-            <div className="bg-[#18181b] rounded-3xl p-6 sm:p-8 shadow-xl border border-[#27272a]">
-                <h3 className="text-lg text-white uppercase font-black tracking-widest border-b border-[#27272a] pb-4 mb-5 mt-0">Історія виробітку</h3>
+            {/* ІСТОРІЯ */}
+            <div className="bg-[#18181b] rounded-3xl p-5 sm:p-8 shadow-xl border border-[#27272a]">
+                <h3 className="text-lg text-white uppercase font-black tracking-widest border-b border-[#27272a] pb-4 mb-5 mt-0">Історія (Сьогодні)</h3>
                 {aggregatedLogs.length === 0 ? (
-                    <div className="text-center py-10 text-[#71717a] font-black uppercase tracking-widest text-sm bg-[#09090b] rounded-2xl border border-dashed border-[#27272a]">
-                        Немає записів за цей період
+                    <div className="text-center py-8 text-[#71717a] font-black uppercase tracking-widest text-sm bg-[#09090b] rounded-2xl border border-dashed border-[#27272a]">
+                        Пусто
                     </div>
                 ) : (
                     <div className="flex flex-col gap-3">
                         {aggregatedLogs.map((aggLog: any) => (
-                            <div key={aggLog.key} onClick={() => setSelectedAggLog(aggLog)} className="flex justify-between items-center bg-[#09090b] p-5 rounded-2xl border border-[#27272a] cursor-pointer hover:border-[#eab308] transition-all shadow-sm group">
+                            <div key={aggLog.key} onClick={() => setSelectedAggLog(aggLog)} className="flex justify-between items-center bg-[#09090b] p-4 sm:p-5 rounded-2xl border border-[#27272a] cursor-pointer hover:border-[#eab308] transition-colors shadow-sm">
                                 <div className="flex flex-col min-w-0 pr-3 gap-1">
-                                    <span className="text-[17px] text-white font-black truncate group-hover:text-[#eab308] transition-colors">{aggLog.worker_name}</span>
-                                    <span className="text-[#a1a1aa] text-sm font-bold truncate uppercase">
+                                    <span className="text-base text-white font-black truncate">{aggLog.worker_name}</span>
+                                    <span className="text-[#a1a1aa] text-xs font-bold truncate uppercase">
                                         <span className="text-[#eab308]">{aggLog.battery_name}</span> • {aggLog.task_type}
                                     </span>
                                 </div>
-                                <div className="text-right shrink-0">
-                                    <div className="bg-[#10b981]/15 text-[#10b981] px-5 py-2.5 rounded-xl text-lg font-black">
-                                        {aggLog.total_good} шт.
-                                    </div>
+                                <div className="bg-[#10b981]/15 text-[#10b981] px-4 py-2.5 rounded-xl text-lg font-black shrink-0">
+                                    {aggLog.total_good}
                                 </div>
                             </div>
                         ))}

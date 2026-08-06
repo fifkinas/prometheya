@@ -1,44 +1,57 @@
-import hashlib
+import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from fastapi import HTTPException
 
 from database.models import Worker, PrintLog
 from core.schemas import WorkerRegistration
-from core.crud import get_next_worker_code, get_worker_by_contact
 from services.ws_manager import manager
 
-def hash_pin(pin: str) -> str:
-    return hashlib.sha256(pin.encode()).hexdigest()
+logger = logging.getLogger("auth_service")
 
-# 🔥 НОВА ФУНКЦІЯ: Підрахунок статистики друку за сьогодні
-def get_today_prints(db: Session, worker_id: int) -> dict:
+# 🔥 Асинхронна генерація коду (перенесена сюди для ізоляції та швидкості)
+async def get_next_worker_code_async(db: AsyncSession) -> str:
+    stmt = select(Worker.unique_code)
+    result = await db.execute(stmt)
+    existing_codes = [int(c) for c in result.scalars().all() if c and c.isdigit()]
+
+    next_code = 1
+    for code in sorted(existing_codes):
+        if code == next_code:
+            next_code += 1
+        elif code > next_code:
+            break
+    return f"{next_code:03d}"
+
+# 🔥 Підрахунок статистики друку за сьогодні (Асинхронно)
+async def get_today_prints(db: AsyncSession, worker_id: int) -> dict:
     today_start = datetime.now(ZoneInfo("Europe/Kyiv")).replace(hour=0, minute=0, second=0, microsecond=0)
-    logs = db.query(PrintLog.role, func.sum(PrintLog.amount)).filter(
-        PrintLog.worker_id == worker_id,
-        PrintLog.timestamp >= today_start
-    ).group_by(PrintLog.role).all()
 
+    stmt = select(PrintLog.role, func.sum(PrintLog.amount)) \
+        .where(PrintLog.worker_id == worker_id, PrintLog.timestamp >= today_start) \
+        .group_by(PrintLog.role)
+
+    result = await db.execute(stmt)
     # Відфільтровуємо порожні ролі (на всякий випадок)
-    return {role: (amount or 0) for role, amount in logs if role}
+    return {role: (amount or 0) for role, amount in result.all() if role}
 
-async def process_registration(data: WorkerRegistration, db: Session) -> Worker:
+async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Worker:
     # 1. Перевіряємо, чи немає вже такого телефону або email у ІНШОЇ людини
-    conflict_contact = db.query(Worker).filter(
-        (Worker.email == data.email) | (Worker.phone == data.phone)
-    ).first()
+    stmt_conflict = select(Worker).where(or_(Worker.email == data.email, Worker.phone == data.phone))
+    res_conflict = await db.execute(stmt_conflict)
 
-    if conflict_contact:
+    if res_conflict.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Співробітник з такою поштою або телефоном вже існує")
 
     # 2. SMART MERGE: Шукаємо точний збіг по ПІБ (без урахування регістру)
-    existing_worker = db.query(Worker).filter(
-        func.lower(Worker.full_name) == data.full_name.strip().lower()
-    ).first()
+    stmt_existing = select(Worker).where(func.lower(Worker.full_name) == data.full_name.strip().lower())
+    res_existing = await db.execute(stmt_existing)
+    existing_worker = res_existing.scalar_one_or_none()
 
     try:
         if existing_worker:
@@ -47,14 +60,14 @@ async def process_registration(data: WorkerRegistration, db: Session) -> Worker:
                 existing_worker.phone = data.phone
                 existing_worker.email = data.email
                 existing_worker.specialization = data.role
-                existing_worker.unique_code = get_next_worker_code(db)
+                existing_worker.unique_code = await get_next_worker_code_async(db)
                 existing_worker.pin_code = None  # Ліквідація паролів для роботяг
 
-                db.commit()
-                db.refresh(existing_worker)
+                await db.commit()
+                await db.refresh(existing_worker)
 
                 if hasattr(data, 'session_id') and data.session_id:
-                    today_prints = get_today_prints(db, existing_worker.id) # 🔥 Рахуємо статистику
+                    today_prints = await get_today_prints(db, existing_worker.id) # 🔥 Рахуємо статистику
                     await manager.send_auth_success(data.session_id, existing_worker.unique_code, existing_worker.full_name, today_prints)
 
                 return existing_worker
@@ -63,7 +76,7 @@ async def process_registration(data: WorkerRegistration, db: Session) -> Worker:
                 raise HTTPException(status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис.")
 
         # 3. Якщо такого ПІБ немає -> СТВОРЮЄМО НОВОГО
-        new_code = get_next_worker_code(db)
+        new_code = await get_next_worker_code_async(db)
         new_worker = Worker(
             full_name=data.full_name.strip(),
             email=data.email,
@@ -74,28 +87,30 @@ async def process_registration(data: WorkerRegistration, db: Session) -> Worker:
             pin_code=None  # Ліквідація паролів
         )
         db.add(new_worker)
-        db.commit()
-        db.refresh(new_worker)
+        await db.commit()
+        await db.refresh(new_worker)
 
         if hasattr(data, 'session_id') and data.session_id:
-            today_prints = get_today_prints(db, new_worker.id) # 🔥 Рахуємо статистику
+            today_prints = await get_today_prints(db, new_worker.id) # 🔥 Рахуємо статистику
             await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name, today_prints)
 
         return new_worker
 
     except IntegrityError:
-        db.rollback()
+        await db.rollback()
         raise HTTPException(status_code=400, detail="Помилка БД: порушення унікальності")
 
-async def process_login(session_id: str, contact_info: str, pin_code: str | None, db: Session) -> Worker:
-    worker = get_worker_by_contact(db, contact_info)
+async def process_login(contact_info: str, db: AsyncSession, session_id: str = None) -> Worker:
+    stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
+    result = await db.execute(stmt)
+    worker = result.scalar_one_or_none()
 
     if not worker:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
     try:
         if session_id:
-            today_prints = get_today_prints(db, worker.id) # 🔥 Рахуємо статистику
+            today_prints = await get_today_prints(db, worker.id) # 🔥 Рахуємо статистику
             await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints)
         return worker
     except Exception as e:

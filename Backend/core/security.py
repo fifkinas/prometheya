@@ -1,15 +1,22 @@
-import hmac
-import hashlib
-import base64
 import os
+from datetime import datetime, timedelta
 from enum import Enum
 from fastapi import HTTPException, Header, Depends, Cookie
-from sqlalchemy.orm import Session
+from passlib.context import CryptContext
+import jwt
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
 from database.config import get_db
 from database.models import Worker
 
-# Секретний ключ для підпису
-SECRET_KEY = os.getenv("AUTH_BOT_TOKEN", "super-secret-fallback-key")
+# Секрети (повинні бути в .env)
+SECRET_KEY = os.getenv("JWT_SECRET_KEY", "super-secret-production-key-change-me")
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 30  # 30 днів
+
+# Налаштування Bcrypt для хешування паролів та PIN-кодів
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 class Permission(str, Enum):
     PRINT_LABELS = "print_labels"
@@ -39,51 +46,50 @@ ROLE_PERMISSIONS = {
     ]
 }
 
-# --- КРИПТОГРАФІЯ ---
-def create_secure_token(worker_code: str) -> str:
-    """Створює підписаний токен для захисту від підміни"""
-    payload = base64.urlsafe_b64encode(worker_code.encode()).decode()
-    signature = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
-    return f"{payload}.{signature}"
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return pwd_context.verify(plain_password, hashed_password)
 
-def verify_secure_token(token: str) -> str | None:
-    """Перевіряє підпис токена"""
+def get_password_hash(password: str) -> str:
+    return pwd_context.hash(password)
+
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
+    to_encode = data.copy()
+    expire = datetime.utcnow() + (expires_delta if expires_delta else timedelta(minutes=15))
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+def verify_token(token: str) -> str | None:
     try:
-        payload, signature = token.split(".")
-        expected_sig = hmac.new(SECRET_KEY.encode(), payload.encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(signature, expected_sig):
-            return base64.urlsafe_b64decode(payload).decode()
-    except Exception:
-        return None
-    return None
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return payload.get("sub")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Час дії токена вичерпано")
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Недійсний токен")
 
-def get_current_user(
+async def get_current_user(
         admin_code: str = Header(None, alias="admin-code"),
         worker_code: str = Cookie(None),
-        db: Session = Depends(get_db)
-):
+        db: AsyncSession = Depends(get_db)
+) -> Worker:
     target_code = None
 
-    # 1. Захист веб-браузера (Куки тепер підписані!)
     if worker_code:
-        target_code = verify_secure_token(worker_code)
-        if not target_code:
-            raise HTTPException(status_code=401, detail="Підроблений або недійсний токен безпеки (Cookie)")
-
-    # 2. Захист планшета (Header)
+        target_code = verify_token(worker_code)
     elif admin_code:
         target_code = admin_code
-
     else:
         raise HTTPException(status_code=401, detail="Код доступу не надано")
 
-    user = db.query(Worker).filter(Worker.unique_code == target_code).first()
+    stmt = select(Worker).where(Worker.unique_code == target_code)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
     if not user:
         raise HTTPException(status_code=401, detail="Невірний код доступу")
 
-    if user.system_role in ["sub_admin", "super_admin", "shift_supervisor"]:
-        if not user.tg_chat_id:
-            raise HTTPException(status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!")
+    if user.system_role in ["sub_admin", "super_admin", "shift_supervisor"] and not user.tg_chat_id:
+        raise HTTPException(status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!")
 
     return user
 
@@ -91,7 +97,7 @@ class RequirePermission:
     def __init__(self, required_permission: Permission):
         self.required_permission = required_permission
 
-    def __call__(self, user: Worker = Depends(get_current_user)):
+    async def __call__(self, user: Worker = Depends(get_current_user)):
         user_permissions = ROLE_PERMISSIONS.get(user.system_role, [])
         if self.required_permission not in user_permissions:
             raise HTTPException(status_code=403, detail=f"Відмова в доступі. Потрібне право: {self.required_permission.value}")

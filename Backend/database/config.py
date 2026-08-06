@@ -1,31 +1,44 @@
 import os
 from dotenv import load_dotenv
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.orm import declarative_base
 
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
-    raise ValueError("КРИТИЧЕСКАЯ ОШИБКА: Переменная DATABASE_URL не задана!")
+    raise ValueError("КРИТИЧНА ПОМИЛКА: Змінна DATABASE_URL не задана!")
 
-# 🔥 BIG TECH FIX: Пул з'єднань з перевіркою життя
-engine = create_engine(
+# Автоматично підміняємо синхронний драйвер psycopg2 на асинхронний asyncpg
+if DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+elif DATABASE_URL.startswith("postgresql+psycopg2://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql+psycopg2://", "postgresql+asyncpg://", 1)
+
+# Асинхронний рушій (Production-ready пул)
+engine = create_async_engine(
     DATABASE_URL,
-    pool_size=20,          # Одночасно тримаємо 20 з'єднань
-    max_overflow=10,       # Ще 10 про запас під час пікових навантажень
-    pool_pre_ping=True,    # Завжди перевіряємо, чи живе з'єднання, перед запитом!
-    pool_recycle=3600      # Перезапускаємо з'єднання щогодини
+    pool_size=20,
+    max_overflow=10,
+    pool_pre_ping=True,
+    pool_recycle=3600
 )
 
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    class_=AsyncSession,
+    expire_on_commit=False,
+    autocommit=False,
+    autoflush=False
+)
 
 Base = declarative_base()
+
+# Асинхронний генератор сесій для Depends()
+async def get_db():
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        finally:
+            await session.close()

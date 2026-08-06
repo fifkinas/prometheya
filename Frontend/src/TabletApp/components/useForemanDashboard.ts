@@ -32,17 +32,10 @@ export const getWorkerSpec = (w: Partial<WorkerInfo>): string => {
     return ROLE_TRANSLATIONS[w.specialization] || 'Різноробочий';
 };
 
-export const getShortSpecName = (spec: string): string => {
-    const words = spec.split(' ');
-    if (words.length === 2) return `${words[0][0].toUpperCase()}. ${words[1].charAt(0).toUpperCase() + words[1].slice(1)}`;
-    if (words.length > 2) return words.map(w => w[0].toUpperCase()).join('');
-    return spec;
-};
-
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();
 
-    // 🔥 СТРОГЕ ЧИТАННЯ ДАНИХ ІЗ КЕШУ
+    // СТРОГЕ ЧИТАННЯ ДАНИХ ІЗ КЕШУ
     const { data: workersList = [] } = useWorkersQuery(foremanCode);
     const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
 
@@ -63,7 +56,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const shiftStatus = shiftData?.shift_status || 'draft';
     const currentShiftId = shiftData?.shift_id || null;
 
-    // 🔥 Читаємо явку НАПРЯМУ з кешу React Query (більше ніяких useState та useEffect для синхронізації!)
+    // Читаємо явку НАПРЯМУ з кешу React Query
     const attendance = useMemo(() => {
         const cloudAtt: Record<number, AttendanceRecord> = {};
         if (shiftData?.attendances) {
@@ -90,7 +83,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         if (isShiftError) showStatus('Помилка завантаження зміни', 'error');
     }, [isShiftError, showStatus]);
 
-    // 🔥 ОПТИМІСТИЧНЕ ОНОВЛЕННЯ (Миттєва зміна UI до відповіді сервера)
+    // ОПТИМІСТИЧНЕ ОНОВЛЕННЯ (Миттєва зміна UI до відповіді сервера)
     const updateCacheOptimistically = useCallback((workerId: number, updater: (prev: AttendanceRecord) => AttendanceRecord) => {
         queryClient.setQueryData(['foreman', 'shift', 'current'], (oldData: any) => {
             if (!oldData) return oldData;

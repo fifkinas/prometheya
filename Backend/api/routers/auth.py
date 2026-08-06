@@ -1,13 +1,15 @@
 import logging
 from typing import Optional
+from datetime import timedelta
 from fastapi import APIRouter, Depends, Response, Cookie
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 from pydantic import BaseModel
 
 from database.config import get_db
 from database.models import Worker
 from core.schemas import WorkerRegistration
-from core.security import create_secure_token, verify_secure_token
+from core.security import create_access_token, verify_token, ACCESS_TOKEN_EXPIRE_MINUTES
 
 from services.auth_service import process_registration, process_login, get_today_prints
 from services.ws_manager import manager
@@ -20,59 +22,66 @@ class LoginRequest(BaseModel):
     contact_info: str
     pin_code: Optional[str] = None
 
-# 🔥 ФІКС 1: Додано path="/", щоб кука працювала на всіх роутах (Директор і Бригадир)
 COOKIE_SETTINGS = {
     "key": "worker_code",
     "httponly": True,
-    "secure": False,
+    "secure": False,  # Обов'язково зміни на True, коли піднімеш HTTPS на сервері!
     "samesite": "lax",
     "path": "/",
-    "max_age": 30 * 24 * 60 * 60
+    "max_age": ACCESS_TOKEN_EXPIRE_MINUTES * 60
 }
 
 @router.post("/register")
-async def register_worker(data: WorkerRegistration, response: Response, db: Session = Depends(get_db)):
+async def register_worker(data: WorkerRegistration, response: Response, db: AsyncSession = Depends(get_db)):
     worker = await process_registration(data, db)
 
-    secure_token = create_secure_token(worker.unique_code)
-    response.set_cookie(value=secure_token, **COOKIE_SETTINGS)
+    access_token = create_access_token(
+        data={"sub": worker.unique_code},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    response.set_cookie(value=access_token, **COOKIE_SETTINGS)
 
     return {"status": "success", "worker_name": worker.full_name, "worker_id": worker.unique_code, "role": worker.system_role}
 
 @router.post("/login")
-async def login_worker(data: LoginRequest, response: Response, db: Session = Depends(get_db)):
-    worker = await process_login(data.session_id, data.contact_info, data.pin_code, db)
+async def login_worker(data: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
+    worker = await process_login(data.contact_info, db)
 
-    secure_token = create_secure_token(worker.unique_code)
-    response.set_cookie(value=secure_token, **COOKIE_SETTINGS)
+    access_token = create_access_token(
+        data={"sub": worker.unique_code},
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    )
+    response.set_cookie(value=access_token, **COOKIE_SETTINGS)
 
     return {"status": "success", "worker_name": worker.full_name, "worker_id": worker.unique_code, "role": worker.system_role}
 
 @router.get("/check")
 async def check_session(
-        response: Response, # 🔥 ФІКС 2: Прибрали = None, щоб FastAPI правильно передавав об'єкт і не було помилок 500
+        response: Response,
         session_id: Optional[str] = None,
         worker_code: Optional[str] = Cookie(default=None),
-        db: Session = Depends(get_db)
+        db: AsyncSession = Depends(get_db)
 ):
     if not worker_code:
         return {"status": "not_authorized"}
 
-    target_code = verify_secure_token(worker_code)
+    target_code = verify_token(worker_code)
 
     if not target_code:
         response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)
         return {"status": "not_authorized"}
 
-    worker = db.query(Worker).filter(Worker.unique_code == target_code).first()
+    stmt = select(Worker).where(Worker.unique_code == target_code)
+    result = await db.execute(stmt)
+    worker = result.scalar_one_or_none()
 
     if worker:
         if session_id:
             try:
-                today_prints = get_today_prints(db, worker.id)
+                today_prints = await get_today_prints(db, worker.id)
                 await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints)
             except Exception as e:
-                logger.warning(f"Не вдалося відправити WS повідомлення: {e}")
+                logger.warning(f"WS Error: {e}")
 
         return {"status": "success", "worker_name": worker.full_name, "worker_id": worker.unique_code, "role": worker.system_role, "has_tg": bool(worker.tg_chat_id)}
     else:
@@ -81,6 +90,5 @@ async def check_session(
 
 @router.post("/logout")
 async def logout(response: Response):
-    # 🔥 ФІКС: Обов'язково вказуємо path="/", інакше браузер не видалить куку
     response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)
     return {"status": "success", "message": "Вихід виконано"}
