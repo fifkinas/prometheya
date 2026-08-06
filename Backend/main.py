@@ -9,16 +9,17 @@ from api.routers import auth, admin, websocket, print as print_router, foreman, 
 from services.printer_service import print_worker
 from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
-from database.config import SessionLocal, engine, Base
+from database.config import engine, Base
 import database.models
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фонових задач та перевірка БД...")
 
-    # Автоматичне створення таблиць (Без сирих ALTER TABLE!)
+    # 🔥 ПРАВИЛЬНЕ АСИНХРОННЕ СТВОРЕННЯ ТАБЛИЦЬ
     try:
-        Base.metadata.create_all(bind=engine)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
         logger.info("[БД] Базові таблиці успішно перевірені/створені ORM.")
     except Exception as e:
         logger.error(f"[БД КРИТИЧНО] Помилка створення таблиць ORM: {e}")
