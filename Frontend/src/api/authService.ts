@@ -1,33 +1,15 @@
-const API_BASE = '/api/v1/auth';
+import { api } from '@/api/client';
 
 export const authApi = {
-  // Проверка, привязан ли уже кто-то к этой сессии
   checkSession: async (sessionId: string) => {
-    const res = await fetch(`${API_BASE}/check?session_id=${sessionId}`, {
-      credentials: 'include'
-    });
-    return res.json();
+    return api.get(`/api/v1/auth/check?session_id=${sessionId}`);
   },
 
-  // Регистрация с ФИО, почтой и телефоном
-  register: async (data: { session_id: string; full_name: string; email: string; phone: string; role: string }) => {
-    const res = await fetch(`${API_BASE}/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify(data),
-    });
-    return res.json();
-  },
-
-  // НОВОЕ: Вход по номеру телефона ИЛИ почте
   login: async (data: { session_id: string; contact_info: string }) => {
-    const res = await fetch(`${API_BASE}/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify(data),
-    });
-    return res.json();
+    return api.post('/api/v1/auth/login', data);
+  },
+
+  register: async (data: { session_id: string; full_name: string; email: string; phone: string; role: string }) => {
+    return api.post('/api/v1/auth/register', data);
   }
 };

@@ -45,7 +45,8 @@ async def register_worker(data: WorkerRegistration, response: Response, db: Asyn
 
 @router.post("/login")
 async def login_worker(data: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
-    worker = await process_login(data.contact_info, db)
+    # 🔥 ФІКС: передаємо data.session_id, щоб планшет отримав зелену галочку по вебсокету!
+    worker = await process_login(data.contact_info, db, data.session_id)
 
     access_token = create_access_token(
         data={"sub": worker.unique_code},
