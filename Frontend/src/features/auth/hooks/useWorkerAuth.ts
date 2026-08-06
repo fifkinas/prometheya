@@ -6,6 +6,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 
 export function useWorkerAuth(sessionId: string | null) {
     const setAuthData = useAuthStore(state => state.setAuthData);
+    const clearAuth = useAuthStore(state => state.clearAuth);
     const { workerCode, workerName, role } = useAuthStore();
 
     const { data: sessionData, isLoading: isCheckingSession, isError: isSessionError } = useSessionQuery(sessionId || '');
@@ -21,8 +22,12 @@ export function useWorkerAuth(sessionId: string | null) {
                 role: sessionData.role,
                 hasTg: sessionData.has_tg
             });
+        } else if (sessionData?.status === 'not_authorized') {
+            // Сервер уже стер протермінований cookie. Якщо цього не зробити тут,
+            // залишок у localStorage покаже кабінет для сесії, якої вже немає.
+            clearAuth();
         }
-    }, [sessionData, setAuthData]);
+    }, [sessionData, setAuthData, clearAuth]);
 
     const login = (contact_info: string) => {
         loginMutation.mutate(

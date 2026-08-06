@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, Cookie, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -8,7 +10,7 @@ from database.config import get_db
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType, BatteryConfig
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
 from services import foreman_service
-from core.security import RequirePermission, Permission, create_secure_token, verify_secure_token
+from core.security import RequirePermission, Permission, create_access_token, verify_token_safe
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
@@ -43,14 +45,17 @@ async def request_foreman_auth(payload: AuthRequest, background_tasks: Backgroun
 async def check_auth_status(session_id: str, response: Response, db: AsyncSession = Depends(get_db)):
     status, worker = await foreman_service.check_auth_session_status(session_id, db)
     if worker:
-        secure_token = create_secure_token(worker.unique_code)
+        secure_token = create_access_token(
+            data={"sub": worker.unique_code},
+            expires_delta=timedelta(days=21)
+        )
         response.set_cookie(key="worker_code", value=secure_token, path="/", httponly=True, secure=False, samesite="lax", max_age=21 * 24 * 60 * 60)
     return {"status": status}
 
 @router.get("/check-session")
 async def check_session(worker_code: Optional[str] = Cookie(None), db: AsyncSession = Depends(get_db)):
     if not worker_code: return {"status": "error", "detail": "Немає токена (Cookie)"}
-    target_code = verify_secure_token(worker_code)
+    target_code = verify_token_safe(worker_code)
     if not target_code: return {"status": "error", "detail": "Підроблений або недійсний токен"}
 
     res = await db.execute(select(Worker).where(Worker.unique_code == target_code))
@@ -69,7 +74,7 @@ async def confirm_foreman_auth(session_id: str):
 async def get_foreman_workers(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: AsyncSession = Depends(get_db)):
     target_code = admin_code
     if not target_code and worker_code:
-        target_code = verify_secure_token(worker_code)
+        target_code = verify_token_safe(worker_code)
     if not target_code: return []
 
     res = await db.execute(select(Worker).where(Worker.unique_code == target_code))
@@ -85,7 +90,7 @@ async def get_active_orders(db: AsyncSession = Depends(get_db)):
 @router.get("/shift/current")
 async def get_current_shift(admin_code: Optional[str] = Header(None), worker_code: Optional[str] = Cookie(None), db: AsyncSession = Depends(get_db)):
     target_code = admin_code
-    if not target_code and worker_code: target_code = verify_secure_token(worker_code)
+    if not target_code and worker_code: target_code = verify_token_safe(worker_code)
     return await foreman_service.get_or_create_shift(target_code, db)
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
@@ -143,7 +148,7 @@ async def submit_complaint(
         shift_id: int, payload: ComplainRequest, background_tasks: BackgroundTasks,
         worker_code: Optional[str] = Cookie(None), db: AsyncSession = Depends(get_db)
 ):
-    target_code = verify_secure_token(worker_code) if worker_code else None
+    target_code = verify_token_safe(worker_code) if worker_code else None
     await foreman_service.process_complaint(shift_id, target_code, payload.text, db, background_tasks)
     return {"status": "success"}
 

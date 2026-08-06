@@ -3,9 +3,12 @@ import asyncio
 import os
 import traceback
 import time
-from database.config import AsyncSessionLocal
-from database.models import PrintLog
-from sqlalchemy.future import select
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database.models import Worker
+from core.crud import create_print_log
+from core.security import Permission, ROLE_PERMISSIONS
 from core.logger import logger
 
 print_queue = asyncio.Queue()
@@ -97,6 +100,73 @@ async def _attempt_print(ezpl_bytes: bytes, target_serial: str, target_mock: str
         except (FileNotFoundError, OSError) as double_fault:
             logger.critical(f"[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні!")
             raise double_fault
+
+# ==========================================
+# ПОСТАНОВКА ЗАВДАНЬ У ЧЕРГУ (HTTP-шлях)
+# ==========================================
+# Планшет ставить завдання напряму через WebSocket (api/routers/websocket.py),
+# а телефон і панель керівництва — через ці дві функції.
+
+ALLOWED_PRINT_ROLES = {"welder", "solderer"}
+
+
+async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worker) -> str:
+    """
+    Ставить у чергу друк етикеток для працівника й повертає його ім'я.
+
+    За замовчуванням людина друкує собі. Якщо вказано target_worker_code —
+    друк іде для іншого працівника, і це дозволено лише керівництву:
+    інакше будь-який робітник міг би накрутити чужу статистику друку.
+    """
+    if request.role not in ALLOWED_PRINT_ROLES:
+        raise HTTPException(status_code=422, detail="Невідома роль для друку етикеток")
+
+    target_code = request.target_worker_code or current_user.unique_code
+
+    if target_code != current_user.unique_code:
+        allowed = ROLE_PERMISSIONS.get(current_user.system_role, [])
+        if Permission.VIEW_ALL_LOGS not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail="Друк для іншого працівника доступний лише керівництву",
+            )
+
+    worker, new_log = await create_print_log(
+        db, target_code, request.role, request.amount, printed_by_id=current_user.id
+    )
+
+    if not worker:
+        raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
+    if not new_log:
+        raise HTTPException(status_code=500, detail="Не вдалося зберегти журнал друку")
+
+    await print_queue.put({
+        "job_type": "workers",
+        "worker_name": worker.full_name,
+        "unique_code": worker.unique_code,
+        "role": request.role,
+        "amount": request.amount,
+        "start_from": request.start_from,
+        "log_id": new_log.id,
+    })
+
+    logger.info(
+        f"[ДРУК] {current_user.full_name} поставив у чергу {request.amount} етикеток "
+        f"для {worker.full_name} ({worker.unique_code})"
+    )
+    return worker.full_name
+
+
+async def submit_battery_print_job(request) -> None:
+    """Ставить у чергу друк етикеток для батарей (окремий принтер)."""
+    await print_queue.put({
+        "job_type": "batteries",
+        "battery_type": request.battery_type,
+        "date_str": request.date_str,
+        "amount": request.amount,
+    })
+    logger.info(f"[ДРУК] Черга батарей {request.battery_type} — {request.amount} шт.")
+
 
 # 🔥 ПОВНІСТЮ АСИНХРОННИЙ ВОРКЕР
 async def print_worker():

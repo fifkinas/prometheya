@@ -34,14 +34,32 @@ async def get_next_worker_code(db: AsyncSession) -> str:
         logger.error(f"[БАЗА ДАНИХ] Помилка генерації нового коду співробітника: {e}")
         raise
 
-async def create_print_log(db: AsyncSession, worker_code: str, role: str, amount: int) -> tuple[Worker | None, PrintLog | None]:
+async def create_print_log(
+    db: AsyncSession,
+    worker_code: str,
+    role: str,
+    amount: int,
+    printed_by_id: int | None = None,
+) -> tuple[Worker | None, PrintLog | None]:
+    """
+    Створює запис у журналі друку.
+
+    printed_by_id фіксує, хто саме натиснув кнопку: під час друку з панелі
+    керівництва етикетки можуть друкуватися для іншого працівника.
+    Якщо не передано — вважаємо, що людина друкувала сама собі.
+    """
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     worker = res.scalar_one_or_none()
 
     if not worker:
         return None, None
 
-    new_log = PrintLog(worker_id=worker.id, role=role, amount=amount)
+    new_log = PrintLog(
+        worker_id=worker.id,
+        role=role,
+        amount=amount,
+        printed_by_id=printed_by_id if printed_by_id is not None else worker.id,
+    )
     db.add(new_log)
 
     try:

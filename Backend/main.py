@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -48,9 +49,23 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"detail": "Внутрішня помилка сервера. Команда вже сповіщена."},
     )
 
+# Список дозволених origin береться з оточення (CORS_ORIGINS, через кому).
+# Значення за замовчуванням покривають локальну розробку (Vite віддає 5173,
+# зібраний фронтенд у Docker — 3000) та бойовий сервер заводу.
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://192.168.0.109:3000",
+]
+_cors_env = os.getenv("CORS_ORIGINS", "")
+CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
+
+logger.info(f"[CORS] Дозволені origin: {', '.join(CORS_ORIGINS)}")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://192.168.0.109:3000"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

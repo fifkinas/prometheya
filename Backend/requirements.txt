@@ -14,6 +14,11 @@ google-api-python-client
 google-auth-httplib2
 google-auth-oauthlib
 apscheduler>=3.10.0
-pyserial
 gTTS>=2.3.2
 redis>=5.0.0
+
+# --- Автентифікація ---
+# passlib використовується в core/security.py (CryptContext зі схемою bcrypt),
+# PyJWT — для підпису/перевірки токенів. Без них застосунок не стартує.
+passlib[bcrypt]>=1.7.4
+PyJWT>=2.8.0

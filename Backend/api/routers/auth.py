@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from database.config import get_db
 from database.models import Worker
 from core.schemas import WorkerRegistration
-from core.security import create_access_token, verify_token, ACCESS_TOKEN_EXPIRE_MINUTES
+from core.security import create_access_token, verify_token_safe, ACCESS_TOKEN_EXPIRE_MINUTES
 
 from services.auth_service import process_registration, process_login, get_today_prints
 from services.ws_manager import manager
@@ -66,7 +66,10 @@ async def check_session(
     if not worker_code:
         return {"status": "not_authorized"}
 
-    target_code = verify_token(worker_code)
+    # М'яка перевірка: протермінований або підроблений cookie не має кидати 401.
+    # Інакше фронтенд назавжди показує екран помилки замість форми реєстрації,
+    # і вийти з цього стану можна лише ручним очищенням cookie у браузері.
+    target_code = verify_token_safe(worker_code)
 
     if not target_code:
         response.delete_cookie(key="worker_code", path="/", httponly=True, samesite="lax", secure=False)

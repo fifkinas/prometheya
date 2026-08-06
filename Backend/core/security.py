@@ -58,14 +58,37 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
-def verify_token(token: str) -> str | None:
+def verify_token(token: str) -> str:
+    """Сувора перевірка: кидає 401. Використовується там, де доступ обов'язковий."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload.get("sub")
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Час дії токена вичерпано")
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="Недійсний токен")
+
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(status_code=401, detail="Недійсний токен")
+    return sub
+
+
+def verify_token_safe(token: str | None) -> str | None:
+    """
+    М'яка перевірка: повертає None замість винятку.
+
+    Потрібна там, де протермінований або підроблений cookie не повинен блокувати
+    користувача назавжди: викликач має змогу стерти cookie й показати форму входу.
+    Раніше verify_token кидав виняток у таких місцях, через що гілка очищення
+    cookie ставала недосяжною і форма реєстрації більше ніколи не з'являлася.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    return payload.get("sub") or None
 
 async def get_current_user(
         admin_code: str = Header(None, alias="admin-code"),

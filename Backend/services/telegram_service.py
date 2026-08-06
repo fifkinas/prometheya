@@ -5,22 +5,28 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from core.logger import logger
-from database.config import SessionLocal
+from database.config import AsyncSessionLocal
 from database.models import Worker
+from sqlalchemy.future import select
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
+async def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
     if e.response.status_code == 403:
         logger.warning(f"[TG] Користувач {chat_id} заблокував бота. Видаляємо прив'язку.")
-        with SessionLocal() as db:
-            worker = db.query(Worker).filter(Worker.tg_chat_id == str(chat_id)).first()
-            if worker:
-                worker.tg_chat_id = None
-                db.commit()
+        async with AsyncSessionLocal() as db:
+            try:
+                res = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
+                worker = res.scalar_one_or_none()
+                if worker:
+                    worker.tg_chat_id = None
+                    await db.commit()
+            except Exception as db_e:
+                await db.rollback()
+                logger.error(f"[TG] Не вдалося зняти прив'язку для {chat_id}: {db_e}")
 
 async def send_tg_alert(chat_id: str):
     if not chat_id or not BOT_TOKEN: return
@@ -31,7 +37,7 @@ async def send_tg_alert(chat_id: str):
         try:
             res = await client.post(tg_api_url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"})
             res.raise_for_status()
-        except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
+        except httpx.HTTPStatusError as e: await handle_tg_error(e, chat_id)
         except Exception as e: logger.error(f"[TG ERROR] {e}")
 
 async def send_tg_confirmation(chat_id: str, session_id: str):
@@ -45,7 +51,7 @@ async def send_tg_confirmation(chat_id: str, session_id: str):
         try:
             res = await client.post(tg_api_url, json={"chat_id": chat_id, "text": message, "reply_markup": reply_markup})
             res.raise_for_status()
-        except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
+        except httpx.HTTPStatusError as e: await handle_tg_error(e, chat_id)
         except Exception as e: logger.error(f"[TG ERROR] {e}")
 
 async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_id: int, text: str):
@@ -61,7 +67,7 @@ async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_
         try:
             res = await client.post(tg_api_url, json={"chat_id": author_chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
             res.raise_for_status()
-        except httpx.HTTPStatusError as e: handle_tg_error(e, author_chat_id)
+        except httpx.HTTPStatusError as e: await handle_tg_error(e, author_chat_id)
         except: pass
 
 async def send_conflict_spam(chat_id: str, conflicting_workers: list):
@@ -78,7 +84,7 @@ async def send_conflict_spam(chat_id: str, conflicting_workers: list):
         try:
             res = await client.post(tg_api_url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML"})
             res.raise_for_status()
-        except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
+        except httpx.HTTPStatusError as e: await handle_tg_error(e, chat_id)
         except: pass
 
 async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
@@ -138,5 +144,5 @@ async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: s
         try:
             res = await client.post(tg_api_url, json={"chat_id": chat_id, "text": message, "parse_mode": "HTML", "reply_markup": reply_markup})
             res.raise_for_status()
-        except httpx.HTTPStatusError as e: handle_tg_error(e, chat_id)
+        except httpx.HTTPStatusError as e: await handle_tg_error(e, chat_id)
         except Exception as e: logger.error(f"[TG ERROR] Помилка відправки складського запиту: {e}")
