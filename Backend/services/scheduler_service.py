@@ -26,6 +26,17 @@ from services.gdrive_service import upload_excel_to_drive
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
+
+# Окрема тека для дампів бази. Раніше вони лягали поруч зі щоденним звітом
+# явки, тобто кожен, з ким поділилися текою звітів (бухгалтер, керівник),
+# отримував і повний дамп: ПІБ, телефони, пошти, tg_chat_id, хеші паролів
+# і ставки зарплат усіх працівників.
+# Якщо змінну не задано — лишається стара поведінка, щоб бекап не зник зовсім.
+GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_ID
+
+# Скільки днів тримаємо нічні копії й скільки лишаємо завжди.
+BACKUP_KEEP_DAYS = int(os.getenv("BACKUP_KEEP_DAYS", 30))
+BACKUP_KEEP_MINIMUM = int(os.getenv("BACKUP_KEEP_MINIMUM", 7))
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
@@ -481,28 +492,48 @@ async def auto_backup_database():
         _, stderr = await process.communicate()
 
         if process.returncode != 0:
-            logger.error(f"[BACKUP ERROR] Помилка pg_dump: {stderr.decode()}")
-            return
+            # Раніше тут був тихий return: бекап не вийшов, а керівництво
+            # не отримувало нічого. Мовчання ставало невідрізнюваним від успіху.
+            raise RuntimeError(f"pg_dump завершився з кодом {process.returncode}: {stderr.decode()[:400]}")
+
+        # Порожній або підозріло малий дамп гірший за його відсутність:
+        # він виглядає як бекап, але нічого не відновить.
+        dump_size = os.path.getsize(dump_path) if os.path.exists(dump_path) else 0
+        if dump_size < 1024:
+            raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним.")
 
         with open(dump_path, 'rb') as f:
             file_buffer = io.BytesIO(f.read())
 
-        from services.gdrive_service import upload_backup_to_drive
-        link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_FOLDER_ID)
+        from services.gdrive_service import upload_backup_to_drive, prune_old_backups
+        link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_BACKUP_FOLDER_ID)
 
         if os.path.exists(dump_path):
             os.remove(dump_path)
 
-        if link:
-            async with AsyncSessionLocal() as db:
-                res_adm = await db.execute(select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)))
-                admins = res_adm.scalars().all()
-                chat_ids = {a.tg_chat_id for a in admins}
+        if not link:
+            raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
 
-                await _notify_foremen(
-                    chat_ids,
-                    f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\nБаза даних збережена о 04:00.\n🔗 <a href='{link}'>Завантажити дамп (.sql)</a>"
-                )
+        # Прибираємо старі копії лише після успішного завантаження нової.
+        removed = await asyncio.to_thread(
+            prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
+        )
+
+        async with AsyncSessionLocal() as db:
+            res_adm = await db.execute(select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)))
+            admins = res_adm.scalars().all()
+            chat_ids = {a.tg_chat_id for a in admins}
+
+            size_mb = dump_size / (1024 * 1024)
+            msg = (
+                f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
+                f"База даних збережена ({size_mb:.1f} МБ).\n"
+                f"🔗 <a href='{link}'>Завантажити дамп (.sql)</a>"
+            )
+            if removed:
+                msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
+
+            await _notify_foremen(chat_ids, msg)
 
     except Exception as e:
         # Мовчазний провал бекапу — найгірший зі сценаріїв: про відсутність
@@ -615,6 +646,10 @@ def start_scheduler():
     scheduler.add_job(job_guard("Надолуження пропущених експортів")(catch_up_missed_exports), trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
     scheduler.add_job(job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45))
     scheduler.add_job(job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0))
+    # Друга копія — одразу після вечірнього експорту, коли дані за день уже
+    # повні. З однією нічною копією збій о 17:00 коштував би цілої зміни:
+    # явка й виробіток усього цеху, тобто зарплата за день.
+    scheduler.add_job(job_guard("Резервна копія БД після зміни")(auto_backup_database), CronTrigger(hour=18, minute=10))
     scheduler.add_job(job_guard("Щотижневий звіт по браку")(weekly_defect_report), CronTrigger(day_of_week='fri', hour=18, minute=30))
 
     scheduler.start()

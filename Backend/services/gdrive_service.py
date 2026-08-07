@@ -1,10 +1,16 @@
 import os
 import io
 import time
+from datetime import datetime, timedelta, timezone
+
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
+
+# Префікс імен нічних дампів. За ним і тільки за ним працює прибирання
+# старих копій — щоб випадково не зачепити нічого іншого в теці.
+BACKUP_NAME_PREFIX = "prometheya_db_backup_"
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
 
@@ -66,6 +72,67 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             if attempt == max_retries - 1:
                 return None
             time.sleep(3) # Чекаємо 3 секунди перед наступною спробою (якщо блимнув інтернет)
+
+def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:
+    """
+    Прибирає застарілі дампи з теки бекапів.
+
+    Досі старі копії не видалялися ніколи: тека росла щодня і рано чи пізно
+    вперлася б у квоту Google Диска — після чого нові бекапи просто
+    перестали б завантажуватися.
+
+    Дві запобіжки, бо це видалення на живому Диску:
+      * чіпаємо ЛИШЕ файли з префіксом BACKUP_NAME_PREFIX і лише в заданій теці;
+      * найновіші keep_minimum копій лишаються завжди, незалежно від віку.
+        Якщо на сервері зіб'ється годинник і всі файли раптом здадуться
+        «старими», ми все одно не залишимося зовсім без бекапів.
+
+    Повертає кількість видалених файлів.
+    """
+    if not folder_id or not os.path.exists(TOKEN_FILE):
+        return 0
+
+    try:
+        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+        service = build('drive', 'v3', credentials=creds)
+
+        response = service.files().list(
+            q=(
+                f"'{folder_id}' in parents "
+                f"and name contains '{BACKUP_NAME_PREFIX}' "
+                f"and trashed = false"
+            ),
+            orderBy='createdTime desc',
+            fields='files(id, name, createdTime)',
+            pageSize=1000,
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        ).execute()
+
+        files = response.get('files', [])
+        cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
+
+        # Список уже відсортовано від найновішого — молодші keep_minimum пропускаємо.
+        removed = 0
+        for entry in files[keep_minimum:]:
+            created = entry.get('createdTime')
+            if not created:
+                continue
+            created_at = datetime.fromisoformat(created.replace('Z', '+00:00'))
+            if created_at >= cutoff:
+                continue
+
+            service.files().delete(fileId=entry['id'], supportsAllDrives=True).execute()
+            logger.info("[GDRIVE] Видалено застарілий бекап %s (від %s)", entry['name'], created)
+            removed += 1
+
+        return removed
+
+    except Exception as e:
+        # Невдале прибирання не має валити сам бекап — копія вже завантажена.
+        logger.error("[GDRIVE] Не вдалося прибрати старі бекапи: %s", e)
+        return 0
+
 
 def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3):
     """Завантажує дамп бази даних на Google Drive (з підтримкою Retry)"""
