@@ -29,15 +29,111 @@ jobs:
         working-directory: ./Frontend
         run: npm ci
 
+      # Саме `tsc -b`, а не `tsc --noEmit`.
+      #
+      # Тут майже рік стояло `npx tsc --noEmit`, і воно НІЧОГО не перевіряло:
+      # Frontend/tsconfig.json — це файл-посилання (`"files": []` плюс
+      # `references`), тому команда компілювала нуль файлів і завжди
+      # завершувалася кодом 0. Деплой не міг зупинитися ніколи, хоча
+      # `needs: quality-control` створював враження, що може.
+      #
+      #   tsc --noEmit            -> 0 файлів
+      #   tsc -b                  -> 83 файли (обидва проєкти з references)
+      #
+      # `--force` вимикає інкрементальний кеш: на CI його однаково немає,
+      # а з ним помилку можна проґавити після часткової збірки.
       - name: 🔎 TypeScript Type Check (Strict)
         working-directory: ./Frontend
-        # Перевіряємо типи. Якщо є хоч одна помилка - пайплайн зупиниться і деплой не відбудеться!
-        run: npx tsc --noEmit
+        run: npx tsc -b --force
 
-  # Деплой запускається ТІЛЬКИ якщо quality-control пройшов успішно (needs: quality-control)
+      # Помилок бути не має; попереджень зараз рівно 5 — це навмисні
+      # ефекти «лише на монтуванні» в useTabletCore.ts і WorkLogsTab.tsx.
+      # Ліміт зафіксовано, щоб шосте попередження зупинило пайплайн,
+      # а не тихо осіло в логах.
+      - name: 🧹 ESLint
+        working-directory: ./Frontend
+        run: npm run lint -- --max-warnings=5
+
+      # Збірка ловить те, чого не бачить tsc: Tailwind/PostCSS, маніфест
+      # PWA, розбиття на чанки. Тут же перевіряється, що прод-бандл узагалі
+      # збирається — раніше це з'ясовувалося вже на сервері.
+      - name: 🧪 Vitest
+        working-directory: ./Frontend
+        run: npm test
+
+      - name: 🏗️ Production build
+        working-directory: ./Frontend
+        run: npm run build
+
+  # Тести бекенда ганяються проти справжнього Postgres, а не заглушок:
+  # половина перевірок — саме про поведінку схеми (ondelete, відсутність
+  # таблиці-двійника attendance, зовнішні з'єднання у звіті).
+  backend-tests:
+    name: 🧪 Backend Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: prometheya_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/prometheya_test
+      REDIS_URL: redis://localhost:6379/0
+      # Ключ лише для тестів: справжній живе в GitHub Secrets і сюди не їде.
+      JWT_SECRET_KEY: ci-test-key-0000000000000000000000000000
+      TZ: Europe/Kyiv
+
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: './Backend/requirements-dev.txt'
+
+      - name: 📦 Install dependencies
+        working-directory: ./Backend
+        run: pip install -r requirements-dev.txt
+
+      # Схему накочують міграції — рівно так, як на бойовому сервері.
+      # Якщо baseline розійдеться з моделями, тести схеми впадуть тут,
+      # а не о шостій ранку в цеху.
+      - name: 🗃️ Apply migrations
+        working-directory: ./Backend
+        run: alembic upgrade head
+
+      - name: 🧪 pytest
+        working-directory: ./Backend
+        run: python -m pytest -q
+
+  # Деплой запускається ТІЛЬКИ якщо обидві перевірки пройшли успішно.
   deploy:
     name: 🏭 Build & Deploy
-    needs: quality-control
+    needs: [quality-control, backend-tests]
     runs-on: [self-hosted, Linux, X64, prod]
 
     steps:

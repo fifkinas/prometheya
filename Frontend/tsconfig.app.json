@@ -14,6 +14,7 @@
     "noEmit": true,
     "jsx": "react-jsx",
 
+    "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
@@ -23,5 +24,8 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  /* Тести живуть у власному проєкті (tsconfig.test.json): їм потрібні типи
+     node, а застосунку — ні. */
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test"]
 }

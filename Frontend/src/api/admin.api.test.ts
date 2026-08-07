@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { adminApi, selectForemen, type StaffMember } from './admin.api';
+import { api } from './client';
+
+vi.mock('./client', () => ({
+    api: {
+        get: vi.fn(),
+        put: vi.fn(),
+        download: vi.fn(),
+    },
+}));
+
+vi.mock('@sentry/react', () => ({ captureMessage: vi.fn() }));
+
+function staffMember(overrides: Partial<StaffMember> = {}): StaffMember {
+    return {
+        id: 1,
+        unique_code: '001',
+        full_name: 'Петренко Іван',
+        specialization: 'solderer',
+        system_role: 'worker',
+        is_hidden: false,
+        hourly_rate: 100,
+        rate_solder: 5,
+        rate_weld: 6,
+        rate_assemble: 7,
+        today_total: 0,
+        ...overrides,
+    };
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+describe('updateWorkerProfile', () => {
+    it('завжди надсилає is_hidden', async () => {
+        // Мобільна панель це поле не надсилала. На бекенді воно має
+        // значення за замовчуванням false, тобто «немає в запиті» означало
+        // не «не чіпай», а «показати». Через це керівник, який виправив
+        // ставку людині зі стелс-складу, мовчки повертав її у списки всіх
+        // бригадирів.
+        await adminApi.updateWorkerProfile(7, {
+            specialization: 'welder',
+            hourly_rate: 120,
+            rate_solder: 5,
+            rate_weld: 6,
+            rate_assemble: 7,
+            is_hidden: true,
+        });
+
+        const [, payload] = vi.mocked(api.put).mock.calls[0];
+        expect(payload).toHaveProperty('is_hidden', true);
+    });
+
+    it('б’є саме в маршрут працівника за його id', async () => {
+        await adminApi.updateWorkerProfile(42, {
+            specialization: 'welder',
+            hourly_rate: 0,
+            rate_solder: 0,
+            rate_weld: 0,
+            rate_assemble: 0,
+            is_hidden: false,
+        });
+
+        const [url] = vi.mocked(api.put).mock.calls[0];
+        expect(url).toContain('/42/');
+    });
+});
+
+describe('getStaff', () => {
+    it('повертає рядки, що відповідають схемі', async () => {
+        vi.mocked(api.get).mockResolvedValue({ status: 'ok', data: [staffMember()] });
+        const staff = await adminApi.getStaff();
+        expect(staff).toHaveLength(1);
+        expect(staff[0].full_name).toBe('Петренко Іван');
+    });
+
+    it('віддає порожній список, а не падає, якщо бекенд не надіслав масив', async () => {
+        vi.mocked(api.get).mockResolvedValue({ status: 'ok', data: null });
+        await expect(adminApi.getStaff()).resolves.toEqual([]);
+    });
+});
+
+describe('selectForemen', () => {
+    it('лишає тільки тих, кому можна видавати матеріали', () => {
+        const roster = [
+            staffMember({ id: 1, system_role: 'worker' }),
+            staffMember({ id: 2, system_role: 'sub_admin' }),
+            staffMember({ id: 3, system_role: 'shift_supervisor' }),
+            staffMember({ id: 4, system_role: 'super_admin' }),
+        ];
+
+        const ids = selectForemen(roster).map((f) => f.id);
+
+        // Матеріал видають бригадиру або керівнику зміни — тому, хто
+        // фізично приймає його в цеху. Рядовий працівник і директор у
+        // цьому списку не потрібні.
+        expect(ids).toEqual([2, 3]);
+    });
+
+    it('на порожньому штаті повертає порожній список', () => {
+        expect(selectForemen([])).toEqual([]);
+    });
+});
