@@ -5,10 +5,14 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, delete
+from sqlalchemy import func, delete, or_
+from sqlalchemy.exc import IntegrityError
 
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
 from core.schemas import ROLE_TRANSLATIONS
+# Shared with the QR registration path: the same Postgres advisory lock, so two
+# people being registered at the same time can never get the same номер.
+from services.auth_service import get_next_worker_code_async
 from core.timeutils import start_of_day_kyiv, as_aware, EPOCH, today_kyiv
 from core.logger import logger
 
@@ -86,6 +90,102 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
             status_code=403,
             detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
         )
+
+
+# Specializations a manager may hand out from the dashboard. Management roles
+# are absent on purpose: creating a director from the foreman panel would be a
+# privilege ladder, since specialization == 'shift_supervisor' is treated as
+# management elsewhere (director_service).
+ASSIGNABLE_SPECIALIZATIONS = (
+    "solderer", "welder", "assembler", "packer", "preparator", "feeder",
+    "handyman", "trainee", "student", "senior_solderer", "senior_welder",
+    "group_leader", "industrial_engineer", "product_engineer",
+)
+
+
+async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
+    """
+    Register a person straight from the foreman/director dashboard.
+
+    The QR flow (services/auth_service.process_registration) needs the new
+    hire's own phone in hand: the tablet shows a code, the phone opens the
+    form, and the session dies in two minutes. That is unusable when a foreman
+    is simply adding someone to today's crew, so this path skips the QR
+    entirely and is gated by REGISTER_WORKERS instead.
+
+    The worker gets no password and no contact details are required — those are
+    filled in later if the person ever signs in from their own phone.
+    """
+    # Collapse inner whitespace too: "Іван  Петренко" and "Іван Петренко" are
+    # the same person, and the duplicate check below compares exact strings.
+    full_name = " ".join((data.full_name or "").split())
+    if len(full_name) < 3:
+        raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
+
+    if data.specialization not in ASSIGNABLE_SPECIALIZATIONS:
+        raise HTTPException(status_code=422, detail="Невідома посада")
+
+    phone = (data.phone or "").strip() or None
+    email = (data.email or "").strip().lower() or None
+
+    # Duplicate name is not an error the user can do anything about unless we
+    # say WHICH person it clashes with — the whole point of the panel is that
+    # the foreman can then just use the existing number.
+    dup = await db.execute(select(Worker).where(func.lower(Worker.full_name) == full_name.lower()))
+    existing = dup.scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
+        )
+
+    contact_filters = []
+    if phone:
+        contact_filters.append(Worker.phone == phone)
+    if email:
+        contact_filters.append(Worker.email == email)
+    if contact_filters:
+        conflict_res = await db.execute(select(Worker).where(or_(*contact_filters)))
+        if conflict_res.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="Такий телефон або пошта вже зайняті")
+
+    # Same advisory lock as the QR path — two foremen registering at once must
+    # not receive the same табельний номер.
+    new_code = await get_next_worker_code_async(db)
+
+    worker = Worker(
+        full_name=full_name,
+        unique_code=new_code,
+        phone=phone,
+        email=email,
+        specialization=data.specialization,
+        system_role="worker",
+        pin_code=None,
+        password_hash=None,
+        is_hidden=False,
+    )
+    db.add(worker)
+    db.add(AdminActionLog(
+        admin_name=current_user.full_name,
+        action_type="Реєстрація",
+        description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
+                    f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}",
+    ))
+
+    try:
+        await db.commit()
+        await db.refresh(worker)
+    except IntegrityError:
+        # The advisory lock covers the code, but phone/email can still collide
+        # with a row inserted between our check and this commit.
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Такий працівник уже існує")
+    except Exception:
+        await db.rollback()
+        raise
+
+    logger.info("[ШТАТ] %s додав працівника %s (№%s)", current_user.full_name, full_name, new_code)
+    return worker
 
 
 async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):

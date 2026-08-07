@@ -7,6 +7,7 @@ from database.models import Worker
 from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
 from core.security import RequirePermission, Permission
 from services import warehouse_service
+from services.ws_manager import manager
 
 router = APIRouter(tags=["Warehouse"])
 
@@ -30,6 +31,8 @@ async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_d
 @router.post("/transaction")
 async def add_transaction(data: MaterialTxCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
+    # Залишки видно на дашборді директора — хай оновиться без чекання.
+    await manager.notify_dashboard("warehouse")
     return {"status": "success", "new_stock": new_stock}
 
 @router.get("/specs")

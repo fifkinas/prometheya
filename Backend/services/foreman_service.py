@@ -308,8 +308,12 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
         "status": "success",
         "foreman_name": foreman.full_name if foreman else "Невідомо",
         "submitted_at": shift.submitted_at.isoformat() if shift.submitted_at else None,
+        # Row ids travel with the payload so the frontend can key its lists on
+        # something stable. Keyed by array index, React reused the wrong card
+        # whenever a row was inserted above an existing one.
         "attendances": [
             {
+                "id": a.id,
                 "worker_name": worker_map.get(a.worker_id, {}).get("name", "Невідомо"),
                 "role": worker_map.get(a.worker_id, {}).get("role", ""), "is_present": a.is_present,
                 "hours": a.hours, "minutes": getattr(a, "minutes", 0), "absence_reason": getattr(a, "absence_reason", None)
@@ -317,6 +321,7 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
         ],
         "work_logs": [
             {
+                "id": wl.id,
                 "worker_name": worker_map.get(wl.worker_id, {}).get("name", "Невідомо"),
                 "battery_name": getattr(wl, "battery_name", "Невідомо"),
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,

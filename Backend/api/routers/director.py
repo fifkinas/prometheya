@@ -13,6 +13,7 @@ from core.security import RequirePermission, Permission
 from database.models import Worker
 from core.timeutils import content_disposition
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
+from services.ws_manager import manager
 from services import director_service  # 🔥 НАШ НОВИЙ СЕРВІС
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
@@ -110,6 +111,8 @@ async def override_attendance(
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
     await director_service.override_attendance(db, att_id, data, current_user)
+    # Дашборд відкритий не лише в того, хто щойно правив табель.
+    await manager.notify_dashboard("attendance_override")
     return {"status": "success", "message": "Табель перезаписано"}
 
 # ==========================================

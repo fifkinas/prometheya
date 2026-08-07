@@ -34,6 +34,10 @@ class PrintRequest(BaseModel):
     role: WorkerRole
     amount: int = Field(default=1, gt=0, le=1000)
     start_from: int = Field(default=1, gt=0)
+    # Issued by the tablet's QR unlock (ws_manager.issue_print_grant). Optional
+    # in the schema so a missing token fails as "session lost" rather than a
+    # generic validation error the kiosk cannot explain to the worker.
+    print_token: Optional[str] = None
 
 class AttendanceUpdate(BaseModel):
     is_present: bool

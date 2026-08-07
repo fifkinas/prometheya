@@ -3,11 +3,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import asyncio
 
 from database.config import get_db
 from database.models import Worker
+from core.schemas import ROLE_TRANSLATIONS
 from core.security import RequirePermission, Permission
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from core.timeutils import content_disposition
@@ -23,6 +24,51 @@ class SpecUpdate(BaseModel):
     rate_weld: float = 0.0
     rate_assemble: float = 0.0
     is_hidden: bool = False
+
+class WorkerCreate(BaseModel):
+    full_name: str = Field(min_length=3, max_length=120)
+    specialization: str
+    # Optional on purpose: a foreman adding a new hire to today's crew rarely
+    # has their phone or email, and demanding them blocked the whole flow.
+    phone: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, max_length=120)
+
+@router.get("/specializations")
+async def list_specializations(
+        current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))
+):
+    """Posts that may be assigned from the dashboard, already translated."""
+    return {
+        "status": "success",
+        "data": [
+            {"value": spec, "label": ROLE_TRANSLATIONS.get(spec, spec)}
+            for spec in admin_service.ASSIGNABLE_SPECIALIZATIONS
+        ],
+    }
+
+@router.post("/workers", status_code=201)
+async def create_worker(
+        data: WorkerCreate,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))
+):
+    """
+    Add a person without the tablet QR dance.
+
+    Until now the only way into the staff list was for the new hire to scan the
+    tablet with their own phone inside a two-minute window — awkward with one
+    tablet and two foremen, and impossible for anyone without a smartphone.
+    """
+    worker = await admin_service.create_worker_manually(db, data, current_user)
+    return {
+        "status": "success",
+        "worker": {
+            "id": worker.id,
+            "unique_code": worker.unique_code,
+            "full_name": worker.full_name,
+            "specialization": worker.specialization,
+        },
+    }
 
 @router.get("/leaderboard")
 async def get_leaderboard(

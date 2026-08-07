@@ -71,9 +71,13 @@ ROLE_PERMISSIONS = {
         Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
         Permission.SUBMIT_REPORTS, Permission.MANAGE_WAREHOUSE, Permission.MANAGE_SYSTEM
     ],
+    # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
+    # shift's attendance, so denying them the ability to add the person they
+    # are marking present made no sense — it forced every new hire through the
+    # tablet QR flow, which needs the worker's own phone to be present.
     "shift_supervisor": [
         Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.SUBMIT_REPORTS
+        Permission.DOWNLOAD_EXCEL, Permission.SUBMIT_REPORTS, Permission.REGISTER_WORKERS
     ],
     # Ролі director і hr зустрічалися в даних і у фільтрах запитів, але запису
     # в ROLE_PERMISSIONS не мали. `.get(role, [])` мовчки повертав порожній

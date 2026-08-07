@@ -377,6 +377,10 @@ async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
     logs = res.scalars().all()
     return [
         {
+            # Included so the audit list has a stable React key — it used to be
+            # keyed by array index, and the list is ordered newest-first, so
+            # every new entry shifted every key.
+            "id": log.id,
             "admin": log.admin_name,
             "action": log.action_type,
             "desc": log.description,

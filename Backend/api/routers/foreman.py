@@ -10,6 +10,7 @@ from database.config import get_db
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType, BatteryConfig
 from core.schemas import AttendanceUpdate, WorkLogCreate, SyncShiftRequest
 from services import foreman_service
+from services.ws_manager import manager
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.ratelimit import RateLimit
 from core.security import (
@@ -167,6 +168,9 @@ async def update_attendance(
         current_att.absence_reason = final_reason
 
     await db.commit()
+    # Відкриті панелі керівництва дізнаються про правку одразу, замість того
+    # щоб перезапитувати весь дашборд по колу кожні 15 секунд.
+    await manager.notify_dashboard("attendance")
     return {"status": "success"}
 
 @router.post("/shift/{shift_id}/log")
@@ -189,6 +193,7 @@ async def add_work_log(
     except Exception:
         await db.rollback()
         raise
+    await manager.notify_dashboard("work_log")
     return {"status": "success", "log_id": new_log.id}
 
 @router.delete("/shift/log/{log_id}")
@@ -212,6 +217,7 @@ async def delete_work_log(
     except Exception:
         await db.rollback()
         raise
+    await manager.notify_dashboard("work_log")
     return {"status": "success"}
 
 @router.post("/shift/{shift_id}/close")
@@ -222,6 +228,7 @@ async def close_shift(
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
     await foreman_service.close_shift_and_notify(shift_id, db, background_tasks)
+    await manager.notify_dashboard("shift_closed")
     return {"status": "success"}
 
 @router.get("/shift/{shift_id}/readonly")
@@ -253,6 +260,7 @@ async def sync_offline_shift(
     # Раніше foreman_code приходив у payload, тому будь-хто без авторизації
     # міг переписати табель, стерти виробіток зміни й обнулити склад.
     await foreman_service.process_offline_sync(payload, db, background_tasks, current_user)
+    await manager.notify_dashboard("shift_synced")
     return {"status": "success"}
 
 @router.get("/batteries/active")
