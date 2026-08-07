@@ -1,9 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '@/api/client';
 
-// Для телевізора нам не потрібен токен Директора, але бекенд може його вимагати.
-// Якщо є окремий "токен телевізора" — впиши його сюди.
-const TV_ACCESS_CODE = "YOUR_ADMIN_CODE";
+interface PublicLeaderboardRow { full_name: string; today_total: number }
+interface PublicShiftRow { foreman_name: string; status: string; submitted_at: string }
 
 export default function ShopDashboard() {
     const [currentTime, setCurrentTime] = useState(new Date());
@@ -14,27 +14,27 @@ export default function ShopDashboard() {
         return () => clearInterval(timer);
     }, []);
 
-    // 1. Завантажуємо Лідерборд (авто-оновлення кожні 15 секунд)
+    // Телевізор ходить у публічні маршрути: вони віддають лише ім'я та лічильник.
+    // Раніше тут стояв захардкоджений admin-code, який потрапляв у бандл
+    // і давав повний доступ до API кожному, хто відкрив DevTools.
     const { data: leaderboard } = useQuery({
         queryKey: ['tv_leaderboard'],
-        queryFn: async () => {
-            const res = await fetch('/api/v1/admin/leaderboard', { headers: { 'admin-code': TV_ACCESS_CODE } });
-            return res.json();
-        },
+        queryFn: () => api.get<{ status: string; data: PublicLeaderboardRow[] }>('/api/v1/public/leaderboard'),
         refetchInterval: 15000,
     });
 
-    // 2. Завантажуємо статус змін (хто зараз працює)
     const { data: liveShifts } = useQuery({
         queryKey: ['tv_live_shifts'],
-        queryFn: async () => {
-            const res = await fetch('/api/v1/director/shifts/live', { headers: { 'admin-code': TV_ACCESS_CODE } });
-            return res.json();
-        },
+        queryFn: () => api.get<{ status: string; data: PublicShiftRow[] }>('/api/v1/public/shifts/live'),
         refetchInterval: 15000,
     });
 
-    const topWorkers = leaderboard?.data?.sort((a: any, b: any) => b.today_total - a.today_total).slice(0, 5) || [];
+    // Сортування в useMemo і по копії: .sort() мутує масив на місці,
+    // а це той самий об'єкт, що лежить у кеші React Query.
+    const topWorkers = useMemo(
+        () => [...(leaderboard?.data ?? [])].sort((a, b) => b.today_total - a.today_total).slice(0, 5),
+        [leaderboard]
+    );
     const activeShifts = liveShifts?.data?.filter((s: any) => s.status !== 'closed' && s.status !== 'exported') || [];
 
     // Визначаємо загальний статус цеху (Світлофор)
@@ -83,7 +83,6 @@ export default function ShopDashboard() {
                                     </div>
                                     <div>
                                         <h3 className="text-3xl font-bold text-white uppercase">{worker.full_name}</h3>
-                                        <p className="text-xl text-gray-400 font-semibold mt-1">ID: {worker.unique_code}</p>
                                     </div>
                                 </div>
                                 <div className="text-6xl font-black text-yellow-500">
@@ -92,7 +91,7 @@ export default function ShopDashboard() {
                             </div>
                         ))}
                         {topWorkers.length === 0 && (
-                            <div className="text-gray-500 text-2xl font-bold text-center mt-20">Немає даних за сьогодні</div>
+                            <div className="text-gray-500 text-2xl font-bold text-center mt-5">Немає даних за сьогодні</div>
                         )}
                     </div>
                 </div>

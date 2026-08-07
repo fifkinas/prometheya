@@ -1,0 +1,15 @@
+/* Єдина точка імпорту примітивів:
+   import { Button, Modal, useToast } from '@/components/ui'; */
+
+export { Badge, type BadgeProps, type BadgeTone } from './Badge';
+export { Button, type ButtonProps } from './Button';
+export { Card, CardHeader, type CardProps } from './Card';
+export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog';
+export { EmptyState, FullScreenLoader, Skeleton, Spinner } from './Feedback';
+export { Input, type InputProps } from './Input';
+export { Modal, type ModalProps } from './Modal';
+export { Select, type SelectOption, type SelectProps } from './Select';
+export { Switch, type SwitchProps } from './Switch';
+export { TabPanel, Tabs, type TabItem, type TabsProps } from './Tabs';
+export { ThemeToggle, ThemeToggleButton } from './ThemeToggle';
+export { ToastProvider, useToast, type ToastKind } from './Toast';

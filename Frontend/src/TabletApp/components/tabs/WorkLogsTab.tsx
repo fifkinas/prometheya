@@ -96,7 +96,10 @@ export default function WorkLogsTab() {
         addWorkLogMut.mutate({
             shiftId: currentShiftId,
             workerId: Number(workerId),
-            orderId: 0,
+            // null, а не 0: панель працює за назвою батареї, замовлення тут
+            // не обирають. Нуль — це посилання на неіснуюче замовлення,
+            // яке лише псує звіти й ламає зовнішній ключ.
+            orderId: null,
             taskType: taskType as TaskType,
             amount: Number(amount),
             timePeriod: activePeriod

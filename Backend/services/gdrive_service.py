@@ -56,15 +56,8 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             link = file.get('webViewLink')
             logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
 
-            # Робимо файл доступним для читання за посиланням
-            try:
-                service.permissions().create(
-                    fileId=file.get('id'),
-                    body={'type': 'anyone', 'role': 'reader'},
-                    supportsAllDrives=True
-                ).execute()
-            except Exception as perm_err:
-                logger.warning(f"[GDRIVE] Не вдалося відкрити доступ за посиланням: {perm_err}")
+            # Публічний доступ ('anyone') прибрано: у звітах поіменна явка,
+            # лікарняні та виробіток. Доступ регулюється правами на теку.
 
             return link
 
@@ -111,16 +104,12 @@ def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: s
             ).execute()
 
             link = file.get('webViewLink')
-            logger.info(f"[GDRIVE] Бекап {file_name} успішно завантажено.")
+            logger.info(f"[GDRIVE] Бекап {file_name} успішно завантажено (доступ лише власнику теки).")
 
-            try:
-                service.permissions().create(
-                    fileId=file.get('id'),
-                    body={'type': 'anyone', 'role': 'reader'},
-                    supportsAllDrives=True
-                ).execute()
-            except Exception as perm_err:
-                logger.warning(f"[GDRIVE] Не вдалося відкрити доступ до бекапу: {perm_err}")
+            # НЕ роздаємо доступ 'anyone'. Тут повний дамп бази: ПІБ, телефони,
+            # пошта, хеші PIN, tg_chat_id і ставки зарплати всіх працівників.
+            # Раніше кожен нічний бекап ставав публічним для будь-кого з посиланням.
+            # Доступ надається через права на саму теку Google Drive.
 
             return link
 

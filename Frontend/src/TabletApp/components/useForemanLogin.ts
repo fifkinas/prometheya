@@ -8,7 +8,9 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const [localCode, setLocalCode] = useState<string>('');
     const [pinCode, setPinCode] = useState<string>('');
     const [step, setStep] = useState<'INPUT' | 'WAITING'>('INPUT');
-    const [sessionId, setSessionId] = useState<string>('');
+    // Токен ЛИШЕ для опитування статусу. Підтвердити вхід ним не можна —
+    // для цього потрібен окремий секрет, який приходить у Telegram.
+    const [pollToken, setPollToken] = useState<string>('');
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
@@ -18,10 +20,21 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
 
     // Полінг статусу (очікування підтвердження з Telegram) залишається
     useEffect(() => {
-        if (step === 'WAITING' && sessionId) {
+        if (step === 'WAITING' && pollToken) {
             const interval = setInterval(async () => {
                 try {
-                    const res = await fetch(`/api/v1/foreman/auth-status/${sessionId}`, { credentials: 'include' });
+                    const res = await fetch(`/api/v1/foreman/auth-status/${pollToken}`, { credentials: 'include' });
+
+                    if (res.status === 404) {
+                        // Сесія згоріла: минув час підтвердження або вхід
+                        // уже виконано. Далі опитувати немає сенсу.
+                        clearInterval(interval);
+                        setStep('INPUT');
+                        setPollToken('');
+                        setErrorMsg('Час підтвердження минув. Спробуйте ще раз.');
+                        return;
+                    }
+
                     if (res.ok) {
                         const data = await res.json();
                         if (data.status === 'approved') {
@@ -35,7 +48,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             }, 2000);
             return () => clearInterval(interval);
         }
-    }, [step, sessionId, localCode, onLogin]);
+    }, [step, pollToken, localCode, onLogin]);
 
     const handleCodeInput = (value: string) => {
         setLocalCode(value.replace(/\D/g, ''));
@@ -61,7 +74,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             const data = await res.json();
 
             if (res.ok) {
-                setSessionId(data.session_id);
+                setPollToken(data.poll_token);
                 setStep('WAITING');
             } else {
                 const errText = data.detail || 'Помилка авторизації';
@@ -80,7 +93,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
 
     const resetToInput = () => {
         setStep('INPUT');
-        setSessionId('');
+        setPollToken('');
     };
 
     const hideTgBinding = () => {

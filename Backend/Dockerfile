@@ -20,8 +20,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Копируем весь код бэкенда
 COPY . .
 
+# Скрипт міграцій має бути виконуваним (на Windows біт +x не зберігається в git).
+RUN chmod +x /app/prestart.sh
+
 # Открываем порт для FastAPI
 EXPOSE 8000
 
-# Запускаем сервер
+# Міграції накочуються перед стартом сервера.
+ENTRYPOINT ["/app/prestart.sh"]
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -59,27 +59,67 @@ jobs:
           echo "AUTH_BOT_TOKEN=${{ secrets.AUTH_BOT_TOKEN }}" >> ./Backend/.env
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
-          
+
+          # Ключ підпису сесій. Без нього бекенд навмисно не стартує.
+          echo "JWT_SECRET_KEY=${{ secrets.JWT_SECRET_KEY }}" >> ./Backend/.env
+
+          # Раніше цієї змінної на сервері не було, тому звіт виробітку
+          # ніколи не потрапляв на Google Drive.
+          echo "GDRIVE_WORKLOG_FOLDER_ID=${{ secrets.GDRIVE_WORKLOG_FOLDER_ID }}" >> ./Backend/.env
+
+          # Змінні без секретів — беруться з vars, а не secrets.
+          echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS }}" >> ./Backend/.env
+          echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
+
           echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
           echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
-          
+
+          # Моніторинг помилок. Змінних може не бути — тоді Sentry просто
+          # вимкнений, і застосунок працює як раніше.
+          echo "SENTRY_DSN=${{ secrets.SENTRY_DSN }}" >> ./Backend/.env
+          echo "SENTRY_ENVIRONMENT=${{ vars.SENTRY_ENVIRONMENT || 'production' }}" >> ./Backend/.env
+
           chmod 600 ./Backend/.env
+
+      - name: ✅ Verify required secrets are present
+        run: |
+          # Помилку краще побачити тут, ніж у впалому контейнері о 6 ранку.
+          missing=""
+          for var in JWT_SECRET_KEY DATABASE_URL AUTH_BOT_TOKEN POSTGRES_PASSWORD; do
+            grep -q "^${var}=." ./Backend/.env || missing="$missing $var"
+          done
+          if [ -n "$missing" ]; then
+            echo "❌ Не задані обов'язкові секрети GitHub:$missing"
+            exit 1
+          fi
+          echo "✅ Усі обов'язкові секрети на місці"
 
       - name: 🔑 Inject Google Drive Tokens (token.json & credentials.json)
         run: |
           echo "================================================="
           echo "Відновлюємо ключі доступу до Google Диску..."
           echo "================================================="
-          
-          cat << 'EOF' > ./Backend/token.json
+
+          # Кладемо саме в Backend/secrets: ця тека монтується в контейнер
+          # томом лише на читання й виключена з образу (.dockerignore).
+          # Раніше ключі писалися в корінь Backend і разом із `COPY . .`
+          # запікалися в шар образу — тобто безстроковий refresh_token на
+          # весь Google Drive діставався кожному, хто мав доступ до Docker.
+          mkdir -p ./Backend/secrets
+
+          cat << 'EOF' > ./Backend/secrets/token.json
           ${{ secrets.GDRIVE_TOKEN_JSON }}
           EOF
-          chmod 600 ./Backend/token.json
-          
-          cat << 'EOF' > ./Backend/credentials.json
+          chmod 600 ./Backend/secrets/token.json
+
+          cat << 'EOF' > ./Backend/secrets/credentials.json
           ${{ secrets.GDRIVE_CREDENTIALS_JSON }}
           EOF
-          chmod 600 ./Backend/credentials.json
+          chmod 600 ./Backend/secrets/credentials.json
+
+          # Прибираємо копії зі старих деплоїв, які лежали в корені Backend.
+          rm -f ./Backend/token.json ./Backend/credentials.json
+
 
       - name: 🔄 Build & Deploy (Stable approach)
         run: |
@@ -91,18 +131,55 @@ jobs:
           docker rm -f prometheya_postgres prometheya_backend prometheya_bot prometheya_frontend prometheya_redis 2>/dev/null || true
           docker compose up -d --build
 
+      - name: 🔍 Verify no secrets baked into the image
+        run: |
+          # Якщо .dockerignore колись зіпсують, деплой має впасти тут,
+          # а не тихо роздавати ключі всім, хто має доступ до Docker.
+          # Перевіряємо сам ОБРАЗ, а не контейнер: .env і secrets/ приїжджають
+          # у контейнер через env_file та том, і в ньому вони бути зобов'язані.
+          image=$(docker compose images -q backend | head -1)
+          leaked=""
+          for f in /app/.env /app/token.json /app/credentials.json; do
+            if docker run --rm --entrypoint sh "$image" -c "[ -e $f ]" 2>/dev/null; then
+              leaked="$leaked $f"
+            fi
+          done
+          if [ -n "$leaked" ]; then
+            echo "❌ У образ потрапили секрети:$leaked"
+            echo "Перевірте Backend/.dockerignore"
+            exit 1
+          fi
+          echo "✅ Секретів в образі немає"
+
       - name: 🩺 Health Check (Перевірка здоров'я)
         run: |
-          echo "Чекаємо 10 секунд на запуск сервісів..."
-          sleep 10
-          
-          if [ $(docker inspect -f '{{.State.Running}}' prometheya_backend) = "true" ]; then
-            echo "✅ Backend працює стабільно!"
-          else
-            echo "❌ ФАТАЛЬНО: Backend впав після оновлення!"
-            echo "Ось останні 50 рядків логів для дебагу:"
-            docker logs prometheya_backend --tail 50
-            exit 1 
+          # Перевіряємо, що бекенд саме ВІДПОВІДАЄ, а не просто «контейнер живий»:
+          # при помилці імпорту контейнер може крутитися, а API лежати.
+          echo "Чекаємо, поки бекенд почне відповідати..."
+          ok=false
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 3 http://localhost:8000/ | grep -q '"status":"online"'; then
+              echo "✅ Backend відповідає (спроба $i)"
+              ok=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ok" != "true" ]; then
+            echo "❌ ФАТАЛЬНО: Backend не відповідає на / після 60 секунд!"
+            echo "Останні 80 рядків логів:"
+            docker logs prometheya_backend --tail 80
+            exit 1
+          fi
+
+          # Контрольна точка: маршрути реально зареєстровані.
+          routes=$(curl -fsS --max-time 5 http://localhost:8000/openapi.json | grep -o '"/api/v1/[^"]*"' | wc -l)
+          echo "ℹ️  Зареєстровано маршрутів API: $routes"
+          if [ "$routes" -lt 20 ]; then
+            echo "❌ Замало маршрутів — схоже, частина роутерів не піднялася."
+            docker logs prometheya_backend --tail 80
+            exit 1
           fi
 
       - name: 🧹 Clean up Docker space

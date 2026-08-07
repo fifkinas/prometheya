@@ -6,7 +6,7 @@ from datetime import datetime, date
 from zoneinfo import ZoneInfo
 import xlsxwriter
 
-from core.timeutils import content_disposition
+from core.timeutils import content_disposition, today_kyiv
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -33,7 +33,9 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
 # =================================================================
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
     if not target_date:
-        target_date = date.today()
+        # today_kyiv(), а не date.today(): контейнер може стартувати з іншим TZ,
+        # і тоді після 22:00 звіт підписувався вже завтрашнім числом.
+        target_date = today_kyiv()
 
     date_str = target_date.strftime('%d.%m.%Y')
 
@@ -168,7 +170,9 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_name="Невідомо") -> io.BytesIO:
     """Генерує суворий Enterprise звіт виключно по виробництву (БЕЗ ЯВКИ)"""
     if not target_date:
-        target_date = date.today()
+        # today_kyiv(), а не date.today(): контейнер може стартувати з іншим TZ,
+        # і тоді після 22:00 звіт підписувався вже завтрашнім числом.
+        target_date = today_kyiv()
     date_str = target_date.strftime('%d.%m.%Y')
 
     output = io.BytesIO()

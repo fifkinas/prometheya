@@ -1,5 +1,5 @@
 import os
-import asyncio
+import html
 from gtts import gTTS
 import httpx
 from sqlalchemy import select
@@ -62,7 +62,11 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     )
     foremen = res.scalars().all()
 
-    message = f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\nВідправник: <b>{sender_name}</b>\n\n💬 <i>{text}</i>"
+    # Екранування обов'язкове: parse_mode="HTML" + текст від користувача.
+    message = (
+        f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\n"
+        f"Відправник: <b>{html.escape(sender_name)}</b>\n\n💬 <i>{html.escape(text)}</i>"
+    )
     tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:

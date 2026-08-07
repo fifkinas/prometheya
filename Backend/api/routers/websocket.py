@@ -1,6 +1,6 @@
 # api/routers/websocket.py
 import json
-import uuid
+import secrets
 import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from database.config import AsyncSessionLocal
@@ -39,7 +39,11 @@ async def websocket_endpoint(websocket: WebSocket):
             if action == "pong":
                 continue
             elif action == "get_qr":
-                new_session_id = str(uuid.uuid4())[:8]
+                # Раніше тут стояло uuid4()[:8] — 8 шістнадцяткових символів.
+                # Ідентифікатор QR-сесії тепер єдине, що стоїть між чужою
+                # людиною і розблокованим планшетом, тому він має бути
+                # криптографічно випадковим, а не обрізаним UUID.
+                new_session_id = secrets.token_urlsafe(12)
                 manager.assign_session(new_session_id, websocket)
                 await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
             elif action == "print":

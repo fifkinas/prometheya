@@ -1,6 +1,6 @@
 import traceback
 import pandas as pd
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +9,30 @@ from sqlalchemy import func, delete
 
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
 from core.schemas import ROLE_TRANSLATIONS
-from core.timeutils import start_of_day_kyiv, as_aware, EPOCH
+from core.timeutils import start_of_day_kyiv, as_aware, EPOCH, today_kyiv
+from core.logger import logger
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
+    """
+    Урізаний рейтинг для екрана в цеху (маршрут /api/v1/public/leaderboard).
+
+    Телевізор висить у загальнодоступному місці, тому віддаємо тільки ім'я
+    та лічильник за сьогодні — без табельних номерів і ставок зарплати.
+    """
+    today_start = start_of_day_kyiv()
+
+    res = await db.execute(
+        select(Worker.full_name, func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"))
+        .outerjoin(PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start))
+        .where(Worker.is_hidden.isnot(True))
+        .group_by(Worker.id, Worker.full_name)
+    )
+    rows = [{"full_name": name, "today_total": int(total or 0)} for name, total in res.all()]
+    rows.sort(key=lambda x: (-x["today_total"], x["full_name"]))
+    return rows
+
 
 async def get_leaderboard_data(db: AsyncSession):
     try:
@@ -41,13 +62,38 @@ async def get_leaderboard_data(db: AsyncSession):
         leaderboard.sort(key=lambda x: x["full_name"])
         return leaderboard
     except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        # detail=str(e) віддавав клієнту сирі повідомлення SQLAlchemy/драйвера
+        # (імена таблиць, фрагменти запитів) в обхід глобального обробника в main.py.
+        logger.error(f"[РЕЙТИНГ] Помилка формування лідерборда: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")
+
+# Рівні ролей: редагувати можна лише того, хто СТРОГО нижчий за тебе.
+ROLE_RANK = {"worker": 0, "hr": 1, "sub_admin": 2, "shift_supervisor": 3, "director": 4, "super_admin": 5}
+
+
+def _assert_can_manage(actor: Worker, target: Worker) -> None:
+    """
+    Забороняє редагувати рівних і вищих за посадою.
+
+    Без цієї перевірки бригадир (sub_admin) міг переписати спеціалізацію
+    будь-кому, зокрема директору. А оскільки specialization == 'shift_supervisor'
+    трактується як керівна роль, це був прямий шлях підвищити собі права.
+    """
+    if actor.id == target.id:
+        return
+    if ROLE_RANK.get(actor.system_role, 0) <= ROLE_RANK.get(target.system_role, 0):
+        raise HTTPException(
+            status_code=403,
+            detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
+        )
+
 
 async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker: raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    _assert_can_manage(current_user, worker)
 
     old_spec = worker.specialization
     new_spec = data.specialization if data.specialization else None
@@ -84,6 +130,7 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     worker = res.scalar_one_or_none()
     if not worker: raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     if worker.id == current_user.id: raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
+    _assert_can_manage(current_user, worker)
 
     if worker.system_role in ["super_admin", "director", "shift_supervisor", "sub_admin", "hr"] and current_user.system_role != "super_admin":
         raise HTTPException(status_code=403, detail="Відмова: Бригадирам заборонено видаляти керівництво!")
@@ -101,8 +148,52 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
         await db.rollback()
         raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
 
-async def get_logs_dataframe(db: AsyncSession) -> pd.DataFrame:
-    res = await db.execute(select(PrintLog, Worker).outerjoin(Worker, PrintLog.worker_id == Worker.id))
+# Скільки рядків журналу віддаємо за раз. print_logs — найшвидше зростаюча
+# таблиця (рядок на кожну надруковану етикетку), і раніше вона читалася
+# ЦІЛКОМ, без фільтра за датою й без обмеження, одразу в pandas.
+# На заводі це рано чи пізно закінчилося б OOM під час звичайного експорту.
+MAX_EXPORT_ROWS = 200_000
+
+# Скільки днів беремо, якщо період не вказано явно.
+DEFAULT_EXPORT_DAYS = 90
+
+
+async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -> pd.DataFrame:
+    """
+    Журнал операцій друку за період.
+
+    Період обов'язковий по суті: якщо його не передали, беремо останні
+    DEFAULT_EXPORT_DAYS днів, а не всю історію.
+    """
+    if end_date is None:
+        end_date = today_kyiv()
+    if start_date is None:
+        start_date = end_date - timedelta(days=DEFAULT_EXPORT_DAYS)
+
+    period_start = start_of_day_kyiv(start_date)
+    period_end = start_of_day_kyiv(end_date + timedelta(days=1))
+
+    total = (await db.execute(
+        select(func.count()).select_from(PrintLog).where(
+            PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end
+        )
+    )).scalar_one()
+
+    if total > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"За вибраний період {total:,} записів — це забагато для одного файлу. "
+                f"Звузьте діапазон дат (ліміт — {MAX_EXPORT_ROWS:,})."
+            ).replace(",", " ")
+        )
+
+    res = await db.execute(
+        select(PrintLog, Worker)
+        .outerjoin(Worker, PrintLog.worker_id == Worker.id)
+        .where(PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end)
+        .order_by(PrintLog.timestamp)
+    )
     data = []
     for log, worker in res.all():
         local_time = ""
@@ -126,13 +217,41 @@ async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
-    res = await db.execute(select(PrintLog, Worker).outerjoin(Worker, PrintLog.worker_id == Worker.id))
-    raw_data = [{"worker": worker.full_name if worker else "Невідомий", "role": ROLE_TRANSLATIONS.get(log.role, log.role), "amount": log.amount} for log, worker in res.all()]
-    df = pd.DataFrame(raw_data)
-    if df.empty: return pd.DataFrame(columns=['Співробітник', 'Роль', 'Всього надруковано (шт)'])
-    stats = df.groupby(['worker', 'role'])['amount'].sum().reset_index()
-    stats.columns = ['Співробітник', 'Роль', 'Всього надруковано (шт)']
-    return stats
+    """
+    Підсумок друку по людях і ролях.
+
+    Агрегуємо в SQL, а не в pandas. Раніше сюди читався ВЕСЬ print_logs —
+    рядок на кожну етикетку за всю історію заводу, — і лише потім робився
+    groupby. Тепер база повертає стільки рядків, скільки є пар
+    «працівник + роль», незалежно від обсягу журналу.
+    """
+    # Групуємо саме по колонці, а не по coalesce(...): Postgres звіряє вираз
+    # у GROUP BY із виразом у SELECT посимвольно, а SQLAlchemy підставляє
+    # для двох однакових coalesce РІЗНІ параметри — і база відмовляється
+    # з GroupingError. NULL-и групуються разом і без coalesce, тож підпис
+    # для видалених працівників ставимо вже на боці Python.
+    res = await db.execute(
+        select(
+            Worker.full_name,
+            PrintLog.role,
+            func.sum(PrintLog.amount).label("amount"),
+        )
+        .outerjoin(Worker, PrintLog.worker_id == Worker.id)
+        .group_by(Worker.full_name, PrintLog.role)
+        .order_by(func.sum(PrintLog.amount).desc())
+    )
+    rows = res.all()
+    if not rows:
+        return pd.DataFrame(columns=['Співробітник', 'Роль', 'Всього надруковано (шт)'])
+
+    return pd.DataFrame([
+        {
+            'Співробітник': full_name or "Видалений/Невідомий",
+            'Роль': ROLE_TRANSLATIONS.get(role, role),
+            'Всього надруковано (шт)': int(amount or 0),
+        }
+        for full_name, role, amount in rows
+    ])
 
 async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
     s_res = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])))
@@ -166,13 +285,16 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
         else:
             consolidated_att[wid] = {**w_data, "is_present": False, "hours": 0, "minutes": 0, "absence_reason": latest["absence_reason"]}
 
-    # outerjoin, а не join: order_id у WorkLog завжди порожній (бригадирська панель
-    # його не заповнює), тому внутрішнє з'єднання відкидало ВЕСЬ виробіток —
-    # лист «Виробіток» у звітах виходив порожнім. За відсутності замовлення
-    # підписуємо рядок назвою батареї, яку бригадир фактично обрав.
+    # Обидва з'єднання — зовнішні.
+    # ProductionOrder: order_id здебільшого порожній (бригадирська панель його
+    # не заповнює), тому внутрішнє з'єднання відкидало ВЕСЬ виробіток — лист
+    # «Виробіток» виходив порожнім. За відсутності замовлення підписуємо рядок
+    # назвою батареї, яку бригадир фактично обрав.
+    # Worker: працівника видаляють назавжди, а його виробіток лишається —
+    # внутрішнє з'єднання прибирало ці рядки зі звіту без жодної помилки.
     w_res = await db.execute(
         select(WorkLog, Worker, ProductionOrder)
-        .join(Worker, WorkLog.worker_id == Worker.id)
+        .outerjoin(Worker, WorkLog.worker_id == Worker.id)
         .outerjoin(ProductionOrder, WorkLog.order_id == ProductionOrder.id)
         .where(WorkLog.shift_id.in_(shift_ids))
     )
@@ -180,9 +302,11 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
     for log, worker, order in w_res.all():
         label = order.order_number if order else (getattr(log, "battery_name", None) or "Без замовлення")
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
-        key = (worker.id, label, task_name)
+        worker_key = worker.id if worker else f"deleted:{log.worker_id}"
+        worker_name = worker.full_name if worker else "Видалений працівник"
+        key = (worker_key, label, task_name)
         if key not in consolidated_logs:
-            consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
+            consolidated_logs[key] = {"Працівник": worker_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
         else:
             consolidated_logs[key]["Кількість (шт)"] += log.amount
 

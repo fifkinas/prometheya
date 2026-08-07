@@ -40,7 +40,7 @@ alembic upgrade head
 
 There is no test suite, no pytest config, and no CI. Verify changes by running the stack.
 
-`main.py`'s lifespan calls `Base.metadata.create_all` on every boot, so new tables appear without a migration. Alembic is still the source of truth for column changes — `create_all` will not alter existing tables.
+Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
 
 ## Architecture
 
@@ -82,15 +82,46 @@ Which workers a foreman may see is decided by `foreman_service.get_allowed_worke
 
 ### Auth — two independent schemes
 
-**Workers** (`api/routers/auth.py`): JWT in an HttpOnly cookie named `worker_code`, 30-day expiry, created by `core/security.create_access_token`. `get_current_user` also accepts a raw `admin-code` header as an alternative. Workers have no password — registration does a "smart merge" onto an existing name-matched row that a foreman created earlier.
+A signed cookie is the **only** way to identify a user. The `admin-code` header path is gone — do not reintroduce a "code in a header" shortcut; unique codes are sequential (001, 002, …) and were effectively a public password.
 
-**Foremen / management** (`api/routers/foreman.py` → `services/foreman_service.py`): Telegram 2FA. `POST /request-auth` checks code + PIN against Redis rate limits (`rate:`, `fails:`, `lockout:` keys; 3 bad PINs = 15-minute lockout), stores an `auth_session:` in Redis, and the bot DMs a confirm link. `/confirm-auth/{session_id}` flips it to approved; the frontend polls `/auth-status/{session_id}` and receives the cookie. PINs are **sha256**, and comparison also accepts the plaintext value (`foreman.pin_code not in (hashed_input_pin, pin_code)`).
+**Workers — QR only** (`api/routers/auth.py`). JWT in an HttpOnly cookie named `worker_code`, `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h). Workers have no password; registration does a "smart merge" onto an existing name-matched row a foreman created earlier.
 
-**Authorization**: the `Permission` enum + `ROLE_PERMISSIONS` map in `core/security.py`, enforced with `Depends(RequirePermission(Permission.X))`. Roles are `worker`, `sub_admin` (бригадир/foreman), `super_admin` (director), `shift_supervisor`. Note that `director` and `hr` appear in data and in query filters but have **no** `ROLE_PERMISSIONS` entry, so they resolve to zero permissions.
+`POST /login` and `POST /register` **require a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in `services/ws_manager.py` (process memory, keyed to the tablet's socket):
+
+- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (120 s);
+- **claimed** on the phone's first `GET /auth/check?session_id=…`, which extends the deadline to `QR_CLAIM_TTL` (600 s) so there is time to fill in the form;
+- **consumed** by `send_auth_success` — one login per QR, no replay;
+- destroyed when the tablet's socket drops, and capped at `MAX_SESSIONS_PER_SOCKET`.
+
+The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes.
+
+**Management — password + real Telegram 2FA** (`api/routers/foreman.py` → `services/foreman_service.py`). `POST /request-auth` checks code + password against Redis limits (`rate:`, `fails:`, `lockout:`; 3 bad attempts = 15-minute lockout) and returns a **`poll_token`**. A *separate* `confirm_token` goes only to the Telegram DM. `/confirm-auth/{confirm_token}` approves; `/auth-status/{poll_token}` hands back the cookie and burns the session. Both tokens are single-use and expire after `AUTH_SESSION_TTL` (300 s).
+
+The two tokens must stay distinct: when one value did both jobs, an attacker completed both 2FA steps from one machine.
+
+Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`.
+
+Note: `passlib` is **not** usable here — 1.7.4 raises `ValueError` against bcrypt 5.x. Call `bcrypt` directly via `core/passwords.py`.
+
+**Rate limiting**: `Depends(RateLimit(bucket, limit, window))` from `core/ratelimit.py` on every auth route, Redis-backed and per-IP, fail-open if Redis is down. `X-Forwarded-For` is read **rightmost-first** and only when the peer is in `TRUSTED_PROXY_CIDRS`. Any limit is overridable via `RATE_LIMIT_<BUCKET>` / `RATE_LIMIT_<BUCKET>_WINDOW`.
+
+**Authorization**: the `Permission` enum + `ROLE_PERMISSIONS` map in `core/security.py`, enforced with `Depends(RequirePermission(Permission.X))`. Roles: `worker`, `sub_admin` (бригадир), `super_admin`, `shift_supervisor`, `director`, `hr` — all six now have explicit entries. `MANAGEMENT_ROLES` is the set that may hold a password and must have Telegram linked. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
+
+### Performance notes
+
+Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.
+
+Exports must stay bounded. `print_logs` gains a row per printed label and is the one table that grows without limit: `/export/logs` defaults to the last `DEFAULT_EXPORT_DAYS` (90) and refuses more than `MAX_EXPORT_ROWS` with a 413, while `/export/stats` aggregates in SQL and never materialises the table. Do not reintroduce an unfiltered `select(PrintLog)` into pandas.
+
+Anything synchronous and slow (pandas, xlsxwriter, `pg_dump` reads, serial-port writes) must go through `asyncio.to_thread`. The 17:40 export used to build Excel inline in an `async def`, freezing every request — including tablet label printing — at exactly the busiest minute of the shift.
 
 ### Background jobs
 
 APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00, old-shift cleanup 03:00, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+
+Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
+
+Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unless `SENTRY_DSN` / `VITE_SENTRY_DSN` is set; both scrub cookies and headers so the `worker_code` session token never leaves the plant.
 
 ### Warehouse
 
@@ -101,6 +132,22 @@ The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v
 ### Offline support
 
 The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api/`). `useTabletCore.ts` keeps a `pending_shifts` queue in IndexedDB via `idb-keyval` and retries it every 30 s and on the `online` event. Kiosk UI state uses `usePersistentState` so a reload mid-shift loses nothing.
+
+### Design system
+
+`src/index.css` is the single source of truth for colour. It replaced three competing `:root` blocks (a dead light palette in `App.scss`, a dark one in `TabletApp.scss`, and `--dir-*` in `DirectorDashboard.scss`) that all shipped together, with the cascade deciding the winner.
+
+Tokens are **semantic, not colour-named** — write `bg-surface`, never `bg-zinc-900`. The `@theme inline` block maps Tailwind utilities onto `var(--p-*)`; `inline` is what makes runtime theme switching possible, since without it Tailwind bakes literal colours into the utilities. Themes are `[data-theme="dark"]` (default) and `[data-theme="light"]`, set on `<html>`.
+
+Available: `canvas`, `surface`, `surface-raised`, `surface-hover`, `ink`, `ink-muted`, `ink-subtle`, `line`, `line-strong`, `accent`, `accent-hover`, `accent-text`, `on-accent`, `success`, `danger`, `warning`, `info`. Note `accent` vs `accent-text` — amber is fine as a background in both themes but unreadable as text on white, so the text role has its own darker value.
+
+Theme state lives in `src/theme/useTheme.ts`, outside React (localStorage + an attribute on `<html>`) because it must apply before first paint; `applyThemeEarly()` runs in `main.tsx` before render. Choices are `dark` / `light` / `system`.
+
+Primitives are in `src/components/ui` (barrel export). `Modal` has a focus trap, Escape, and focus restore — use it rather than hand-rolling a portal. `useToast()` and `useConfirm()` replace `alert()`/`confirm()`; both providers wrap the app in `main.tsx`. `useConfirm` is promise-based: `if (await confirm({ title, danger: true })) …`.
+
+Two traps specific to Tailwind v4 here: `tailwind.config.js` is **not read** (no `@config` directive) and has been deleted — configure via `@theme` in CSS. And bare numeric classes use the spacing scale, so `mt-30` means `30 × 0.25rem = 120px`, not 30px; several screens silently rendered 4× too large. Use `mt-[30px]` when you mean pixels.
+
+Most screens still carry hardcoded hex from before the token layer — migrating them is Phase 5 work. The legacy `--bg-*` / `--dir-*` names now alias the tokens, so those screens follow the theme even before they're rewritten.
 
 ### Frontend state and API layer
 
@@ -114,12 +161,13 @@ The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api
 
 These are present in the current code; don't assume they're your change breaking things.
 
-- **Alembic is not the source of truth.** Migrations know 5 of 11 tables, create `attendance` where the model says `attendances`, and omit `pin_code`, `tg_chat_id`, `hourly_rate`, `hours`, `minutes`, `submitted_at`, and the whole warehouse. The real schema exists only because `main.py` runs `create_all` on boot. `alembic upgrade head` on a clean DB still yields an unusable schema.
-- **`is_hidden` has no NOT NULL/backfill**, so rows predating the column hold NULL. Always filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. This is what emptied the director's foreman list. Backfill with `UPDATE workers SET is_hidden = false WHERE is_hidden IS NULL;`
-- **`WorkLog.order_id` is still never written** by the foreman panel. Reports now `outerjoin` `ProductionOrder` and fall back to `battery_name`, so nothing is lost, but the "Замовлення" column shows a battery name rather than an order number.
+- **`is_hidden`** is now `NOT NULL DEFAULT false` (migration `7cb62549afdc`, which backfills first). Still filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. That is what emptied the director's foreman list, and old code elsewhere may still hold NULLs.
+- **The foreman panel does not use production orders at all.** It sends `order_id: null` and identifies work by `battery_name`; reports `outerjoin` `ProductionOrder` and fall back to the battery name, so the "Замовлення" column shows a battery rather than an order number. (It used to send `0` — a reference to a non-existent order, now nulled by migration `a006a978024a` and blocked by an FK.)
+- **Both report queries must `outerjoin` `Worker`, not `join`.** Workers are hard-deleted (`admin_service.remove_worker`), and `work_logs.worker_id` is `ON DELETE SET NULL` — an inner join silently drops a departed worker's entire output from the daily export and the shop total. Rows with no worker are labelled "Видалений працівник".
 - **HTTP headers are latin-1.** Any Ukrainian filename in `Content-Disposition` raises `UnicodeEncodeError` and 500s the whole response. Use `core.timeutils.content_disposition()`, never an f-string.
 - **Timezones**: the container runs `TZ=Europe/Kyiv` and columns are `timestamptz`. Never use bare `datetime.now()`, `date.today()`, or `datetime.min` — use `core/timeutils.py` (`now_kyiv`, `today_kyiv`, `start_of_day_kyiv`, `as_aware`). Naive values silently shift query windows by 2–3 hours, and `datetime.min` next to an aware value crashes `sorted()`.
 - **Hardcoded network addresses**: the Windows print-agent URL `192.168.0.208:8001` in `scheduler_service.py`, and `192.168.0.109` in `.env.production` / `auth_bot.py`. (CORS origins now come from `CORS_ORIGINS`.)
-- **`Backend/credentials.json` and `Backend/token.json` are committed** — Google OAuth client secrets and a live refresh token. `.gitignore` covers `.env` but not these.
-- Auth cookies are set `secure=False` throughout; the code comments flag this as pending HTTPS.
+- **Google keys are mounted, never baked in.** `Backend/secrets/{token,credentials}.json` is bind-mounted read-only at `/app/secrets`; `Backend/.dockerignore` keeps them, `.env` and `venv/` out of the image. Docker ignores `.gitignore`, so **anything you add to `Backend/` ships inside the image unless `.dockerignore` says otherwise** — this is how a non-expiring Drive refresh token and the DB password used to sit in a public image layer. CI writes these files into `Backend/secrets/`, and a deploy step fails the build if they reappear at `/app`.
+- Auth cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point.
 - **The backend image bakes the code in via `COPY . .` with no source volume**, so `docker-compose restart backend` runs the *old* code. Use `docker-compose up -d --build backend` after every backend edit.
+- **The `bot` service must never run locally** while the factory server is up: two pollers on one Telegram token steal each other's updates. It shares the backend image but overrides `entrypoint: ["python"]` so only the backend applies migrations.

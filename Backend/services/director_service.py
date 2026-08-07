@@ -425,9 +425,9 @@ def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, tot
     output.seek(0)
     return output
 
-async def generate_salary_report(db: AsyncSession, start_date: str, end_date: str, rate_high: float, rate_low: float) -> io.BytesIO:
-    s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-    e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+async def generate_salary_report(db: AsyncSession, start_date: date, end_date: date, rate_high: float, rate_low: float) -> io.BytesIO:
+    # Дати приходять уже розібраними: перевірку формату робить FastAPI на вході.
+    s_date, e_date = start_date, end_date
 
     res_shifts = await db.execute(
         select(Shift).where(

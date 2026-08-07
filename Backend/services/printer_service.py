@@ -83,6 +83,23 @@ def send_to_hardware(device_path: str, data: bytes):
             f.flush()
             time.sleep(0.01)
 
+async def _notify(websocket, payload: dict) -> None:
+    """
+    Повідомити планшет про хід друку.
+
+    Обірваний сокет тут не помилка: планшет міг перезавантажитися, а друк
+    усе одно має тривати. Але ловимо саме Exception, а не все підряд:
+    голий `except` перехоплював ще й CancelledError, ламаючи коректну
+    зупинку сервера, і робив це мовчки.
+    """
+    if not websocket:
+        return
+    try:
+        await websocket.send_json(payload)
+    except Exception as e:
+        logger.debug(f"[ДРУК] Планшет не отримав '{payload.get('type')}': {e}")
+
+
 async def _attempt_print(ezpl_bytes: bytes, target_serial: str, target_mock: str, fallback_serial: str, fallback_mock: str, websocket, task_name: str):
     actual_port = get_printer_port_by_serial(target_serial, target_mock)
     try:
@@ -93,9 +110,7 @@ async def _attempt_print(ezpl_bytes: bytes, target_serial: str, target_mock: str
         fallback_port = get_printer_port_by_serial(fallback_serial, fallback_mock)
         try:
             await asyncio.to_thread(send_to_hardware, fallback_port, ezpl_bytes)
-            if websocket:
-                try: await websocket.send_json({"type": "print_warning", "message": f"⚠️ Друкуємо на резервному!"})
-                except Exception: pass
+            await _notify(websocket, {"type": "print_warning", "message": "⚠️ Друкуємо на резервному!"})
             return "failover_success"
         except (FileNotFoundError, OSError) as double_fault:
             logger.critical(f"[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні!")
@@ -177,28 +192,30 @@ async def print_worker():
         websocket = job.get("websocket")
 
         try:
-            if websocket:
-                try: await websocket.send_json({"type": "print_processing", "message": "Відправка на принтер..."})
-                except Exception: pass
+            await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
 
             if job_type == "batteries":
                 ezpl_bytes = generate_battery_ezpl_command(job.get("battery_type"), job.get("date_str"), job.get("amount"))
                 status = await _attempt_print(ezpl_bytes, SERIAL_BATTERIES, PRINTER_BATTERIES, SERIAL_PEOPLE, PRINTER_DEVICE, websocket, "БАТАРЕЇ")
-                if status == "success" and websocket:
-                    try: await websocket.send_json({"type": "print_success", "message": f"Готово: Батареї"})
-                    except: pass
+                if status == "success":
+                    await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
             else:
                 ezpl_bytes, final_text = generate_ezpl_command(job.get("unique_code"), job.get("role"), job.get("amount"), job.get("start_from", 1))
                 status = await _attempt_print(ezpl_bytes, SERIAL_PEOPLE, PRINTER_DEVICE, SERIAL_BATTERIES, PRINTER_BATTERIES, websocket, "ЛЮДИ")
 
-                if status == "success" and websocket:
-                    try: await websocket.send_json({"type": "print_success", "message": f"Готово: {final_text}"})
-                    except Exception: pass
+                if status == "success":
+                    await _notify(websocket, {"type": "print_success", "message": f"Готово: {final_text}"})
 
+        except asyncio.CancelledError:
+            # Зупинка сервера — не помилка друку. Пробрасуємо далі, інакше
+            # воркер не завершиться і контейнер висітиме до примусового kill.
+            raise
         except Exception as e:
-            logger.error(f"[ПОМИЛКА ДРУКУ] {e}")
-            if websocket:
-                try: await websocket.send_json({"type": "print_error", "message": "Системна помилка принтера."})
-                except Exception: pass
+            # Повторних спроб тут навмисно НЕМАЄ: принтер міг встигнути
+            # видати частину етикеток, і повтор надрукував би дублікати
+            # з тими самими номерами. Аварію показуємо людині — вона
+            # вирішить, друкувати заново чи ні.
+            logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({job_type}): {e}", exc_info=True)
+            await _notify(websocket, {"type": "print_error", "message": "Системна помилка принтера."})
         finally:
             print_queue.task_done()

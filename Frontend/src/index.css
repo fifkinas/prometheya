@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+/* =============================================================
+   ЄДИНИЙ ШАР ТОКЕНІВ
+   =============================================================
+   Раніше в проєкті співіснували ТРИ блоки :root — у App.scss
+   (світла палітра, мертва), TabletApp.scss (темна) і
+   DirectorDashboard.scss (--dir-*). Усі три завжди потрапляли
+   в бандл, і перемагав той, що опинявся останнім у каскаді.
+   Компоненти при цьому не читали жодної змінної: 604 хекси
+   були вписані просто в JSX, до того ж двома несумісними
+   палітрами.
+
+   Тепер джерело правди одне — цей файл.
+
+   Токени СЕМАНТИЧНІ, а не кольорові: у розмітці пишемо
+   bg-surface, а не bg-zinc-900. Завдяки цьому світла тема
+   вмикається перемиканням значень, без правок у компонентах.
+   ============================================================= */
+
+/* Варіант dark:* для поодиноких випадків, коли семантичного
+   токена не вистачає. У більшості місць він не потрібен —
+   у цьому й суть токенів. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* `inline` тут принципове: без нього Tailwind підставив би в утиліти
+   готові значення кольорів, і перемикання теми на льоту не працювало б.
+   З ним утиліти посилаються на var(), який ми й підміняємо. */
+@theme inline {
+  /* Поверхні */
+  --color-canvas: var(--p-canvas);
+  --color-surface: var(--p-surface);
+  --color-surface-raised: var(--p-surface-raised);
+  --color-surface-hover: var(--p-surface-hover);
+
+  /* Текст */
+  --color-ink: var(--p-ink);
+  --color-ink-muted: var(--p-ink-muted);
+  --color-ink-subtle: var(--p-ink-subtle);
+
+  /* Лінії */
+  --color-line: var(--p-line);
+  --color-line-strong: var(--p-line-strong);
+
+  /* Акцент (фірмовий бурштиновий) */
+  --color-accent: var(--p-accent);
+  --color-accent-hover: var(--p-accent-hover);
+  --color-accent-text: var(--p-accent-text);
+  --color-on-accent: var(--p-on-accent);
+
+  /* Стани */
+  --color-success: var(--p-success);
+  --color-danger: var(--p-danger);
+  --color-warning: var(--p-warning);
+  --color-info: var(--p-info);
+
+  /* Шрифт */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* -------------------------------------------------------------
+   ТЕМНА ТЕМА — за замовчуванням.
+   Цех працює при яскравому світлі й цілодобово; світлий екран
+   на планшеті вночі сліпить, тому базова тема саме темна.
+   ------------------------------------------------------------- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --p-canvas: #08080a;
+  --p-surface: #131317;
+  --p-surface-raised: #1c1c22;
+  --p-surface-hover: #24242b;
+
+  --p-ink: #fafafa;
+  --p-ink-muted: #a1a1ab;
+  --p-ink-subtle: #71717a;
+
+  --p-line: #2b2b33;
+  --p-line-strong: #3f3f4a;
+
+  --p-accent: #eab308;
+  --p-accent-hover: #facc15;
+  --p-accent-text: #facc15;
+  --p-on-accent: #0a0a0a;
+
+  --p-success: #10b981;
+  --p-danger: #ef4444;
+  --p-warning: #f59e0b;
+  --p-info: #3b82f6;
+
+  --p-overlay: rgb(0 0 0 / 0.78);
+  --p-shadow: rgb(0 0 0 / 0.45);
+}
+
+/* -------------------------------------------------------------
+   СВІТЛА ТЕМА — вмикається в налаштуваннях.
+   ------------------------------------------------------------- */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --p-canvas: #f6f6f7;
+  --p-surface: #ffffff;
+  --p-surface-raised: #ffffff;
+  --p-surface-hover: #f0f0f2;
+
+  --p-ink: #18181b;
+  --p-ink-muted: #52525b;
+  --p-ink-subtle: #71717a;
+
+  --p-line: #e4e4e7;
+  --p-line-strong: #d4d4d8;
+
+  --p-accent: #eab308;
+  --p-accent-hover: #ca8a04;
+  /* Бурштин як ТЕКСТ на білому нечитабельний, тому для текстової
+     ролі акценту тримаємо окремий, темніший відтінок. */
+  --p-accent-text: #854d0e;
+  --p-on-accent: #1a1400;
+
+  --p-success: #059669;
+  --p-danger: #dc2626;
+  --p-warning: #d97706;
+  --p-info: #2563eb;
+
+  --p-overlay: rgb(24 24 27 / 0.45);
+  --p-shadow: rgb(24 24 27 / 0.12);
+}
+
+/* =========================================
+   БАЗА
+   ========================================= */
+@layer base {
+  html,
+  body,
+  #root {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100vh;
+    background-color: var(--p-canvas);
+    color: var(--p-ink);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Плавний перехід при перемиканні теми — але лише для кольорів,
+     інакше «попливе» кожна анімація в застосунку. */
+  html.theme-transition,
+  html.theme-transition * {
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+  }
+
+  /* Прибираємо потворні стрілочки у числових полів */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none !important;
+    margin: 0 !important;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield !important;
+  }
+
+  /* Видимий фокус для клавіатури — його не було ніде в проєкті.
+     :focus-visible не заважає мишці, але рятує тих, хто ходить Tab-ом. */
+  :focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* Повага до системного налаштування «менше анімації». */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* =========================================
+   УТИЛІТИ
+   ========================================= */
+@layer utilities {
+  .modal-overlay {
+    @apply fixed inset-0 z-[999999] flex items-center justify-center p-5 backdrop-blur-sm;
+    background-color: var(--p-overlay);
+  }
+
+  .full-screen-loader {
+    @apply flex min-h-screen flex-col items-center justify-center bg-canvas;
+  }
+
+  .loader-spinner {
+    @apply mb-5 animate-spin text-6xl;
+  }
+}
+
+/* =========================================
+   АНІМАЦІЇ
+   ========================================= */
+@keyframes fadeUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 1; text-shadow: 0 0 15px rgb(234 179 8 / 0.25); }
+  50% { opacity: 0.7; text-shadow: none; }
+}
+
+.animate-fade-in {
+  animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Використовувався у 7 місцях і не був визначений ніде —
+   ті компоненти просто з'являлися без анімації. */
+.animate-fade-in-up {
+  animation: fadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

@@ -1,9 +1,19 @@
 import enum
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum, DateTime
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum, DateTime, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database.config import Base
 from sqlalchemy.types import Float
+
+# --- Про індекси ---
+# До цього моменту в базі не було жодного індексу, крім первинних ключів
+# і кількох унікальних колонок. Кожен звіт, кожне відкриття панелі бригадира
+# і кожен вхід через QR виливалися в послідовне читання таблиць, які ростуть
+# щодня: print_logs поповнюється на кожен друк етикетки, work_logs і
+# attendances — на кожну зміну.
+#
+# Складені індекси описані під конкретні гарячі запити, а не «про всяк
+# випадок»: порядок колонок у них збігається з порядком умов у WHERE.
 
 class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
@@ -20,7 +30,15 @@ class Worker(Base):
     phone = Column(String, unique=True, nullable=True)
     email = Column(String, unique=True, nullable=True)
     tg_chat_id = Column(String, nullable=True)
+
+    # Історичний PIN (несолений SHA-256). Лишається лише для плавного переходу:
+    # при першому вдалому вході значення переїжджає в password_hash (bcrypt),
+    # а тут очищається. Нових записів сюди не робимо.
     pin_code = Column(String, nullable=True)
+
+    # Пароль керівництва — bcrypt. У рядових робітників порожній:
+    # вони входять лише через QR-код планшета.
+    password_hash = Column(String, nullable=True)
 
     system_role = Column(String, default="worker")
     specialization = Column(String, nullable=True)
@@ -29,7 +47,20 @@ class Worker(Base):
     rate_solder = Column(Integer, default=0)
     rate_weld = Column(Integer, default=0)
     rate_assemble = Column(Integer, default=0)
-    is_hidden = Column(Boolean, default=False)
+
+    # NOT NULL + server_default: раніше в старих записів тут був NULL,
+    # а умова `is_hidden == False` у SQL дає NULL замість TRUE — через це
+    # працівники мовчки зникали зі списків (порожня панель директора).
+    is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    __table_args__ = (
+        # Списки працівників усюди фільтруються за роллю разом з is_hidden
+        # (get_allowed_workers, панель директора, розсилка керівництву).
+        Index("ix_workers_role_hidden", "system_role", "is_hidden"),
+        Index("ix_workers_spec_hidden", "specialization", "is_hidden"),
+        # Пошук отримувачів сповіщень у Telegram.
+        Index("ix_workers_tg_chat_id", "tg_chat_id"),
+    )
 
 
 class ProductionOrder(Base):
@@ -50,6 +81,14 @@ class Shift(Base):
     status = Column(String, default="draft")
     submitted_at = Column(DateTime(timezone=True), nullable=True)
 
+    __table_args__ = (
+        # Вечірній експорт і надолуження пропущених: WHERE date = ? AND status = ?
+        Index("ix_shifts_date_status", "date", "status"),
+        # get_or_create_shift — найгарячіший запит панелі бригадира:
+        # WHERE date = ? AND foreman_id = ?
+        Index("ix_shifts_foreman_date", "foreman_id", "date"),
+    )
+
 
 class Attendance(Base):
     __tablename__ = "attendances"
@@ -64,6 +103,13 @@ class Attendance(Base):
     # 🔥 Причина відсутності (лікарняний, за свій рахунок тощо)
     absence_reason = Column(String, nullable=True)
     edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        # Табель зміни читається цілком на кожен звіт і кожне відкриття панелі.
+        Index("ix_attendances_shift_worker", "shift_id", "worker_id"),
+        # Історія явки конкретної людини (картка працівника, зарплата).
+        Index("ix_attendances_worker_id", "worker_id"),
+    )
 
 # 🔥 НОВА ТАБЛИЦЯ: Журнал аудиту (Слідкуємо за Директорами)
 class AttendanceAudit(Base):
@@ -82,18 +128,39 @@ class AttendanceAudit(Base):
 
     changed_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    __table_args__ = (
+        Index("ix_attendance_audit_attendance_id", "attendance_id"),
+    )
+
 
 class WorkLog(Base):
     __tablename__ = "work_logs"
     id = Column(Integer, primary_key=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id"))
-    worker_id = Column(Integer, nullable=False)
-    order_id = Column(Integer, nullable=True) # 🔥 Зробили nullable=True
+
+    # ondelete="CASCADE": без нього видалення зміни падало з ForeignKeyViolation,
+    # і нічне очищення старих змін щоразу відкочувалося.
+    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
+
+    # Раніше зовнішнього ключа не було зовсім, а працівників видаляють назавжди
+    # (admin_service.remove_worker). Тому в таблиці лишалися записи виробітку
+    # з посиланням у нікуди, і внутрішнє з'єднання зі звітами мовчки їх ховало.
+    # SET NULL зберігає сам факт виробітку навіть без прив'язки до людини.
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
+    # Панель бригадира надсилала сюди 0 — посилання на неіснуюче замовлення.
+    order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="SET NULL"), nullable=True)
+
     battery_name = Column(String, default="Невідомо") # 🔥 НОВЕ ПОЛЕ
     task_type = Column(String, nullable=False)
     amount = Column(Integer, nullable=False)
     time_period = Column(String, default="MORNING")
     is_defect = Column(Boolean, default=False)
+
+    __table_args__ = (
+        # Виробіток зміни: WHERE shift_id IN (...) — у кожному звіті.
+        Index("ix_work_logs_shift_id", "shift_id"),
+        Index("ix_work_logs_worker_id", "worker_id"),
+    )
 
 
 class PrintLog(Base):
@@ -105,6 +172,15 @@ class PrintLog(Base):
     role = Column(String)
     amount = Column(Integer)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        # Найшвидше зростаюча таблиця: рядок на кожну надруковану етикетку.
+        # (worker_id, timestamp) обслуговує get_today_prints — він виконується
+        # при КОЖНОМУ вході через QR, тобто десятки разів на зміну.
+        Index("ix_print_logs_worker_ts", "worker_id", "timestamp"),
+        # Аналітика друку за період і рейтинг цеху.
+        Index("ix_print_logs_timestamp", "timestamp"),
+    )
 
 # ... твої старі моделі ...
 
@@ -120,7 +196,9 @@ class Material(Base):
 class MaterialTransaction(Base):
     __tablename__ = "material_transactions"
     id = Column(Integer, primary_key=True, index=True)
-    material_id = Column(Integer, ForeignKey("materials.id"))
+    # RESTRICT: історія рухів по складу — це фінансовий документ. Матеріал,
+    # за яким є проводки, не можна видалити «непомітно».
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="RESTRICT"))
     amount = Column(Float, nullable=False) # Може бути + (прихід) або - (розхід/списання)
     tx_type = Column(String, nullable=False) # 'IN' (Прихід), 'OUT' (Ручний розхід), 'AUTO_SPEND' (Авто-списання за виробіток)
     comment = Column(String, nullable=True) # Наприклад: "Списано за зміну 2026-07-28" або "Приїхало від постачальника"
@@ -128,12 +206,18 @@ class MaterialTransaction(Base):
 
     material = relationship("Material")
 
+    __table_args__ = (
+        # Щоденний прогноз запасів рахує витрату за 7 днів по кожному матеріалу.
+        Index("ix_material_tx_material_ts", "material_id", "timestamp"),
+    )
+
 # 🔥 СУТНІСТЬ 3: Специфікації (Скільки матеріалу йде на 1 батарею)
 class BatterySpec(Base):
     __tablename__ = "battery_specs"
     id = Column(Integer, primary_key=True, index=True)
     battery_name = Column(String, index=True, nullable=False) # Назва батареї з фронтенду (напр. "🔋 Батарея 6s3p")
-    material_id = Column(Integer, ForeignKey("materials.id"))
+    # CASCADE: специфікація без матеріалу не має сенсу.
+    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"))
     quantity_per_unit = Column(Float, nullable=False) # Скільки треба матеріалу на 1 таку батарею
 
     material = relationship("Material")
@@ -155,3 +239,8 @@ class AdminActionLog(Base):
     action_type = Column(String, nullable=False) # "Редагування", "Видалення"
     description = Column(String, nullable=False) # Що саме змінив
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        # Журнал завжди читається як ORDER BY timestamp DESC LIMIT n.
+        Index("ix_admin_action_logs_timestamp", "timestamp"),
+    )

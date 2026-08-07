@@ -2,7 +2,6 @@
 import sys
 import os
 import html
-import hashlib
 import asyncio
 from dotenv import load_dotenv
 from telebot.async_telebot import AsyncTeleBot
@@ -15,6 +14,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from database.config import AsyncSessionLocal
 from database.models import Worker, Shift, MaterialTransaction
 from core.logger import logger
+from core.passwords import verify_and_upgrade_secret
 from services.broadcast_service import play_factory_announcement
 
 # ==========================================
@@ -310,8 +310,11 @@ async def process_pin_step(message):
                     user_states.pop(chat_id, None)
                     return
 
-                hashed_input_pin = hashlib.sha256(input_pin.encode()).hexdigest()
-                if worker.pin_code != hashed_input_pin and worker.pin_code != input_pin:
+                # Спільна з бекендом перевірка (core/passwords.py): bcrypt, а
+                # застаріле значення pin_code — рівно один раз, із негайним
+                # перехешуванням. Раніше тут лежала власна копія порівняння
+                # з несоленим SHA-256 і відкритим текстом.
+                if not await verify_and_upgrade_secret(db, worker, input_pin):
                     state['attempts'] += 1
                     if state['attempts'] >= 3:
                         await bot.send_message(chat_id, "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start.", parse_mode="HTML")

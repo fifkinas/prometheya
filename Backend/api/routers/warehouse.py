@@ -18,13 +18,17 @@ class MaterialUpdate(BaseModel):
 async def get_materials(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     return await warehouse_service.get_all_materials(db)
 
+# Усі операції ЗАПИСУ вимагають MANAGE_WAREHOUSE.
+# Раніше вони були захищені правом на ЧИТАННЯ (VIEW_ALL_LOGS), яким володіє
+# і керівник зміни, — тобто він міг правити залишки складу.
+
 @router.post("/materials")
-async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     new_mat = await warehouse_service.create_new_material(db, data)
     return {"status": "success", "data": new_mat}
 
 @router.post("/transaction")
-async def add_transaction(data: MaterialTxCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def add_transaction(data: MaterialTxCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
     return {"status": "success", "new_stock": new_stock}
 
@@ -34,11 +38,11 @@ async def get_specs(db: AsyncSession = Depends(get_db), current_user: Worker = D
     return {"status": "success", "data": data}
 
 @router.post("/specs")
-async def add_spec(data: BatterySpecCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def add_spec(data: BatterySpecCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     await warehouse_service.create_or_update_spec(db, data)
     return {"status": "success"}
 
 @router.put("/materials/{material_id}")
-async def update_material(material_id: int, data: MaterialUpdate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def update_material(material_id: int, data: MaterialUpdate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     await warehouse_service.update_material_info(db, material_id, data)
     return {"status": "success"}

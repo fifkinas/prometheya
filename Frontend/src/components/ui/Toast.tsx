@@ -1,0 +1,142 @@
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+export type ToastKind = 'success' | 'error' | 'info' | 'warning';
+
+export interface ToastItem {
+    id: number;
+    kind: ToastKind;
+    message: string;
+    /** 0 — не ховати самостійно (для помилок, які треба прочитати). */
+    duration: number;
+}
+
+interface ToastApi {
+    show: (message: string, kind?: ToastKind, duration?: number) => void;
+    success: (message: string, duration?: number) => void;
+    error: (message: string, duration?: number) => void;
+    info: (message: string, duration?: number) => void;
+    warning: (message: string, duration?: number) => void;
+    dismiss: (id: number) => void;
+}
+
+const ToastContext = createContext<ToastApi | null>(null);
+
+const STYLES: Record<ToastKind, { bar: string; icon: string; label: string }> = {
+    success: { bar: 'bg-success', icon: '✓', label: 'Успішно' },
+    error: { bar: 'bg-danger', icon: '✕', label: 'Помилка' },
+    warning: { bar: 'bg-warning', icon: '!', label: 'Увага' },
+    info: { bar: 'bg-info', icon: 'i', label: 'Повідомлення' },
+};
+
+/**
+ * Сповіщення замість нативного alert().
+ *
+ * У проєкті було 30 викликів alert()/confirm(). На планшеті в цеху
+ * системне вікно блокує ВЕСЬ інтерфейс до натискання «ОК» — а поки воно
+ * висить, планшет не приймає ні друк, ні відмітки. Ба більше, alert()
+ * подекуди виконував роль валідації форми.
+ */
+export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const [items, setItems] = useState<ToastItem[]>([]);
+    const nextId = useRef(1);
+    const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+
+    const dismiss = useCallback((id: number) => {
+        const timer = timers.current.get(id);
+        if (timer) {
+            clearTimeout(timer);
+            timers.current.delete(id);
+        }
+        setItems((prev) => prev.filter((t) => t.id !== id));
+    }, []);
+
+    const show = useCallback(
+        (message: string, kind: ToastKind = 'info', duration = 4000) => {
+            const id = nextId.current++;
+            setItems((prev) => {
+                // Більше п'яти на екрані — марно: нижні все одно не встигнуть прочитати.
+                const next = [...prev, { id, kind, message, duration }];
+                return next.slice(-5);
+            });
+
+            if (duration > 0) {
+                timers.current.set(
+                    id,
+                    setTimeout(() => dismiss(id), duration),
+                );
+            }
+        },
+        [dismiss],
+    );
+
+    const api = useMemo<ToastApi>(
+        () => ({
+            show,
+            // Помилку не ховаємо автоматично: її треба встигнути прочитати.
+            error: (m, d = 0) => show(m, 'error', d),
+            success: (m, d = 3000) => show(m, 'success', d),
+            info: (m, d = 4000) => show(m, 'info', d),
+            warning: (m, d = 6000) => show(m, 'warning', d),
+            dismiss,
+        }),
+        [show, dismiss],
+    );
+
+    return (
+        <ToastContext.Provider value={api}>
+            {children}
+            {typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        // polite, а не assertive: сповіщення не має перебивати
+                        // те, що читалка озвучує просто зараз.
+                        aria-live="polite"
+                        aria-relevant="additions"
+                        className="pointer-events-none fixed bottom-4 right-4 z-[1000000] flex w-[min(92vw,26rem)] flex-col gap-3"
+                    >
+                        {items.map((t) => {
+                            const style = STYLES[t.kind];
+                            return (
+                                <div
+                                    key={t.id}
+                                    role={t.kind === 'error' ? 'alert' : 'status'}
+                                    className="animate-fade-in-up pointer-events-auto flex items-start gap-3 overflow-hidden rounded-2xl border border-line bg-surface-raised p-4 shadow-2xl"
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-black text-on-accent ${style.bar}`}
+                                    >
+                                        {style.icon}
+                                    </span>
+
+                                    <div className="min-w-0 flex-1">
+                                        <span className="sr-only">{style.label}: </span>
+                                        <p className="break-words text-sm leading-snug text-ink">{t.message}</p>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => dismiss(t.id)}
+                                        aria-label="Приховати сповіщення"
+                                        className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+                                    >
+                                        <span aria-hidden="true">×</span>
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </div>,
+                    document.body,
+                )}
+        </ToastContext.Provider>
+    );
+};
+
+export function useToast(): ToastApi {
+    const ctx = useContext(ToastContext);
+    if (!ctx) {
+        throw new Error('useToast викликано поза ToastProvider — оберніть застосунок у <ToastProvider>.');
+    }
+    return ctx;
+}

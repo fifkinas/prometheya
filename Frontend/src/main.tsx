@@ -2,11 +2,41 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import * as Sentry from '@sentry/react'
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
+import { ConfirmProvider, ToastProvider } from '@/components/ui'
+import { applyThemeEarly } from '@/theme/useTheme'
 
-import '@/index.scss'
-import '@/App/App.scss'
+import '@/index.css'
 import App from '@/App/App.tsx'
+
+// Тему ставимо до першого малювання, інакше на кожному завантаженні
+// блимне темний екран перед світлим.
+applyThemeEarly()
+
+// Пакет @sentry/react і плагін завантаження sourcemap були підключені давно,
+// але Sentry.init() не викликався ніде — тобто збірка справно вивантажувала
+// мапи, а жодної помилки з цеху так і не надходило.
+// Вмикається лише за наявності VITE_SENTRY_DSN: без неї нічого не робимо
+// і не шлемо жодного запиту назовні.
+const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN
+
+if (SENTRY_DSN) {
+    Sentry.init({
+        dsn: SENTRY_DSN,
+        environment: import.meta.env.MODE,
+        // Трасування вимкнене: заводу потрібні помилки, а не профілювання.
+        tracesSampleRate: 0,
+        // Не збираємо ПІБ і табельні номери працівників.
+        sendDefaultPii: false,
+        beforeSend(event) {
+            // Cookie сесії не має покидати завод навіть у звіті про помилку.
+            if (event.request?.cookies) delete event.request.cookies
+            if (event.request?.headers) delete event.request.headers.cookie
+            return event
+        },
+    })
+}
 
 // Створюємо клієнт із розумним кешуванням
 const queryClient = new QueryClient({
@@ -36,7 +66,11 @@ if(rootElement) {
         <StrictMode>
             <ErrorBoundary>
                 <QueryClientProvider client={queryClient}>
-                    <App />
+                    <ToastProvider>
+                        <ConfirmProvider>
+                            <App />
+                        </ConfirmProvider>
+                    </ToastProvider>
                 </QueryClientProvider>
             </ErrorBoundary>
         </StrictMode>,

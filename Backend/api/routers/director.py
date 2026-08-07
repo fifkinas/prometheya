@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime
+from datetime import datetime, date
 from zoneinfo import ZoneInfo
 from typing import Literal
 
@@ -79,15 +79,23 @@ async def get_phases_analytics(
 
 @router.get("/export/salary")
 async def export_salary_report(
-        start_date: str, end_date: str, rate_high: float = Query(180), rate_low: float = Query(150),
+        start_date: date, end_date: date,
+        rate_high: float = Query(180, gt=0), rate_low: float = Query(150, gt=0),
         db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
+    # Тип date, а не str: FastAPI сам віддає 422 на кривій даті. Раніше рядок
+    # їхав до strptime усередині сервісу, звідки ValueError перетворювався на
+    # 404 з текстом винятку — і невірний формат, і відсутність даних виглядали
+    # для клієнта однаково.
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
+
     try:
-        # 🔥 Роутер просто викликає сервіс
         output = await director_service.generate_salary_report(db, start_date, end_date, rate_high, rate_low)
         headers = content_disposition(f"Зарплата_{start_date}_{end_date}.xlsx")
         return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
     except ValueError as e:
+        # Сюди долітає лише «немає закритих змін за період» — свій текст.
         raise HTTPException(status_code=404, detail=str(e))
 
 # ==========================================

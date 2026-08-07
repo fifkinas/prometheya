@@ -1,6 +1,6 @@
-import uuid
-import hashlib
+import os
 import json
+import secrets
 import traceback
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
@@ -15,10 +15,45 @@ from core.logger import logger
 from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
 from core.schemas import SyncShiftRequest
 from core.timeutils import today_kyiv
+from core.passwords import verify_and_upgrade_secret
+from core.security import MANAGEMENT_ROLES
 from database.models import Material, MaterialTransaction, BatterySpec
 from core.redis_client import redis_client
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+# Хто має право правити чужі зміни, а не лише власну.
+SHIFT_SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
+
+# Скільки живе запит на вхід. Було 3600 секунд — година на те, щоб натиснути
+# кнопку в Telegram, це надто широке вікно для незавершеної автентифікації.
+AUTH_SESSION_TTL = int(os.getenv("AUTH_SESSION_TTL", 300))
+
+
+async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -> Shift:
+    """
+    Перевіряє, що користувач має право змінювати саме цю зміну.
+
+    Без цієї перевірки будь-який бригадир міг переписати табель чужої зміни:
+    id зміни — звичайне ціле число, а результат злиття табелів прямо впливає
+    на нарахування зарплати.
+    """
+    res = await db.execute(select(Shift).where(Shift.id == shift_id))
+    shift = res.scalar_one_or_none()
+    if not shift:
+        raise HTTPException(status_code=404, detail="Зміну не знайдено")
+
+    if user.system_role in SHIFT_SUPERVISOR_ROLES:
+        return shift
+
+    if shift.foreman_id != user.id:
+        raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
+
+    if shift.status in ("closed", "exported"):
+        raise HTTPException(status_code=409, detail="Зміну вже здано — зміни неможливі")
+
+    return shift
+
 
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]:
     # isnot(True), а не == False: NULL у is_hidden інакше ховає працівника геть.
@@ -41,12 +76,24 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]
     return list(result.scalars().all())
 
 async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSession, background_tasks) -> str:
+    """
+    Перший крок входу керівництва: номер + пароль, далі підтвердження в Telegram.
+
+    Повертає poll_token — ідентифікатор, за яким планшет опитує статус.
+    Токен підтвердження (той, що йде в Telegram) — ІНШЕ значення й клієнту
+    не віддається. Раніше обидві ролі виконував один session_id з тіла
+    відповіді, тому зловмисник просто викликав /confirm-auth сам собі,
+    і другий фактор не існував як захист.
+    """
     res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
     foreman = res.scalar_one_or_none()
 
     if not foreman:
         raise HTTPException(status_code=404, detail="Невірний номер")
-    if foreman.system_role not in ["sub_admin", "super_admin"]:
+    # Раніше сюди пускало лише sub_admin і super_admin, тому директор, HR
+    # і керівник зміни не могли увійти взагалі — при тому, що права для них
+    # у системі описані.
+    if foreman.system_role not in MANAGEMENT_ROLES:
         raise HTTPException(status_code=403, detail="Доступ заборонено. Тільки для керівництва.")
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
@@ -64,9 +111,11 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     elif attempts > 5:
         raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
 
-    # 3. Перевірка PIN-коду
-    hashed_input_pin = hashlib.sha256(pin_code.encode()).hexdigest()
-    if foreman.pin_code not in (hashed_input_pin, pin_code):
+    # 3. Перевірка пароля.
+    # bcrypt із сіллю; застаріле значення pin_code (несолений SHA-256 або
+    # взагалі відкритий текст) приймається один раз і тут же переїжджає
+    # у password_hash — див. core/passwords.py.
+    if not await verify_and_upgrade_secret(db, foreman, pin_code):
         fails_key = f"fails:{foreman.id}"
         fails = await redis_client.incr(fails_key)
         if fails == 1:
@@ -82,34 +131,60 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
 
     await redis_client.delete(f"fails:{foreman.id}")
 
-    session_id = str(uuid.uuid4())
+    # Два незалежні секрети замість одного:
+    #   poll_token    — у відповіді клієнту, тільки для опитування статусу;
+    #   confirm_token — тільки в особистому повідомленні Telegram.
+    # Володіння poll_token не дозволяє підтвердити вхід, а це і є суть 2FA.
+    poll_token = secrets.token_urlsafe(32)
+    confirm_token = secrets.token_urlsafe(32)
+
     session_data = {"foreman_id": foreman.id, "status": "pending"}
-    await redis_client.setex(f"auth_session:{session_id}", 3600, json.dumps(session_data))
+    await redis_client.setex(f"auth_session:{poll_token}", AUTH_SESSION_TTL, json.dumps(session_data))
+    await redis_client.setex(f"auth_confirm:{confirm_token}", AUTH_SESSION_TTL, poll_token)
 
-    background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, session_id)
-    return session_id
+    background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, confirm_token)
+    return poll_token
 
-async def check_auth_session_status(session_id: str, db: AsyncSession) -> tuple[str, Optional[Worker]]:
-    data = await redis_client.get(f"auth_session:{session_id}")
+async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[str, Optional[Worker]]:
+    data = await redis_client.get(f"auth_session:{poll_token}")
     if not data:
         raise HTTPException(status_code=404, detail="Сесія закінчилась")
 
     session = json.loads(data)
-    worker = None
-    if session["status"] == "approved":
-        res = await db.execute(select(Worker).where(Worker.id == session["foreman_id"]))
-        worker = res.scalar_one_or_none()
+    if session["status"] != "approved":
+        return session["status"], None
 
-    return session["status"], worker
+    # Сесія одноразова: cookie видається рівно один раз, після чого запит
+    # на вхід згоряє. Інакше той самий токен лишався б дійсним увесь TTL
+    # і давав повторний вхід без нового підтвердження в Telegram.
+    await redis_client.delete(f"auth_session:{poll_token}")
 
-async def confirm_session(session_id: str):
-    data = await redis_client.get(f"auth_session:{session_id}")
+    res = await db.execute(select(Worker).where(Worker.id == session["foreman_id"]))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Обліковий запис не знайдено")
+
+    return "approved", worker
+
+async def confirm_session(confirm_token: str):
+    """Підтвердження з Telegram. Приймає токен, який існує лише в тому чаті."""
+    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    if not poll_token:
+        raise HTTPException(status_code=404, detail="Запит не знайдено або час підтвердження минув")
+
+    # Посилання одноразове: повторний перехід за ним нічого не підтвердить.
+    await redis_client.delete(f"auth_confirm:{confirm_token}")
+
+    data = await redis_client.get(f"auth_session:{poll_token}")
     if not data:
-        raise HTTPException(status_code=404, detail="Сесія не знайдена")
+        raise HTTPException(status_code=404, detail="Сесія закінчилась")
 
     session = json.loads(data)
     session["status"] = "approved"
-    await redis_client.setex(f"auth_session:{session_id}", 3600, json.dumps(session))
+
+    # Строк життя не подовжуємо: підтвердження має вкластися у вихідне вікно.
+    ttl = await redis_client.ttl(f"auth_session:{poll_token}")
+    await redis_client.setex(f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session))
     return True
 
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
@@ -265,10 +340,11 @@ async def process_complaint(shift_id: int, worker_code: str, text: str, db: Asyn
 
     background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
 
-async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, background_tasks):
-    res = await db.execute(select(Worker).where(Worker.unique_code == payload.foreman_code))
-    foreman = res.scalar_one_or_none()
-    if not foreman: raise HTTPException(status_code=403, detail="Бригадира не знайдено")
+async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker):
+    # Бригадир — це той, хто авторизований, а не той, кого вказали в тілі запиту.
+    # payload.foreman_code лишається у схемі заради сумісності зі старими
+    # чернетками в IndexedDB на планшетах, але більше ні на що не впливає.
+    foreman = current_user
 
     res_s = await db.execute(select(Shift).where(Shift.date == payload.shift_date, Shift.foreman_id == foreman.id))
     shift = res_s.scalar_one_or_none()

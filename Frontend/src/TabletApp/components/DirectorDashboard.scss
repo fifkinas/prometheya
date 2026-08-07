@@ -1,22 +1,26 @@
 /* 🔥 PREMIUM ENTERPRISE МІНІМАЛІЗМ */
 
+/* Третій (і останній) блок :root у проєкті. Власної палітри тут більше
+   немає — самі лише псевдоніми до єдиного шару токенів (src/index.css).
+   Доки правила нижче не переїдуть на утиліти Tailwind у Фазі 5, вони
+   принаймні перестали бути жорстко темними й слухаються теми. */
 :root {
-  --dir-bg-black: #000000;
-  --dir-bg-surface: #09090b;
-  --dir-bg-card: #121214;
-  --dir-bg-hover: #18181b;
-  --dir-border-subtle: #27272a;
-  --dir-border-strong: #3f3f46;
-  --dir-text-primary: #ffffff;
-  --dir-text-secondary: #a1a1aa;
-  --dir-accent-yellow: #eab308;
+  --dir-bg-black: var(--p-canvas);
+  --dir-bg-surface: var(--p-canvas);
+  --dir-bg-card: var(--p-surface);
+  --dir-bg-hover: var(--p-surface-hover);
+  --dir-border-subtle: var(--p-line);
+  --dir-border-strong: var(--p-line-strong);
+  --dir-text-primary: var(--p-ink);
+  --dir-text-secondary: var(--p-ink-muted);
+  --dir-accent-yellow: var(--p-accent);
 }
 
 html:has(.director-container) #root {
-  background-color: var(--dir-bg-black) !important;
-  max-width: 100% !important;
-  width: 100% !important;
-  padding: 0 !important;
+  background-color: var(--dir-bg-black);
+  max-width: 100%;
+  width: 100%;
+  padding: 0;
 }
 
 .director-container {

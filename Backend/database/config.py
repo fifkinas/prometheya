@@ -37,8 +37,20 @@ AsyncSessionLocal = async_sessionmaker(
 Base = declarative_base()
 
 async def get_db():
+    """
+    Сесія на один запит.
+
+    rollback при винятку обов'язковий: без нього незавершена транзакція
+    поверталася в пул як є. Наступний запит, який брав те саме з'єднання,
+    міг або успадкувати чужі незакомічені зміни, або одразу отримати
+    InFailedSqlTransaction — і помилка виглядала так, ніби зламався
+    зовсім інший, ні в чому не винний маршрут.
+    """
     async with AsyncSessionLocal() as session:
         try:
             yield session
+        except Exception:
+            await session.rollback()
+            raise
         finally:
             await session.close()

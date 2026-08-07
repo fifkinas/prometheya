@@ -10,7 +10,10 @@ from alembic import context
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.config import Base
-from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder
+
+# Імпортуємо МОДУЛЬ цілком, а не окремі моделі. Раніше тут перелічувалися
+# 6 моделей з 11, тому --autogenerate не бачив решту і намагався їх ВИДАЛИТИ.
+import database.models  # noqa: F401  (потрібен для реєстрації таблиць у Base.metadata)
 
 config = context.config
 

@@ -22,7 +22,7 @@ export const foremanApi = {
             absence_reason: absenceReason || null
         }),
 
-    addWorkLog: (shiftId: number, workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: string) =>
+    addWorkLog: (shiftId: number, workerId: number, orderId: number | null, taskType: TaskType, amount: number, timePeriod: string) =>
         api.post<{ status: string, log_id: number }>(`/api/v1/foreman/shift/${shiftId}/log`, {
             worker_id: workerId,
             order_id: orderId,

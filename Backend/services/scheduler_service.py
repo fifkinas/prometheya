@@ -1,9 +1,12 @@
 # services/scheduler_service.py
 import asyncio
+import functools
+import html
 import os
 import io
 import httpx
 from typing import Optional
+from urllib.parse import urlparse, unquote
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -14,6 +17,7 @@ from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder,
 from sqlalchemy.future import select
 from sqlalchemy import func, case, delete
 from core.logger import logger
+from core.observability import report
 from core.schemas import ROLE_TRANSLATIONS
 from core.timeutils import as_aware, EPOCH, today_kyiv
 from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
@@ -183,7 +187,9 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "hours": att.hours,
                     "minutes": getattr(att, "minutes", 0),
                     "absence_reason": getattr(att, "absence_reason", None),
-                    "submitted_at": shift_time_map.get(att.shift_id, datetime.min)
+                    # EPOCH, а не datetime.min: значення нижче сортуються поруч
+                    # з timestamptz, і наївна межа валила sorted() з TypeError.
+                    "submitted_at": shift_time_map.get(att.shift_id, EPOCH)
                 })
 
             consolidated_att = {}
@@ -221,11 +227,15 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
                 consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason}
 
-            # outerjoin: WorkLog.order_id завжди NULL, внутрішнє з'єднання
-            # викидало весь виробіток зі щоденного звіту.
+            # Обидва з'єднання — зовнішні.
+            # ProductionOrder: order_id здебільшого порожній, і внутрішнє
+            # з'єднання викидало весь виробіток зі щоденного звіту.
+            # Worker: працівників видаляють назавжди, а виробіток лишається.
+            # Внутрішнє з'єднання мовчки ховало вироблене звільненими людьми —
+            # добовий підсумок цеху виходив заниженим без жодної помилки.
             res_logs = await db.execute(
                 select(WorkLog, Worker, ProductionOrder)
-                .join(Worker, WorkLog.worker_id == Worker.id)
+                .outerjoin(Worker, WorkLog.worker_id == Worker.id)
                 .outerjoin(ProductionOrder, WorkLog.order_id == ProductionOrder.id)
                 .where(WorkLog.shift_id.in_(shift_ids))
             )
@@ -235,9 +245,11 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             for log, worker, order in work_logs:
                 task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
                 label = order.order_number if order else (getattr(log, "battery_name", None) or "Без замовлення")
-                key = (worker.id, label, task_name)
+                worker_key = worker.id if worker else f"deleted:{log.worker_id}"
+                worker_name = worker.full_name if worker else "Видалений працівник"
+                key = (worker_key, label, task_name)
                 if key not in consolidated_logs:
-                    consolidated_logs[key] = {"Працівник": worker.full_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
+                    consolidated_logs[key] = {"Працівник": worker_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
                 else:
                     consolidated_logs[key]["Кількість (шт)"] += log.amount
 
@@ -263,7 +275,13 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "Відпрацьований час": time_str
                 })
 
-            output_buffer = generate_shift_report_buffer(att_data, log_data, target_date=target_date)
+            # to_thread: pandas і xlsxwriter — синхронні й повністю займають потік.
+            # Виклик просто з async-функції зупиняв увесь event loop о 17:40 —
+            # рівно тоді, коли бригадири здають зміни, а планшети друкують
+            # етикетки. Сервер на кілька секунд переставав відповідати всім.
+            output_buffer = await asyncio.to_thread(
+                generate_shift_report_buffer, att_data, log_data, target_date
+            )
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
             if not is_catchup:
@@ -283,7 +301,9 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
             worklog_drive_link = None
             if log_data and GDRIVE_WORKLOG_FOLDER_ID:
-                worklog_buffer = generate_corporate_worklog_buffer(log_data, target_date=target_date, foreman_name="Об'єднаний звіт")
+                worklog_buffer = await asyncio.to_thread(
+                    generate_corporate_worklog_buffer, log_data, target_date, "Об'єднаний звіт"
+                )
                 worklog_filename = f"Виробіток_Цеху_{target_date}.xlsx"
                 worklog_drive_link = await asyncio.to_thread(upload_excel_to_drive, io.BytesIO(worklog_buffer.getvalue()), worklog_filename, GDRIVE_WORKLOG_FOLDER_ID)
 
@@ -311,7 +331,11 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 await _notify_foremen(chat_ids, f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}", document=(file_name, output_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
 
         except Exception as e:
-            logger.error(f"[ЕКСПОРТ] Помилка злиття за {target_date}: {e}")
+            # Пробрасуємо далі: зверху стоїть job_guard, який доповість
+            # про збій у Telegram. Раніше помилка тут і закінчувалася —
+            # рядком у файлі логів, якого ніхто не читає.
+            logger.error(f"[ЕКСПОРТ] Помилка злиття за {target_date}: {e}", exc_info=True)
+            raise
 
 async def scheduled_daily_export():
     await execute_export_for_date(datetime.now(KYIV_TZ).date(), is_catchup=False)
@@ -322,9 +346,21 @@ async def catch_up_missed_exports():
         res = await db.execute(select(Shift.date).where(Shift.status == "closed").distinct())
         unexported_dates = res.all()
         now = datetime.now(KYIV_TZ)
-        for (d,) in unexported_dates:
-            if d == now.date() and now.hour < 18: continue
+
+    failed = []
+    for (d,) in unexported_dates:
+        if d == now.date() and now.hour < 18:
+            continue
+        try:
             await execute_export_for_date(d, is_catchup=True)
+        except Exception as e:
+            # Один зіпсований день не має зупиняти надолуження решти.
+            logger.error(f"[НАДОЛУЖЕННЯ] Дата {d} не експортувалася: {e}", exc_info=True)
+            report(e, job="catch_up_missed_exports", target_date=d)
+            failed.append(d)
+
+    if failed:
+        raise RuntimeError(f"Не вдалося експортувати дати: {', '.join(str(d) for d in failed)}")
 
 async def cleanup_old_shifts():
     """
@@ -366,15 +402,24 @@ async def analyze_stock_and_predict():
             alerts = []
             seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
 
-            for mat in materials:
-                res_usage = await db.execute(select(func.sum(MaterialTransaction.amount)).where(
-                    MaterialTransaction.material_id == mat.id,
+            # Одна агрегація на всі матеріали замість запиту на кожен.
+            # Раніше це був класичний N+1: на складі з 40 позицій — 41 запит
+            # до бази щоранку, і кожен читав material_transactions без індексу.
+            res_usage = await db.execute(
+                select(
+                    MaterialTransaction.material_id,
+                    func.sum(MaterialTransaction.amount),
+                )
+                .where(
                     MaterialTransaction.amount < 0,
-                    MaterialTransaction.timestamp >= seven_days_ago
-                ))
-                usage = res_usage.scalar() or 0
-                usage = abs(usage)
-                avg_daily_usage = usage / 7.0
+                    MaterialTransaction.timestamp >= seven_days_ago,
+                )
+                .group_by(MaterialTransaction.material_id)
+            )
+            usage_by_material = {mid: abs(total or 0) for mid, total in res_usage.all()}
+
+            for mat in materials:
+                avg_daily_usage = usage_by_material.get(mat.id, 0) / 7.0
 
                 if avg_daily_usage > 0:
                     days_left = mat.current_stock / avg_daily_usage
@@ -413,10 +458,25 @@ async def auto_backup_database():
         file_name = f"prometheya_db_backup_{date_str}.sql"
         dump_path = f"/tmp/{file_name}"
 
-        process = await asyncio.create_subprocess_shell(
-            f"pg_dump {db_url} -c -f {dump_path}",
+        # pg_dump не розуміє схему SQLAlchemy (postgresql+psycopg://) — саме через
+        # це нічний бекап падав щоночі, а помилка лише писалася в лог.
+        # Пароль передаємо через PGPASSWORD, а не в рядку команди: аргументи
+        # процесу видно будь-кому, хто виконає ps у тому ж контейнері.
+        parsed = urlparse(db_url.replace("+psycopg", "").replace("+asyncpg", ""))
+        dump_env = {**os.environ}
+        if parsed.password:
+            dump_env["PGPASSWORD"] = unquote(parsed.password)
+
+        process = await asyncio.create_subprocess_exec(
+            "pg_dump",
+            "-h", parsed.hostname or "db",
+            "-p", str(parsed.port or 5432),
+            "-U", unquote(parsed.username or "postgres"),
+            "-d", (parsed.path or "/postgres").lstrip("/"),
+            "-c", "-f", dump_path,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
+            stderr=asyncio.subprocess.PIPE,
+            env=dump_env,
         )
         _, stderr = await process.communicate()
 
@@ -445,7 +505,10 @@ async def auto_backup_database():
                 )
 
     except Exception as e:
-        logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}")
+        # Мовчазний провал бекапу — найгірший зі сценаріїв: про відсутність
+        # копій дізнаються рівно тоді, коли вони знадобляться.
+        logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}", exc_info=True)
+        raise
 
 async def weekly_defect_report():
     """Аналітика браку: відправляється щоп'ятниці о 18:30"""
@@ -493,15 +556,66 @@ async def weekly_defect_report():
         except Exception as e:
             logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}")
 
+async def _alert_admins_job_failed(job_name: str, error: Exception):
+    """Повідомити керівництво, що нічна задача не відпрацювала."""
+    try:
+        async with AsyncSessionLocal() as db:
+            res = await db.execute(
+                select(Worker).where(
+                    Worker.system_role.in_(["super_admin", "director"]),
+                    Worker.tg_chat_id.isnot(None),
+                )
+            )
+            chat_ids = {a.tg_chat_id for a in res.scalars().all()}
+
+        if not chat_ids:
+            return
+
+        await _notify_foremen(chat_ids, (
+            f"🔴 <b>ЗБІЙ ФОНОВОЇ ЗАДАЧІ</b>\n\n"
+            f"Задача: <b>{html.escape(job_name)}</b>\n"
+            f"Причина: <code>{html.escape(str(error)[:300])}</code>\n\n"
+            f"<i>Дані за цей період могли не сформуватися. Перевірте вручну.</i>"
+        ))
+    except Exception as e:
+        logger.error(f"[ПЛАНУВАЛЬНИК] Не вдалося навіть попередити про збій: {e}")
+
+
+def job_guard(job_name: str):
+    """
+    Обгортка для задач планувальника.
+
+    Раніше кожна нічна задача ловила виняток і писала рядок у файл логів
+    усередині контейнера. Провал експорту о 17:40 чи бекапу о 04:00 виглядав
+    точно так само, як успіх, — про поламану ніч дізнавалися через дні,
+    коли не сходився звіт. Тепер про це одразу знають у Telegram.
+    """
+    def decorator(fn):
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"[ПЛАНУВАЛЬНИК] Задача '{job_name}' завершилася аварійно: {e}", exc_info=True)
+                report(e, job=job_name)
+                await _alert_admins_job_failed(job_name, e)
+        return wrapper
+    return decorator
+
+
 def start_scheduler():
-    scheduler.add_job(draft_reminder_to_foremen, CronTrigger(hour=17, minute=30))
-    scheduler.add_job(check_and_spam_conflicts, CronTrigger(minute="*/10"))
-    scheduler.add_job(scheduled_daily_export, CronTrigger(hour=17, minute=40))
-    scheduler.add_job(cleanup_old_shifts, CronTrigger(hour=3, minute=0))
-    scheduler.add_job(catch_up_missed_exports, trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
-    scheduler.add_job(analyze_stock_and_predict, CronTrigger(hour=8, minute=45))
-    scheduler.add_job(auto_backup_database, CronTrigger(hour=4, minute=0))
-    scheduler.add_job(weekly_defect_report, CronTrigger(day_of_week='fri', hour=18, minute=30))
+    # Кожну задачу загортаємо: будь-який виняток, що прослизнув повз
+    # внутрішні обробники, доїде до Telegram і Sentry, а не загубиться.
+    scheduler.add_job(job_guard("Нагадування про чернетки")(draft_reminder_to_foremen), CronTrigger(hour=17, minute=30))
+    scheduler.add_job(job_guard("Детектор конфліктів")(check_and_spam_conflicts), CronTrigger(minute="*/10"))
+    scheduler.add_job(job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40))
+    scheduler.add_job(job_guard("Очищення старих змін")(cleanup_old_shifts), CronTrigger(hour=3, minute=0))
+    scheduler.add_job(job_guard("Надолуження пропущених експортів")(catch_up_missed_exports), trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
+    scheduler.add_job(job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45))
+    scheduler.add_job(job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0))
+    scheduler.add_job(job_guard("Щотижневий звіт по браку")(weekly_defect_report), CronTrigger(day_of_week='fri', hour=18, minute=30))
 
     scheduler.start()
     logger.info("[СИСТЕМА] APScheduler успішно запущено. Таймзона: Europe/Kyiv")

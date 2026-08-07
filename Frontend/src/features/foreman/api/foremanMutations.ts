@@ -12,7 +12,7 @@ export const useUpdateAttendanceMutation = () => {
 export const useAddWorkLogMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ shiftId, workerId, orderId, taskType, amount, timePeriod }: { shiftId: number, workerId: number, orderId: number, taskType: TaskType, amount: number, timePeriod: string }) =>
+        mutationFn: ({ shiftId, workerId, orderId, taskType, amount, timePeriod }: { shiftId: number, workerId: number, orderId: number | null, taskType: TaskType, amount: number, timePeriod: string }) =>
             foremanApi.addWorkLog(shiftId, workerId, orderId, taskType, amount, timePeriod),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['foreman', 'shift', 'current'] });

@@ -66,20 +66,24 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
     return mat.current_stock
 
 async def get_all_specs(db: AsyncSession) -> list[dict]:
-    res = await db.execute(select(BatterySpec))
-    specs = res.scalars().all()
-    result = []
-    for spec in specs:
-        m_res = await db.execute(select(Material).where(Material.id == spec.material_id))
-        mat = m_res.scalar_one_or_none()
-        result.append({
+    # Одне з'єднання замість окремого запиту за матеріалом на кожну
+    # специфікацію: список специфікацій відкривається в панелі складу,
+    # і на 50 позиціях це було 51 звернення до бази.
+    res = await db.execute(
+        select(BatterySpec, Material)
+        .outerjoin(Material, BatterySpec.material_id == Material.id)
+        .order_by(BatterySpec.battery_name)
+    )
+    return [
+        {
             "id": spec.id,
             "battery_name": spec.battery_name,
             "material_name": mat.name if mat else "Видалений матеріал",
             "unit": mat.unit if mat else "",
-            "quantity_per_unit": spec.quantity_per_unit
-        })
-    return result
+            "quantity_per_unit": spec.quantity_per_unit,
+        }
+        for spec, mat in res.all()
+    ]
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
     res = await db.execute(select(BatterySpec).where(BatterySpec.battery_name == data.battery_name, BatterySpec.material_id == data.material_id))

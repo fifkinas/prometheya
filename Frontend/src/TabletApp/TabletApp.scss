@@ -1,22 +1,31 @@
 /* =========================================
-   1. ПЕРЕМЕННЫЕ (ЦВЕТОВАЯ ПАЛИТРА)
+   1. СУМІСНІСТЬ ЗІ СТАРИМИ ІМЕНАМИ ЗМІННИХ
+   =========================================
+   Тут був власний блок :root з темною палітрою — один із ТРЬОХ
+   у проєкті. Усі три завжди опинялися в бандлі, і перемагав
+   той, що стояв останнім у каскаді.
+
+   Тепер значення приходять із єдиного шару токенів (src/index.css),
+   а ці імена лишаються псевдонімами, поки правила нижче не
+   переїдуть на утиліти Tailwind у Фазі 5. Головне: кольори більше
+   не задаються тут, тому світла тема працює і для цих правил.
    ========================================= */
 :root {
-  --bg-base: #09090b;
-  --bg-card: #18181b;
-  --bg-hover: #27272a;
+  --bg-base: var(--p-canvas);
+  --bg-card: var(--p-surface);
+  --bg-hover: var(--p-surface-hover);
 
-  --accent-main: #eab308;
-  --accent-hover: #facc15;
-  --accent-glow: rgba(234, 179, 8, 0.25);
+  --accent-main: var(--p-accent);
+  --accent-hover: var(--p-accent-hover);
+  --accent-glow: rgb(234 179 8 / 0.25);
 
-  --text-main: #ffffff;
-  --text-muted: #a1a1aa;
-  --text-dark: #000000;
+  --text-main: var(--p-ink);
+  --text-muted: var(--p-ink-muted);
+  --text-dark: var(--p-on-accent);
 
-  --border-main: #3f3f46;
-  --error: #ef4444;
-  --success: #10b981;
+  --border-main: var(--p-line-strong);
+  --error: var(--p-danger);
+  --success: var(--p-success);
 }
 
 /* =========================================

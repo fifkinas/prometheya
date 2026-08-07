@@ -3,12 +3,18 @@
 <head>
   <meta charset="UTF-8" />
 
-  <!-- Оптимізований Viewport для додатків (заборона випадкового зуму пальцями) -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <!-- Зум навмисно НЕ забороняємо.
+       Раніше стояло maximum-scale=1.0 + user-scalable=no: це відрізало
+       можливість збільшити екран усім, хто погано бачить, — а на заводі
+       таких людей вистачає. Випадковий зум на планшеті-кіоску глушиться
+       точково (touch-action у стилях кіоску), а не для всього сайту. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
   <!-- PWA: Основні налаштування -->
   <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#09090b" />
+  <!-- Колір шапки браузера слідує за темою. -->
+  <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" />
 
   <!-- PWA: Підтримка iOS (iPhone/iPad) -->
   <meta name="apple-mobile-web-app-capable" content="yes" />

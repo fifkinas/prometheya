@@ -12,7 +12,7 @@ export default function TabletApp() {
     const { state, actions } = useTabletCore();
 
     return (
-        <div className="app-container">
+        <div className="flex min-h-screen w-full flex-col">
 
             {/* ==================================== */}
             {/* УГЛОВЫЕ КНОПКИ НАВИГАЦИИ            */}
@@ -112,7 +112,7 @@ export default function TabletApp() {
                             </div>
                         </div>
 
-                        <div className="print-settings-group mt-20">
+                        <div className="print-settings-group mt-5">
                             <div className="settings-label">Кількість (шт):</div>
                             <div className="amount-controls">
                                 <button className="circle-btn-large" onClick={() => actions.setBatteryAmount(a => String(Math.max(1, (parseInt(a)||1)-1)))}>-</button>
@@ -129,7 +129,7 @@ export default function TabletApp() {
                         </div>
                     </div>
 
-                    <button className="btn-primary mt-30" onClick={actions.handleBatteryPrint}>
+                    <button className="btn-primary mt-[30px]" onClick={actions.handleBatteryPrint}>
                         ДРУКУВАТИ БАТАРЕЇ
                     </button>
                 </div>

@@ -1,5 +1,6 @@
 from datetime import date
-from fastapi import APIRouter, Depends
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
@@ -24,7 +25,13 @@ class SpecUpdate(BaseModel):
     is_hidden: bool = False
 
 @router.get("/leaderboard")
-async def get_leaderboard(db: AsyncSession = Depends(get_db)):
+async def get_leaderboard(
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+):
+    # Раніше маршрут був відкритий і анонімно віддавав по кожному працівнику
+    # unique_code, усі ставки зарплати та прапорець is_hidden. Саме звідси
+    # бралися коди, які підставлялися в заголовок admin-code.
     data = await admin_service.get_leaderboard_data(db)
     return {"status": "success", "data": data}
 
@@ -39,8 +46,18 @@ async def delete_worker(worker_id: int, db: AsyncSession = Depends(get_db), curr
     return {"status": "success"}
 
 @router.get("/export/logs")
-async def export_logs(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
-    df = await admin_service.get_logs_dataframe(db)
+async def export_logs(
+        start_date: Optional[date] = None,
+        end_date: Optional[date] = None,
+        db: AsyncSession = Depends(get_db),
+        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+):
+    # Період необов'язковий, але за замовчуванням це останні 90 днів,
+    # а не вся історія: журнал друку росте на кожну етикетку.
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
+
+    df = await admin_service.get_logs_dataframe(db, start_date, end_date)
     return await create_excel_response(df, "factory_logs")
 
 @router.get("/export/workers")

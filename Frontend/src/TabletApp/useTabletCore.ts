@@ -8,6 +8,10 @@ const WS_URL = `${wsProtocol}//${location.host}/ws`;
 
 export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard';
 
+// Оновлюємо QR помітно раніше, ніж він протермінується на сервері
+// (QR_SESSION_TTL = 120 с), із запасом на мережу й перепідключення.
+const QR_REFRESH_MS = 90_000;
+
 // 🔥 ГЕЙМІФІКАЦІЯ: Функція вібрації для тактильного відгуку планшета
 export const vibrate = (pattern: number | number[] = 50) => {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -67,9 +71,14 @@ export function useTabletCore() {
         setForemanCode('');
     }, []);
 
-    // Налаштування Viewport для PWA
+    // Налаштування Viewport — ТІЛЬКИ для кіоску.
+    // Заборона зуму тут свідома й локальна: настінний планшет спільний,
+    // і випадковий «щипок» лишав би його масштабованим для наступного
+    // працівника без очевидного способу повернути як було. На телефоні
+    // й комп'ютері (index.html) зум дозволений, як і має бути.
     useEffect(() => {
         const viewportMeta = document.querySelector('meta[name="viewport"]');
+        const previousViewport = viewportMeta?.getAttribute('content') ?? null;
         if (viewportMeta) viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
 
         const appleCapable = document.createElement('meta');
@@ -83,7 +92,10 @@ export function useTabletCore() {
         document.head.appendChild(appleStatus);
 
         return () => {
-            if (viewportMeta) viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0');
+            // Повертаємо рівно те, що було в index.html, а не власну версію:
+            // інакше після виходу з кіоску зум лишався б вимкненим і на
+            // решті екранів.
+            if (viewportMeta && previousViewport) viewportMeta.setAttribute('content', previousViewport);
             document.head.removeChild(appleCapable);
             document.head.removeChild(appleStatus);
         };
@@ -228,6 +240,26 @@ export function useTabletCore() {
             wsRef.current?.close();
         };
     }, [resetToStart]);
+
+    // Перевипуск QR-коду за таймером.
+    // На сервері сесія одноразова й живе QR_SESSION_TTL (120 с за замовчуванням),
+    // тому код на екрані треба оновлювати ЗАВЧАСНО. Інакше планшет годинами
+    // показував би вже недійсний QR, і працівник отримував би відмову
+    // замість входу.
+    useEffect(() => {
+        if (currentStep !== 'QR_SCAN') return;
+
+        const requestQr = () => {
+            const ws = wsRef.current;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: 'get_qr' }));
+            }
+        };
+
+        requestQr();
+        const intervalId = setInterval(requestQr, QR_REFRESH_MS);
+        return () => clearInterval(intervalId);
+    }, [currentStep, isConnected]);
 
     // Екшени
     const handlePrint = () => {

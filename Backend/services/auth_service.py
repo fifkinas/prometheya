@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from fastapi import HTTPException
 
 from database.models import Worker, PrintLog
@@ -14,8 +14,24 @@ from services.ws_manager import manager
 
 logger = logging.getLogger("auth_service")
 
+# Ключ консультативного блокування Postgres. Значення довільне, головне —
+# однакове в усіх процесах: бекенд працює кількома воркерами, тому блокування
+# на рівні Python нічого б не дало.
+_WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
+
+
 # 🔥 Асинхронна генерація коду (перенесена сюди для ізоляції та швидкості)
 async def get_next_worker_code_async(db: AsyncSession) -> str:
+    # Пошук вільного номера і вставка запису мають бути неподільними.
+    # Без цього дві одночасні реєстрації читали однаковий стан таблиці,
+    # отримували однаковий код, і друга падала на унікальному індексі —
+    # людина бачила «Помилка БД» на рівному місці.
+    # Блокування тримається до кінця транзакції й знімається на commit/rollback.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": _WORKER_CODE_LOCK_KEY},
+    )
+
     stmt = select(Worker.unique_code)
     result = await db.execute(stmt)
     existing_codes = [int(c) for c in result.scalars().all() if c and c.isdigit()]
@@ -66,9 +82,12 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
                 await db.commit()
                 await db.refresh(existing_worker)
 
-                if hasattr(data, 'session_id') and data.session_id:
-                    today_prints = await get_today_prints(db, existing_worker.id) # 🔥 Рахуємо статистику
-                    await manager.send_auth_success(data.session_id, existing_worker.unique_code, existing_worker.full_name, today_prints)
+                if data.session_id:
+                    today_prints = await get_today_prints(db, existing_worker.id)
+                    # Запис уже збережено, тож збій доставки на планшет не
+                    # скасовує реєстрацію — лише лишає планшет на екрані QR.
+                    if not await manager.send_auth_success(data.session_id, existing_worker.unique_code, existing_worker.full_name, today_prints):
+                        logger.warning("Планшет не отримав auth_success для %s", existing_worker.unique_code)
 
                 return existing_worker
             else:
@@ -90,9 +109,10 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
         await db.commit()
         await db.refresh(new_worker)
 
-        if hasattr(data, 'session_id') and data.session_id:
-            today_prints = await get_today_prints(db, new_worker.id) # 🔥 Рахуємо статистику
-            await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name, today_prints)
+        if data.session_id:
+            today_prints = await get_today_prints(db, new_worker.id)
+            if not await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name, today_prints):
+                logger.warning("Планшет не отримав auth_success для %s", new_worker.unique_code)
 
         return new_worker
 
@@ -108,10 +128,14 @@ async def process_login(contact_info: str, db: AsyncSession, session_id: str = N
     if not worker:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
-    try:
-        if session_id:
-            today_prints = await get_today_prints(db, worker.id) # 🔥 Рахуємо статистику
-            await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints)
-        return worker
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Помилка зв'язку з планшетом: {e}")
+    if session_id:
+        today_prints = await get_today_prints(db, worker.id)
+        # Раніше тут ловився будь-який виняток і текст помилки віддавався
+        # клієнту в detail — це витік внутрішніх подробиць назовні.
+        if not await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints):
+            raise HTTPException(
+                status_code=409,
+                detail="Планшет не відповідає або QR-код застарів. Оновіть код на планшеті."
+            )
+
+    return worker

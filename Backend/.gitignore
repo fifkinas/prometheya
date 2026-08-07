@@ -35,6 +35,19 @@ frontend/dist/
 .env.*
 *.env
 
+# Шаблон без значень — він якраз має бути в репозиторії.
+!.env.example
+
+# ==========================================
+# Ключі Google Drive
+# ==========================================
+# Обидва файли відновлюються на сервері з GitHub Secrets
+# (GDRIVE_CREDENTIALS_JSON / GDRIVE_TOKEN_JSON) у .github/workflows/deploy.yml.
+# У репозиторії їм не місце: credentials.json містить client_secret,
+# а token.json — безстроковий refresh_token на весь Google Drive.
+credentials.json
+token.json
+
 # ==========================================
 # База данных
 # ==========================================

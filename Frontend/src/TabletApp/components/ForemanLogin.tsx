@@ -29,7 +29,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
         <div className="screen fade-in-up">
             {state.step === 'INPUT' ? (
                 state.showTgBinding ? (
-                    <div className="tg-binding-view fade-in-up centered-col">
+                    <div className="tg-binding-view fade-in-up flex flex-col items-center">
                         <h1 className="screen-title warning-gradient">Внимание!</h1>
                         <p className="tg-help-text">
                             Ваш аккаунт не привязан к Telegram.<br/>Без этого вход невозможен.
@@ -50,15 +50,15 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             </a>
                         </div>
 
-                        <button className="btn-secondary mt-30 max-w-350" onClick={handleLocalBack}>
+                        <button className="btn-secondary mt-[30px] max-w-[350px]" onClick={handleLocalBack}>
                             ← Назад к вводу
                         </button>
                     </div>
                 ) : (
-                    <div className="input-view fade-in-up centered-col">
+                    <div className="input-view fade-in-up flex flex-col items-center">
                         <h1 className="screen-title">Вход для бригадира</h1>
 
-                        <div className="print-settings-group centered-col gap-20">
+                        <div className="print-settings-group flex flex-col items-center gap-5">
                             <h2 className="settings-label">Табельный номер:</h2>
                             <input
                                 className="kiosk-input kiosk-input-small"
@@ -89,7 +89,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                         </div>
 
                         <button
-                            className="btn-primary mt-30"
+                            className="btn-primary mt-[30px]"
                             onClick={actions.requestAuth}
                             disabled={state.localCode.length === 0 || state.pinCode.length < 4 || state.isLoading}
                         >
@@ -102,14 +102,14 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                     </div>
                 )
             ) : (
-                <div className="fade-in-up centered-col">
+                <div className="fade-in-up flex flex-col items-center">
                     <h1 className="screen-title warning-gradient">Подтвердите вход</h1>
                     <p className="tg-help-text">
                         PIN-код верный.<br/>Нажмите кнопку в Telegram для входа.
                     </p>
                     <div className="status-huge-text processing mb-30">Ожидание...</div>
 
-                    <div className="auth-wait-card centered-col gap-15 max-w-350">
+                    <div className="auth-wait-card flex flex-col items-center gap-[15px] max-w-[350px]">
                         <p className="auth-wait-subtext text-center">
                             Бот не прислал сообщение или вы удалили чат?
                         </p>
@@ -121,7 +121,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                         </a>
                     </div>
 
-                    <button className="btn-secondary mt-30 max-w-350" onClick={actions.resetToInput}>
+                    <button className="btn-secondary mt-[30px] max-w-[350px]" onClick={actions.resetToInput}>
                         Отмена
                     </button>
                 </div>

@@ -1,0 +1,50 @@
+# Docker НЕ читає .gitignore. Без цього файлу `COPY . .` затягував у образ
+# усе, що лежить у папці, — зокрема 388 МБ віндового venv і живі секрети.
+
+# --- Секрети. Найважливіше ---
+# .env приходить у контейнер через env_file у docker-compose, а не з образу.
+# Ключі Google монтуються томом у /app/secrets (теж read-only).
+# Раніше всі три файли лежали всередині шару образу: будь-хто з доступом
+# до Docker на сервері діставав з них пароль БД, токен бота, JWT-ключ
+# і безстроковий refresh_token на Google Drive.
+.env
+.env.*
+!.env.example
+credentials.json
+token.json
+secrets/
+
+# --- Віртуальні оточення ---
+# Зібране під Windows, у Linux-образі не працює й ніколи не використовується.
+venv/
+.venv/
+venv_linux/
+venv_windows/
+env/
+ENV/
+
+# --- Кеш і артефакти ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Логи (у контейнері це окремий том) ---
+logs/
+*.log
+
+# --- Локальні бази ---
+*.db
+*.sqlite3
+
+# --- Службове ---
+.git
+.gitignore
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

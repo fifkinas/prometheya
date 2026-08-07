@@ -31,8 +31,6 @@ services:
     container_name: prometheya_backend
     ports:
       - "8000:8000" # Пробрасываем порт 8000 наружу
-    depends_on:
-      - db
     restart: unless-stopped # Автоматически перезапускать при падении или перезагрузке сервера
     command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000"
     env_file:
@@ -41,11 +39,28 @@ services:
     privileged: true
     volumes:
       - ./Backend/logs:/app/logs
+      # Ключі Google Drive монтуються ззовні й лише на читання. У образ вони
+      # більше не потрапляють (див. Backend/.dockerignore): раніше token.json
+      # із безстроковим refresh_token лежав усередині шару образу.
+      - ./Backend/secrets:/app/secrets:ro
       - /dev:/dev
       - /sys:/sys
     environment:
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
+      # Хост Redis — це ім'я сервісу в цій же compose-мережі.
+      # Значення за замовчуванням у коді (localhost) вказує на сам контейнер
+      # бекенда, тому вхід керівництва (rate limit + сесії 2FA) падав з
+      # ConnectionError. Тут топологія, а не секрет — тримаємо в compose.
+      - REDIS_URL=redis://redis:6379/0
+      # Чиїм заголовкам X-Forwarded-For можна вірити при обмеженні частоти
+      # запитів. nginx звертається до бекенда з мережі compose (172.16/12);
+      # усе інше вважаємо прямим клієнтом і беремо адресу сокета.
+      - TRUSTED_PROXY_CIDRS=127.0.0.0/8,::1/128,172.16.0.0/12
+
+    depends_on:
+      - db
+      - redis
 
     networks:
       - prometeya-network
@@ -58,9 +73,15 @@ services:
     depends_on:
       - db
     restart: unless-stopped
-    command: python auth_bot.py
+    # Міграції накочує ТІЛЬКИ бекенд. Бот використовує той самий образ,
+    # тому обходимо його entrypoint — інакше два контейнери одночасно
+    # запускали б `alembic upgrade head` і билися за блокування.
+    entrypoint: ["python"]
+    command: ["auth_bot.py"]
     env_file:
       - ./Backend/.env
+    volumes:
+      - ./Backend/secrets:/app/secrets:ro
     networks:
       - prometeya-network
   # -----------------------------------------------------
