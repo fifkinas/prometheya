@@ -67,9 +67,17 @@ jobs:
           # ніколи не потрапляв на Google Drive.
           echo "GDRIVE_WORKLOG_FOLDER_ID=${{ secrets.GDRIVE_WORKLOG_FOLDER_ID }}" >> ./Backend/.env
 
-          # Змінні без секретів — беруться з vars, а не secrets.
-          echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS }}" >> ./Backend/.env
-          echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
+          # Ці значення не є секретами, тому їм місце у вкладці Variables.
+          # Але читаємо з обох вкладок: якщо їх завели як Secrets, вони все
+          # одно підхопляться. Інакше в .env поїхав би порожній рядок, і,
+          # наприклад, CORS_ORIGINS мовчки відкотився б до списку за
+          # замовчуванням, у якому є ще й localhost для розробки.
+          echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS || secrets.CORS_ORIGINS }}" >> ./Backend/.env
+          echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || secrets.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
+
+          # Тривалість сесії у хвилинах. Не секрет; якщо не задано —
+          # у коді діє значення за замовчуванням (720 = 12 годин).
+          echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env
 
           echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
           echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
