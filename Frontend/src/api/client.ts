@@ -12,13 +12,19 @@ export class ApiError extends Error {
 
     constructor(status: number, data: unknown) {
         // Розумне витягування повідомлення про помилку від FastAPI
-        const detail = (data as Record<string, any>)?.detail;
-        const msg = (data as Record<string, any>)?.message;
+        const body = (data ?? {}) as { detail?: unknown; message?: unknown };
+        const detail = body.detail;
 
-        // Якщо detail - це масив (наприклад, помилка валідації Zod/Pydantic), беремо перше повідомлення
-        const errorMessage = Array.isArray(detail) && detail.length > 0
-            ? detail[0].msg
-            : (detail || msg || `API Error: ${status}`);
+        // Якщо detail — масив (помилка валідації Pydantic), беремо перше повідомлення
+        const firstIssue = Array.isArray(detail) && detail.length > 0
+            ? (detail[0] as { msg?: string })?.msg
+            : undefined;
+
+        const errorMessage =
+            firstIssue
+            ?? (typeof detail === 'string' ? detail : undefined)
+            ?? (typeof body.message === 'string' ? body.message : undefined)
+            ?? `API Error: ${status}`;
 
         super(errorMessage);
         this.name = 'ApiError';
@@ -73,6 +79,62 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     }
 }
 
+/**
+ * Excel report download.
+ *
+ * Reports are the one place the backend answers with a file instead of JSON,
+ * so `fetchClient` cannot serve them — it always parses the body as JSON.
+ * Both report screens used to hand-roll this: build the URL, remember
+ * `credentials`, unwrap the error body, create an object URL, and remember to
+ * revoke it. One of the two forgot the revoke, and both wrote the failure
+ * message differently.
+ *
+ * Errors surface as the same `ApiError` as every other route, so a caller can
+ * show `error.message` without caring which shape the answer had.
+ */
+async function downloadFile(endpoint: string, filename: string, options: FetchOptions = {}): Promise<void> {
+    const { params, headers, ...customOptions } = options;
+
+    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    let url = `${API_BASE_URL}${cleanEndpoint}`;
+
+    if (params) {
+        const urlParams = new URLSearchParams();
+        Object.entries(params).forEach(([key, value]) => urlParams.append(key, String(value)));
+        url += `?${urlParams.toString()}`;
+    }
+
+    let response: Response;
+    try {
+        response = await fetch(url, { credentials: 'include', headers, ...customOptions });
+    } catch (error) {
+        console.error('[Network Error]:', error);
+        throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
+    }
+
+    if (!response.ok) {
+        // A failed download still answers in JSON — that is where FastAPI puts
+        // the Ukrainian `detail` explaining why there is no report.
+        const data = await response.json().catch(() => ({}));
+        throw new ApiError(response.status, data);
+    }
+
+    const blob = await response.blob();
+    const objectUrl = window.URL.createObjectURL(blob);
+    try {
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    } finally {
+        // Without this the whole .xlsx stays in memory until the tab closes,
+        // and these tablets are not reloaded for weeks.
+        window.URL.revokeObjectURL(objectUrl);
+    }
+}
+
 // 🔥 ЕТАП 5: Типізуємо `body` як `unknown`, щоб не пропустити баги
 export const api = {
     get: <T>(url: string, options?: FetchOptions) =>
@@ -86,4 +148,6 @@ export const api = {
 
     delete: <T>(url: string, options?: FetchOptions) =>
         fetchClient<T>(url, { ...options, method: 'DELETE' }),
+
+    download: downloadFile,
 };

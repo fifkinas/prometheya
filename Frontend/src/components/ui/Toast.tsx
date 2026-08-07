@@ -133,6 +133,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 };
 
+// ToastProvider і його хук свідомо лежать в одному файлі: розділяти провайдер
+// і хук — це два файли на кожен примітив заради лише fast refresh
+// у режимі розробки.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastApi {
     const ctx = useContext(ToastContext);
     if (!ctx) {

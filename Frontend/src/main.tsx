@@ -4,7 +4,8 @@ import { registerSW } from 'virtual:pwa-register'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as Sentry from '@sentry/react'
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
-import { ConfirmProvider, ToastProvider } from '@/components/ui'
+import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui'
+import { useAppUpdate } from '@/hooks/useAppUpdate'
 import { applyThemeEarly } from '@/theme/useTheme'
 
 import '@/index.css'
@@ -50,9 +51,10 @@ const queryClient = new QueryClient({
 
 const updateSW = registerSW({
     onNeedRefresh() {
-        if (confirm('Доступно оновлення системи. Оновити зараз?')) {
-            updateSW(true)
-        }
+        // Раніше тут стояв нативний confirm() — модальне вікно браузера, яке
+        // блокує сторінку й може виринути просто посеред друку на планшеті.
+        // Тепер це звичайна панель у застосунку (див. UpdateBanner).
+        useAppUpdate.getState().announce(() => updateSW(true))
     },
     onOfflineReady() {
         console.log('Система готова до роботи в ОФЛАЙН-режимі!')
@@ -69,6 +71,7 @@ if(rootElement) {
                     <ToastProvider>
                         <ConfirmProvider>
                             <App />
+                            <UpdateBanner />
                         </ConfirmProvider>
                     </ToastProvider>
                 </QueryClientProvider>

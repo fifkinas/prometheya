@@ -23,5 +23,9 @@ export const authApi = {
 
   register: async (data: { session_id: string; full_name: string; email: string; phone: string; role: string }) => {
     return api.post<AuthResponse>('/api/v1/auth/register', data);
+  },
+
+  logout: async () => {
+    return api.post<{ status: string }>('/api/v1/auth/logout');
   }
 };

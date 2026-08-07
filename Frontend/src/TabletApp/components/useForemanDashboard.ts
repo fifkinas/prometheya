@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { WorkerInfo } from '@/types';
+import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } from '@/types';
 import { get, set as setIDB } from 'idb-keyval';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
@@ -60,7 +60,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const attendance = useMemo(() => {
         const cloudAtt: Record<number, AttendanceRecord> = {};
         if (shiftData?.attendances) {
-            shiftData.attendances.forEach((a: any) => {
+            shiftData.attendances.forEach((a: ServerAttendance) => {
                 cloudAtt[a.worker_id] = {
                     isPresent: a.is_present,
                     hours: a.hours,
@@ -79,22 +79,28 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         }
     }, [statusMsg]);
 
-    useEffect(() => {
-        if (isShiftError) showStatus('Помилка завантаження зміни', 'error');
-    }, [isShiftError, showStatus]);
+    // Похідне значення, а не ефект: помилка завантаження зміни — це просто
+    // інший стан того самого рядка стану. Ефект, який писав його в state,
+    // спричиняв зайвий каскадний рендер і не давав ніякої переваги.
+    const visibleStatus = useMemo(
+        () => (isShiftError && !statusMsg.text
+            ? { text: 'Помилка завантаження зміни', type: 'error' as const }
+            : statusMsg),
+        [isShiftError, statusMsg],
+    );
 
     // ОПТИМІСТИЧНЕ ОНОВЛЕННЯ (Миттєва зміна UI до відповіді сервера)
     const updateCacheOptimistically = useCallback((workerId: number, updater: (prev: AttendanceRecord) => AttendanceRecord) => {
-        queryClient.setQueryData(['foreman', 'shift', 'current'], (oldData: any) => {
+        queryClient.setQueryData<CurrentShift>(['foreman', 'shift', 'current'], (oldData) => {
             if (!oldData) return oldData;
             const attendances = oldData.attendances || [];
 
-            const exists = attendances.some((a: any) => a.worker_id === workerId);
+            const exists = attendances.some((a) => a.worker_id === workerId);
             const newAttendances = exists ? [...attendances] : [...attendances, { worker_id: workerId, is_present: true, hours: 9, minutes: 0, absence_reason: null }];
 
             return {
                 ...oldData,
-                attendances: newAttendances.map((a: any) => {
+                attendances: newAttendances.map((a) => {
                     if (a.worker_id === workerId) {
                         const currentMapped: AttendanceRecord = { isPresent: a.is_present, hours: a.hours, minutes: a.minutes || 0, absence_reason: a.absence_reason || null };
                         const updatedMapped = updater(currentMapped);
@@ -113,7 +119,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [queryClient]);
 
     const toggleAttendance = useCallback((workerId: number) => {
-        let newData: any;
+        let newData: AttendanceRecord | undefined;
         updateCacheOptimistically(workerId, (current) => {
             const newIsPresent = !current.isPresent;
             newData = { isPresent: newIsPresent, hours: newIsPresent ? 9 : 0, minutes: 0, absence_reason: null };
@@ -125,7 +131,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const setAbsenceReasonLocally = useCallback((workerId: number, reason: string) => {
-        let newData: any;
+        let newData: AttendanceRecord | undefined;
         updateCacheOptimistically(workerId, (current) => {
             newData = { ...current, isPresent: false, hours: 0, minutes: 0, absence_reason: reason };
             return newData;
@@ -137,13 +143,13 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
 
     const handleHoursChange = useCallback((workerId: number, value: string) => {
         updateCacheOptimistically(workerId, (current) => {
-            let newHours: number | string = value !== '' ? Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24) : '';
+            const newHours: number | string = value !== '' ? Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24) : '';
             return { ...current, hours: newHours };
         });
     }, [updateCacheOptimistically]);
 
     const handleHoursBlur = useCallback((workerId: number) => {
-        let newData: any;
+        let newData: AttendanceRecord | undefined;
         updateCacheOptimistically(workerId, (current) => {
             newData = { ...current, hours: current.hours === '' ? 0 : current.hours };
             return newData;
@@ -154,7 +160,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [currentShiftId, updateAttMut, updateCacheOptimistically]);
 
     const handleMinutesChange = useCallback((workerId: number, value: number) => {
-        let newData: any;
+        let newData: AttendanceRecord | undefined;
         updateCacheOptimistically(workerId, (current) => {
             newData = { ...current, minutes: value };
             return newData;
@@ -169,23 +175,23 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         setModalConfig({ show: false, type: null });
         showStatus('Збереження...', 'warning');
 
-        const attPayload = Object.entries(attendance).map(([wId, data]: [string, any]) => ({
+        const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId), is_present: data.isPresent,
             hours: data.hours === '' ? 0 : Number(data.hours), minutes: data.minutes || 0, absence_reason: data.absence_reason || null
         }));
 
-        const payload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: [] };
+        const payload: SyncShiftPayload = { shift_date: new Date().toISOString().split('T')[0], foreman_code: foremanCode, attendances: attPayload, work_logs: [] };
 
         try {
             await syncShiftMut.mutateAsync(payload);
             useForemanStore.getState().setSearchQuery('');
             showStatus('Успішно збережено!', 'success');
-        } catch (err) {
+        } catch {
             try {
-                const queue: any[] = (await get('pending_shifts')) || [];
+                const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
                 await setIDB('pending_shifts', queue);
-                queryClient.setQueryData(['foreman', 'shift', 'current'], (old: any) => old ? { ...old, shift_status: 'closed' } : old);
+                queryClient.setQueryData<CurrentShift>(['foreman', 'shift', 'current'], (old) => old ? { ...old, shift_status: 'closed' as const } : old);
                 useForemanStore.getState().setSearchQuery('');
                 showStatus('Збережено локально!', 'warning');
             } catch { showStatus('Критична помилка', 'error'); }
@@ -199,22 +205,24 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
             showStatus('Співробітника видалено', 'success');
-        } catch (e: any) {
+        } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            const detail = e.response?.data?.detail || e.message || 'Помилка видалення';
+            // ApiError вже дістав `detail` з відповіді FastAPI; шляху
+            // e.response.data.detail (стиль axios) тут не існувало ніколи.
+            const detail = e instanceof Error ? e.message : 'Помилка видалення';
             showStatus(`Помилка: ${detail}`, 'error');
         }
     };
 
     const availableSpecs = useMemo(() => {
         const specs = new Set<string>();
-        safeWorkers.forEach((w: any) => { if (w) specs.add(w.specialization || ''); });
+        safeWorkers.forEach((w) => { if (w) specs.add(w.specialization || ''); });
         return Array.from(specs).sort((a, b) => (ROLE_PRIORITY[a] || 99) - (ROLE_PRIORITY[b] || 99));
     }, [safeWorkers]);
 
     const filteredWorkers = useMemo(() => {
-        let res = safeWorkers.filter((w: WorkerInfo) => {
+        const res = safeWorkers.filter((w: WorkerInfo) => {
             if (!w || w.is_hidden) return false;
             if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
             const spec = w.specialization || '';
@@ -233,7 +241,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
 
     return {
-        state: { shiftStatus, statusMsg, attendance, currentShiftId },
+        state: { shiftStatus, statusMsg: visibleStatus, attendance, currentShiftId },
         actions: { toggleAttendance, handleHoursChange, handleHoursBlur, handleMinutesChange, showStatus, executeCloseShift, setAbsenceReasonLocally, deleteWorker },
         computed: { filteredWorkers, availableSpecs }
     };

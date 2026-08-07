@@ -1,86 +1,128 @@
-import { useState } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
+import { authApi } from '@/api/authService';
+import type { WorkerStats } from '@/api/stats.api';
+import { Badge, Button, Card, ThemeToggleButton, useConfirm } from '@/components/ui';
 
 interface DashboardProps {
     workerName: string;
     workerNumber: string;
-    stats: any;
+    stats: WorkerStats | null;
     onPrintClick: () => void;
 }
 
+/**
+ * A worker's personal cabinet on their own phone.
+ *
+ * Every class this screen used to reference — dashboard-view, stat-card,
+ * code-badge, welcome-subtext — existed in no stylesheet, so the whole page
+ * rendered as unstyled text on a black background. Rebuilt on the shared
+ * primitives and semantic tokens, so it follows the theme like everything else.
+ */
+
+function Trend({ value }: { value: number | null | undefined }) {
+    if (value == null) return null;
+    const up = value > 0;
+    return (
+        <Badge tone={up ? 'success' : 'danger'} size="sm">
+            {up ? '▲' : '▼'} {Math.abs(value)}%
+        </Badge>
+    );
+}
+
+function Stat({
+    label,
+    value,
+    trend,
+    large = false,
+}: {
+    label: string;
+    value: React.ReactNode;
+    trend?: number | null;
+    large?: boolean;
+}) {
+    return (
+        <Card padding={large ? 'lg' : 'md'} className="flex-1">
+            <span className="block text-[11px] font-black uppercase tracking-wider text-ink-muted">
+                {label}
+            </span>
+            <div className="mt-2 flex flex-wrap items-baseline gap-2">
+                <span
+                    className={`font-black tabular-nums leading-none text-ink ${large ? 'text-6xl' : 'text-3xl'}`}
+                >
+                    {value}
+                </span>
+                <Trend value={trend} />
+            </div>
+        </Card>
+    );
+}
+
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
-    const [logoutConfirm, setLogoutConfirm] = useState(false);
-    const clearAuth = useAuthStore(state => state.clearAuth);
+    const clearAuth = useAuthStore((state) => state.clearAuth);
+    const confirm = useConfirm();
 
     const handleLogout = async () => {
-        if (!logoutConfirm) {
-            setLogoutConfirm(true);
-            setTimeout(() => setLogoutConfirm(false), 3000);
-            return;
-        }
+        // Was a two-tap button that silently re-armed itself after 3 seconds:
+        // tapping once and looking away left no trace of what had happened.
+        const ok = await confirm({
+            title: 'Вийти з акаунта?',
+            message: 'Щоб зайти знову, знадобиться QR-код на планшеті.',
+            confirmLabel: 'Вийти',
+            danger: true,
+        });
+        if (!ok) return;
+
         try {
-            await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+            await authApi.logout();
         } finally {
+            // Local session goes even if the server never answered — otherwise
+            // a network blip leaves the phone looking signed in.
             clearAuth();
         }
     };
 
     return (
-        <div className="flex flex-col min-h-screen w-full box-border dashboard-view">
-            <div className="dashboard-header">
-                <p className="welcome-subtext">З поверненням,</p>
-                <h1 className="worker-name">{workerName}</h1>
-                <div className="code-badge">ID: {workerNumber}</div>
+        <div className="flex min-h-screen w-full flex-col gap-5 bg-canvas p-5 pb-8">
+            <header className="flex items-start justify-between gap-3 pt-2">
+                <div className="min-w-0">
+                    <p className="text-xs font-black uppercase tracking-widest text-ink-muted">
+                        З поверненням,
+                    </p>
+                    <h1 className="mt-1 truncate text-3xl font-black tracking-tight text-ink">
+                        {workerName}
+                    </h1>
+                    <Badge tone="accent" className="mt-3">
+                        Табельний № {workerNumber}
+                    </Badge>
+                </div>
+                <ThemeToggleButton />
+            </header>
+
+            <Stat
+                label="Етикеток за сьогодні"
+                value={stats?.today ?? '—'}
+                trend={stats?.trends?.vs_last_active}
+                large
+            />
+
+            <div className="flex gap-4">
+                <Stat label="Минула зміна" value={stats?.last_active ?? '—'} />
+                <Stat
+                    label="Середнє (7 днів)"
+                    value={stats?.week_avg ?? '—'}
+                    trend={stats?.trends?.vs_week_avg}
+                />
             </div>
 
-            <div className="stats-container">
-                <div className="stat-card main-stat">
-                    <span className="stat-label">ЕТИКЕТОК ЗА СЬОГОДНІ</span>
-                    <div className="stat-value-row">
-                        <span className="stat-number">{stats?.today || '-'}</span>
-                        {stats?.trends?.vs_last_active != null && (
-                            <span className={`trend-badge ${stats.trends.vs_last_active > 0 ? 'positive' : 'negative'}`}>
-                                {stats.trends.vs_last_active > 0 ? '▲' : '▼'} {Math.abs(stats.trends.vs_last_active)}%
-                            </span>
-                        )}
-                    </div>
-                </div>
-                <div className="stats-row">
-                    <div className="stat-card">
-                        <span className="stat-label">МИНУЛА ЗМІНА</span>
-                        <span className="stat-number small">{stats?.last_active || '-'}</span>
-                    </div>
-                    <div className="stat-card">
-                        <span className="stat-label">СЕРЕДНЄ (7 ДНІВ)</span>
-                        <div className="stat-value-row">
-                            <span className="stat-number small">{stats?.week_avg || '-'}</span>
-                            {stats?.trends?.vs_week_avg != null && (
-                                <span className={`trend-badge ${stats.trends.vs_week_avg > 0 ? 'positive' : 'negative'}`}>
-                                    {stats.trends.vs_week_avg > 0 ? '▲' : '▼'} {Math.abs(stats.trends.vs_week_avg)}%
-                                </span>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Блок с кнопками полностью на Tailwind */}
-            <div className="mt-auto flex flex-col items-center w-full pb-2.5 pt-7">
-                <button
-                    onClick={onPrintClick}
-                    className="w-full max-w-[400px] p-5 rounded-2xl bg-[#eab308] text-black border-none text-[1.3rem] font-black uppercase cursor-pointer shadow-[0_10px_30px_rgba(234,179,8,0.25)] transition-all duration-200 active:scale-95 flex justify-center items-center gap-2.5"
-                >
-                    ДРУК ЕТИКЕТКИ
-                </button>
-
-                <button
-                    onClick={handleLogout}
-                    className={`mt-6 border-none text-base font-extrabold cursor-pointer uppercase tracking-wide transition-all duration-200 flex items-center gap-1.5 px-5 py-2.5 rounded-xl ${
-                        logoutConfirm ? 'bg-red-500/10 text-red-500' : 'bg-transparent text-[#71717a]'
-                    }`}
-                >
-                    {logoutConfirm ? 'ВИЙТИ?' : 'ВИЙТИ З АКАУНТА'}
-                </button>
+            {/* The one thing this screen exists for — thumb-sized and pinned
+                to the bottom, where a hand holding a phone actually reaches. */}
+            <div className="mt-auto flex flex-col items-center gap-3 pt-6">
+                <Button size="xl" onClick={onPrintClick}>
+                    🖨 Друк етикетки
+                </Button>
+                <Button variant="ghost" size="sm" onClick={handleLogout}>
+                    Вийти з акаунта
+                </Button>
             </div>
         </div>
     );

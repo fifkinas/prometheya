@@ -1,48 +1,82 @@
 import { useQuery } from '@tanstack/react-query';
-import { directorApi } from '@/api/director.api';
-import { api } from '@/api/client';
 
-// Жорстка типізація того, що ми віддаємо компоненту
+import { adminApi, type StaffMember } from '@/api/admin.api';
+import {
+    directorApi,
+    type BatterySpec,
+    type DirectorAnalytics,
+    type LiveAttendanceRow,
+    type Material,
+    type PhasePoint,
+    type ShiftLiveStatus,
+} from '@/api/director.api';
+import { directorKeys } from '@/api/queryKeys';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+
+/**
+ * Everything the director's screens read, in one query.
+ *
+ * The fields used to be `any[]`, so a renamed backend field surfaced as an
+ * empty panel rather than an error. They are `z.infer` types now — see
+ * api/director.api.ts.
+ */
 export interface DashboardData {
-    liveShifts: any[];
-    analytics: any;
-    liveAttendance: any[];
-    workers: any[];
-    phasesData: any[];
-    materials: any[];
-    specs: any[];
+    liveShifts: ShiftLiveStatus[];
+    analytics: DirectorAnalytics | null;
+    liveAttendance: LiveAttendanceRow[];
+    workers: StaffMember[];
+    phasesData: PhasePoint[];
+    materials: Material[];
+    specs: BatterySpec[];
 }
 
+/**
+ * How often to refetch with no WebSocket telling us to.
+ *
+ * This is a safety net, not the mechanism: the backend pushes an invalidation
+ * the moment a foreman touches attendance, output, a shift or the warehouse.
+ * The old value was 15 s × 7 requests, running all shift on every open panel,
+ * almost always to re-receive identical data.
+ */
+const FALLBACK_POLL_MS = 120_000;
+
 export const useDirectorData = (workerCode: string | null, attDate: string) => {
-    return useQuery<DashboardData | null>({
-        // Кеш тепер залежить тільки від дати
-        queryKey: ['director_dashboard', attDate],
+    const queryKey = directorKeys.dashboard(attDate);
+
+    // Push updates only make sense once there is a session to authorize them.
+    const isLive = useDashboardChannel(queryKey, !!workerCode);
+
+    const query = useQuery<DashboardData | null>({
+        queryKey,
         queryFn: async () => {
             if (!workerCode) return null;
 
-            // Виконуємо всі запити паралельно через захищений API клієнт
-            const [shiftsRes, analyticsRes, attRes, workersRes, phasesRes, matRes, specRes] = await Promise.all([
-                directorApi.getLiveShifts().catch(() => ({ status: 'error', data: [] })),
+            // Each request falls back to an empty result on its own, so one
+            // dead panel cannot blank the other six.
+            const [shifts, analytics, attendance, workers, phases, materials, specs] = await Promise.all([
+                directorApi.getLiveShifts().catch(() => [] as ShiftLiveStatus[]),
                 directorApi.getAnalytics().catch(() => null),
-                directorApi.getLiveAttendance(attDate).catch(() => ({ status: 'error', is_empty: true, data: [] })),
-                api.get<{ status: string; data: any[] }>('/api/v1/admin/leaderboard').catch(() => ({ status: 'error', data: [] })),
-                directorApi.getPhasesAnalytics().catch(() => ({ status: 'error', data: [] })),
-                directorApi.getMaterials().catch(() => []),
-                directorApi.getSpecs().catch(() => [])
+                directorApi.getLiveAttendance(attDate).catch(() => [] as LiveAttendanceRow[]),
+                adminApi.getStaff().catch(() => [] as StaffMember[]),
+                directorApi.getPhasesAnalytics().catch(() => [] as PhasePoint[]),
+                directorApi.getMaterials().catch(() => [] as Material[]),
+                directorApi.getSpecs().catch(() => [] as BatterySpec[]),
             ]);
 
             return {
-                liveShifts: shiftsRes?.status === 'success' ? shiftsRes.data : [],
-                analytics: analyticsRes?.status === 'success' ? analyticsRes : null,
-                liveAttendance: attRes?.status === 'success' ? (attRes.data || []) : [],
-                workers: workersRes?.status === 'success' ? (workersRes.data || []) : [],
-                phasesData: phasesRes?.status === 'success' ? (phasesRes.data || []) : [],
-                materials: matRes || [],
-                specs: specRes || []
+                liveShifts: shifts,
+                analytics,
+                liveAttendance: attendance,
+                workers,
+                phasesData: phases,
+                materials,
+                specs,
             };
         },
         enabled: !!workerCode, // Запит не полетить, поки немає сесії (захист від 401 спаму)
-        refetchInterval: 15000, // React Query сам оновлюватиме дані кожні 15с
-        staleTime: 10000,
+        refetchInterval: FALLBACK_POLL_MS,
+        staleTime: 10_000,
     });
+
+    return { ...query, isLive };
 };

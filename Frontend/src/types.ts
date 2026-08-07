@@ -1,7 +1,9 @@
 export type ServerMessage =
     | { type: 'ping' }
     | { type: 'new_qr'; session_id: string }
-    | { type: 'auth_success'; worker_id: string; worker_full_name: string; today_prints?: Record<string, number> }
+    // print_token: право друку, видане цим скануванням QR. Без нього сервер
+    // відхиляє друк — раніше /ws приймав будь-який табельний номер від будь-кого.
+    | { type: 'auth_success'; worker_id: string; worker_full_name: string; today_prints?: Record<string, number>; print_token?: string }
     | { type: 'print_processing'; message: string }
     | { type: 'print_success'; message: string }
     | { type: 'print_error'; message: string };
@@ -33,6 +35,8 @@ export interface OrderInfo {
     description?: string | null;
 }
 
+export type TimePeriod = 'MORNING' | 'AFTERNOON' | 'EVENING';
+
 export interface WorkLogItem {
     id?: number; // Може бути відсутнім до синхронізації
     worker_id: number;
@@ -45,6 +49,60 @@ export interface WorkLogItem {
     amount: number;
 
     // 🔥 Інтервальний виробіток та Брак
-    time_period: 'MORNING' | 'AFTERNOON' | 'EVENING';
+    time_period: TimePeriod;
     is_defect?: boolean;
+}
+
+/**
+ * Явка так, як її віддає сервер (snake_case), на відміну від AttendanceRecord —
+ * форми, у якій її тримає панель бригадира.
+ */
+export interface ServerAttendance {
+    id?: number;
+    worker_id: number;
+    is_present: boolean;
+    hours: number | string;
+    minutes?: number;
+    absence_reason?: string | null;
+}
+
+/**
+ * Відповідь GET /foreman/shift/current.
+ *
+ * Тут два різні поля стану, і плутати їх не можна: `status` — це «запит
+ * успішний», а `shift_status` — стан самої зміни. Панель бригадира читала
+ * shift_status, вкладка виробітку — status; поки все було `any`, ніщо про це
+ * не попереджало.
+ */
+export interface CurrentShift {
+    status: string;
+    shift_id: number | null;
+    shift_status: 'draft' | 'closed' | 'exported';
+    attendances?: ServerAttendance[];
+    work_logs?: WorkLogItem[];
+}
+
+/**
+ * Тіло POST /foreman/sync-shift — воно ж те, що лежить у черзі IndexedDB,
+ * коли планшет працює без мережі.
+ */
+export interface SyncShiftPayload {
+    shift_date: string;
+    foreman_code: string;
+    attendances: {
+        worker_id: number;
+        is_present: boolean;
+        hours: number;
+        minutes: number;
+        absence_reason: string | null;
+    }[];
+    work_logs: WorkLogItem[];
+}
+
+/** Батарея з довідника, у вигляді, придатному для випадного списку. */
+export interface BatteryOption {
+    id: string;
+    name: string;
+    norm: number;
+    weight?: string | null;
 }

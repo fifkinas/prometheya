@@ -1,63 +1,90 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { useTabletCore } from '@/TabletApp/useTabletCore';
-import '@/TabletApp/TabletApp.scss';
 
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 
-// Выносим константу, чтобы не вычислять в рендере
+/**
+ * The wall kiosk.
+ *
+ * Rebuilt for Phase 5 onto semantic tokens: TabletApp.scss is gone, and with
+ * it a global `body,html,#root { background-color: … !important }` that
+ * followed the user onto every other screen in the SPA and pinned it dark.
+ *
+ * Sizing here is deliberately larger than anywhere else — this screen is read
+ * from across an aisle and pressed with a work glove.
+ */
+
 const FRONTEND_URL = `${location.protocol}//${location.host}`;
+
+const NAV_BUTTON =
+    'absolute top-6 z-50 rounded-2xl border-2 border-line-strong bg-surface px-8 py-4 text-xl font-bold uppercase text-ink transition-colors hover:border-accent hover:text-accent-text active:scale-[0.96]';
+
+const KIOSK_INPUT =
+    'w-[180px] rounded-2xl border-2 border-line-strong bg-surface px-3 py-4 text-center text-6xl font-extrabold tabular-nums text-ink caret-accent transition-colors focus:border-accent';
+
+const ROUND_BUTTON =
+    'h-20 w-20 shrink-0 rounded-full border-2 border-line-strong bg-surface text-4xl font-black text-ink transition-colors hover:border-accent hover:text-accent-text active:scale-95';
+
+const PRIMARY =
+    'w-full max-w-[400px] rounded-2xl bg-accent px-6 py-6 text-2xl font-black uppercase tracking-widest text-on-accent transition-colors hover:bg-accent-hover active:scale-[0.97] disabled:opacity-50';
+
+const SECONDARY =
+    'w-full max-w-[400px] rounded-2xl border-2 border-line-strong bg-surface px-6 py-5 text-xl font-bold uppercase tracking-wide text-ink-muted transition-colors hover:border-accent hover:text-accent-text active:scale-[0.97]';
+
+const SQUARE_BASE =
+    'flex flex-1 items-center justify-center rounded-3xl border-2 text-4xl font-black uppercase transition-transform active:scale-95';
 
 export default function TabletApp() {
     const { state, actions } = useTabletCore();
 
     return (
-        <div className="flex min-h-screen w-full flex-col">
+        <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
 
-            {/* ==================================== */}
-            {/* УГЛОВЫЕ КНОПКИ НАВИГАЦИИ            */}
-            {/* ==================================== */}
+            {/* Кутова навігація */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && state.isConnected && (
                 <>
-                    <button className="nav-top-right-btn battery-link" onClick={() => actions.setViewMode('battery')}>
+                    <button
+                        className={`${NAV_BUTTON} right-6 border-accent bg-accent text-on-accent hover:bg-accent-hover hover:text-on-accent`}
+                        onClick={() => actions.setViewMode('battery')}
+                    >
                         Батареї →
                     </button>
-                    <button className="nav-top-left-btn" onClick={() => actions.setViewMode('foreman_login')}>
+                    <button className={`${NAV_BUTTON} left-6`} onClick={() => actions.setViewMode('foreman_login')}>
                         Панель бригадира
                     </button>
                 </>
             )}
 
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
-                <button className="nav-top-right-btn back-link" onClick={() => actions.setViewMode('main')}>
+                <button className={`${NAV_BUTTON} right-6`} onClick={() => actions.setViewMode('main')}>
                     ← До QR-коду
                 </button>
             )}
 
-            {/* ==================================== */}
-            {/* ГЛАВНЫЙ ЭКРАН (QR)                   */}
-            {/* ==================================== */}
+            {/* Головний екран (QR) */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && (
-                <div className="screen">
+                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
                     {state.isConnected ? (
                         <>
-                            <div className="qr-wrapper">
-                                {/* 🔥 ЗМІНЕНО ПОСИЛАННЯ В QR-КОДІ: тепер веде на головну сторінку */}
+                            {/* Біле тло тут не тема, а вимога сканера: QR-код
+                                читається лише за темним на світлому. */}
+                            <div className="mb-10 rounded-3xl bg-white p-8 shadow-2xl">
                                 <QRCodeSVG value={`${FRONTEND_URL}/?session=${state.wsSessionId}`} size={320} />
                             </div>
-                            <h2 className="qr-title">Відскануйте QR-код з телефона</h2>
+                            <h2 className="text-center text-4xl font-bold tracking-wide text-ink-muted">
+                                Відскануйте QR-код з телефона
+                            </h2>
                         </>
                     ) : (
-                        <div className="status-huge-text waiting">
-                            ОЧІКУВАННЯ СЕРВЕРА...
+                        <div className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-danger">
+                            Очікування сервера…
                         </div>
                     )}
                 </div>
             )}
 
-            {/* ==================================== */}
-            {/* МОДУЛИ БРИГАДИРА                     */}
-            {/* ==================================== */}
+            {/* Модулі бригадира */}
             {state.viewMode === 'foreman_login' && (
                 <ForemanLogin
                     onLogin={(code) => {
@@ -81,99 +108,157 @@ export default function TabletApp() {
                 />
             )}
 
-            {/* ==================================== */}
-            {/* ЭКРАН БАТАРЕЙ                        */}
-            {/* ==================================== */}
+            {/* Екран батарей */}
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
-                <div className="screen battery-screen">
-                    <h1 className="screen-title">Друк батарей</h1>
+                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
+                    <h1 className="mb-10 text-center text-5xl font-black uppercase tracking-wider text-ink">
+                        Друк батарей
+                    </h1>
 
-                    <div className="role-grid battery-grid">
-                        <button className={`role-square ${state.batteryType === '6s3p' ? 'role-solder' : 'inactive-square'}`}
-                                onClick={() => actions.setBatteryType('6s3p')}>
-                            6S3P
-                        </button>
-                        <button className={`role-square ${state.batteryType === '3s9p' ? 'role-welder' : 'inactive-square'}`}
-                                onClick={() => actions.setBatteryType('3s9p')}>
-                            3S9P
-                        </button>
+                    <div className="mb-10 flex w-full justify-center gap-6">
+                        {(['6s3p', '3s9p'] as const).map((type) => (
+                            <button
+                                key={type}
+                                aria-pressed={state.batteryType === type}
+                                className={`${SQUARE_BASE} h-[120px] ${
+                                    state.batteryType === type
+                                        ? 'border-accent bg-accent text-on-accent'
+                                        : 'border-line-strong bg-surface text-ink-muted'
+                                }`}
+                                onClick={() => actions.setBatteryType(type)}
+                            >
+                                {type.toUpperCase()}
+                            </button>
+                        ))}
                     </div>
 
-                    <div className="battery-controls-wrapper">
-                        <div className="print-settings-group">
-                            <div className="settings-label">Дата (Місяць / Рік)</div>
-                            <div className="date-selects">
-                                <select className="kiosk-input" value={state.selectedMonth} onChange={(e) => actions.setSelectedMonth(e.target.value)}>
-                                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map(m => <option key={m} value={m}>{m}</option>)}
+                    <div className="mb-10 flex w-full flex-col items-end justify-center gap-10 sm:flex-row">
+                        <div className="flex flex-col items-center gap-4">
+                            <span className="text-xl font-bold uppercase tracking-wide text-ink-muted">
+                                Дата (місяць / рік)
+                            </span>
+                            <div className="flex gap-4">
+                                <select
+                                    aria-label="Місяць"
+                                    className={`${KIOSK_INPUT} w-auto min-w-[110px] px-5 py-4 text-4xl`}
+                                    value={state.selectedMonth}
+                                    onChange={(e) => actions.setSelectedMonth(e.target.value)}
+                                >
+                                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((m) => (
+                                        <option key={m} value={m}>{m}</option>
+                                    ))}
                                 </select>
-                                <select className="kiosk-input" value={state.selectedYear} onChange={(e) => actions.setSelectedYear(e.target.value)}>
-                                    {Array.from({ length: 6 }, (_, i) => String(2025 + i)).map(y => <option key={y} value={y}>{y}</option>)}
+                                <select
+                                    aria-label="Рік"
+                                    className={`${KIOSK_INPUT} w-auto min-w-[110px] px-5 py-4 text-4xl`}
+                                    value={state.selectedYear}
+                                    onChange={(e) => actions.setSelectedYear(e.target.value)}
+                                >
+                                    {Array.from({ length: 6 }, (_, i) => String(2025 + i)).map((y) => (
+                                        <option key={y} value={y}>{y}</option>
+                                    ))}
                                 </select>
                             </div>
                         </div>
 
-                        <div className="print-settings-group mt-5">
-                            <div className="settings-label">Кількість (шт):</div>
-                            <div className="amount-controls">
-                                <button className="circle-btn-large" onClick={() => actions.setBatteryAmount(a => String(Math.max(1, (parseInt(a)||1)-1)))}>-</button>
+                        <div className="flex flex-col items-center gap-4">
+                            <span className="text-xl font-bold uppercase tracking-wide text-ink-muted">
+                                Кількість (шт)
+                            </span>
+                            <div className="flex items-center gap-4">
+                                <button
+                                    aria-label="Зменшити кількість"
+                                    className={ROUND_BUTTON}
+                                    onClick={() => actions.setBatteryAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}
+                                >
+                                    −
+                                </button>
                                 <input
-                                    className="kiosk-input"
+                                    aria-label="Кількість етикеток батарей"
+                                    className={KIOSK_INPUT}
                                     type="tel"
                                     inputMode="numeric"
                                     value={state.batteryAmount}
                                     onChange={(e) => actions.handleNumberInput(e.target.value, actions.setBatteryAmount)}
-                                    onBlur={() => {if(!state.batteryAmount) actions.setBatteryAmount('1');}}
+                                    onBlur={() => { if (!state.batteryAmount) actions.setBatteryAmount('1'); }}
                                 />
-                                <button className="circle-btn-large" onClick={() => actions.setBatteryAmount(a => String(Math.min(1000, (parseInt(a)||1)+1)))}>+</button>
+                                <button
+                                    aria-label="Збільшити кількість"
+                                    className={ROUND_BUTTON}
+                                    onClick={() => actions.setBatteryAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}
+                                >
+                                    +
+                                </button>
                             </div>
                         </div>
                     </div>
 
-                    <button className="btn-primary mt-[30px]" onClick={actions.handleBatteryPrint}>
-                        ДРУКУВАТИ БАТАРЕЇ
+                    <button className={PRIMARY} onClick={actions.handleBatteryPrint}>
+                        Друкувати батареї
                     </button>
                 </div>
             )}
 
-            {/* ==================================== */}
-            {/* ЭКРАНЫ ДЛЯ ЛЮДЕЙ (ПАЙЩИК / СВАРЩИК)  */}
-            {/* ==================================== */}
+            {/* Вибір ролі */}
             {state.viewMode === 'main' && state.currentStep === 'ROLE_SELECT' && (
-                <div className="screen">
-                    <h1 className="screen-title">
-                        {state.workerFullName ? `Хто ви сьогодні ${state.workerFullName}?` : 'Хто ви сьогодні?'}
+                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
+                    <h1 className="mb-14 text-center text-5xl font-black uppercase tracking-wider text-ink">
+                        {state.workerFullName ? `Хто ви сьогодні, ${state.workerFullName}?` : 'Хто ви сьогодні?'}
                     </h1>
-                    <div className="role-grid">
-                        <button className="role-square role-solder" onClick={() => {
-                            actions.setRole('solderer');
-                            actions.setCurrentStep('AMOUNT_INPUT');
-                        }}>
+
+                    <div className="mb-14 flex w-full justify-center gap-8">
+                        <button
+                            className={`${SQUARE_BASE} aspect-square max-w-[300px] border-accent bg-accent text-on-accent`}
+                            onClick={() => {
+                                actions.setRole('solderer');
+                                actions.setCurrentStep('AMOUNT_INPUT');
+                            }}
+                        >
                             Пайщик
                         </button>
-                        <button className="role-square role-welder" onClick={() => {
-                            actions.setRole('welder');
-                            actions.setCurrentStep('AMOUNT_INPUT');
-                        }}>
+                        <button
+                            className={`${SQUARE_BASE} aspect-square max-w-[300px] border-accent bg-surface text-accent-text`}
+                            onClick={() => {
+                                actions.setRole('welder');
+                                actions.setCurrentStep('AMOUNT_INPUT');
+                            }}
+                        >
                             Зварщик
                         </button>
                     </div>
 
-                    <button className="btn-secondary" onClick={actions.resetToStart}>
+                    <button className={SECONDARY} onClick={actions.resetToStart}>
                         Назад до QR
                     </button>
                 </div>
             )}
 
+            {/* Параметри друку */}
             {state.viewMode === 'main' && state.currentStep === 'AMOUNT_INPUT' && (
-                <div className="screen">
-                    <h1 className="screen-title">Параметри друку</h1>
+                <form
+                    className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10"
+                    onSubmit={(e) => { e.preventDefault(); actions.handlePrint(); }}
+                >
+                    <h1 className="mb-12 text-center text-5xl font-black uppercase tracking-wider text-ink">
+                        Параметри друку
+                    </h1>
 
-                    <div className="print-settings-group">
-                        <h2 className="settings-label">Кількість наліпок:</h2>
-                        <div className="amount-controls">
-                            <button className="circle-btn-large" onClick={() => actions.setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}>-</button>
+                    <div className="mb-10 flex flex-col items-center gap-5">
+                        <label htmlFor="print-amount" className="text-2xl font-bold uppercase tracking-wide text-ink-muted">
+                            Кількість наліпок
+                        </label>
+                        <div className="flex items-center gap-5">
+                            <button
+                                type="button"
+                                aria-label="Зменшити кількість"
+                                className={ROUND_BUTTON}
+                                onClick={() => actions.setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}
+                            >
+                                −
+                            </button>
                             <input
-                                className="kiosk-input"
+                                id="print-amount"
+                                className={KIOSK_INPUT}
                                 type="tel"
                                 inputMode="numeric"
                                 value={state.amount}
@@ -181,14 +266,24 @@ export default function TabletApp() {
                                 onBlur={() => { if (state.amount === '' || parseInt(state.amount) < 1) actions.setAmount('1'); }}
                                 autoFocus
                             />
-                            <button className="circle-btn-large" onClick={() => actions.setAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}>+</button>
+                            <button
+                                type="button"
+                                aria-label="Збільшити кількість"
+                                className={ROUND_BUTTON}
+                                onClick={() => actions.setAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}
+                            >
+                                +
+                            </button>
                         </div>
                     </div>
 
-                    <div className="print-settings-group mb-30">
-                        <h2 className="settings-label">Почати з номера:</h2>
+                    <div className="mb-12 flex flex-col items-center gap-5">
+                        <label htmlFor="print-start" className="text-2xl font-bold uppercase tracking-wide text-ink-muted">
+                            Почати з номера
+                        </label>
                         <input
-                            className="kiosk-input kiosk-input-small"
+                            id="print-start"
+                            className={KIOSK_INPUT}
                             type="tel"
                             inputMode="numeric"
                             value={state.startFrom}
@@ -197,28 +292,43 @@ export default function TabletApp() {
                         />
                     </div>
 
-                    <button className="btn-primary" onClick={actions.handlePrint}>
-                        РОЗДРУКУВАТИ
+                    <button type="submit" className={`${PRIMARY} mb-5`}>
+                        Роздрукувати
                     </button>
 
-                    <button className="btn-secondary" onClick={() => { actions.setCurrentStep('ROLE_SELECT'); actions.setRole(null); actions.setStartFrom('1'); actions.setAmount('1'); }}>
+                    <button
+                        type="button"
+                        className={SECONDARY}
+                        onClick={() => {
+                            actions.setCurrentStep('ROLE_SELECT');
+                            actions.setRole(null);
+                            actions.setStartFrom('1');
+                            actions.setAmount('1');
+                        }}
+                    >
                         Назад до вибору ролі
                     </button>
-                </div>
+                </form>
             )}
 
-            {/* ==================================== */}
-            {/* ЭКРАНЫ РЕЗУЛЬТАТА И ОЖИДАНИЯ         */}
-            {/* ==================================== */}
+            {/* Проміжні екрани. aria-live: працівник дивиться на принтер,
+                а не на планшет — стан має бути озвучений, а не тільки показаний. */}
             {state.currentStep === 'PRINTING' && (
-                <div className="screen">
-                    <div className="status-huge-text processing">{state.statusMessage || 'Печатается...'}</div>
+                <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
+                    <div aria-live="polite" className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-accent-text">
+                        {state.statusMessage || 'Друкуємо…'}
+                    </div>
                 </div>
             )}
 
             {state.currentStep === 'RESULT' && (
-                <div className="screen">
-                    <div className={`status-huge-text ${state.statusMessage === 'Готово!' ? 'success' : 'error'}`}>
+                <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
+                    <div
+                        aria-live="assertive"
+                        className={`text-center text-6xl font-black uppercase tracking-widest ${
+                            state.statusMessage === 'Готово!' ? 'text-success' : 'text-danger'
+                        }`}
+                    >
                         {state.statusMessage}
                     </div>
                 </div>

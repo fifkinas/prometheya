@@ -42,6 +42,10 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
     };
 
     return (
+        // Сам tablist фокус не бере — і не має за патерном ARIA APG:
+        // фокус живе на активній вкладці (roving tabindex нижче), а keydown
+        // спливає сюди від неї. Правило цього випадку не знає.
+        // eslint-disable-next-line jsx-a11y/interactive-supports-focus
         <div
             role="tablist"
             onKeyDown={handleKeyDown}

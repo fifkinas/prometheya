@@ -1,27 +1,41 @@
-import { createPortal } from 'react-dom';
+import { Modal } from '@/components/ui';
 
-export default function ConfirmModal({ modalConfig, setModalConfig, executeCloseShift }: any) {
-    if (!modalConfig.show) return null;
+export interface ShiftModalConfig {
+    show: boolean;
+    /** 'overwrite' — зміну вже здавали сьогодні, дані буде перезаписано. */
+    type: 'initial' | 'overwrite' | null;
+}
 
+interface ConfirmModalProps {
+    modalConfig: ShiftModalConfig;
+    setModalConfig: (config: ShiftModalConfig) => void;
+    executeCloseShift: () => void;
+}
+
+export default function ConfirmModal({ modalConfig, setModalConfig, executeCloseShift }: ConfirmModalProps) {
     const isOverwrite = modalConfig.type === 'overwrite';
-    const colorClass = isOverwrite ? 'text-red-500' : 'text-blue-500';
-    const borderClass = isOverwrite ? 'border-red-500' : 'border-blue-500';
-    const bgClass = isOverwrite ? 'bg-red-500' : 'bg-blue-500';
-    const shadowClass = isOverwrite ? 'shadow-red-500/20' : 'shadow-blue-500/20';
+    const colorClass = isOverwrite ? 'text-danger' : 'text-info';
+    const bgClass = isOverwrite ? 'bg-danger' : 'bg-info';
 
-    const modalContent = (
-        <div className="fixed inset-0 bg-black/85 flex justify-center items-center z-[999999] p-5 box-border">
-            <div className={`bg-[#18181b] border-2 ${borderClass} rounded-[24px] p-8 w-full max-w-[400px] text-center shadow-[0_25px_50px_-12px_rgba(0,0,0,0.8)] shadow-[0_0_30px_var(--tw-shadow-color)] ${shadowClass}`}>
+    const close = () => setModalConfig({ show: false, type: null });
 
-                <div className={`text-[4.5rem] mb-2.5 font-black drop-shadow-xl ${colorClass}`}>
+    return (
+        <Modal
+            isOpen={modalConfig.show}
+            onClose={close}
+            size="sm"
+            className={`max-w-[400px] border-2 ${isOverwrite ? 'border-danger' : 'border-info'}`}
+        >
+            <div className="text-center">
+                <div className={`mb-2.5 text-[4.5rem] font-black drop-shadow-xl ${colorClass}`} aria-hidden="true">
                     ?
                 </div>
 
-                <h2 className={`${colorClass} text-3xl m-0 mb-4 uppercase font-black tracking-wide`}>
+                <h2 className={`${colorClass} m-0 mb-4 text-3xl font-black uppercase tracking-wide`}>
                     Підтвердження
                 </h2>
 
-                <p className="text-[#a1a1aa] text-lg mb-8 leading-relaxed">
+                <p className="mb-8 text-lg leading-relaxed text-ink-muted">
                     {isOverwrite
                         ? 'Ви впевнені, що хочете ПЕРЕЗАПИСАТИ вже збережену зміну?'
                         : 'Ви впевнені, що хочете закрити зміну та відправити звіт керівництву?'}
@@ -29,25 +43,25 @@ export default function ConfirmModal({ modalConfig, setModalConfig, executeClose
 
                 <div className="flex flex-col gap-4">
                     <button
+                        type="button"
                         onClick={() => {
-                            setModalConfig({ show: false, type: null });
+                            close();
                             executeCloseShift();
                         }}
-                        className={`p-4 rounded-2xl border-none ${bgClass} text-white text-lg font-black cursor-pointer uppercase transition-transform active:scale-95`}
+                        className={`rounded-2xl border-none p-4 ${bgClass} cursor-pointer text-lg font-black uppercase text-ink transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-95`}
                     >
                         Так, відправити
                     </button>
 
                     <button
-                        onClick={() => setModalConfig({ show: false, type: null })}
-                        className="p-4 rounded-2xl border-none bg-[#27272a] hover:bg-[#3f3f46] text-white text-lg font-black cursor-pointer uppercase transition-colors"
+                        type="button"
+                        onClick={close}
+                        className="cursor-pointer rounded-2xl border-none bg-surface-hover p-4 text-lg font-black uppercase text-ink transition-colors hover:bg-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                         Ні, скасувати
                     </button>
                 </div>
             </div>
-        </div>
+        </Modal>
     );
-
-    return createPortal(modalContent, document.body);
 }

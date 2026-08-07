@@ -1,9 +1,15 @@
 import { z } from 'zod';
-import { api } from './client'; // Убрал .ts на конце, сборщики это больше любят
+
+import { api } from '@/api/client';
+import { validate, validateList } from '@/api/validate';
 
 // ==========================================
-// 🛡️ ZOD СХЕМИ (ЕТАП 5: СТРОГА ПЕРЕВІРКА В РЕАЛЬНОМУ ЧАСІ)
+// 🛡️ ZOD СХЕМИ
 // ==========================================
+// Everything the director's dashboard renders used to be typed `any[]`, so a
+// renamed backend field showed up as a blank cell rather than an error. The
+// schemas below give the components real types and report drift at runtime —
+// see api/validate.ts for why they report instead of throwing.
 
 export const MaterialSchema = z.object({
     id: z.number(),
@@ -22,46 +28,84 @@ export const BatterySpecSchema = z.object({
 });
 export type BatterySpec = z.infer<typeof BatterySpecSchema>;
 
-// ==========================================
-// 📝 СТАНДАРТНІ TS ІНТЕРФЕЙСИ (ДЛЯ ДАШБОРДІВ)
-// ==========================================
+export const BatteryConfigSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    norm: z.number(),
+    weight: z.string().nullable(),
+    is_active: z.boolean(),
+});
+export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
 
-export interface ShiftLiveStatus {
-    foreman_id: number;
-    foreman_name: string;
-    shift_id: number | null;
-    status: 'not_started' | 'draft' | 'closed' | 'exported';
-    submitted_at: string;
-}
+export const ActionLogSchema = z.object({
+    id: z.number(),
+    admin: z.string(),
+    action: z.string(),
+    desc: z.string(),
+    time: z.string(),
+});
+export type ActionLog = z.infer<typeof ActionLogSchema>;
 
-export interface PrintMatrixItem {
-    author: string;
-    printed_for: { target: string; amount: number }[];
-    total_by_author: number;
-}
+export const ShiftLiveStatusSchema = z.object({
+    foreman_id: z.number(),
+    foreman_name: z.string(),
+    shift_id: z.number().nullable(),
+    status: z.enum(['not_started', 'draft', 'closed', 'exported']),
+    submitted_at: z.string(),
+});
+export type ShiftLiveStatus = z.infer<typeof ShiftLiveStatusSchema>;
 
-export interface DirectorAnalytics {
-    global_trends: { today: number; last_3_days: number; last_7_days: number; };
-    worker_totals: Record<string, { total: number; roles: Record<string, number> }>;
-    print_matrix: PrintMatrixItem[];
-}
+export const PrintMatrixItemSchema = z.object({
+    author: z.string(),
+    printed_for: z.array(z.object({ target: z.string(), amount: z.number() })),
+    total_by_author: z.number(),
+});
+export type PrintMatrixItem = z.infer<typeof PrintMatrixItemSchema>;
 
-export interface LiveAttendanceMark {
-    att_id: number;
-    foreman: string;
-    is_present: boolean;
-    hours: number;
-    minutes: number;
-    absence_reason?: string | null;
-    submitted_at?: number;
-}
+export const DirectorAnalyticsSchema = z.object({
+    global_trends: z.object({
+        today: z.number(),
+        last_3_days: z.number(),
+        last_7_days: z.number(),
+    }),
+    worker_totals: z.record(
+        z.string(),
+        z.object({ total: z.number(), roles: z.record(z.string(), z.number()) }),
+    ),
+    print_matrix: z.array(PrintMatrixItemSchema),
+});
+export type DirectorAnalytics = z.infer<typeof DirectorAnalyticsSchema>;
 
-export interface LiveAttendanceRow {
-    worker_name: string;
-    specialization: string;
-    marks: LiveAttendanceMark[];
-    has_conflict: boolean;
-}
+export const LiveAttendanceMarkSchema = z.object({
+    att_id: z.number(),
+    foreman: z.string(),
+    is_present: z.boolean(),
+    hours: z.number(),
+    minutes: z.number(),
+    // Hours as they stand *right now* for a shift still in progress: the
+    // backend caps the foreman's optimistic entry at the time actually elapsed.
+    live_hours: z.number(),
+    live_minutes: z.number(),
+    absence_reason: z.string().nullable().optional(),
+    submitted_at: z.number().optional(),
+});
+export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
+
+export const LiveAttendanceRowSchema = z.object({
+    worker_name: z.string(),
+    specialization: z.string(),
+    marks: z.array(LiveAttendanceMarkSchema),
+    // True when two foremen marked the same person differently — the case the
+    // 17:40 merge cannot resolve on its own.
+    has_conflict: z.boolean(),
+});
+export type LiveAttendanceRow = z.infer<typeof LiveAttendanceRowSchema>;
+
+export const PhasePointSchema = z.object({
+    name: z.string(),
+    'Кількість': z.number(),
+});
+export type PhasePoint = z.infer<typeof PhasePointSchema>;
 
 export interface DirectorAttendanceUpdate {
     is_present: boolean;
@@ -70,45 +114,94 @@ export interface DirectorAttendanceUpdate {
     absence_reason: string | null;
 }
 
+export interface BatteryConfigPayload {
+    name: string;
+    norm: number;
+    weight: string | null;
+    is_active: boolean;
+}
+
 // ==========================================
-// 🚀 API КЛІЄНТ ДИРЕКТОРА (БЕЗ УРАЗЛИВОСТЕЙ)
+// 🚀 API КЛІЄНТ ДИРЕКТОРА
 // ==========================================
 
 export const directorApi = {
     // --- АНАЛІТИКА ТА ДАШБОРДИ ---
-    // Більше ніяких adminCode в параметрах! Сервер сам зрозуміє хто це по HttpOnly Cookie
+    // Ніяких adminCode в параметрах: сервер розпізнає користувача по HttpOnly cookie.
 
-    getLiveShifts: () =>
-        api.get<{ status: string; data: ShiftLiveStatus[] }>('/api/v1/director/shifts/live'),
+    getLiveShifts: async (): Promise<ShiftLiveStatus[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/shifts/live');
+        return validateList(ShiftLiveStatusSchema, res.data ?? [], 'director/shifts/live');
+    },
 
-    getAnalytics: () =>
-        api.get<DirectorAnalytics & { status: string }>('/api/v1/director/analytics/prints'),
+    getAnalytics: async (): Promise<DirectorAnalytics> => {
+        const res = await api.get<unknown>('/api/v1/director/analytics/prints');
+        return validate(DirectorAnalyticsSchema, res, 'director/analytics/prints');
+    },
 
-    getLiveAttendance: (dateStr: string) =>
-        api.get<{ status: string; is_empty: boolean; data: LiveAttendanceRow[] }>(`/api/v1/director/shifts/live-attendance?date=${dateStr}`),
+    getLiveAttendance: async (dateStr: string): Promise<LiveAttendanceRow[]> => {
+        const res = await api.get<{ status: string; is_empty: boolean; data: unknown }>(
+            '/api/v1/director/shifts/live-attendance',
+            { params: { date: dateStr } },
+        );
+        return validateList(LiveAttendanceRowSchema, res.data ?? [], 'director/live-attendance');
+    },
 
-    getPhasesAnalytics: () =>
-        api.get<{ status: string; data: { name: string; Кількість: number }[] }>('/api/v1/director/analytics/phases'),
+    getPhasesAnalytics: async (): Promise<PhasePoint[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/analytics/phases');
+        return validateList(PhasePointSchema, res.data ?? [], 'director/analytics/phases');
+    },
 
     overrideAttendance: (attId: number, data: DirectorAttendanceUpdate) =>
         api.put<{ status: string; message: string }>(`/api/v1/director/attendance/${attId}/override`, data),
 
-    // --- 📦 СКЛАД 2.0 ТА СПЕЦИФІКАЦІЇ (WMS) З ZOD ВАЛІДАЦІЄЮ ---
+    broadcast: (text: string, target: 'telegram' | 'audio') =>
+        api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
+
+    getActionLogs: async (): Promise<ActionLog[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/action-logs');
+        return validateList(ActionLogSchema, res.data ?? [], 'director/action-logs');
+    },
+
+    exportSalary: (startDate: string, endDate: string, rateHigh: number, rateLow: number) =>
+        api.download(
+            '/api/v1/director/export/salary',
+            `Зарплата_${startDate}_${endDate}.xlsx`,
+            { params: { start_date: startDate, end_date: endDate, rate_high: rateHigh, rate_low: rateLow } },
+        ),
+
+    // --- 🔋 ДОВІДНИК БАТАРЕЙ ---
+
+    getBatteries: async (): Promise<BatteryConfig[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/batteries');
+        return validateList(BatteryConfigSchema, res.data ?? [], 'director/batteries');
+    },
+
+    createBattery: (payload: BatteryConfigPayload) =>
+        api.post<{ status: string }>('/api/v1/director/batteries', payload),
+
+    updateBattery: (batteryId: number, payload: BatteryConfigPayload) =>
+        api.put<{ status: string }>(`/api/v1/director/batteries/${batteryId}`, payload),
+
+    // --- 📦 СКЛАД 2.0 ТА СПЕЦИФІКАЦІЇ (WMS) ---
 
     getMaterials: async (): Promise<Material[]> => {
         const rawData = await api.get<unknown>('/api/v1/director/materials');
-        return z.array(MaterialSchema).parse(rawData);
+        return validateList(MaterialSchema, rawData, 'director/materials');
     },
 
     createMaterial: (name: string, unit: string, initialStock: number) =>
         api.post('/api/v1/director/materials', { name, unit, initial_stock: initialStock }),
+
+    updateMaterial: (materialId: number, name: string, unit: string) =>
+        api.put<{ status: string }>(`/api/v1/director/materials/${materialId}`, { name, unit }),
 
     addTransaction: (materialId: number, amount: number, type: 'IN' | 'OUT', comment: string, targetForemanId?: number) =>
         api.post('/api/v1/director/transaction', { material_id: materialId, amount, tx_type: type, comment, target_foreman_id: targetForemanId }),
 
     getSpecs: async (): Promise<BatterySpec[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/specs');
-        return z.array(BatterySpecSchema).parse(res.data);
+        return validateList(BatterySpecSchema, res.data ?? [], 'director/specs');
     },
 
     addSpec: (batteryName: string, materialId: number, quantity: number) =>

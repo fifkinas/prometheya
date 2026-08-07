@@ -1,72 +1,138 @@
-import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { directorApi, type BatteryConfig, type BatteryConfigPayload } from '@/api/director.api';
+import { Badge, Button, Input, Modal, Switch, useToast } from '@/components/ui';
+import { directorKeys, foremanKeys } from '@/api/queryKeys';
+
+/** A blank battery, pre-filled with the prefix every model here starts with. */
+const emptyDraft = (): BatteryConfigPayload & { id: number | null } => ({
+    id: null,
+    name: 'PRO-',
+    norm: 1,
+    weight: '',
+    is_active: true,
+});
 
 export default function BatteriesTab() {
-    const [batteries, setBatteries] = useState<any[]>([]);
+    const toast = useToast();
+    const queryClient = useQueryClient();
+
     const [modalOpen, setModalOpen] = useState(false);
-    const [editData, setEditData] = useState<any>({ id: null, name: '', norm: 1, weight: '', is_active: true });
+    const [editData, setEditData] = useState(emptyDraft());
 
-    const loadData = () => {
-        fetch('/api/v1/director/batteries', { credentials: 'include' })
-            .then(res => res.json()).then(d => setBatteries(d.data || []));
-    };
+    const { data: batteries = [] } = useQuery({
+        queryKey: directorKeys.batteries(),
+        queryFn: () => directorApi.getBatteries(),
+    });
 
-    useEffect(() => { loadData(); }, []);
+    const saveMutation = useMutation({
+        mutationFn: () => {
+            const payload: BatteryConfigPayload = {
+                name: editData.name,
+                norm: editData.norm,
+                weight: editData.weight || null,
+                is_active: editData.is_active,
+            };
+            return editData.id
+                ? directorApi.updateBattery(editData.id, payload)
+                : directorApi.createBattery(payload);
+        },
+        onSuccess: () => {
+            setModalOpen(false);
+            queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
+            // Foremen pick from this list, so their cached copy is stale now too.
+            queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
+        },
+        // The old handler awaited the response and ignored it entirely: a
+        // duplicate name closed the modal and looked like a success.
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти батарею', 6000),
+    });
 
-    const handleSave = async () => {
-        const url = editData.id ? `/api/v1/director/batteries/${editData.id}` : '/api/v1/director/batteries';
-        const method = editData.id ? 'PUT' : 'POST';
-        await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(editData) });
-        setModalOpen(false); loadData();
+    const openEdit = (battery: BatteryConfig) => {
+        setEditData({ ...battery, weight: battery.weight ?? '' });
+        setModalOpen(true);
     };
 
     return (
         <div className="animate-fade-in">
-            <div className="flex justify-between items-center mb-5">
-                <h2 className="m-0 text-xl text-[#eab308] font-black uppercase">🔋 База Батарей</h2>
-                <button className="bg-[#10b981] text-black border-none px-4 py-2.5 rounded-lg font-bold text-sm cursor-pointer transition-transform active:scale-95 uppercase tracking-wider hover:bg-[#059669]" onClick={() => { setEditData({ id: null, name: 'PRO-', norm: 1, weight: '', is_active: true }); setModalOpen(true); }}>+ Нова Батарея</button>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="m-0 text-xl font-black uppercase tracking-tight text-accent-text">🔋 База Батарей</h2>
+                <Button variant="success" size="sm" onClick={() => { setEditData(emptyDraft()); setModalOpen(true); }}>
+                    + Нова Батарея
+                </Button>
             </div>
 
-            <div className="workers-grid">
+            <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                 {batteries.map(b => (
-                    <div key={b.id} className={`worker-card ${b.is_active ? 'opacity-100' : 'opacity-50'}`} onClick={() => { setEditData(b); setModalOpen(true); }}>
-                        <div className="w-name text-white">{b.name}</div>
-                        <div className="w-bottom">
-                            <span className="w-spec">Норма: <b className="text-[#eab308]">{b.norm} шт.</b></span>
-                            {b.is_active ? <span className="badge success">АКТИВНА</span> : <span className="badge error">АРХІВ</span>}
-                        </div>
-                    </div>
+                    // Справжня <button>, а не <div onClick>: картка відкриває
+                    // редагування, тож до неї треба діставатися клавішею Tab
+                    // і натискати Enter — раніше це було можливо лише мишею.
+                    <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => openEdit(b)}
+                        className={`flex min-h-[110px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-3xl border border-line bg-surface-raised p-4 text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
+                    >
+                        <span className="w-full truncate text-base font-black leading-tight text-ink">{b.name}</span>
+                        <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
+                            <span className="truncate text-xs font-bold uppercase text-ink-muted">
+                                Норма: <b className="text-accent-text">{b.norm} шт.</b>
+                            </span>
+                            <Badge tone={b.is_active ? 'success' : 'danger'} size="sm">
+                                {b.is_active ? 'АКТИВНА' : 'АРХІВ'}
+                            </Badge>
+                        </span>
+                    </button>
                 ))}
             </div>
 
-            {modalOpen && createPortal(
-                <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-                    <div className="modal-content border border-[#3f3f46]" onClick={e => e.stopPropagation()}>
-                        <h2 className="text-[#eab308] font-black uppercase mb-5 mt-0">{editData.id ? 'Редагувати' : 'Створити'}</h2>
+            <Modal
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editData.id ? 'Редагувати батарею' : 'Створити батарею'}
+                size="sm"
+                footer={
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="w-full"
+                        onClick={() => saveMutation.mutate()}
+                        isLoading={saveMutation.isPending}
+                        disabled={!editData.name.trim()}
+                    >
+                        💾 Зберегти
+                    </Button>
+                }
+            >
+                <div className="flex flex-col gap-4">
+                    <Input
+                        label="Назва (PRO-6S3P…)"
+                        value={editData.name}
+                        onChange={e => setEditData({ ...editData, name: e.target.value })}
+                    />
 
-                        <span className="modal-label">Назва (PRO-6S3P...):</span>
-                        <input className="modal-input mb-4" value={editData.name} onChange={e => setEditData({...editData, name: e.target.value})} />
-
-                        <div className="flex gap-3 mb-4">
-                            <div className="flex-1">
-                                <span className="modal-label">Норма (шт):</span>
-                                <input type="number" className="modal-input" value={editData.norm} onChange={e => setEditData({...editData, norm: Number(e.target.value)})} />
-                            </div>
-                            <div className="flex-1">
-                                <span className="modal-label">Вага (необов'язково):</span>
-                                <input className="modal-input" value={editData.weight} onChange={e => setEditData({...editData, weight: e.target.value})} />
-                            </div>
-                        </div>
-
-                        <label className="flex items-center gap-3 mb-6 cursor-pointer select-none">
-                            <input type="checkbox" checked={editData.is_active} onChange={e => setEditData({...editData, is_active: e.target.checked})} className="w-5 h-5 accent-[#10b981] cursor-pointer" />
-                            <span className="text-white font-bold">Відображати у Бригадирів</span>
-                        </label>
-
-                        <button className="w-full py-4 bg-[#10b981] hover:bg-[#059669] text-black font-black uppercase rounded-xl transition-transform active:scale-95" onClick={handleSave}>💾 Зберегти</button>
+                    <div className="flex gap-3">
+                        <Input
+                            label="Норма (шт)"
+                            type="number"
+                            value={editData.norm}
+                            onChange={e => setEditData({ ...editData, norm: Number(e.target.value) })}
+                        />
+                        <Input
+                            label="Вага (необов'язково)"
+                            value={editData.weight ?? ''}
+                            onChange={e => setEditData({ ...editData, weight: e.target.value })}
+                        />
                     </div>
-                </div>, document.body
-            )}
+
+                    <Switch
+                        checked={editData.is_active}
+                        onChange={checked => setEditData({ ...editData, is_active: checked })}
+                        label="Відображати у Бригадирів"
+                    />
+                </div>
+            </Modal>
         </div>
     );
 }

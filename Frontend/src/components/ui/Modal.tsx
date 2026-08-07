@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface ModalProps {
@@ -11,6 +11,18 @@ export interface ModalProps {
     size?: 'sm' | 'md' | 'lg' | 'xl';
     /** Заборонити закриття кліком по підкладці й клавішею Escape. */
     dismissible?: boolean;
+    /**
+     * bottom — «шторка» знизу екрана. Не косметика: на планшеті в цеху
+     * верх екрана пальцем не дістати, тому вибір причини відсутності
+     * і скарга по зміні відкриваються саме там.
+     */
+    placement?: 'center' | 'bottom';
+    /**
+     * false — примітив дає лише портал, підкладку, Escape, пастку фокуса
+     * й role="dialog", а рамку та відступи малює сам вміст. Потрібно там,
+     * де вікно виглядає як список дій, а не як картка з шапкою.
+     */
+    chrome?: boolean;
     className?: string;
 }
 
@@ -28,11 +40,17 @@ const FOCUSABLE =
 /**
  * Модальне вікно.
  *
- * До цього шість компонентів самостійно винаходили портал з підкладкою
+ * До цього дванадцять компонентів самостійно винаходили портал з підкладкою
  * трьома різними способами, і жоден з них не закривався клавішею Escape,
  * не тримав фокус усередині й не повертав його назад. Для планшета в цеху
  * це означало глухий кут: закрити вікно можна було, лише влучивши пальцем
  * у маленький хрестик.
+ *
+ * Примітив написали ще у Фазі 4, але підключили рівно в одному місці —
+ * решта так і лишилася на власних `fixed inset-0 z-[999999]`. Тепер сюди
+ * переведені всі, а props `placement` і `chrome` існують саме для того,
+ * щоб два несхожі вікна (шторка причин і кольорова картка складу) не
+ * лишалися винятками «бо примітив не вміє».
  */
 export const Modal: React.FC<ModalProps> = ({
     isOpen,
@@ -43,12 +61,18 @@ export const Modal: React.FC<ModalProps> = ({
     footer,
     size = 'md',
     dismissible = true,
+    placement = 'center',
+    chrome = true,
     className = '',
 }) => {
     const panelRef = useRef<HTMLDivElement>(null);
     const previouslyFocused = useRef<HTMLElement | null>(null);
-    const titleId = useRef(`modal-title-${Math.random().toString(36).slice(2, 9)}`).current;
-    const descId = useRef(`modal-desc-${Math.random().toString(36).slice(2, 9)}`).current;
+    // useId, а не useRef(Math.random()).current: читати .current під час
+    // рендера — порушення правил React (а компілятор React тут увімкнено),
+    // і на сервері такий ідентифікатор не збігався б із клієнтським.
+    const baseId = useId();
+    const titleId = `${baseId}-title`;
+    const descId = `${baseId}-desc`;
 
     const handleKeyDown = useCallback(
         (e: KeyboardEvent) => {
@@ -116,8 +140,21 @@ export const Modal: React.FC<ModalProps> = ({
     if (!isOpen) return null;
 
     return createPortal(
+        // Підкладка навмисно лишається неінтерактивною для клавіатури:
+        // закриття з клавіатури — це Escape (обробляється вище), а дублювати
+        // його ще й фокусованою підкладкою означало б додати у пастку фокуса
+        // зайву зупинку, яку нічим не озвучити.
+        // eslint-disable-next-line jsx-a11y/no-static-element-interactions
         <div
-            className="modal-overlay"
+            // Підкладка описана тут, а не класом .modal-overlay у index.css.
+            // Той клас був оголошений двічі — чисто в index.css і ще раз
+            // у DirectorDashboard.scss з одинадцятьма !important, — тож
+            // те саме вікно виглядало по-різному залежно від того, який
+            // екран його відкрив.
+            className={[
+                'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)] backdrop-blur-sm',
+                placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-5',
+            ].join(' ')}
             onMouseDown={(e) => {
                 // Саме mousedown і саме по підкладці: інакше вікно закривалося б,
                 // коли користувач почав виділяти текст усередині й відпустив
@@ -132,42 +169,57 @@ export const Modal: React.FC<ModalProps> = ({
                 aria-labelledby={title ? titleId : undefined}
                 aria-describedby={description ? descId : undefined}
                 tabIndex={-1}
-                className={`animate-fade-in-up w-full ${sizes[size]} max-h-[90vh] overflow-y-auto rounded-3xl border border-line bg-surface shadow-2xl outline-none ${className}`}
+                className={[
+                    'animate-fade-in-up w-full outline-none',
+                    sizes[size],
+                    chrome
+                        ? 'max-h-[90vh] overflow-y-auto rounded-3xl border border-line bg-surface shadow-2xl'
+                        : '',
+                    className,
+                ]
+                    .filter(Boolean)
+                    .join(' ')}
             >
-                {(title || dismissible) && (
-                    <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
-                        <div className="min-w-0">
-                            {title && (
-                                <h2 id={titleId} className="text-lg font-black tracking-tight text-ink">
-                                    {title}
-                                </h2>
-                            )}
-                            {description && (
-                                <p id={descId} className="mt-1 text-sm text-ink-muted">
-                                    {description}
-                                </p>
-                            )}
-                        </div>
+                {!chrome ? (
+                    children
+                ) : (
+                    <>
+                        {(title || dismissible) && (
+                            <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
+                                <div className="min-w-0">
+                                    {title && (
+                                        <h2 id={titleId} className="text-lg font-black tracking-tight text-ink">
+                                            {title}
+                                        </h2>
+                                    )}
+                                    {description && (
+                                        <p id={descId} className="mt-1 text-sm text-ink-muted">
+                                            {description}
+                                        </p>
+                                    )}
+                                </div>
 
-                        {dismissible && (
-                            <button
-                                type="button"
-                                onClick={onClose}
-                                aria-label="Закрити"
-                                className="-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
-                            >
-                                <span aria-hidden="true" className="text-xl leading-none">×</span>
-                            </button>
+                                {dismissible && (
+                                    <button
+                                        type="button"
+                                        onClick={onClose}
+                                        aria-label="Закрити"
+                                        className="-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+                                    >
+                                        <span aria-hidden="true" className="text-xl leading-none">×</span>
+                                    </button>
+                                )}
+                            </div>
                         )}
-                    </div>
-                )}
 
-                <div className="px-6 py-5 text-ink">{children}</div>
+                        <div className="px-6 py-5 text-ink">{children}</div>
 
-                {footer && (
-                    <div className="flex flex-wrap justify-end gap-3 border-t border-line px-6 py-4">
-                        {footer}
-                    </div>
+                        {footer && (
+                            <div className="flex flex-wrap justify-end gap-3 border-t border-line px-6 py-4">
+                                {footer}
+                            </div>
+                        )}
+                    </>
                 )}
             </div>
         </div>,

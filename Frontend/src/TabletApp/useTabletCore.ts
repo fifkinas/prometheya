@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import * as Sentry from '@sentry/react';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import type { ServerMessage, AppStep, Role } from '../types';
+import { ApiError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
+import type { ServerMessage, AppStep, Role, SyncShiftPayload } from '../types';
 import { get, set } from 'idb-keyval';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -27,6 +31,10 @@ export function useTabletCore() {
     // Стани робітника (Друк людей)
     const [workerId, setWorkerId] = usePersistentState<string>('tablet_workerId', '');
     const [workerFullName, setWorkerFullName] = usePersistentState<string>('tablet_workerFullName', '');
+    // Право друку, видане сервером разом із розблокуванням екрана. Зберігається
+    // поруч із workerId, щоб перезавантаження сторінки посеред вибору кількості
+    // не викидало працівника назад на QR-код.
+    const [printToken, setPrintToken] = usePersistentState<string>('tablet_printToken', '');
     const [role, setRole] = usePersistentState<Role>('tablet_role', null);
     const [amount, setAmount] = usePersistentState<string>('tablet_amount', '1');
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
@@ -62,6 +70,7 @@ export function useTabletCore() {
         setViewMode('main');
         setCurrentStep('QR_SCAN');
         setWorkerId('');
+        setPrintToken('');
         setRole(null);
         setAmount('1');
         setStartFrom('1');
@@ -114,7 +123,7 @@ export function useTabletCore() {
     useEffect(() => {
         const syncPendingShifts = async () => {
             try {
-                const queue: any[] = (await get('pending_shifts')) || [];
+                const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
                 console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
@@ -122,19 +131,26 @@ export function useTabletCore() {
 
                 for (const payload of queue) {
                     try {
-                        const res = await fetch('/api/v1/foreman/sync-shift', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(payload)
-                        });
-
-                        if (!res.ok) {
-                            remainingQueue.push(payload);
-                        } else {
-                            console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
-                        }
-                    } catch {
+                        await foremanApi.syncShift(payload);
+                        console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
+                    } catch (error) {
+                        // Anything that fails goes back in the queue, including
+                        // a 403 or a 409 that will fail again on every retry.
+                        // A jammed queue is bad; silently discarding a whole
+                        // shift of attendance and output — which is what feeds
+                        // payroll — is worse. So the report is kept and the
+                        // reason is reported instead of swallowed, which is
+                        // what the bare `catch` used to do.
                         remainingQueue.push(payload);
+
+                        const reason = error instanceof ApiError
+                            ? `${error.status}: ${error.message}`
+                            : String(error);
+                        console.error('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Звіт не прийнято, лишається в черзі:', reason);
+
+                        if (error instanceof ApiError && error.status !== 401) {
+                            Sentry.captureException(error, { extra: { queueLength: queue.length } });
+                        }
                     }
                 }
 
@@ -196,6 +212,7 @@ export function useTabletCore() {
                         vibrate([100, 50, 100]);
                         setWorkerId(data.worker_id);
                         setWorkerFullName(data.worker_full_name);
+                        setPrintToken(data.print_token || '');
                         setTodayPrints(data.today_prints || {}); // 🔥 Зберігаємо статистику з бекенду
                         setCurrentStep('ROLE_SELECT');
                         break;
@@ -270,7 +287,8 @@ export function useTabletCore() {
             worker_id: workerId,
             role: role,
             amount: parseInt(amount, 10) || 1,
-            start_from: parseInt(startFrom, 10) || 1
+            start_from: parseInt(startFrom, 10) || 1,
+            print_token: printToken
         }));
     };
 
@@ -279,28 +297,29 @@ export function useTabletCore() {
         setCurrentStep('PRINTING');
         setStatusMessage('Відправка на принтер батарей...');
         try {
-            const res = await fetch('/api/v1/print/battery', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    battery_type: batteryType,
-                    date_str: `${selectedMonth}.${selectedYear}`,
-                    amount: parseInt(batteryAmount, 10) || 1
-                })
-            });
-            const data = await res.json();
-            if (res.ok) {
-                setCurrentStep('RESULT');
-                setStatusMessage('Готово!');
-                setTimeout(resetToStart, 3000);
-            } else {
-                setCurrentStep('RESULT');
-                setStatusMessage(`Помилка: ${data.detail || 'Помилка'}`);
-                setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('battery'); }, 3000);
-            }
-        } catch {
+            // Друк батарей вимагає сесії керівництва — cookie йде разом із
+            // запитом через спільний клієнт. Раніше маршрут був відкритий,
+            // і будь-хто в цеховій мережі міг запустити чергу на тисячу етикеток.
+            await staffApi.printBatteryLabels(
+                batteryType,
+                `${selectedMonth}.${selectedYear}`,
+                parseInt(batteryAmount, 10) || 1,
+            );
             setCurrentStep('RESULT');
-            setStatusMessage('Помилка сервера');
+            setStatusMessage('Готово!');
+            setTimeout(resetToStart, 3000);
+        } catch (error) {
+            setCurrentStep('RESULT');
+
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+                // Найчастіша причина відмови — на планшеті просто ніхто не
+                // увійшов. Ведемо людину до входу замість сухого «Помилка 401».
+                setStatusMessage('Потрібен вхід бригадира');
+                setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('foreman_login'); }, 2500);
+                return;
+            }
+
+            setStatusMessage(`Помилка: ${error instanceof Error ? error.message : 'Помилка сервера'}`);
             setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('battery'); }, 3000);
         }
     };

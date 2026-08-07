@@ -2,13 +2,22 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { WorkerInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
-import { useForemanStore } from '@/store/useForemanStore';
+import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
 // Импорты вкладок и модалок
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
+import PrintPanel from '@/features/staff/PrintPanel';
+import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+
+const TABS: { id: ForemanStep; label: string }[] = [
+    { id: 'ATTENDANCE', label: '📋 Явка' },
+    { id: 'WORK_LOGS', label: '⚙️ Виробіток' },
+    { id: 'PRINT', label: '🖨 Друк' },
+    { id: 'STAFF', label: '➕ Штат' },
+];
 
 export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCode: string, onLogout: () => void }) {
     const navigate = useNavigate();
@@ -26,7 +35,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
     };
 
     return (
-        <div className="flex justify-center w-full min-h-screen bg-black font-sans overflow-x-hidden pb-12 sm:pb-24">
+        <div className="flex justify-center w-full min-h-screen bg-canvas font-sans overflow-x-hidden pb-12 sm:pb-24">
             {/* Уменьшили ширину контейнера и внутренние отступы для компактности */}
             <div className="w-full max-w-[900px] px-3 sm:px-6 pt-4 sm:pt-6 flex flex-col gap-4 animate-fade-in box-border">
 
@@ -45,19 +54,19 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
 
                 {/* Шапка дашборда (Минимализм Apple) */}
                 <div className="flex justify-between items-center mb-1">
-                    <h1 className="text-[22px] sm:text-2xl m-0 text-white/90 font-semibold tracking-tight">
+                    <h1 className="text-[22px] sm:text-2xl m-0 text-ink font-semibold tracking-tight">
                         Панель бригадира
                     </h1>
                     <div className="flex gap-2">
                         <button
                             onClick={() => navigate('/director')}
-                            className="px-3.5 py-1.5 bg-[#eab308]/15 text-[#eab308] border border-[#eab308]/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-[#eab308]/25 cursor-pointer"
+                            className="px-3.5 py-1.5 bg-accent/15 text-accent-text border border-accent/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-accent/25 cursor-pointer"
                         >
                             Адмін
                         </button>
                         <button
                             onClick={onLogout}
-                            className="px-3.5 py-1.5 bg-[#ff3b30]/15 text-[#ff3b30] border border-[#ff3b30]/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-[#ff3b30]/25 cursor-pointer"
+                            className="px-3.5 py-1.5 bg-danger/15 text-danger border border-danger/30 rounded-full text-[11px] font-bold uppercase tracking-wider transition-colors hover:bg-danger/25 cursor-pointer"
                         >
                             Вийти
                         </button>
@@ -66,29 +75,35 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
 
                 {/* Акцентная кнопка сохранения */}
                 <button
-                    className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-[#ff3b30] text-white' : 'bg-[#34c759] text-black hover:bg-[#28a745]'}`}
+                    className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
                     {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : '💾 Зберегти зміну'}
                 </button>
 
                 {/* Переключатель вкладок (iOS Segmented Control) */}
-                <div className="flex bg-[#1c1c1e] rounded-[16px] p-1 border border-white/5 shadow-inner mt-1">
-                    <button
-                        onClick={() => setForemanStep('ATTENDANCE')}
-                        className={`flex-1 h-[40px] text-[13px] font-semibold rounded-[12px] transition-all border-none cursor-pointer ${foremanStep === 'ATTENDANCE' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-[#a1a1aa]'}`}
-                    >
-                        📋 Явка
-                    </button>
-                    <button
-                        onClick={() => setForemanStep('WORK_LOGS')}
-                        className={`flex-1 h-[40px] text-[13px] font-semibold rounded-[12px] transition-all border-none cursor-pointer ${foremanStep === 'WORK_LOGS' ? 'bg-[#2c2c2e] text-white shadow-sm' : 'bg-transparent text-[#8e8e93] hover:text-[#a1a1aa]'}`}
-                    >
-                        ⚙️ Виробіток
-                    </button>
+                <div role="tablist" aria-label="Розділи панелі" className="flex bg-surface rounded-[16px] p-1 border border-line shadow-inner mt-1">
+                    {TABS.map((tab) => (
+                        <button
+                            key={tab.id}
+                            role="tab"
+                            id={`foreman-tab-${tab.id}`}
+                            aria-selected={foremanStep === tab.id}
+                            aria-controls={`foreman-panel-${tab.id}`}
+                            onClick={() => setForemanStep(tab.id)}
+                            className={`flex-1 h-[40px] text-[13px] font-semibold rounded-[12px] transition-all border-none cursor-pointer ${foremanStep === tab.id ? 'bg-surface-raised text-ink shadow-sm' : 'bg-transparent text-ink-muted hover:text-ink'}`}
+                        >
+                            {tab.label}
+                        </button>
+                    ))}
                 </div>
 
-                <div className="flex-grow flex flex-col w-full mt-2">
+                <div
+                    id={`foreman-panel-${foremanStep}`}
+                    role="tabpanel"
+                    aria-labelledby={`foreman-tab-${foremanStep}`}
+                    className="flex-grow flex flex-col w-full mt-2"
+                >
                     {foremanStep === 'ATTENDANCE' && (
                         <AttendanceTab
                             attendance={state.attendance}
@@ -99,13 +114,15 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                             handleHoursBlur={actions.handleHoursBlur}
                             handleMinutesChange={actions.handleMinutesChange}
                             deleteWorker={actions.deleteWorker}
-                            onRequireAbsenceReason={(worker: any) => {
+                            onRequireAbsenceReason={(worker: WorkerInfo) => {
                                 setSelectedWorkerForAbsence(worker);
                                 setAbsenceModalOpen(true);
                             }}
                         />
                     )}
                     {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
+                    {foremanStep === 'PRINT' && <PrintPanel foremanCode={foremanCode} />}
+                    {foremanStep === 'STAFF' && <RegisterWorkerPanel />}
                 </div>
             </div>
         </div>

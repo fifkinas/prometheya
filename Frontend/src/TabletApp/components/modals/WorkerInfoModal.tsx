@@ -1,5 +1,4 @@
-import { createPortal } from 'react-dom';
-import { Button } from '@/components/ui/Button';
+import { Button, Modal, useConfirm } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
 
@@ -10,31 +9,39 @@ interface WorkerInfoModalProps {
 }
 
 export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInfoModalProps) {
+    const confirm = useConfirm();
     if (!worker) return null;
 
-    return createPortal(
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[999999] flex justify-center items-center p-4" onClick={onClose}>
-            <div className="bg-[#1c1c1e] p-6 sm:p-8 rounded-[24px] w-full max-w-[360px] border border-[#2c2c2e] text-center shadow-2xl animate-fade-in" onClick={e => e.stopPropagation()}>
-                <div className="text-6xl mb-4">👤</div>
-                <h2 className="text-white mb-2 text-xl font-black tracking-wide">{worker.full_name}</h2>
-                <p className="text-[#eab308] text-sm mb-1 font-bold uppercase tracking-widest">{getWorkerSpec(worker)}</p>
-                <p className="text-[#8e8e93] text-sm mb-8 font-medium">ID: {worker.unique_code}</p>
+    return (
+        <Modal isOpen={!!worker} onClose={onClose} size="sm" className="max-w-[360px]">
+            <div className="text-center">
+                <div className="mb-4 text-6xl" aria-hidden="true">👤</div>
+                <h2 className="mb-2 text-xl font-black tracking-wide text-ink">{worker.full_name}</h2>
+                <p className="mb-1 text-sm font-bold uppercase tracking-widest text-accent-text">{getWorkerSpec(worker)}</p>
+                <p className="mb-8 text-sm font-medium text-ink-muted">ID: {worker.unique_code}</p>
 
                 <div className="flex flex-col gap-3">
-                    <Button variant="secondary" size="lg" onClick={onClose} className="w-full border-transparent bg-[#2c2c2e] hover:bg-[#3a3a3c]">
+                    <Button variant="secondary" size="lg" onClick={onClose} className="w-full border-transparent bg-surface-raised hover:bg-line-strong">
                         ЗАКРИТИ
                     </Button>
                     <Button
                         variant="danger"
                         size="lg"
-                        onClick={() => { if(window.confirm(`Видалити працівника ${worker.full_name}?`)) { onDelete(worker.id); } }}
-                        className="w-full !bg-red-500/10 !text-red-500 border-transparent hover:!bg-red-500/20"
+                        onClick={async () => {
+                            const ok = await confirm({
+                                title: `Видалити ${worker.full_name}?`,
+                                message: 'Разом із працівником зникнуть його явка, виробіток і журнал друку. Дію не можна скасувати.',
+                                confirmLabel: 'Видалити',
+                                danger: true,
+                            });
+                            if (ok) onDelete(worker.id);
+                        }}
+                        className="w-full border-transparent !bg-danger/15 !text-danger hover:!bg-danger/15"
                     >
                         ВИДАЛИТИ ПРАЦІВНИКА
                     </Button>
                 </div>
             </div>
-        </div>,
-        document.body
+        </Modal>
     );
 }

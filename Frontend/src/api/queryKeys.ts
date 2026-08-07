@@ -1,0 +1,59 @@
+/**
+ * Every React Query cache key, in one place.
+ *
+ * Keys used to be written as literal arrays wherever they were needed — both
+ * where a query was defined and, separately, in each `invalidateQueries` call
+ * that had to refresh it. `['foreman', 'workers']` appeared in three files and
+ * `['foreman', 'shift', 'current']` in two, so renaming one meant finding all
+ * of them; miss one and the screen silently stops refreshing after a save,
+ * which is invisible in review and obvious only to the foreman staring at a
+ * stale list.
+ *
+ * The literals live here, and `as const` keeps them exact so TypeScript still
+ * distinguishes one key from another.
+ */
+
+export const authKeys = {
+    session: (sessionId: string) => ['auth', 'session', sessionId] as const,
+};
+
+export const foremanKeys = {
+    all: ['foreman'] as const,
+    session: () => ['foreman', 'session'] as const,
+    workers: () => ['foreman', 'workers'] as const,
+    currentShift: () => ['foreman', 'shift', 'current'] as const,
+    readonlyShift: (shiftId: string | number) => ['foreman', 'shift', 'readonly', shiftId] as const,
+    activeBatteries: () => ['foreman', 'batteries', 'active'] as const,
+};
+
+export const staffKeys = {
+    /** The full roster — shared by the mobile admin panel and both warehouse screens. */
+    roster: () => ['staff', 'roster'] as const,
+    specializations: () => ['staff', 'specializations'] as const,
+};
+
+export const directorKeys = {
+    /**
+     * Everything on the director's screens, for prefix invalidation.
+     *
+     * The dashboard key used to be `['director_dashboard', date]` — a separate
+     * namespace — so `invalidateQueries({ queryKey: ['director'] })` after
+     * registering a worker matched the battery list and the audit log but not
+     * the dashboard, which is the one screen that had to change. It now sits
+     * under the same prefix as the rest.
+     */
+    all: ['director'] as const,
+    dashboard: (attDate: string) => ['director', 'dashboard', attDate] as const,
+    actionLogs: () => ['director', 'action-logs'] as const,
+    batteries: () => ['director', 'batteries'] as const,
+    materials: () => ['director', 'materials'] as const,
+};
+
+export const publicKeys = {
+    leaderboard: () => ['tv', 'leaderboard'] as const,
+    liveShifts: () => ['tv', 'live_shifts'] as const,
+};
+
+export const statsKeys = {
+    worker: (workerCode: string) => ['stats', 'worker', workerCode] as const,
+};

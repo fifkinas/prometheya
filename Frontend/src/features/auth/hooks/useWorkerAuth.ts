@@ -3,8 +3,10 @@ import { useEffect } from 'react';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useToast } from '@/components/ui';
 
 export function useWorkerAuth(sessionId: string | null) {
+    const toast = useToast();
     const setAuthData = useAuthStore(state => state.setAuthData);
     const clearAuth = useAuthStore(state => state.clearAuth);
     const { workerCode, workerName, role } = useAuthStore();
@@ -42,12 +44,13 @@ export function useWorkerAuth(sessionId: string | null) {
                             hasTg: data.has_tg
                         });
                     } else {
-                        alert(data.detail || data.message || 'Співробітника не знайдено');
+                        toast.error(data.detail || data.message || 'Співробітника не знайдено');
                     }
                 },
-                // 🔥 ФІКС: Тепер UI не буде "зависати" при невірному номері!
-                onError: (error: any) => {
-                    alert(`❌ Помилка входу: ${error.message || 'Сервер не відповідає'}`);
+                // alert() блокував увесь застосунок до натискання «ОК» і не
+                // піддавався ні оформленню, ні клавіатурі. Тепер — тости.
+                onError: (error: Error) => {
+                    toast.error(error.message || 'Сервер не відповідає', 6000);
                 }
             }
         );
@@ -66,12 +69,11 @@ export function useWorkerAuth(sessionId: string | null) {
                             hasTg: data.has_tg
                         });
                     } else {
-                        alert(`❌ ${data.detail || data.message || 'Помилка сервера'}`);
+                        toast.error(data.detail || data.message || 'Помилка сервера');
                     }
                 },
-                // 🔥 ФІКС: Виводимо помилку валідації реєстрації
-                onError: (error: any) => {
-                    alert(`❌ Помилка реєстрації: ${error.message || 'Сервер не відповідає'}`);
+                onError: (error: Error) => {
+                    toast.error(error.message || 'Сервер не відповідає', 6000);
                 }
             }
         );

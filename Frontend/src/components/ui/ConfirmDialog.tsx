@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from './Button';
 import { Modal } from './Modal';
@@ -31,8 +31,12 @@ interface PendingState extends ConfirmOptions {
  */
 export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [pending, setPending] = useState<PendingState | null>(null);
+    // Тримаємо копію в ref, щоб `settle` не перестворювався на кожну зміну
+    // стану. Запис — в ефекті: правити ref під час рендера не можна.
     const pendingRef = useRef<PendingState | null>(null);
-    pendingRef.current = pending;
+    useEffect(() => {
+        pendingRef.current = pending;
+    }, [pending]);
 
     const confirm = useCallback<ConfirmFn>((options) => {
         return new Promise<boolean>((resolve) => {
@@ -80,6 +84,10 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 };
 
+// ConfirmProvider і його хук свідомо лежать в одному файлі: розділяти провайдер
+// і хук — це два файли на кожен примітив заради лише fast refresh
+// у режимі розробки.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useConfirm(): ConfirmFn {
     const ctx = useContext(ConfirmContext);
     if (!ctx) {

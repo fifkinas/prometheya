@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { foremanApi } from '@/api/foreman.api';
-import type { TaskType } from '@/types';
+import type { SyncShiftPayload, TaskType } from '@/types';
+import { foremanKeys } from '@/api/queryKeys';
 
 export const useUpdateAttendanceMutation = () => {
     return useMutation({
@@ -15,7 +16,7 @@ export const useAddWorkLogMutation = () => {
         mutationFn: ({ shiftId, workerId, orderId, taskType, amount, timePeriod }: { shiftId: number, workerId: number, orderId: number | null, taskType: TaskType, amount: number, timePeriod: string }) =>
             foremanApi.addWorkLog(shiftId, workerId, orderId, taskType, amount, timePeriod),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['foreman', 'shift', 'current'] });
+            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -25,7 +26,7 @@ export const useDeleteWorkLogMutation = () => {
     return useMutation({
         mutationFn: (logId: number) => foremanApi.deleteWorkLog(logId),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['foreman', 'shift', 'current'] });
+            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -34,10 +35,10 @@ export const useDeleteWorkLogMutation = () => {
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (payload: any) => foremanApi.syncShift(payload),
+        mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
             // При успешном закрытии автоматически обновляем статус смены в UI
-            queryClient.invalidateQueries({ queryKey: ['foreman', 'shift', 'current'] });
+            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -49,7 +50,7 @@ export const useDeleteWorkerMutation = () => {
         mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId),
         onSuccess: () => {
             // Автоматически обновляем список сотрудников
-            queryClient.invalidateQueries({ queryKey: ['foreman', 'workers'] });
+            queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
         }
     });
 };

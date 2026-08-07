@@ -145,7 +145,23 @@
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Сірий прямокутник під пальцем на планшеті виглядає як збій. */
+    -webkit-tap-highlight-color: transparent;
+    /* Смуга прокрутки завжди на місці: інакше вміст стрибає вбік щоразу,
+       коли сторінка стає трохи довшою за екран. */
+    overflow-y: scroll;
+    overflow-x: hidden;
   }
+
+  /* Перенесено з видаленого TabletApp.scss — там ці правила були
+     глобальними разом із блоком :root, який ламав світлу тему. */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--p-canvas); }
+  ::-webkit-scrollbar-thumb {
+    background: var(--p-line-strong);
+    border-radius: 10px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--p-accent); }
 
   /* Плавний перехід при перемиканні теми — але лише для кольорів,
      інакше «попливе» кожна анімація в застосунку. */
@@ -188,10 +204,9 @@
    УТИЛІТИ
    ========================================= */
 @layer utilities {
-  .modal-overlay {
-    @apply fixed inset-0 z-[999999] flex items-center justify-center p-5 backdrop-blur-sm;
-    background-color: var(--p-overlay);
-  }
+  /* .modal-overlay тут більше немає: підкладка живе в components/ui/Modal.tsx.
+     Клас був оголошений і тут, і в DirectorDashboard.scss (з !important),
+     через що вигляд вікна залежав від того, з якого екрана його відкрили. */
 
   .full-screen-loader {
     @apply flex min-h-screen flex-col items-center justify-center bg-canvas;
@@ -199,6 +214,17 @@
 
   .loader-spinner {
     @apply mb-5 animate-spin text-6xl;
+  }
+
+  /* Використовується у 5 місцях (списки змін, фільтри, історія виробітку)
+     і приходило з плагіна, якого в проєкті немає — смуга прокрутки
+     лишалася видимою всупереч задуму. */
+  .scrollbar-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
   }
 }
 

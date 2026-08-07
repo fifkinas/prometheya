@@ -1,0 +1,196 @@
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+
+import { Button, Card, Input, Select, useToast } from '@/components/ui';
+import { staffApi, type PrintRole } from '@/api/staff.api';
+import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
+import type { WorkerInfo } from '@/types';
+
+/**
+ * Label printing from a management dashboard.
+ *
+ * Both printers were previously reachable only from the wall kiosk: worker
+ * labels required the worker to scan the QR themselves, and battery labels
+ * broke outright once /print/battery started demanding a session, since the
+ * kiosk's battery screen is anonymous. A foreman with a signed-in session can
+ * do both from here.
+ */
+
+const ROLES: { value: PrintRole; label: string }[] = [
+    { value: 'solderer', label: 'Пайщик' },
+    { value: 'welder', label: 'Зварщик' },
+];
+
+const BATTERY_TYPES = ['6s3p', '3s9p'];
+
+const clampAmount = (raw: string): number => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return 1;
+    return Math.min(1000, Math.max(1, parseInt(digits, 10)));
+};
+
+export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
+    const toast = useToast();
+    const { data: workers = [] } = useWorkersQuery(foremanCode);
+
+    // --- Worker labels ---
+    const [targetCode, setTargetCode] = useState('');
+    const [role, setRole] = useState<PrintRole>('solderer');
+    const [amount, setAmount] = useState('1');
+    const [startFrom, setStartFrom] = useState('1');
+    const [targetError, setTargetError] = useState<string | null>(null);
+
+    // --- Battery labels ---
+    const now = new Date();
+    const [batteryType, setBatteryType] = useState(BATTERY_TYPES[0]);
+    const [month, setMonth] = useState(String(now.getMonth() + 1).padStart(2, '0'));
+    const [year, setYear] = useState(String(now.getFullYear()));
+    const [batteryAmount, setBatteryAmount] = useState('1');
+
+    const workerOptions = useMemo(
+        () =>
+            (Array.isArray(workers) ? workers : [])
+                .filter((w: WorkerInfo) => w && !w.is_hidden && w.unique_code)
+                .sort((a: WorkerInfo, b: WorkerInfo) =>
+                    (a.full_name || '').localeCompare(b.full_name || ''),
+                )
+                .map((w: WorkerInfo) => ({
+                    value: w.unique_code,
+                    label: `${w.full_name} — № ${w.unique_code}`,
+                })),
+        [workers],
+    );
+
+    const workerPrintMut = useMutation({
+        mutationFn: () => staffApi.printWorkerLabels(targetCode, role, clampAmount(amount), clampAmount(startFrom)),
+        onSuccess: (res) => toast.success(res.message || 'Відправлено на принтер'),
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const batteryPrintMut = useMutation({
+        mutationFn: () => staffApi.printBatteryLabels(batteryType, `${month}.${year}`, clampAmount(batteryAmount)),
+        onSuccess: (res) => toast.success(res.message || 'Черга батарей запущена'),
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const submitWorker = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!targetCode) {
+            setTargetError('Оберіть працівника');
+            return;
+        }
+        setTargetError(null);
+        workerPrintMut.mutate();
+    };
+
+    const submitBattery = (e: React.FormEvent) => {
+        e.preventDefault();
+        batteryPrintMut.mutate();
+    };
+
+    return (
+        <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
+            <Card padding="lg">
+                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Етикетки працівника</h2>
+                <p className="mb-5 text-sm text-ink-muted">
+                    Друк за працівника — без сканування QR-коду на планшеті.
+                </p>
+
+                <form onSubmit={submitWorker} className="flex flex-col gap-4">
+                    <Select
+                        label="Працівник"
+                        placeholder="Оберіть працівника"
+                        value={targetCode}
+                        onChange={(e) => {
+                            setTargetCode(e.target.value);
+                            setTargetError(null);
+                        }}
+                        options={workerOptions}
+                        error={targetError || undefined}
+                    />
+
+                    <Select
+                        label="Роль"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value as PrintRole)}
+                        options={ROLES}
+                    />
+
+                    <div className="flex gap-3">
+                        <Input
+                            label="Кількість"
+                            type="tel"
+                            inputMode="numeric"
+                            value={amount}
+                            onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+                            onBlur={() => setAmount(String(clampAmount(amount)))}
+                            hint="1–1000"
+                        />
+                        <Input
+                            label="Почати з №"
+                            type="tel"
+                            inputMode="numeric"
+                            value={startFrom}
+                            onChange={(e) => setStartFrom(e.target.value.replace(/\D/g, ''))}
+                            onBlur={() => setStartFrom(String(clampAmount(startFrom)))}
+                            hint="Наскрізна нумерація"
+                        />
+                    </div>
+
+                    <Button type="submit" size="lg" isLoading={workerPrintMut.isPending}>
+                        Друкувати етикетки
+                    </Button>
+                </form>
+            </Card>
+
+            <Card padding="lg">
+                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Етикетки батарей</h2>
+                <p className="mb-5 text-sm text-ink-muted">Окремий принтер, окрема черга.</p>
+
+                <form onSubmit={submitBattery} className="flex flex-col gap-4">
+                    <Select
+                        label="Тип батареї"
+                        value={batteryType}
+                        onChange={(e) => setBatteryType(e.target.value)}
+                        options={BATTERY_TYPES.map((t) => ({ value: t, label: t.toUpperCase() }))}
+                    />
+
+                    <div className="flex gap-3">
+                        <Select
+                            label="Місяць"
+                            value={month}
+                            onChange={(e) => setMonth(e.target.value)}
+                            options={Array.from({ length: 12 }, (_, i) => {
+                                const m = String(i + 1).padStart(2, '0');
+                                return { value: m, label: m };
+                            })}
+                        />
+                        <Select
+                            label="Рік"
+                            value={year}
+                            onChange={(e) => setYear(e.target.value)}
+                            options={Array.from({ length: 6 }, (_, i) => {
+                                const y = String(now.getFullYear() - 1 + i);
+                                return { value: y, label: y };
+                            })}
+                        />
+                    </div>
+
+                    <Input
+                        label="Кількість"
+                        type="tel"
+                        inputMode="numeric"
+                        value={batteryAmount}
+                        onChange={(e) => setBatteryAmount(e.target.value.replace(/\D/g, ''))}
+                        onBlur={() => setBatteryAmount(String(clampAmount(batteryAmount)))}
+                        hint="1–1000"
+                    />
+
+                    <Button type="submit" size="lg" variant="secondary" isLoading={batteryPrintMut.isPending}>
+                        Друкувати батареї
+                    </Button>
+                </form>
+            </Card>
+        </div>
+    );
+}
