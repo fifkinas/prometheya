@@ -19,14 +19,19 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Пароль керівництва (bcrypt). У робітників лишається порожнім —
-    # вони входять лише через QR-код планшета.
-    op.add_column('workers', sa.Column('password_hash', sa.String(), nullable=True))
+    # Management password (bcrypt). Stays empty for workers — they only ever
+    # sign in by scanning the tablet's QR code.
+    #
+    # IF NOT EXISTS on purpose: the production schema was built by create_all()
+    # and has drifted from the models over the years, so a column may already
+    # be there. A bare ADD COLUMN aborts the whole deployment in that case.
+    op.execute("ALTER TABLE workers ADD COLUMN IF NOT EXISTS password_hash VARCHAR")
 
-    # ВАЖЛИВО: спершу заповнюємо наявні NULL, інакше SET NOT NULL впаде
-    # на бойовій базі — колонку is_hidden додавали пізніше за таблицю,
-    # тому в старих записів вона порожня. Саме ці NULL і ховали бригадирів
-    # з панелі директора (у SQL `NULL = false` дає NULL, а не TRUE).
+    # IMPORTANT: backfill the existing NULLs first, otherwise SET NOT NULL
+    # fails on the production database — is_hidden was added after the table,
+    # so older rows have no value. Those NULLs are exactly what hid the
+    # foremen from the director's panel (`NULL = false` is NULL in SQL,
+    # not TRUE).
     op.execute("UPDATE workers SET is_hidden = false WHERE is_hidden IS NULL")
 
     op.alter_column(

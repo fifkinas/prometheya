@@ -32,6 +32,32 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _drop_foreign_keys_on(conn, table: str, column: str) -> list[str]:
+    """
+    Drop every foreign key defined on table(column), whatever it is named.
+
+    Dropping by hardcoded name is not enough here: the production schema was
+    created by create_all() and drifted from the models over the years, so a
+    constraint may exist under a name this migration never chose. Returns the
+    names that were dropped, so the migration log says what it touched.
+    """
+    names = conn.execute(sa.text("""
+        SELECT tc.constraint_name
+        FROM information_schema.table_constraints AS tc
+        JOIN information_schema.key_column_usage AS kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema = kcu.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY'
+          AND tc.table_name = :table
+          AND kcu.column_name = :column
+    """), {"table": table, "column": column}).scalars().all()
+
+    for name in names:
+        conn.execute(sa.text(f'ALTER TABLE {table} DROP CONSTRAINT "{name}"'))
+
+    return list(names)
+
+
 def upgrade() -> None:
     conn = op.get_bind()
 
@@ -62,39 +88,37 @@ def upgrade() -> None:
     print(f"[MIGRATION] work_logs.worker_id: осиротілих записів виробітку — {workers_fixed}")
 
     # ------------------------------------------------------------------
-    # 2. Обмеження.
+    # 2. Constraints.
     # ------------------------------------------------------------------
+    # We never assume which constraints a database already has.
+    #
+    # The production schema was originally built by create_all() from whatever
+    # models.py looked like at the time, and it drifted from the models since:
+    # work_logs.worker_id carried a foreign key in the database long after the
+    # model had dropped it. A plain create_foreign_key() therefore died with
+    # DuplicateObject and took the whole deployment down with it.
+    #
+    # So: find and drop every foreign key on the target column, whatever it is
+    # named, and only then create ours.
 
-    op.drop_constraint('work_logs_shift_id_fkey', 'work_logs', type_='foreignkey')
-    op.create_foreign_key(
-        'work_logs_shift_id_fkey', 'work_logs', 'shifts',
-        ['shift_id'], ['id'], ondelete='CASCADE',
-    )
+    for table, column, target, target_column, ondelete in (
+        ('work_logs', 'shift_id', 'shifts', 'id', 'CASCADE'),
+        ('work_logs', 'worker_id', 'workers', 'id', 'SET NULL'),
+        ('work_logs', 'order_id', 'production_orders', 'id', 'SET NULL'),
+        # Stock movements are a financial record: RESTRICT keeps a material
+        # with transactions from quietly disappearing.
+        ('material_transactions', 'material_id', 'materials', 'id', 'RESTRICT'),
+        # A spec without its material is meaningless, so let it go along.
+        ('battery_specs', 'material_id', 'materials', 'id', 'CASCADE'),
+    ):
+        dropped = _drop_foreign_keys_on(conn, table, column)
+        if dropped:
+            print(f"[MIGRATION] {table}.{column}: dropped old constraints — {', '.join(dropped)}")
 
-    op.create_foreign_key(
-        'work_logs_worker_id_fkey', 'work_logs', 'workers',
-        ['worker_id'], ['id'], ondelete='SET NULL',
-    )
-
-    op.create_foreign_key(
-        'work_logs_order_id_fkey', 'work_logs', 'production_orders',
-        ['order_id'], ['id'], ondelete='SET NULL',
-    )
-
-    # Склад: рух матеріалів — фінансовий документ, тому RESTRICT.
-    # Матеріал з проводками просто так не видалиться.
-    op.drop_constraint('material_transactions_material_id_fkey', 'material_transactions', type_='foreignkey')
-    op.create_foreign_key(
-        'material_transactions_material_id_fkey', 'material_transactions', 'materials',
-        ['material_id'], ['id'], ondelete='RESTRICT',
-    )
-
-    # Специфікація без матеріалу безглузда — хай зникає разом з ним.
-    op.drop_constraint('battery_specs_material_id_fkey', 'battery_specs', type_='foreignkey')
-    op.create_foreign_key(
-        'battery_specs_material_id_fkey', 'battery_specs', 'materials',
-        ['material_id'], ['id'], ondelete='CASCADE',
-    )
+        op.create_foreign_key(
+            f'{table}_{column}_fkey', table, target,
+            [column], [target_column], ondelete=ondelete,
+        )
 
 
 def downgrade() -> None:

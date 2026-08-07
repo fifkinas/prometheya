@@ -9,7 +9,31 @@ Prometheya ERP — a shop-floor production management system for a battery manuf
 - `Backend/` — FastAPI + async SQLAlchemy 2.0 + PostgreSQL + Redis, plus a separate Telegram bot process (`auth_bot.py`).
 - `Frontend/` — React 19 + TypeScript + Vite, served by nginx in production.
 
-Code comments, log messages, and all UI strings are Ukrainian (some older Russian). Keep new user-facing text Ukrainian.
+## Language policy — read this before writing a single line
+
+Two languages, split by audience. Getting this wrong is a real bug, not a style nit: the people using this system are Ukrainian factory workers.
+
+**English** — everything only developers ever read:
+- code comments and docstrings
+- variable, function, class, file, and branch names
+- commit messages, PR descriptions, this file
+- migration docstrings
+- conversation with the user
+
+**Ukrainian — and only Ukrainian** — everything a human at the factory can see:
+- every UI string: buttons, labels, placeholders, headings, menus, tooltips
+- validation messages, toasts, confirmation dialogs, empty states
+- API error text in `HTTPException(detail=...)` — it is rendered straight to the user
+- Telegram bot messages
+- Excel report headers and sheet names (`Виробіток`, `Явка`, …)
+- printed label text
+- anything stored in the database that a person reads
+
+Not Russian. Older files still contain Russian comments and a few Russian UI strings — replace them with Ukrainian when you touch that code, don't add more.
+
+Rule of thumb: **if a worker, foreman, or director can see it, it is Ukrainian. Everything else is English.**
+
+Log messages are for developers, so English — but keep them greppable against the Ukrainian UI they describe.
 
 ## Commands
 
