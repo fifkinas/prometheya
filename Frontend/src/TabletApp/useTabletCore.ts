@@ -6,6 +6,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import type { ServerMessage, AppStep, Role, SyncShiftPayload } from '../types';
 import { get, set } from 'idb-keyval';
+import { applyKioskViewport, requestZoomReset } from './kioskViewport';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
@@ -92,6 +93,10 @@ export function useTabletCore() {
         setStatusMessage('');
         setBatteryAmount('1');
         setForemanCode('');
+        // The next worker starts at 1x. This is what replaced the zoom lock:
+        // whoever zoomed in is not forced to undo it, and the kiosk tidies up
+        // when it hands the screen over.
+        requestZoomReset();
         // Every dependency here is a useState setter, so listing them costs
         // nothing: their identity is stable and resetToStart keeps the identity
         // the WebSocket effect below depends on.
@@ -100,35 +105,9 @@ export function useTabletCore() {
         setAmount, setStartFrom, setBatteryAmount, setForemanCode,
     ]);
 
-    // Viewport setup -- FOR THE KIOSK ONLY.
-    // Disabling zoom here is deliberate and local: the wall tablet is shared, and an
-    // accidental pinch would leave it zoomed for the next worker with no obvious way
-    // back. On a phone and on a computer (index.html) zoom is allowed, as it
-    // should be.
-    useEffect(() => {
-        const viewportMeta = document.querySelector('meta[name="viewport"]');
-        const previousViewport = viewportMeta?.getAttribute('content') ?? null;
-        if (viewportMeta) viewportMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no');
-
-        const appleCapable = document.createElement('meta');
-        appleCapable.name = 'apple-mobile-web-app-capable';
-        appleCapable.content = 'yes';
-        document.head.appendChild(appleCapable);
-
-        const appleStatus = document.createElement('meta');
-        appleStatus.name = 'apple-mobile-web-app-status-bar-style';
-        appleStatus.content = 'black-translucent';
-        document.head.appendChild(appleStatus);
-
-        return () => {
-            // Restore exactly what index.html had rather than our own version:
-            // otherwise, after leaving the kiosk, zoom would stay disabled on
-            // every other screen too.
-            if (viewportMeta && previousViewport) viewportMeta.setAttribute('content', previousViewport);
-            document.head.removeChild(appleCapable);
-            document.head.removeChild(appleStatus);
-        };
-    }, []);
+    // Viewport and PWA meta tags for the kiosk. Zoom is deliberately NOT locked
+    // any more -- see kioskViewport.ts for why the lock was the wrong trade.
+    useEffect(applyKioskViewport, []);
 
     // Offline synchronisation
     useEffect(() => {
