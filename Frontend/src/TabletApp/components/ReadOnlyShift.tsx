@@ -108,9 +108,9 @@ export default function ReadOnlyShift() {
         <div className="min-h-screen bg-canvas p-5 w-full flex justify-center font-sans">
             <div className="w-full max-w-[600px] flex flex-col animate-fade-in">
 
-                {/* МОДАЛКА СКАРГИ — шторка знизу: працівник читає звіт із
-                    телефона однією рукою, і верх екрана великим пальцем
-                    не дістати. */}
+                {/* COMPLAINT DIALOG -- a bottom sheet: a worker reads the report on
+                    a phone one-handed, and the top of the screen is out of thumb
+                    reach. */}
                 <Modal
                     isOpen={showComplaint}
                     onClose={() => setShowComplaint(false)}
@@ -157,7 +157,7 @@ export default function ReadOnlyShift() {
                     </div>
                 </Modal>
 
-                {/* ШАПКА */}
+                {/* HEADER */}
                 <div className="flex justify-between items-center mb-6">
                     <h1 className="text-3xl font-black text-ink m-0 tracking-tight">ЗВІТ #{shiftId}</h1>
                     <button className="bg-transparent border-none text-ink-muted text-sm font-bold cursor-pointer hover:text-ink transition-colors uppercase tracking-wider" onClick={handleClose}>
@@ -165,7 +165,7 @@ export default function ReadOnlyShift() {
                     </button>
                 </div>
 
-                {/* ІНФО ПРО АВТОРА */}
+                {/* AUTHOR INFO */}
                 <div className="flex justify-between items-center bg-info/10 border border-info/30 p-5 rounded-[24px] mb-8">
                     <div className="flex flex-col gap-1">
                         <span className="text-[11px] text-info uppercase font-black tracking-widest">Автор звіту</span>
@@ -182,7 +182,7 @@ export default function ReadOnlyShift() {
                     </button>
                 </div>
 
-                {/* ЯВКА */}
+                {/* ATTENDANCE */}
                 <div className="w-full mb-8">
                     <h2 className="text-ink-muted border-b border-surface-hover pb-3 text-sm font-black uppercase tracking-widest">📋 Явка</h2>
                     <div className="flex flex-col gap-3 mt-4">
@@ -200,7 +200,7 @@ export default function ReadOnlyShift() {
                     </div>
                 </div>
 
-                {/* ВИРОБІТОК */}
+                {/* OUTPUT */}
                 <div className="w-full pb-10">
                     <h2 className="text-ink-muted border-b border-surface-hover pb-3 text-sm font-black uppercase tracking-widest">⚙️ Виробіток</h2>
                     <div className="flex flex-col gap-3 mt-4">
@@ -210,10 +210,10 @@ export default function ReadOnlyShift() {
                             <div key={wl.id} className="flex justify-between items-center bg-surface p-4 sm:px-6 rounded-[20px] border-l-4 border-accent">
                                 <div className="flex flex-col">
                                     <span className="text-[17px] text-ink font-semibold tracking-tight">{wl.worker_name}</span>
-                                    {/* Був `wl.order_number` — поля з такою назвою бекенд не
-                                        віддає ніколи, тож тут місяцями стояло «Замовлення: undefined».
-                                        Панель бригадира не використовує замовлення взагалі
-                                        й веде облік по батареї. */}
+                                    {/* This was `wl.order_number` -- a field the backend never returns
+                                        under that name, so "Замовлення: undefined" sat here for months.
+                                        The foreman panel does not use orders at all and keeps its
+                                        records by battery. */}
                                     <span className="text-ink-muted text-[13px] mt-1 font-medium">Батарея: {wl.battery_name}</span>
                                 </div>
                                 <div className="text-right flex flex-col items-end">

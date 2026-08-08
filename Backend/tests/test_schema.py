@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Схема бази проти моделей.
+The database schema against the models.
 
-Міграції колись створювали таблицю `attendance`, а модель оголошувала
-`attendances`. Base.metadata.create_all тихо створював другу поруч, і
-мігрована стояла порожньою: дані йшли в одну таблицю, міграції — в іншу.
-Ще шести таблиць у міграціях не було взагалі.
+The migrations once created a table called `attendance` while the model
+declared `attendances`. Base.metadata.create_all quietly created the second one
+alongside, and the migrated one stood empty: the data went to one table and the
+migrations to the other. Six further tables were not in the migrations at all.
 """
 import pytest
 from sqlalchemy import inspect, text
@@ -15,8 +15,8 @@ from database.models import Base
 
 pytestmark = pytest.mark.db
 
-# Таблиця-двійник із зіпсованого baseline. Її поява означає, що хтось
-# повернув create_all або згенерував міграцію зі старих моделей.
+# The twin table from the broken baseline. Its reappearance means somebody has
+# brought back create_all or generated a migration from the old models.
 GHOST_TABLES = {"attendance"}
 
 
@@ -41,7 +41,7 @@ async def test_the_ghost_attendance_table_is_gone():
 
 
 async def test_alembic_is_stamped():
-    """Порожня alembic_version означає, що prestart.sh не відпрацював."""
+    """An empty alembic_version means prestart.sh did not run."""
     async with engine.connect() as conn:
         result = await conn.execute(text("SELECT version_num FROM alembic_version"))
         versions = [row[0] for row in result]
@@ -50,8 +50,8 @@ async def test_alembic_is_stamped():
 
 async def test_columns_the_application_writes_actually_exist():
     """
-    Колонки, яких колись бракувало в міграціях. Без них панель бригадира
-    падає не на старті, а в середині зміни — на першому ж записі.
+    Columns the migrations once lacked. Without them the foreman panel fails not at
+    startup but mid-shift, on the very first entry.
     """
     expected = {
         "workers": {"pin_code", "tg_chat_id", "hourly_rate", "is_hidden", "password_hash"},
@@ -71,12 +71,12 @@ async def test_columns_the_application_writes_actually_exist():
 
 async def test_worklog_rows_survive_worker_deletion_but_not_shift_deletion():
     """
-    Два різні ondelete, і плутати їх не можна.
+    Two different ondelete rules, and they must not be confused.
 
-    WorkLog.shift_id — CASCADE: без нього нічне прибирання старих змін
-    (cleanup_old_shifts) падало з ForeignKeyViolation щоночі.
-    WorkLog.worker_id — SET NULL: виробіток звільненого працівника має
-    лишитися у звітах, за нього нараховували зарплату.
+    WorkLog.shift_id -- CASCADE: without it the nightly cleanup of old shifts
+    (cleanup_old_shifts) died with a ForeignKeyViolation every night.
+    WorkLog.worker_id -- SET NULL: a departed worker's output has to stay in the
+    reports, because they were paid for it.
     """
     async with engine.connect() as conn:
         fks = await conn.run_sync(lambda sync: inspect(sync).get_foreign_keys("work_logs"))

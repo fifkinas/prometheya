@@ -8,9 +8,9 @@ import { expectNoA11yViolations } from '@/test/a11y';
 
 describe('Input', () => {
     it('показує текст помилки, а не тільки червону рамку', () => {
-        // Проп error приймався й фарбував рамку, але сам текст не виводився
-        // НІДЕ: користувач бачив червоне поле й не мав жодної підказки, що
-        // саме не так.
+        // The error prop was accepted and coloured the border, but the text was rendered
+        // NOWHERE: the user saw a red field with no hint at all about what
+        // was wrong.
         render(<Input label="Прізвище" error="Вкажіть прізвище та ім’я" />);
         expect(screen.getByText('Вкажіть прізвище та ім’я')).toBeInTheDocument();
     });
@@ -46,8 +46,8 @@ describe('Input', () => {
 
 describe('Button', () => {
     it('не гасить індикатор фокуса', () => {
-        // У примітиві стояло focus:outline-none focus:ring-0 — тобто кнопка
-        // сама прибирала єдину ознаку того, де зараз клавіатура.
+        // The primitive carried focus:outline-none focus:ring-0 -- the button
+        // removed the only sign of where the keyboard was, by itself.
         const { container } = render(<Button>Зберегти</Button>);
         const cls = container.querySelector('button')!.className;
 
@@ -118,10 +118,10 @@ describe('Tabs', () => {
     ];
 
     /**
-     * Tabs і TabPanel завжди йдуть у парі: вкладка вказує на панель через
-     * aria-controls, і без панелі це посилання в нікуди — axe справедливо
-     * називає це критичним порушенням. Саме так вони й підключені тепер
-     * у панелі керівника.
+     * Tabs and TabPanel always come as a pair: a tab points at its panel through
+     * aria-controls, and with no panel that reference goes nowhere -- axe rightly
+     * calls it a critical violation. That is exactly how they are wired now
+     * in the management panel.
      */
     function Harness() {
         const [active, setActive] = useState('main');

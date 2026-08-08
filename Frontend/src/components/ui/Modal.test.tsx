@@ -40,9 +40,9 @@ describe('Modal', () => {
     });
 
     it('закривається клавішею Escape', async () => {
-        // Одинадцять вікон із дванадцяти малювали власну підкладку й на
-        // Escape не реагували взагалі. На планшеті в цеху це означало, що
-        // вийти можна лише влучивши пальцем у маленький хрестик.
+        // Eleven dialogs out of twelve drew their own backdrop and did not
+        // react to Escape at all. On a tablet in the shop that meant the only
+        // way out was hitting a small close cross with a finger.
         const user = userEvent.setup();
         render(<Harness />);
 

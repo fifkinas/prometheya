@@ -21,16 +21,16 @@ export default function App() {
                 the landmark just as thoroughly as its absence. */}
             <main>
                 <Routes>
-                    {/* 📱 Головна сторінка (ТЕЛЕФОН/КОМП) — профіль або реєстрація */}
+                    {/* 📱 Home page (phone/desktop) -- profile or registration */}
                     <Route path="/" element={<MobileAuth />} />
 
                     {/* Redirect from the old link so existing QR codes keep working. */}
                     <Route path="/auth" element={<Navigate to="/" replace />} />
 
-                    {/* 🖥️ Планшет-кіоск із QR-кодом */}
+                    {/* 🖥️ Tablet kiosk with the QR code */}
                     <Route path="/tablet" element={<TabletApp />} />
 
-                    {/* Решта системних екранів */}
+                    {/* The remaining system screens */}
                     <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                     <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                     <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />

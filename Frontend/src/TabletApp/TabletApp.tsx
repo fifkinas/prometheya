@@ -41,7 +41,7 @@ export default function TabletApp() {
     return (
         <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
 
-            {/* Кутова навігація */}
+            {/* Corner navigation */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && state.isConnected && (
                 <>
                     <button
@@ -62,13 +62,13 @@ export default function TabletApp() {
                 </button>
             )}
 
-            {/* Головний екран (QR) */}
+            {/* Main screen (QR) */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && (
                 <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     {state.isConnected ? (
                         <>
-                            {/* Біле тло тут не тема, а вимога сканера: QR-код
-                                читається лише за темним на світлому. */}
+                            {/* The white background here is not a theme choice but a scanner
+                                requirement: a QR code only reads dark-on-light. */}
                             <div className="mb-10 rounded-3xl bg-white p-8 shadow-2xl">
                                 <QRCodeSVG value={`${FRONTEND_URL}/?session=${state.wsSessionId}`} size={320} />
                             </div>
@@ -84,7 +84,7 @@ export default function TabletApp() {
                 </div>
             )}
 
-            {/* Модулі бригадира */}
+            {/* Foreman modules */}
             {state.viewMode === 'foreman_login' && (
                 <ForemanLogin
                     onLogin={(code) => {
@@ -108,7 +108,7 @@ export default function TabletApp() {
                 />
             )}
 
-            {/* Екран батарей */}
+            {/* Battery screen */}
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
                 <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     <h1 className="mb-10 text-center text-5xl font-black uppercase tracking-wider text-ink">
@@ -199,7 +199,7 @@ export default function TabletApp() {
                 </div>
             )}
 
-            {/* Вибір ролі */}
+            {/* Role selection */}
             {state.viewMode === 'main' && state.currentStep === 'ROLE_SELECT' && (
                 <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     <h1 className="mb-14 text-center text-5xl font-black uppercase tracking-wider text-ink">
@@ -233,7 +233,7 @@ export default function TabletApp() {
                 </div>
             )}
 
-            {/* Параметри друку */}
+            {/* Print options */}
             {state.viewMode === 'main' && state.currentStep === 'AMOUNT_INPUT' && (
                 <form
                     className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10"
@@ -311,8 +311,8 @@ export default function TabletApp() {
                 </form>
             )}
 
-            {/* Проміжні екрани. aria-live: працівник дивиться на принтер,
-                а не на планшет — стан має бути озвучений, а не тільки показаний. */}
+            {/* Intermediate screens. aria-live: the worker is looking at the printer,
+                not at the tablet -- the state has to be spoken, not only shown. */}
             {state.currentStep === 'PRINTING' && (
                 <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
                     <div aria-live="polite" className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-accent-text">

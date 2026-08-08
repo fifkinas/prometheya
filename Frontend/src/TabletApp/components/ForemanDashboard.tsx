@@ -4,7 +4,7 @@ import type { WorkerInfo } from '@/types';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
-// Импорты вкладок и модалок
+// Tab and modal imports
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
@@ -36,7 +36,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
 
     return (
         <div className="flex justify-center w-full min-h-screen bg-canvas font-sans overflow-x-hidden pb-12 sm:pb-24">
-            {/* Уменьшили ширину контейнера и внутренние отступы для компактности */}
+            {/* Container width and inner padding reduced for compactness */}
             <div className="w-full max-w-[900px] px-3 sm:px-6 pt-4 sm:pt-6 flex flex-col gap-4 animate-fade-in box-border">
 
                 <ConfirmModal
@@ -52,7 +52,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     onSelect={handleAbsenceReasonSelect}
                 />
 
-                {/* Шапка дашборда (Минимализм Apple) */}
+                {/* Dashboard header (Apple-style minimalism) */}
                 <div className="flex justify-between items-center mb-1">
                     <h1 className="text-[22px] sm:text-2xl m-0 text-ink font-semibold tracking-tight">
                         Панель бригадира
@@ -73,7 +73,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     </div>
                 </div>
 
-                {/* Акцентная кнопка сохранения */}
+                {/* Accent save button */}
                 <button
                     className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger-solid text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
@@ -81,7 +81,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                     {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : '💾 Зберегти зміну'}
                 </button>
 
-                {/* Переключатель вкладок (iOS Segmented Control) */}
+                {/* Tab switcher (iOS segmented control) */}
                 <div role="tablist" aria-label="Розділи панелі" className="flex bg-surface rounded-[16px] p-1 border border-line shadow-inner mt-1">
                     {TABS.map((tab) => (
                         <button

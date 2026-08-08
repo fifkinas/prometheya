@@ -58,8 +58,8 @@ export default function ForemanDashboardDirect() {
                     return;
                 }
             } else {
-                // Показуємо справжню причину з бекенду (напр. «Недійсний токен»),
-                // а не загальне «немає доступу».
+                // Show the real reason from the backend (e.g. «Недійсний токен»)
+                // rather than a generic "no access".
                 toast.error(data.detail || 'Недостатньо прав', 6000);
             }
             navigate('/');

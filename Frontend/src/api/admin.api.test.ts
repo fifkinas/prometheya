@@ -37,11 +37,11 @@ beforeEach(() => {
 
 describe('updateWorkerProfile', () => {
     it('завжди надсилає is_hidden', async () => {
-        // Мобільна панель це поле не надсилала. На бекенді воно має
-        // значення за замовчуванням false, тобто «немає в запиті» означало
-        // не «не чіпай», а «показати». Через це керівник, який виправив
-        // ставку людині зі стелс-складу, мовчки повертав її у списки всіх
-        // бригадирів.
+        // The mobile panel did not send this field. On the backend it defaults to
+        // false, so "absent from the request" meant not "leave it alone" but
+        // "show them". Because of that, a manager who corrected the rate of
+        // someone on the hidden roster silently returned them to every foreman's
+        // list.
         await adminApi.updateWorkerProfile(7, {
             specialization: 'welder',
             hourly_rate: 120,
@@ -95,9 +95,9 @@ describe('selectForemen', () => {
 
         const ids = selectForemen(roster).map((f) => f.id);
 
-        // Матеріал видають бригадиру або керівнику зміни — тому, хто
-        // фізично приймає його в цеху. Рядовий працівник і директор у
-        // цьому списку не потрібні.
+        // Material is issued to a foreman or a shift supervisor -- whoever
+        // physically takes delivery of it in the shop. An ordinary worker and
+        // the director have no place in this list.
         expect(ids).toEqual([2, 3]);
     });
 

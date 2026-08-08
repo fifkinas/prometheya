@@ -7,7 +7,7 @@ import { validateList } from '@/api/validate';
  * The two routes the shop-floor TV may read without a session.
  *
  * They deliberately expose less than their authenticated counterparts: a name
- * and a counter, no табельні номери and no pay rates. The TV used to call
+ * and a counter, no payroll numbers and no pay rates. The TV used to call
  * `/admin/leaderboard` with a hardcoded `admin-code` baked into the bundle,
  * which handed full API access to anyone who opened DevTools on that screen.
  */

@@ -37,10 +37,10 @@ const getMacroCategory = (spec: string) => {
     return 'WORKERS';
 };
 
-// 🛡️ СТРОГАЯ ТИПИЗАЦИЯ
+// 🛡️ STRICT TYPING
 export interface AttendanceRecord {
     isPresent: boolean;
-    hours: number | string; // Строка нужна, когда пользователь стирает инпут (пустое поле)
+    hours: number | string; // A string is needed for when the user clears the input (an empty field)
     minutes: number;
     absence_reason: string | null;
 }
@@ -99,9 +99,9 @@ export default function AttendanceTab({
             <AdvancedFiltersModal isOpen={showAdvancedFilters} onClose={() => setShowAdvancedFilters(false)} availableSpecs={availableSpecs} activeFilters={activeFilters} toggleFilter={toggleFilter} />
             <WorkerInfoModal worker={infoModalWorker} onClose={() => setInfoModalWorker(null)} onDelete={(id) => { deleteWorker(id, true); setInfoModalWorker(null); }} />
 
-            {/* ЛІВА КОЛОНКА (ФІЛЬТРИ) */}
+            {/* LEFT COLUMN (FILTERS) */}
             <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
-                {/* Статус */}
+                {/* Status */}
                 <div className="flex flex-col gap-2">
                     <span className="text-ink-muted text-[11px] font-bold uppercase tracking-widest pl-1">Статус</span>
                     <div className="flex bg-canvas p-1.5 rounded-[16px] border border-line">
@@ -122,7 +122,7 @@ export default function AttendanceTab({
                     </div>
                 </div>
 
-                {/* Групи */}
+                {/* Groups */}
                 <div className="flex flex-col gap-2">
                     <span className="text-ink-muted text-[11px] font-bold uppercase tracking-widest pl-1">Групи посад</span>
                     <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto pb-1">
@@ -147,9 +147,9 @@ export default function AttendanceTab({
                 </div>
             </div>
 
-            {/* ПРАВА КОЛОНКА (СПИСОК) */}
+            {/* RIGHT COLUMN (LIST) */}
             <div className="flex-1 min-w-0 flex flex-col gap-4 w-full">
-                {/* ПОШУК */}
+                {/* SEARCH */}
                 <div className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">
                         <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
@@ -165,7 +165,7 @@ export default function AttendanceTab({
                     </div>
                 </div>
 
-                {/* СПИСОК */}
+                {/* LIST */}
                 <div className="flex flex-col gap-2.5 pb-12">
                     {filteredWorkers.length === 0 && (
                         <div className="text-center py-10 text-ink-subtle font-bold uppercase tracking-widest text-sm bg-surface rounded-[16px] border border-dashed border-line">

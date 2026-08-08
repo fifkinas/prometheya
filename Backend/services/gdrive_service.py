@@ -8,13 +8,13 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from core.logger import logger
 
-# Префікс імен нічних дампів. За ним і тільки за ним працює прибирання
-# старих копій — щоб випадково не зачепити нічого іншого в теці.
+# Filename prefix for the nightly dumps. Pruning of old copies keys off this and
+# nothing else -- so that nothing else in the folder is ever touched by accident.
 BACKUP_NAME_PREFIX = "prometheya_db_backup_"
 
 SCOPES = ['https://www.googleapis.com/auth/drive']
 
-# 🔥 БЕЗПЕКА: Шукаємо токени в папці secrets (для Docker), або в корені (для локалки)
+# 🔥 SECURITY: look for the tokens in the secrets folder (Docker) or in the root (local)
 SECRETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "secrets"))
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -24,7 +24,7 @@ else:
     TOKEN_FILE = os.path.join(ROOT_DIR, "token.json")
 
 def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3):
-    """Завантажує файл у конкретну папку на Google Drive прямісінько з пам'яті (з підтримкою Retry)"""
+    """Uploads a file straight from memory into a specific Google Drive folder (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки!")
         return None
@@ -41,10 +41,10 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
         'parents': [folder_id]
     }
 
-    # 🔥 DODANO: Логіка повторних спроб (Retry)
+    # 🔥 ADDED: retry logic
     for attempt in range(max_retries):
         try:
-            file_buffer.seek(0) # ОБОВ'ЯЗКОВО! Скидаємо курсор буфера на початок перед кожною спробою
+            file_buffer.seek(0) # MANDATORY! Rewind the buffer cursor before every attempt
 
             media = MediaIoBaseUpload(
                 file_buffer,
@@ -62,8 +62,8 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             link = file.get('webViewLink')
             logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
 
-            # Публічний доступ ('anyone') прибрано: у звітах поіменна явка,
-            # лікарняні та виробіток. Доступ регулюється правами на теку.
+            # Public access ('anyone') has been removed: the reports carry attendance by name,
+            # sick leave and output. Access is governed by the folder's permissions.
 
             return link
 
@@ -71,23 +71,23 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             logger.error(f"[GDRIVE ERROR] Спроба {attempt + 1}/{max_retries} завантаження на диск провалилася: {e}")
             if attempt == max_retries - 1:
                 return None
-            time.sleep(3) # Чекаємо 3 секунди перед наступною спробою (якщо блимнув інтернет)
+            time.sleep(3) # Wait 3 seconds before the next attempt (in case the connection blinked)
 
 def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:
     """
-    Прибирає застарілі дампи з теки бекапів.
+    Prunes stale dumps from the backup folder.
 
-    Досі старі копії не видалялися ніколи: тека росла щодня і рано чи пізно
-    вперлася б у квоту Google Диска — після чого нові бекапи просто
-    перестали б завантажуватися.
+    Until now old copies were never deleted: the folder grew every day and would
+    sooner or later have hit the Google Drive quota -- after which new backups
+    would simply have stopped uploading.
 
-    Дві запобіжки, бо це видалення на живому Диску:
-      * чіпаємо ЛИШЕ файли з префіксом BACKUP_NAME_PREFIX і лише в заданій теці;
-      * найновіші keep_minimum копій лишаються завжди, незалежно від віку.
-        Якщо на сервері зіб'ється годинник і всі файли раптом здадуться
-        «старими», ми все одно не залишимося зовсім без бекапів.
+    Two safety catches, because this is a deletion on a live Drive:
+      * only files carrying BACKUP_NAME_PREFIX are touched, and only in the given folder;
+      * the newest keep_minimum copies always survive, whatever their age.
+        If the server's clock drifts and every file suddenly looks "old", we still
+        do not end up with no backups at all.
 
-    Повертає кількість видалених файлів.
+    Returns the number of files deleted.
     """
     if not folder_id or not os.path.exists(TOKEN_FILE):
         return 0
@@ -112,7 +112,7 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
         files = response.get('files', [])
         cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
 
-        # Список уже відсортовано від найновішого — молодші keep_minimum пропускаємо.
+        # The list is already sorted newest first -- skip the youngest keep_minimum.
         removed = 0
         for entry in files[keep_minimum:]:
             created = entry.get('createdTime')
@@ -129,13 +129,13 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
         return removed
 
     except Exception as e:
-        # Невдале прибирання не має валити сам бекап — копія вже завантажена.
+        # A failed prune must not fail the backup itself -- the copy is already uploaded.
         logger.error("[GDRIVE] Не вдалося прибрати старі бекапи: %s", e)
         return 0
 
 
 def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3):
-    """Завантажує дамп бази даних на Google Drive (з підтримкою Retry)"""
+    """Uploads a database dump to Google Drive (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки для бекапу!")
         return None
@@ -152,10 +152,10 @@ def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: s
         'parents': [folder_id]
     }
 
-    # 🔥 DODANO: Логіка повторних спроб (Retry)
+    # 🔥 ADDED: retry logic
     for attempt in range(max_retries):
         try:
-            file_buffer.seek(0) # ОБОВ'ЯЗКОВО!
+            file_buffer.seek(0) # MANDATORY!
 
             media = MediaIoBaseUpload(
                 file_buffer,
@@ -173,10 +173,10 @@ def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: s
             link = file.get('webViewLink')
             logger.info(f"[GDRIVE] Бекап {file_name} успішно завантажено (доступ лише власнику теки).")
 
-            # НЕ роздаємо доступ 'anyone'. Тут повний дамп бази: ПІБ, телефони,
-            # пошта, хеші PIN, tg_chat_id і ставки зарплати всіх працівників.
-            # Раніше кожен нічний бекап ставав публічним для будь-кого з посиланням.
-            # Доступ надається через права на саму теку Google Drive.
+            # We do NOT grant 'anyone' access. This is a full database dump: names, phone
+            # numbers, emails, PIN hashes, tg_chat_id and every worker's hourly rate.
+            # Every nightly backup used to become public to anyone holding the link.
+            # Access is granted through the Google Drive folder's own permissions.
 
             return link
 

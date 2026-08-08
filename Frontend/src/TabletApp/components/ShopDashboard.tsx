@@ -46,9 +46,9 @@ function ShiftCountdown() {
 }
 
 export default function ShopDashboard() {
-    // Телевізор ходить у публічні маршрути: вони віддають лише ім'я та лічильник.
-    // Раніше тут стояв захардкоджений admin-code, який потрапляв у бандл
-    // і давав повний доступ до API кожному, хто відкрив DevTools.
+    // The TV calls the public routes: they return only a name and a counter.
+    // A hardcoded admin-code used to sit here, which shipped in the bundle
+    // and gave full API access to anyone who opened DevTools.
     const { data: leaderboard = [] } = useQuery({
         queryKey: publicKeys.leaderboard(),
         queryFn: () => publicApi.getLeaderboard(),
@@ -61,8 +61,8 @@ export default function ShopDashboard() {
         refetchInterval: 15000,
     });
 
-    // Сортування в useMemo і по копії: .sort() мутує масив на місці,
-    // а це той самий об'єкт, що лежить у кеші React Query.
+    // Sorted inside useMemo and on a copy: .sort() mutates the array in place,
+    // and this is the very object sitting in the React Query cache.
     const topWorkers = useMemo(
         () => [...leaderboard].sort((a, b) => b.today_total - a.today_total).slice(0, 5),
         [leaderboard]
@@ -72,10 +72,10 @@ export default function ShopDashboard() {
         [liveShifts],
     );
 
-    // Визначаємо загальний статус цеху (Світлофор)
+    // Work out the shop's overall status (the traffic light)
     const getFactoryStatus = () => {
-        // Токени, а не сира палітра Tailwind: інакше світлофор не змінюється
-        // разом із темою й «зелений» тут інший, ніж скрізь у застосунку.
+        // Tokens rather than raw Tailwind palette: otherwise the traffic light does not
+        // change with the theme and "green" here differs from green everywhere else.
         if (activeShifts.length > 0) return { text: "ВИРОБНИЦТВО АКТИВНЕ", color: "bg-success", glow: "shadow-success/50" };
         return { text: "ЗМІНУ ЗАКРИТО", color: "bg-danger", glow: "shadow-danger/50" };
     };
@@ -85,14 +85,14 @@ export default function ShopDashboard() {
     return (
         <div className="min-h-screen bg-canvas text-ink font-sans overflow-hidden flex flex-col p-8">
 
-            {/* ШАПКА: Годинник та Світлофор */}
+            {/* HEADER: clock and traffic light */}
             <header className="flex justify-between items-center mb-10 bg-canvas p-6 rounded-3xl border border-surface shadow-2xl">
                 <div className="flex flex-col">
                     <span className="text-ink-muted text-2xl font-bold uppercase tracking-widest">Prometheya | Дашборд Цеху</span>
                     <ShopClock />
                 </div>
 
-                {/* Світлофор */}
+                {/* Traffic light */}
                 <div className={`flex items-center gap-6 px-10 py-6 rounded-2xl ${status.color} ${status.glow} shadow-[0_0_50px_rgba(0,0,0,0.5)] border-2`}>
                     <div className={`w-12 h-12 rounded-full ${status.color} shadow-[0_0_30px_currentColor] animate-pulse`}></div>
                     <h1 className={`text-4xl font-black tracking-widest ${status.color.replace('bg-', 'text-')}`}>
@@ -103,7 +103,7 @@ export default function ShopDashboard() {
 
             <div className="flex gap-8 flex-1">
 
-                {/* ЛІВА КОЛОНКА: Лідерборд (ТОП-5) */}
+                {/* LEFT COLUMN: leaderboard (top 5) */}
                 <div className="flex-1 bg-canvas rounded-3xl border border-surface p-8 shadow-2xl flex flex-col">
                     <h2 className="text-3xl font-black text-ink uppercase tracking-wider mb-8 flex items-center gap-4">
                         🏆 Лідери дня (Друк)
@@ -135,19 +135,19 @@ export default function ShopDashboard() {
                     </div>
                 </div>
 
-                {/* ПРАВА КОЛОНКА: Статус бригад та План */}
+                {/* RIGHT COLUMN: crew status and plan */}
                 <div className="w-1/3 flex flex-col gap-8">
 
-                    {/* Активні бригадири */}
+                    {/* Active foremen */}
                     <div className="bg-canvas rounded-3xl border border-surface p-8 shadow-2xl flex-1">
                         <h2 className="text-3xl font-black text-ink uppercase tracking-wider mb-8">
                             👷 На зміні
                         </h2>
                         <div className="flex flex-col gap-4">
                             {activeShifts.length > 0 ? activeShifts.map((shift) => (
-                                // Публічний маршрут свідомо не віддає id бригадира,
-                                // тож ключем є ім'я — раніше тут стояв shift.foreman_id,
-                                // якого в цій відповіді ніколи не було.
+                                // The public route deliberately does not return the foreman's id,
+                                // so the key is the name -- this used to be shift.foreman_id,
+                                // which was never in this response.
                                 <div key={shift.foreman_name} className="bg-surface p-5 rounded-2xl border-l-4 border-success flex justify-between items-center">
                                     <span className="text-2xl font-bold text-ink uppercase">{shift.foreman_name}</span>
                                     <span className="bg-success/20 text-success px-4 py-2 rounded-lg font-black tracking-wider">ПРАЦЮЄ</span>
@@ -158,7 +158,7 @@ export default function ShopDashboard() {
                         </div>
                     </div>
 
-                    {/* Інформаційна панель (Залишок до кінця зміни) */}
+                    {/* Information panel (time left in the shift) */}
                     <div className="bg-gradient-to-br from-accent-hover to-accent rounded-3xl p-8 shadow-2xl shadow-accent/20 flex flex-col justify-center items-center text-center">
                         <span className="text-on-accent font-black text-2xl uppercase tracking-widest mb-2">Кінець зміни через</span>
                         <div className="text-7xl font-black text-on-accent">

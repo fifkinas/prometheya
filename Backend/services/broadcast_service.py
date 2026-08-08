@@ -8,15 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.models import Worker
 from core.logger import logger
 
-# 🔥 ФУНКЦІЯ ОЗВУЧКИ В ЦЕХУ
+# 🔥 SHOP-FLOOR ANNOUNCEMENT
 def play_factory_announcement(text: str):
     try:
-        # 1. Приглушуємо фонову музику (amixer працює тільки на Linux)
+        # 1. Duck the background music (amixer only works on Linux)
         os.system("amixer -D pulse sset Master 20% > /dev/null 2>&1")
 
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-        # 2. Граємо звук уваги
+        # 2. Play the attention chime
         ding_dong_path = os.path.join(base_dir, "public", "sounds", "ding_dong.mp3")
         if os.path.exists(ding_dong_path):
             res = os.system(f'mpg123 -q "{ding_dong_path}"')
@@ -25,29 +25,29 @@ def play_factory_announcement(text: str):
         else:
             logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
-        # 3. Генеруємо голос
+        # 3. Synthesise the voice
         tts = gTTS(text=text, lang='uk')
         speech_path = os.path.join(base_dir, "public", "sounds", "announcement.mp3")
         os.makedirs(os.path.dirname(speech_path), exist_ok=True)
         tts.save(speech_path)
 
-        # 4. Програємо згенерований голос
+        # 4. Play the synthesised voice
         res = os.system(f'mpg123 -q "{speech_path}"')
         if res != 0:
             raise RuntimeError("Не вдалося озвучити текст. Перевірте аудіосистему сервера.")
 
-        # Видаляємо тимчасовий файл
+        # Delete the temporary file
         if os.path.exists(speech_path):
             os.remove(speech_path)
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
-        raise Exception(str(e)) # 🔥 Прокидаємо помилку вище!
+        raise Exception(str(e)) # 🔥 Re-raise the error!
     finally:
         os.system("amixer -D pulse sset Master 100% > /dev/null 2>&1")
 
 
-# 🔥 ФУНКЦІЯ РОЗСИЛКИ В ТЕЛЕГРАМ
+# 🔥 TELEGRAM BROADCAST
 async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession):
     BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
     if not BOT_TOKEN:
@@ -57,12 +57,12 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
         select(Worker).where(
             Worker.system_role.in_(["sub_admin", "shift_supervisor", "super_admin"]),
             Worker.tg_chat_id.isnot(None),
-            Worker.is_hidden.isnot(True)  # Теж не спамимо тим, хто в стелс-режимі
+            Worker.is_hidden.isnot(True)  # Equally, do not spam anyone in stealth mode
         )
     )
     foremen = res.scalars().all()
 
-    # Екранування обов'язкове: parse_mode="HTML" + текст від користувача.
+    # Escaping is mandatory: parse_mode="HTML" plus user-supplied text.
     message = (
         f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\n"
         f"Відправник: <b>{html.escape(sender_name)}</b>\n\n💬 <i>{html.escape(text)}</i>"

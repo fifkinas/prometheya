@@ -1,7 +1,7 @@
 // src/api/authService.ts
 import { api } from '@/api/client';
 
-// 🔥 Жорстко описуємо структуру відповіді
+// 🔥 The response shape, stated strictly
 export interface AuthResponse {
   status: string;
   worker_id?: string;

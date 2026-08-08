@@ -1,10 +1,10 @@
 """
-Публічні маршрути для екрана в цеху.
+Public routes for the shop-floor screen.
 
-Телевізор висить у загальнодоступному місці й не має жодної сесії, тому
-відповіді тут навмисно урізані: лише ім'я та лічильник за сьогодні.
-Раніше ТВ ходив у /api/v1/admin/leaderboard із захардкодженим у бандлі
-заголовком admin-code і отримував табельні номери та ставки зарплати.
+The TV hangs in a public place and has no session at all, so the responses here
+are deliberately cut down: name and today's counter, nothing else.
+The TV used to call /api/v1/admin/leaderboard with an admin-code header hardcoded
+into the bundle, and received payroll numbers and hourly rates.
 """
 
 from fastapi import APIRouter, Depends
@@ -24,7 +24,7 @@ async def public_leaderboard(db: AsyncSession = Depends(get_db)):
 
 @router.get("/shifts/live")
 async def public_shifts_live(db: AsyncSession = Depends(get_db)):
-    """Статус здачі змін — лише ім'я бригадира, статус і час, без id."""
+    """Shift submission status -- foreman name, status and time only, no ids."""
     rows = await director_service.get_live_shifts_status(db)
     return {
         "status": "success",

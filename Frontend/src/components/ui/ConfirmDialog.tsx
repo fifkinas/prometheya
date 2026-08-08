@@ -8,7 +8,7 @@ export interface ConfirmOptions {
     message?: React.ReactNode;
     confirmLabel?: string;
     cancelLabel?: string;
-    /** Небезпечні дії (видалення, обнулення складу) фарбуємо червоним. */
+    /** Dangerous actions (deletion, zeroing the warehouse) are coloured red. */
     danger?: boolean;
 }
 
@@ -21,18 +21,18 @@ interface PendingState extends ConfirmOptions {
 }
 
 /**
- * Заміна нативному confirm().
+ * A replacement for the native confirm().
  *
- * Нативне вікно не можна ані оформити, ані перекласти, ані зробити доступним
- * з клавіатури, і воно блокує весь застосунок. Тут — звичайна проміс-обгортка:
+ * The native dialog cannot be styled, translated or made keyboard accessible,
+ * and it blocks the whole application. This is a plain promise wrapper:
  *
  *     const confirm = useConfirm();
  *     if (await confirm({ title: 'Видалити працівника?', danger: true })) { ... }
  */
 export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [pending, setPending] = useState<PendingState | null>(null);
-    // Тримаємо копію в ref, щоб `settle` не перестворювався на кожну зміну
-    // стану. Запис — в ефекті: правити ref під час рендера не можна.
+    // A copy is kept in a ref so `settle` is not recreated on every state
+    // change. The write happens in an effect: a ref must not be mutated during render.
     const pendingRef = useRef<PendingState | null>(null);
     useEffect(() => {
         pendingRef.current = pending;
@@ -57,8 +57,8 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
             <Modal
                 isOpen={pending !== null}
-                // Закриття підкладкою або Escape означає «ні» — це безпечніша
-                // відповідь за замовчуванням для незворотних дій.
+                // Dismissing via the backdrop or Escape means "no" -- the safer default
+                // answer for irreversible actions.
                 onClose={() => settle(false)}
                 title={pending?.title}
                 size="sm"
@@ -84,9 +84,9 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
 };
 
-// ConfirmProvider і його хук свідомо лежать в одному файлі: розділяти провайдер
-// і хук — це два файли на кожен примітив заради лише fast refresh
-// у режимі розробки.
+// ConfirmProvider and its hook deliberately share one file: splitting the
+// provider from the hook means two files per primitive purely for fast
+// refresh in development.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useConfirm(): ConfirmFn {
     const ctx = useContext(ConfirmContext);

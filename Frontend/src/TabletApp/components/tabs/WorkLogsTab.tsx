@@ -15,7 +15,7 @@ const PERIODS = [
 
 const BAT_TAGS = ['УСІ', 'EVE', 'Samsung', 'Molicel'];
 
-/** Записи виробітку, згорнуті до одного рядка «працівник x батарея x фаза». */
+/** Output entries collapsed into one row per worker x battery x phase. */
 interface AggregatedLog {
     key: string;
     worker_id: number;
@@ -33,7 +33,7 @@ export default function WorkLogsTab() {
     const confirm = useConfirm();
     const { workerCode: foremanCode } = useAuthStore();
 
-    // СТРОГЕ ЧИТАННЯ З REACT QUERY
+    // STRICT READS FROM REACT QUERY
     const { data: workersList = [] } = useWorkersQuery(foremanCode || '');
     const { data: shiftData } = useCurrentShiftQuery(foremanCode || '');
     const { data: dbBatteries = [] } = useActiveBatteriesQuery();
@@ -50,7 +50,7 @@ export default function WorkLogsTab() {
     );
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
 
-    // ЛОКАЛЬНИЙ СТЕЙТ UI
+    // LOCAL UI STATE
     const [activePeriod, setActivePeriod] = useState<TimePeriod>('MORNING');
     const [workerId, setWorkerId] = useState<number | ''>('');
     const [activeWorkerTag, setActiveWorkerTag] = useState<string>('УСІ');
@@ -61,12 +61,12 @@ export default function WorkLogsTab() {
     const [selectedAggLog, setSelectedAggLog] = useState<AggregatedLog | null>(null);
 
     /**
-     * Вибір працівника одразу підставляє його фазу.
+     * Selecting a worker fills in their phase immediately.
      *
-     * Було ефектом на [workerId, safeWorkers] — тобто спрацьовувало ще й
-     * щоразу, коли React Query оновлював список працівників, і мовчки
-     * перезаписувало фазу, яку бригадир щойно змінив вручну. Тепер це
-     * відбувається рівно там, де й має: у момент натискання.
+     * This was an effect on [workerId, safeWorkers] -- so it also fired every
+     * time React Query refreshed the worker list, silently overwriting the
+     * phase the foreman had just set by hand. It now happens exactly where it
+     * should: at the moment of the tap.
      */
     const selectWorker = (worker: WorkerInfo) => {
         setWorkerId(worker.id);
@@ -100,7 +100,7 @@ export default function WorkLogsTab() {
         const phaseLogs = workLogs.filter((log) => (log.time_period || 'MORNING') === activePeriod);
         const result: Record<string, AggregatedLog> = {};
 
-        // Один прохід замість пошуку по всьому штату для кожного запису.
+        // One pass instead of scanning the whole roster for each entry.
         const workerById = new Map(safeWorkers.map((w) => [w.id, w]));
 
         phaseLogs.forEach((log) => {
@@ -117,8 +117,8 @@ export default function WorkLogsTab() {
     }, [workLogs, safeWorkers, activePeriod]);
 
     const handleAdd = () => {
-        // alert() тут працював валідацією форми і блокував увесь планшет
-        // до натискання «ОК» — поки воно висіло, друк і відмітки не приймалися.
+        // alert() was acting as form validation here and blocked the whole tablet
+        // until "OK" was pressed -- while it was up, prints and attendance marks were refused.
         if (!workerId || !batteryId || !taskType || !amount || !currentShiftId) {
             toast.warning('Заповніть усі поля');
             return;
@@ -126,9 +126,9 @@ export default function WorkLogsTab() {
         addWorkLogMut.mutate({
             shiftId: currentShiftId,
             workerId: Number(workerId),
-            // null, а не 0: панель працює за назвою батареї, замовлення тут
-            // не обирають. Нуль — це посилання на неіснуюче замовлення,
-            // яке лише псує звіти й ламає зовнішній ключ.
+            // null, not 0: the panel works by battery name, orders are not
+            // chosen here. Zero is a reference to an order that does not exist,
+            // which only corrupts reports and breaks the foreign key.
             orderId: null,
             taskType: taskType as TaskType,
             amount: Number(amount),
@@ -160,7 +160,7 @@ export default function WorkLogsTab() {
                 isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
             />
 
-            {/* ПЕРЕМИКАЧ ЧАСУ */}
+            {/* TIME SWITCH */}
             <div className="grid grid-cols-3 gap-2 bg-surface p-1.5 rounded-2xl border border-surface-hover">
                 {PERIODS.map(p => (
                     <Button key={p.id} variant={activePeriod === p.id ? 'primary' : 'ghost'} onClick={() => setActivePeriod(p.id)} size="md">
@@ -171,7 +171,7 @@ export default function WorkLogsTab() {
 
             <div className="bg-surface p-5 sm:p-8 rounded-[24px] shadow-xl flex flex-col gap-8 border border-surface-hover">
 
-                {/* 1. ПРАЦІВНИК */}
+                {/* 1. WORKER */}
                 <div className="flex flex-col gap-3">
                     <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">1. Працівник</span>
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
@@ -190,7 +190,7 @@ export default function WorkLogsTab() {
                     </div>
                 </div>
 
-                {/* 2. БАТАРЕЯ */}
+                {/* 2. BATTERY */}
                 <div className="flex flex-col gap-3 pt-2">
                     <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">2. Батарея</span>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -209,7 +209,7 @@ export default function WorkLogsTab() {
                     </div>
                 </div>
 
-                {/* 3. КІЛЬКІСТЬ ТА ДІЯ */}
+                {/* 3. QUANTITY AND ACTION */}
                 <div className="flex flex-col gap-4 pt-2">
                     <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">3. Процес та Кількість</span>
                     <div className="grid grid-cols-3 gap-2">
@@ -245,7 +245,7 @@ export default function WorkLogsTab() {
                 </div>
             </div>
 
-            {/* ІСТОРІЯ */}
+            {/* HISTORY */}
             <div className="bg-surface rounded-3xl p-5 sm:p-8 shadow-xl border border-surface-hover">
                 <h3 className="text-lg text-ink uppercase font-black tracking-widest border-b border-surface-hover pb-4 mb-5 mt-0">Історія (Сьогодні)</h3>
                 {aggregatedLogs.length === 0 ? (
@@ -255,8 +255,8 @@ export default function WorkLogsTab() {
                 ) : (
                     <div className="flex flex-col gap-3">
                         {aggregatedLogs.map((aggLog) => (
-                            // Рядок відкриває історію записів і дозволяє
-                            // видалити виробіток — це дія, тож <button>.
+                            // The row opens the entry history and allows output
+                            // to be deleted -- that is an action, so <button>.
                             <button
                                 key={aggLog.key}
                                 type="button"

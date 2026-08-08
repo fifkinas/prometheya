@@ -11,19 +11,19 @@ export function useProtectedRoute(allowedRoles?: string[]) {
 
     useEffect(() => {
         if (!isLoading) {
-            // Якщо сесія протухла на бекенді
+            // If the session went stale on the backend
             if (isError && workerCode) {
                 clearAuth();
                 return;
             }
 
-            // Якщо юзер розлогінений — просто кидаємо на вхід (БЕЗ clearAuth!)
+            // If the user is signed out, just send them to the login screen (WITHOUT clearAuth!)
             if (!workerCode) {
                 navigate('/', { replace: true });
                 return;
             }
 
-            // Якщо посада не підходить
+            // If the post does not qualify
             if (allowedRoles && role && !allowedRoles.includes(role)) {
                 navigate('/', { replace: true });
             }

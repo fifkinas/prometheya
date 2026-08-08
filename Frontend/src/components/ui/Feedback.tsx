@@ -1,8 +1,8 @@
 import React from 'react';
 
-/* Дрібні компоненти станів: завантаження, порожньо, скелет.
-   Раніше кожен екран малював їх по-своєму — здебільшого емодзі
-   з крутінням і текстом «Завантаження...» різного розміру. */
+/* Small state components: loading, empty, skeleton.
+   Each screen used to draw its own -- mostly a spinning emoji and the
+   text "Завантаження..." at a different size every time. */
 
 export interface SpinnerProps {
     size?: 'sm' | 'md' | 'lg';
@@ -39,7 +39,7 @@ export const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Зав
 
 export interface SkeletonProps {
     className?: string;
-    /** Кількість рядків-заготовок. */
+    /** How many placeholder rows to draw. */
     lines?: number;
 }
 

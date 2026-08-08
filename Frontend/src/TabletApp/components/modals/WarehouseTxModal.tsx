@@ -34,8 +34,8 @@ export default function WarehouseTxModal({
             size="sm"
             title={isIncoming ? '📥 Оприбуткування' : '📤 Видача зі складу'}
             description={material.name}
-            // Колір рамки — єдина підказка про напрямок операції, і саме тому
-            // вона тут: списати замість оприбуткувати означає зіпсувати залишок.
+            // The border colour is the only cue about the direction of the operation, which
+            // is exactly why it is here: writing off instead of receiving corrupts the stock.
             className={`border-2 ${isIncoming ? 'border-success' : 'border-danger'}`}
             footer={
                 <div className="flex w-full gap-3">
@@ -73,10 +73,10 @@ export default function WarehouseTxModal({
                         selectSize="sm"
                         value={targetForemanId}
                         onChange={(e) => setTargetForemanId(e.target.value)}
-                        // «Не обрано» — повноцінний варіант, а не placeholder:
-                        // placeholder у примітиві disabled, тож комірник, який
-                        // раз обрав бригадира, вже не зміг би повернутися до
-                        // видачі без підтвердження, не закривши вікно.
+                        // "Не обрано" is a full option, not a placeholder:
+                        // the primitive's placeholder is disabled, so a storekeeper who
+                        // picked a foreman once could never get back to issuing
+                        // without confirmation without closing the dialog.
                         options={[
                             { value: '', label: 'Не обрано (Без підтвердження)' },
                             ...foremenList.map((f) => ({ value: f.id, label: f.full_name })),

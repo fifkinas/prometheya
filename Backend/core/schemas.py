@@ -25,7 +25,7 @@ class WorkerRole(str, Enum):
 class WorkerRegistration(BaseModel):
     session_id: str
     full_name: str
-    email: str  # 🔥 ФІКС: Змінено з EmailStr на str. Запобігає крашу без email-validator.
+    email: str  # 🔥 FIX: changed from EmailStr to str. Prevents a crash when email-validator is absent.
     phone: str
     role: str
 
@@ -52,8 +52,8 @@ class WorkLogCreate(BaseModel):
     worker_id: int
     battery_name: str = "Невідомо"
     order_id: Optional[int] = None
-    # Валідуємо енумом на вході: невідома фаза тепер дає 422, а не
-    # необроблений ValueError -> 500 усередині роутера.
+    # Validated with an enum at the boundary: an unknown phase now yields 422 rather
+    # than an unhandled ValueError -> 500 inside the router.
     task_type: TaskType
     amount: int = Field(gt=0)
     time_period: str = "MORNING"

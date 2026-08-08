@@ -31,9 +31,9 @@ export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, 
                         <button
                             key={spec}
                             type="button"
-                            // aria-pressed, бо це перемикач стану, а не звичайна
-                            // кнопка: без нього читалка озвучує лише назву посади
-                            // й ніяк не повідомляє, увімкнений фільтр чи ні.
+                            // aria-pressed, because this is a state toggle rather than an ordinary
+                            // button: without it a screen reader announces only the post name
+                            // and never says whether the filter is on.
                             aria-pressed={isActive}
                             onClick={() => toggleFilter(spec)}
                             className={`rounded-xl border px-4 py-2.5 text-[13px] font-bold tracking-wide transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isActive ? 'border-accent/40 bg-accent/10 text-accent-text' : 'border-transparent bg-surface-raised text-ink-muted hover:bg-line-strong hover:text-ink'}`}

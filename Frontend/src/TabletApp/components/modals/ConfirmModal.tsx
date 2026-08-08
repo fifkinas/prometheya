@@ -2,7 +2,7 @@ import { Modal } from '@/components/ui';
 
 export interface ShiftModalConfig {
     show: boolean;
-    /** 'overwrite' — зміну вже здавали сьогодні, дані буде перезаписано. */
+    /** 'overwrite' -- the shift was already submitted today, the data will be overwritten. */
     type: 'initial' | 'overwrite' | null;
 }
 

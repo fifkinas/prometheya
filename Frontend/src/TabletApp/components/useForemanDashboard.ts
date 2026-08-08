@@ -35,7 +35,7 @@ export const getWorkerSpec = (w: Partial<WorkerInfo>): string => {
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();
 
-    // СТРОГЕ ЧИТАННЯ ДАНИХ ІЗ КЕШУ
+    // STRICT READS FROM THE CACHE
     const { data: workersList = [] } = useWorkersQuery(foremanCode);
     const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode);
 
@@ -56,7 +56,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const shiftStatus = shiftData?.shift_status || 'draft';
     const currentShiftId = shiftData?.shift_id || null;
 
-    // Читаємо явку НАПРЯМУ з кешу React Query
+    // Read attendance STRAIGHT from the React Query cache
     const attendance = useMemo(() => {
         const cloudAtt: Record<number, AttendanceRecord> = {};
         if (shiftData?.attendances) {
@@ -79,9 +79,9 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         }
     }, [statusMsg]);
 
-    // Похідне значення, а не ефект: помилка завантаження зміни — це просто
-    // інший стан того самого рядка стану. Ефект, який писав його в state,
-    // спричиняв зайвий каскадний рендер і не давав ніякої переваги.
+    // A derived value rather than an effect: a shift that failed to load is simply
+    // another state of the same status line. The effect that wrote it into state
+    // caused an extra cascading render and bought nothing.
     const visibleStatus = useMemo(
         () => (isShiftError && !statusMsg.text
             ? { text: 'Помилка завантаження зміни', type: 'error' as const }
@@ -89,7 +89,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         [isShiftError, statusMsg],
     );
 
-    // ОПТИМІСТИЧНЕ ОНОВЛЕННЯ (Миттєва зміна UI до відповіді сервера)
+    // OPTIMISTIC UPDATE (the UI changes before the server answers)
     const updateCacheOptimistically = useCallback((workerId: number, updater: (prev: AttendanceRecord) => AttendanceRecord) => {
         queryClient.setQueryData<CurrentShift>(['foreman', 'shift', 'current'], (oldData) => {
             if (!oldData) return oldData;
@@ -208,8 +208,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            // ApiError вже дістав `detail` з відповіді FastAPI; шляху
-            // e.response.data.detail (стиль axios) тут не існувало ніколи.
+            // ApiError has already pulled `detail` out of the FastAPI response; the
+            // e.response.data.detail path (axios style) never existed here.
             const detail = e instanceof Error ? e.message : 'Помилка видалення';
             showStatus(`Помилка: ${detail}`, 'error');
         }

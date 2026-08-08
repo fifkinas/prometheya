@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { useDashboardChannel } from './useDashboardChannel';
 
-/** Мінімальний WebSocket, яким можна керувати з тесту. */
+/** A minimal WebSocket that a test can drive. */
 class FakeSocket {
     static instances: FakeSocket[] = [];
 
@@ -32,7 +32,7 @@ class FakeSocket {
         this.onclose?.();
     }
 
-    // Помічники для тесту
+    // Test helpers
     open() {
         act(() => this.onopen?.());
     }
@@ -131,8 +131,8 @@ describe('useDashboardChannel', () => {
         socket.open();
         socket.receive({ type: 'subscribe_error', message: 'Потрібен вхід керівника.' });
 
-        // Не кидаємо виняток і не гасимо застосунок: запасне опитування
-        // раз на дві хвилини все одно оновить дані, просто повільніше.
+        // Do not throw and do not take the application down: the fallback poll
+        // every two minutes will refresh the data anyway, just more slowly.
         expect(result.current).toBe(false);
     });
 
@@ -153,8 +153,8 @@ describe('useDashboardChannel', () => {
             { wrapper: wrapper(queryClient), initialProps: { key: ['director', 'a'] } },
         );
 
-        // Викликач передає новий літерал масиву на кожен рендер. Якби ключ
-        // стояв у залежностях ефекту, сокет перепідключався б безперервно.
+        // The caller passes a fresh array literal on every render. If the key were
+        // in the effect's dependencies, the socket would reconnect continuously.
         rerender({ key: ['director', 'b'] });
         rerender({ key: ['director', 'c'] });
 

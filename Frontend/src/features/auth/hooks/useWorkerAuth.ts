@@ -25,8 +25,8 @@ export function useWorkerAuth(sessionId: string | null) {
                 hasTg: sessionData.has_tg
             });
         } else if (sessionData?.status === 'not_authorized') {
-            // Сервер уже стер протермінований cookie. Якщо цього не зробити тут,
-            // залишок у localStorage покаже кабінет для сесії, якої вже немає.
+            // The server has already cleared the expired cookie. Without doing the same here,
+            // the leftover in localStorage shows the cabinet for a session that no longer exists.
             clearAuth();
         }
     }, [sessionData, setAuthData, clearAuth]);
@@ -47,8 +47,8 @@ export function useWorkerAuth(sessionId: string | null) {
                         toast.error(data.detail || data.message || 'Співробітника не знайдено');
                     }
                 },
-                // alert() блокував увесь застосунок до натискання «ОК» і не
-                // піддавався ні оформленню, ні клавіатурі. Тепер — тости.
+                // alert() blocked the whole application until "OK" was pressed and could
+                // be neither styled nor driven from the keyboard. Toasts now.
                 onError: (error: Error) => {
                     toast.error(error.message || 'Сервер не відповідає', 6000);
                 }

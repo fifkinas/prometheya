@@ -21,7 +21,7 @@ interface ForemanUIState {
     setShowPresent: (show: boolean) => void;
     setShowAbsent: (show: boolean) => void;
     toggleFilter: (spec: string) => void;
-    setFiltersBatch: (updates: Record<string, boolean>) => void; // НОВА ФУНКЦІЯ
+    setFiltersBatch: (updates: Record<string, boolean>) => void; // NEW FUNCTION
     setSelectedWorkerId: (id: string) => void;
     setModalConfig: (config: { show: boolean; type: 'initial' | 'overwrite' | null }) => void;
     setInfoModalWorker: (worker: WorkerInfo | null) => void;

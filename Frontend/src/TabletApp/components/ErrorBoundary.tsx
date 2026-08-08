@@ -22,7 +22,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
     public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
         console.error('Uncaught error:', error, errorInfo);
-        // Тут в майбутньому ми підключимо Sentry для відправки логів у Telegram
+        // Sentry will be wired in here later to forward logs to Telegram
     }
 
     public render() {

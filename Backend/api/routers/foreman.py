@@ -27,8 +27,8 @@ class AuthRequest(BaseModel):
 
 class ChangePinRequest(BaseModel):
     current_pin: str
-    # Мінімум 4 символи: PIN на планшеті лишається чотиризначним, але поле
-    # приймає й довший пароль для тих, хто заходить із комп'ютера.
+    # Minimum 4 characters: the tablet PIN stays four digits, but the field also accepts
+    # a longer password for people signing in from a computer.
     new_pin: str = Field(min_length=4, max_length=72)
 
 class ComplainRequest(BaseModel):
@@ -51,8 +51,8 @@ class OrderResponse(BaseModel):
 
 @router.post("/request-auth", dependencies=[Depends(RateLimit("auth_request", limit=15, window=600))])
 async def request_foreman_auth(payload: AuthRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
-    # Повертається poll_token — тільки для опитування статусу. Токен, яким
-    # вхід підтверджують, іде виключно в Telegram і клієнту не показується.
+    # Returns poll_token -- for status polling only. The token that actually confirms
+    # the login goes to Telegram and is never shown to the client.
     poll_token = await foreman_service.process_auth_request(payload.foreman_code, payload.pin_code, db, background_tasks)
     return {"status": "pending", "poll_token": poll_token}
 
@@ -82,9 +82,9 @@ async def check_session(worker_code: Optional[str] = Cookie(None), db: AsyncSess
 
 @router.post("/confirm-auth/{confirm_token}", dependencies=[Depends(RateLimit("auth_confirm", limit=30, window=600))])
 async def confirm_foreman_auth(confirm_token: str):
-    # Аргумент — секрет із особистого повідомлення Telegram, а не той
-    # ідентифікатор, що є у клієнта. Раніше сюди приймався саме клієнтський
-    # session_id, тому обидва кроки 2FA робилися з однієї машини.
+    # The argument is the secret from the Telegram direct message, not the identifier
+    # the client holds. This used to accept the client's own session_id, which meant
+    # both 2FA steps could be performed from one machine.
     await foreman_service.confirm_session(confirm_token)
     return {"status": "success"}
 
@@ -95,14 +95,14 @@ async def change_pin(
         current_user: Worker = Depends(get_current_user),
 ):
     """
-    Зміна власного пароля. Досі PIN-коди правилися лише руками в базі —
-    штатного способу видати чи змінити пароль у системі не існувало.
+    Changing your own password. Until now PINs were edited by hand in the database --
+    the system had no supported way to issue or change a password at all.
     """
     if current_user.system_role not in MANAGEMENT_ROLES:
         raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
 
-    # Той самий шлях перевірки, що й при вході: приймає bcrypt, а застаріле
-    # значення — один раз, із негайним перехешуванням.
+    # The same verification path as login: accepts bcrypt, and a legacy value once,
+    # rehashing it immediately.
     if not await verify_and_upgrade_secret(db, current_user, payload.current_pin):
         raise HTTPException(status_code=403, detail="Поточний пароль невірний")
 
@@ -124,9 +124,9 @@ async def get_foreman_workers(
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    # Раніше сюди приймався сирий табельний номер у заголовку admin-code
-    # і взагалі не перевірялася роль — будь-хто отримував весь список
-    # працівників разом з їхніми unique_code (а це й був «пароль»).
+    # This used to accept a raw payroll number in the admin-code header and did not
+    # check the role at all -- anyone could retrieve the entire list of workers along
+    # with their unique_code (which was the "password").
     return await foreman_service.get_allowed_workers(db, current_user)
 
 @router.get("/orders/active", response_model=List[OrderResponse])
@@ -168,8 +168,8 @@ async def update_attendance(
         current_att.absence_reason = final_reason
 
     await db.commit()
-    # Відкриті панелі керівництва дізнаються про правку одразу, замість того
-    # щоб перезапитувати весь дашборд по колу кожні 15 секунд.
+    # Management panels already open learn about the edit immediately, instead of
+    # re-fetching the whole dashboard on a 15-second loop.
     await manager.notify_dashboard("attendance")
     return {"status": "success"}
 
@@ -181,8 +181,8 @@ async def add_work_log(
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
 
-    # .value, а не сам енум: колонка має тип String, і без цього в базу
-    # потрапляли два несумісні формати запису однієї й тієї ж фази.
+    # .value, not the enum itself: the column is typed String, and without this two
+    # incompatible formats for the same phase ended up in the database.
     new_log = WorkLog(shift_id=shift_id, worker_id=data.worker_id, battery_name=data.battery_name,
                       order_id=data.order_id, task_type=data.task_type.value, amount=data.amount,
                       time_period=data.time_period, is_defect=data.is_defect)
@@ -207,8 +207,8 @@ async def delete_work_log(
     if not log:
         raise HTTPException(status_code=404, detail="Запис виробітку не знайдено")
 
-    # Право на видалення визначає власник ЗМІНИ, до якої належить запис:
-    # раніше будь-хто міг стерти чужий виробіток, просто перебираючи log_id.
+    # Permission to delete is decided by the owner of the SHIFT the row belongs to:
+    # previously anyone could erase someone else's output by guessing log_id.
     await foreman_service.assert_can_edit_shift(db, log.shift_id, current_user)
 
     await db.delete(log)
@@ -237,8 +237,8 @@ async def get_readonly_shift(
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    # Раніше маршрут був відкритий: перебором цілого числа будь-хто читав
-    # поіменні дані про лікарняні, відгули та прогули працівників.
+    # This route used to be open: by trying consecutive integers anyone could read
+    # named data about sick leave, time off and absenteeism.
     return await foreman_service.get_readonly_shift_data(shift_id, db)
 
 @router.post("/shift/{shift_id}/complain")
@@ -256,9 +256,9 @@ async def sync_offline_shift(
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS))
 ):
-    # Особу беремо з підписаної cookie, а НЕ з тіла запиту.
-    # Раніше foreman_code приходив у payload, тому будь-хто без авторизації
-    # міг переписати табель, стерти виробіток зміни й обнулити склад.
+    # Identity comes from the signed cookie, NOT from the request body.
+    # foreman_code used to arrive in the payload, so anyone unauthenticated could
+    # rewrite the timesheet, erase a shift's output and zero out the warehouse.
     await foreman_service.process_offline_sync(payload, db, background_tasks, current_user)
     await manager.notify_dashboard("shift_synced")
     return {"status": "success"}

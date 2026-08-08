@@ -65,9 +65,9 @@ export default function BatteriesTab() {
 
             <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                 {batteries.map(b => (
-                    // Справжня <button>, а не <div onClick>: картка відкриває
-                    // редагування, тож до неї треба діставатися клавішею Tab
-                    // і натискати Enter — раніше це було можливо лише мишею.
+                    // A real <button>, not a <div onClick>: the card opens the
+                    // editor, so it has to be reachable with Tab and activated
+                    // with Enter -- previously that was possible with a mouse only.
                     <button
                         key={b.id}
                         type="button"

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Канал WebSocket: витік пам'яті (Фаза 3) і сигнальний дашборд (Фаза 6).
+The WebSocket channel: the memory leak (Phase 3) and the signal dashboard (Phase 6).
 
-Бази тут не потрібно — ConnectionManager перевіряється напряму.
+No database is needed here -- ConnectionManager is exercised directly.
 """
 import pytest
 
@@ -11,7 +11,7 @@ from core.security import Permission, ROLE_PERMISSIONS
 
 
 class FakeWS:
-    """Сокет, який запам'ятовує все, що йому надіслали."""
+    """A socket that remembers everything it was sent."""
 
     def __init__(self, dead: bool = False):
         self.sent = []
@@ -38,15 +38,15 @@ def register(manager, *sockets):
 
 
 # --------------------------------------------------------------------------
-# Витік сесій
+# Session leak
 # --------------------------------------------------------------------------
 
 def test_disconnect_releases_every_session_of_a_socket(manager):
     """
-    Кожен get_qr перезаписував зворотну мапу, а disconnect чистив лише
-    ОСТАННІЙ session_id. Планшет крутить QR безперервно, тож попередні
-    сесії лишалися назавжди й тримали мертві сокети — це ще й віддалене
-    вичерпання пам'яті, бо /ws був відкритий усім.
+    Every get_qr overwrote the reverse map while disconnect cleared only the
+    LAST session_id. The tablet cycles its QR continuously, so earlier sessions
+    stayed forever holding dead sockets -- which was also remote memory
+    exhaustion, because /ws was open to everyone.
     """
     ws = FakeWS()
     register(manager, ws)
@@ -78,7 +78,7 @@ def test_disconnect_does_not_touch_other_sockets(manager):
 
 
 # --------------------------------------------------------------------------
-# Сигнальний дашборд
+# Signal dashboard
 # --------------------------------------------------------------------------
 
 async def test_subscribers_get_the_signal_and_others_do_not(manager):
@@ -94,9 +94,9 @@ async def test_subscribers_get_the_signal_and_others_do_not(manager):
 
 async def test_the_push_carries_a_signal_not_data(manager):
     """
-    Дашборд збирається із семи запитів із різними правами доступу. Штовхати
-    самі дані в сокет означало б продублювати всю авторизацію в каналі
-    повідомлень — тому в повідомленні тільки тип і причина.
+    The dashboard is assembled from seven queries with different access rights.
+    Pushing the data itself would duplicate the whole authorisation layer in the
+    messaging channel -- so the message carries only a type and a reason.
     """
     ws = FakeWS()
     register(manager, ws)
@@ -109,8 +109,8 @@ async def test_the_push_carries_a_signal_not_data(manager):
 
 async def test_a_dead_socket_is_dropped_not_retried_forever(manager):
     """
-    Вкладку закрили без коректного закриття сокета. Якщо не відписувати
-    такий сокет, кожна правка табеля до кінця зміни спотикатиметься об нього.
+    The tab was closed without shutting the socket down cleanly. If such a socket
+    is not unsubscribed, every timesheet edit for the rest of the shift trips over it.
     """
     dead = FakeWS(dead=True)
     register(manager, dead)
@@ -141,8 +141,8 @@ async def test_notify_without_subscribers_is_a_no_op(manager):
 
 def test_only_management_may_watch_the_dashboard():
     """
-    Сигнал повідомляє, що хтось правив табель. Це не для цеху: право на
-    підписку збігається з правом на самі дашбордні маршрути.
+    The signal says somebody edited a timesheet. That is not for the shop floor:
+    the right to subscribe matches the right to the dashboard routes themselves.
     """
     assert Permission.VIEW_ALL_LOGS not in ROLE_PERMISSIONS["worker"]
     for role in ("sub_admin", "shift_supervisor", "director", "super_admin", "hr"):

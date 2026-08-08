@@ -10,11 +10,11 @@ export interface SwitchProps {
 }
 
 /**
- * Перемикач.
+ * Toggle switch.
  *
- * Побудований на справжньому <input type="checkbox">, а не на <div> з onClick:
- * так він одразу працює з клавіатури (Tab + Space), озвучується читалками
- * і потрапляє у форму.
+ * Built on a real <input type="checkbox"> rather than a <div> with onClick:
+ * that way it works from the keyboard immediately (Tab + Space), is announced by
+ * screen readers, and takes part in a form.
  */
 export const Switch: React.FC<SwitchProps> = ({
     checked,

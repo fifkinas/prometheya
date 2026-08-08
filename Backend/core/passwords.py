@@ -1,15 +1,15 @@
 """
-Хешування та перевірка паролів (PIN-кодів) керівництва.
+Hashing and verification of management passwords (PIN codes).
 
-Модуль свідомо не залежить ані від FastAPI, ані від JWT, ані від моделей:
-його імпортує і застосунок, і Telegram-бот (auth_bot.py), який працює
-окремим процесом. Так логіка перевірки пароля існує в одному екземплярі,
-а не дублюється у двох місцях, як було раніше.
+This module deliberately depends on neither FastAPI, nor JWT, nor the models:
+it is imported by both the application and the Telegram bot (auth_bot.py), which
+runs as a separate process. That way password verification exists in exactly one
+place instead of being duplicated across two, as it used to be.
 
-Чому bcrypt напряму, а не passlib: passlib 1.7.4 (останній реліз — 2020 рік)
-несумісний з bcrypt 5.x. На першому ж виклику .hash() він падає з
-ValueError усередині власної процедури детекції багів (handlers/bcrypt.py:380).
-Перевірено на цьому образі: bcrypt 5.0.0 + passlib 1.7.4 → виняток.
+Why bcrypt directly rather than passlib: passlib 1.7.4 (last released in 2020)
+is incompatible with bcrypt 5.x. On the very first .hash() call it dies with a
+ValueError inside its own bug-detection routine (handlers/bcrypt.py:380).
+Verified on this image: bcrypt 5.0.0 + passlib 1.7.4 -> exception.
 """
 
 import hashlib
@@ -20,33 +20,33 @@ import bcrypt
 
 logger = logging.getLogger("passwords")
 
-# 12 раундів — розумний баланс для сервера заводу (~0.25 с на перевірку).
-# Цього достатньо, щоб перебір 4-значного PIN був непрактичним навіть після
-# витоку бази: 10 000 варіантів × 0.25 с ≈ 40 хвилин на один обліковий запис.
+# 12 rounds is a sensible balance for the plant's server (~0.25 s per check).
+# That is enough to make brute-forcing a 4-digit PIN impractical even after a
+# database leak: 10,000 candidates x 0.25 s is roughly 40 minutes per account.
 BCRYPT_ROUNDS = 12
 
-# bcrypt працює максимум із 72 байтами. Раніше зайве мовчки відкидалося,
-# у 5.x — виняток. Обрізаємо самі й передбачувано.
+# bcrypt handles at most 72 bytes. Anything beyond that used to be silently
+# discarded; in 5.x it raises. We truncate ourselves, predictably.
 MAX_SECRET_BYTES = 72
 
-# Довжина hex-представлення SHA-256. За нею впізнаємо застарілі значення.
+# Length of a hex-encoded SHA-256. It is how legacy values are recognised.
 _SHA256_HEX_LEN = 64
 
 
 def hash_secret(plain: str) -> str:
-    """Повертає bcrypt-хеш пароля у вигляді рядка ($2b$12$...)."""
+    """Returns the bcrypt hash of a password as a string ($2b$12$...)."""
     raw = plain.encode("utf-8")[:MAX_SECRET_BYTES]
     return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode("ascii")
 
 
 def verify_secret(plain: str, hashed: str | None) -> bool:
-    """Перевіряє пароль проти bcrypt-хеша. Будь-яка помилка формату → False."""
+    """Verifies a password against a bcrypt hash. Any format error -> False."""
     if not plain or not hashed:
         return False
     try:
         return bcrypt.checkpw(plain.encode("utf-8")[:MAX_SECRET_BYTES], hashed.encode("ascii"))
     except (ValueError, TypeError, UnicodeEncodeError):
-        # Пошкоджений або чужий формат хеша — це не привід пускати користувача.
+        # A corrupt or foreign hash format is no reason to let someone in.
         return False
 
 
@@ -56,14 +56,14 @@ def looks_like_bcrypt(stored: str | None) -> bool:
 
 def legacy_secret_matches(plain: str, stored: str | None) -> bool:
     """
-    Звіряє пароль зі старим форматом колонки `pin_code`.
+    Checks a password against the old format of the `pin_code` column.
 
-    Історично там лежало одне з двох: несолений SHA-256 або взагалі відкритий
-    текст (стара перевірка приймала обидва варіанти). Несолений SHA-256 від
-    4 цифр розкривається райдужною таблицею миттєво, тому обидва формати
-    вважаються скомпрометованими й приймаються рівно один раз — щоб під час
-    переходу нікого не замкнути ззовні системи. Одразу після цього значення
-    переїжджає в bcrypt (див. verify_and_upgrade_secret).
+    Historically it held one of two things: an unsalted SHA-256 or outright
+    plaintext (the old check accepted both). An unsalted SHA-256 of 4 digits
+    falls to a rainbow table instantly, so both formats are treated as
+    compromised and accepted exactly once -- so that nobody is locked out of the
+    system during the transition. Immediately afterwards the value moves to
+    bcrypt (see verify_and_upgrade_secret).
     """
     if not plain or not stored:
         return False
@@ -73,27 +73,27 @@ def legacy_secret_matches(plain: str, stored: str | None) -> bool:
         digest = hashlib.sha256(plain.encode("utf-8")).hexdigest()
         return hmac.compare_digest(digest, stored.lower())
 
-    # Порівняння сталого часу навіть для відкритого тексту: різниця в часі
-    # відповіді інакше підказує, скільки перших символів вгадано.
+    # Constant-time comparison even for plaintext: otherwise the difference in
+    # response time reveals how many leading characters were guessed correctly.
     return hmac.compare_digest(plain, stored)
 
 
 async def verify_and_upgrade_secret(db, worker, plain: str) -> bool:
     """
-    Єдина точка перевірки пароля керівництва.
+    The single point where a management password is verified.
 
-    Порядок:
-      1. Є bcrypt-хеш → перевіряємо лише його. Старі формати вже не приймаються.
-      2. Хеша немає → приймаємо застаріле значення `pin_code` РІВНО ОДИН РАЗ,
-         одразу пересолюємо в bcrypt і стираємо `pin_code`.
+    Order:
+      1. A bcrypt hash exists -> only that is checked. Old formats are no longer accepted.
+      2. No hash -> accept the legacy `pin_code` value EXACTLY ONCE, immediately
+         rehash it with bcrypt and erase `pin_code`.
 
-    Такий «ледачий» перехід не вимагає розсилати паролі наново: перший вхід
-    кожного бригадира сам переводить його запис на bcrypt, а до того моменту
-    вхід продовжує працювати. Після переходу всіх у базі не лишається жодного
-    відновлюваного пароля.
+    This lazy migration requires no password reissue: each foreman's first login
+    moves their own row onto bcrypt, and until then login keeps working. Once
+    everyone has been through, not one recoverable password is left in the
+    database.
 
-    `db` — AsyncSession, `worker` — рядок таблиці workers. Типи навмисне
-    не імпортуються, щоб модуль лишався без залежностей.
+    `db` is an AsyncSession and `worker` a row of the workers table. The types are
+    deliberately not imported, to keep this module dependency-free.
     """
     if not plain:
         return False
@@ -110,8 +110,8 @@ async def verify_and_upgrade_secret(db, worker, plain: str) -> bool:
         await db.commit()
         logger.info("[PASSWORD] Обліковий запис %s переведено на bcrypt.", worker.unique_code)
     except Exception as e:
-        # Пароль вірний — вхід дозволяємо в будь-якому разі. Невдале
-        # перехешування лише відкладає перехід до наступного входу.
+        # The password is correct -- allow the login regardless. A failed rehash only
+        # postpones the migration until the next login.
         await db.rollback()
         logger.error("[PASSWORD] Не вдалося перехешувати пароль %s: %s", worker.unique_code, e)
 

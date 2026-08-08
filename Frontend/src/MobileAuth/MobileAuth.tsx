@@ -15,16 +15,16 @@ export default function MobileAuth() {
 
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
-    // 🔥 Обновили вызов
+    // 🔥 Call updated
     const printLogic = useMobilePrint(fetchStats);
 
     if (status === 'checking') return <FullScreenLoader label="Перевіряємо сесію" />;
 
     if (status === 'error') {
-        // Раніше тут малювалася порожня червона картка без жодної дії:
-        // класів error-card-alert / error-icon / error-title не існувало
-        // в жодному стилі, а вийти з цього стану можна було лише ручним
-        // очищенням cookie в браузері.
+        // This used to draw an empty red card with no action at all:
+        // the classes error-card-alert / error-icon / error-title existed
+        // in no stylesheet, and the only way out of that state was clearing
+        // the cookie by hand in the browser.
         return (
             <div className="flex min-h-screen w-full flex-col items-center justify-center gap-6 bg-canvas p-6">
                 <EmptyState

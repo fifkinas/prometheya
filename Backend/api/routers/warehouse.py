@@ -19,9 +19,9 @@ class MaterialUpdate(BaseModel):
 async def get_materials(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
     return await warehouse_service.get_all_materials(db)
 
-# Усі операції ЗАПИСУ вимагають MANAGE_WAREHOUSE.
-# Раніше вони були захищені правом на ЧИТАННЯ (VIEW_ALL_LOGS), яким володіє
-# і керівник зміни, — тобто він міг правити залишки складу.
+# Every WRITE operation requires MANAGE_WAREHOUSE.
+# They used to be protected by a READ permission (VIEW_ALL_LOGS), which the shift
+# supervisor also holds -- meaning they could edit warehouse stock.
 
 @router.post("/materials")
 async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
@@ -31,7 +31,7 @@ async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_d
 @router.post("/transaction")
 async def add_transaction(data: MaterialTxCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
     new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
-    # Залишки видно на дашборді директора — хай оновиться без чекання.
+    # Stock levels are visible on the director's dashboard -- let it refresh without waiting.
     await manager.notify_dashboard("warehouse")
     return {"status": "success", "new_stock": new_stock}
 

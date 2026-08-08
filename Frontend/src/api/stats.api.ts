@@ -4,7 +4,7 @@ import { api } from '@/api/client';
 import { validate } from '@/api/validate';
 
 /**
- * A worker's own печатні counters, shown in the phone cabinet.
+ * A worker's own print counters, shown in the phone cabinet.
  *
  * The backend substitutes the string "-" for a zero count, so every numeric
  * field is a union — that is not a modelling accident worth "fixing" on this

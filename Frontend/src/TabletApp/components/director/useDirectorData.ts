@@ -73,7 +73,7 @@ export const useDirectorData = (workerCode: string | null, attDate: string) => {
                 specs,
             };
         },
-        enabled: !!workerCode, // Запит не полетить, поки немає сесії (захист від 401 спаму)
+        enabled: !!workerCode, // The query does not fire until there is a session (guards against a flood of 401s)
         refetchInterval: FALLBACK_POLL_MS,
         staleTime: 10_000,
     });

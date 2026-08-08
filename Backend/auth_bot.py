@@ -8,7 +8,7 @@ from telebot.async_telebot import AsyncTeleBot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand
 from sqlalchemy.future import select
 
-# Додаємо корінь проекту до шляху для імпортів
+# Add the project root to the import path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from database.config import AsyncSessionLocal
@@ -18,7 +18,7 @@ from core.passwords import verify_and_upgrade_secret
 from services.broadcast_service import play_factory_announcement
 
 # ==========================================
-# ⚙️ ІНІЦІАЛІЗАЦІЯ ТА КОНФІГУРАЦІЯ
+# ⚙️ INITIALISATION AND CONFIGURATION
 # ==========================================
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
@@ -30,11 +30,11 @@ if not BOT_TOKEN:
 
 bot = AsyncTeleBot(BOT_TOKEN)
 
-# Стан користувачів (In-memory сховище)
+# User state (in-memory store)
 user_states = {}
 
 # ==========================================
-# 0. ЕКСТРЕНЕ ГОЛОСОВЕ СПОВІЩЕННЯ (/shout)
+# 0. EMERGENCY VOICE ANNOUNCEMENT (/shout)
 # ==========================================
 @bot.message_handler(commands=['shout'])
 async def handle_shout(message):
@@ -58,12 +58,12 @@ async def handle_shout(message):
 
     await bot.send_message(chat_id, f"🔊 Відправлено на колонки заводу:\n<i>«{html.escape(text_to_shout)}»</i>", parse_mode="HTML")
 
-    # 🔥 Запускаємо озвучку в окремому потоці, щоб асинхронний бот не "зависав"
+    # 🔥 Run speech synthesis on its own thread so the async bot does not stall
     asyncio.create_task(asyncio.to_thread(play_factory_announcement, text_to_shout))
 
 
 # ==========================================
-# 1. ОБРОБКА КОМАНД (/start) ТА АПЕЛЯЦІЙ
+# 1. COMMAND HANDLING (/start) AND APPEALS
 # ==========================================
 @bot.message_handler(commands=['start'])
 async def handle_start(message):
@@ -71,7 +71,7 @@ async def handle_start(message):
         chat_id = message.chat.id
         args = message.text.split()
 
-        # Підтримка глибоких посилань (Deep-linking) для апеляцій
+        # Deep-linking support for appeals
         if len(args) > 1 and args[1].startswith('appeal_'):
             shift_id = args[1].split('_')[1]
             user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
@@ -96,11 +96,11 @@ async def handle_start(message):
 
 
 # ==========================================
-# 2. ІНТЕРАКТИВНІ КНОПКИ (CALLBACKS)
+# 2. INTERACTIVE BUTTONS (CALLBACKS)
 # ==========================================
 @bot.callback_query_handler(func=lambda call: call.data.startswith('reject_shift_'))
 async def callback_reject_shift(call):
-    """Тільки Директор або Керівник зміни натиснув 'Відхилити звіт'"""
+    """Only a director or shift supervisor pressed 'Reject report'"""
     try:
         shift_id = int(call.data.split('_')[2])
         admin_tg_id = str(call.message.chat.id)
@@ -120,14 +120,14 @@ async def callback_reject_shift(call):
                     await bot.answer_callback_query(call.id, "⚠️ Звіт вже оброблено, експортовано або не знайдено.", show_alert=True)
                     return
 
-                # Змінюємо статус звіту назад на чернетку
+                # Move the report's status back to draft
                 shift.status = 'draft'
                 await db.commit()
 
                 res_foreman = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
                 foreman = res_foreman.scalar_one_or_none()
 
-                # Редагуємо повідомлення, прибираючи кнопку
+                # Edit the message, removing the button
                 original_text = call.message.html_text if call.message.html_text else call.message.text
                 await bot.edit_message_text(
                     chat_id=call.message.chat.id,
@@ -137,7 +137,7 @@ async def callback_reject_shift(call):
                 )
                 await bot.answer_callback_query(call.id, "✅ Звіт успішно повернуто в чернетки!")
 
-                # Сповіщення автору звіту
+                # Notify the report's author
                 if foreman and foreman.tg_chat_id:
                     await bot.send_message(
                         foreman.tg_chat_id,
@@ -155,11 +155,11 @@ async def callback_reject_shift(call):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith('appeal_'))
 async def callback_appeal(call):
-    """Бригадир натиснув 'Подати апеляцію' під повідомленням про скаргу"""
+    """The foreman pressed 'Submit appeal' under a complaint message"""
     shift_id = call.data.split('_')[1]
     chat_id = call.message.chat.id
 
-    # Видаляємо кнопку, щоб не натиснули двічі
+    # Remove the button so it cannot be pressed twice
     await bot.edit_message_reply_markup(chat_id, call.message.message_id, reply_markup=None)
 
     user_states[chat_id] = {'action': 'appeal', 'shift_id': shift_id}
@@ -173,7 +173,7 @@ async def callback_appeal(call):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith('confirm_tx_'))
 async def callback_confirm_tx(call):
-    """Бригадир натиснув 'Я отримав матеріал'"""
+    """The foreman pressed 'I received the material'"""
     try:
         tx_id = int(call.data.split('_')[2])
 
@@ -185,12 +185,12 @@ async def callback_confirm_tx(call):
                 await bot.answer_callback_query(call.id, "⚠️ Транзакцію не знайдено.", show_alert=True)
                 return
 
-            # Ставимо печатку в БД
+            # Stamp it in the database
             if not tx.comment or "[ПІДТВЕРДЖЕНО]" not in tx.comment:
                 tx.comment = f"[ПІДТВЕРДЖЕНО] {tx.comment or ''}"
                 await db.commit()
 
-            # Редагуємо повідомлення в ТГ (прибираємо кнопку і ставимо галочку)
+            # Edit the Telegram message (drop the button, add a tick)
             original_text = call.message.html_text if call.message.html_text else call.message.text
             await bot.edit_message_text(
                 chat_id=call.message.chat.id,
@@ -205,7 +205,7 @@ async def callback_confirm_tx(call):
         await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.")
 
 # ==========================================
-# 3. КРОКИ РЕЄСТРАЦІЇ ТА АПЕЛЯЦІЙ
+# 3. REGISTRATION AND APPEAL STEPS
 # ==========================================
 async def process_appeal_step(message):
     try:
@@ -310,10 +310,10 @@ async def process_pin_step(message):
                     user_states.pop(chat_id, None)
                     return
 
-                # Спільна з бекендом перевірка (core/passwords.py): bcrypt, а
-                # застаріле значення pin_code — рівно один раз, із негайним
-                # перехешуванням. Раніше тут лежала власна копія порівняння
-                # з несоленим SHA-256 і відкритим текстом.
+                # The check shared with the backend (core/passwords.py): bcrypt, and a
+                # legacy pin_code value exactly once, with an immediate
+                # rehash. This used to hold its own copy of the comparison
+                # against unsalted SHA-256 and plaintext.
                 if not await verify_and_upgrade_secret(db, worker, input_pin):
                     state['attempts'] += 1
                     if state['attempts'] >= 3:

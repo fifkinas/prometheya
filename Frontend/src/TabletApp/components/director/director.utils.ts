@@ -9,9 +9,9 @@ export const SPECIALIZATIONS = [
     { value: '', label: 'Без посади' },
     { value: 'director', label: 'Директор' },
     { value: 'super_admin', label: 'Керівник' },
-    { value: 'shift_supervisor', label: 'Керівник зміни' }, // ДОДАНО
-    { value: 'sub_admin', label: 'Бригадир' }, // ДОДАНО
-    { value: 'group_leader', label: 'Груп лідер' }, // ДОДАНО
+    { value: 'shift_supervisor', label: 'Керівник зміни' }, // ADDED
+    { value: 'sub_admin', label: 'Бригадир' }, // ADDED
+    { value: 'group_leader', label: 'Груп лідер' }, // ADDED
     { value: 'hr', label: 'HR-Менеджер' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
@@ -55,7 +55,7 @@ export const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
-// 🔥 ЖОРСТКЕ СКОРОЧЕННЯ ІМЕН (Бражник Станіслав -> Бражник С.)
+// 🔥 AGGRESSIVE NAME SHORTENING ("Бражник Станіслав" -> "Бражник С.")
 export const shortenName = (fullName: string) => {
     if (!fullName) return '';
     const parts = fullName.trim().split(/\s+/);

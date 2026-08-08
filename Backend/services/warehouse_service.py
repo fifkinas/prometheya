@@ -31,8 +31,8 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
     if data.amount == 0:
         raise HTTPException(status_code=422, detail="Кількість не може дорівнювати нулю")
 
-    # Знак визначає сервер за типом операції, а не клієнт. Раніше сума
-    # додавалася як є, тому «розхід» із додатною сумою ЗБІЛЬШУВАВ залишок.
+    # The sign is decided by the server from the operation type, not by the client.
+    # The amount used to be added as-is, so an "issue" with a positive amount INCREASED the stock.
     delta = abs(data.amount) if data.tx_type == "IN" else -abs(data.amount)
 
     new_stock = (mat.current_stock or 0) + delta
@@ -66,9 +66,9 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
     return mat.current_stock
 
 async def get_all_specs(db: AsyncSession) -> list[dict]:
-    # Одне з'єднання замість окремого запиту за матеріалом на кожну
-    # специфікацію: список специфікацій відкривається в панелі складу,
-    # і на 50 позиціях це було 51 звернення до бази.
+    # One join instead of a separate query per material for each bill of material:
+    # the list of bills is opened in the warehouse panel, and at 50 items that was
+    # 51 round trips to the database.
     res = await db.execute(
         select(BatterySpec, Material)
         .outerjoin(Material, BatterySpec.material_id == Material.id)

@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-IDOR у змінах.
+IDOR on shifts.
 
-`PUT /shift/{shift_id}/attendance/{worker_id}` мав перевірку права, але не
-перевірку власності: будь-який бригадир міг переписати табель чужої зміни.
-Табель напряму годує зведення в scheduler_service.execute_export_for_date,
-тобто зарплату — це не косметичний баг.
+`PUT /shift/{shift_id}/attendance/{worker_id}` had a permission check but no
+ownership check: any foreman could rewrite another shift's timesheet.
+The timesheet feeds the merge in scheduler_service.execute_export_for_date
+directly, i.e. wages -- this is not a cosmetic bug.
 """
 import pytest
 
@@ -82,8 +82,8 @@ async def test_readonly_shift_is_not_enumerable_by_a_worker(
     client, make_worker, make_shift, auth_cookie
 ):
     """
-    Звіт містить поіменні причини відсутності — лікарняні, відгули, прогули.
-    Перебором цілого числа його колись читав будь-хто без cookie взагалі.
+    The report carries absence reasons by name -- sick leave, time off, no-shows.
+    Anyone with no cookie at all once read it by trying consecutive integers.
     """
     foreman = await make_worker(role="sub_admin")
     nosy = await make_worker(role="worker")

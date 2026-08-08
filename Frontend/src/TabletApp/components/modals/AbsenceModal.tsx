@@ -16,12 +16,12 @@ interface AbsenceModalProps {
 }
 
 export default function AbsenceModal({ isOpen, worker, onClose, onSelect }: AbsenceModalProps) {
-    // Вікно про конкретну людину: без неї показувати нічого.
+    // A dialog about one specific person: with nobody selected there is nothing to show.
     if (!worker) return null;
 
     return (
-        // Шторка знизу і власна рамка: це список дій у стилі iOS, а не картка
-        // з шапкою. Escape, пастка фокуса й повернення фокуса — від примітива.
+        // A bottom sheet with its own frame: this is an iOS-style list of actions, not a
+        // card with a header. Escape, focus trap and focus return come from the primitive.
         <Modal
             isOpen={isOpen}
             onClose={onClose}

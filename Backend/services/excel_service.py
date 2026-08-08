@@ -29,12 +29,12 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
     )
 
 # =================================================================
-# 1. ЗАГАЛЬНИЙ ЗВІТ (ЯВКА + ВИРОБІТОК) -> ЛЕТИТЬ У ТЕЛЕГРАМ ТА НА ПРИНТЕР
+# 1. COMBINED REPORT (ATTENDANCE + OUTPUT) -> GOES TO TELEGRAM AND THE PRINTER
 # =================================================================
 def generate_shift_report_buffer(att_data, log_data, target_date=None):
     if not target_date:
-        # today_kyiv(), а не date.today(): контейнер може стартувати з іншим TZ,
-        # і тоді після 22:00 звіт підписувався вже завтрашнім числом.
+        # today_kyiv() rather than date.today(): the container may start with a different
+        # TZ, and then after 22:00 the report was dated tomorrow.
         target_date = today_kyiv()
 
     date_str = target_date.strftime('%d.%m.%Y')
@@ -47,7 +47,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         'Фідер': 14, 'Упаковщик': 15, 'Різноробочий': 16, 'Стажер': 17, 'Студент': 18
     }
 
-    # Сортування явки
+    # Attendance sorting
     att_data.sort(key=lambda x: (ROLE_PRIORITY.get(x.get('Спеціалізація', ''), 99), x.get('Працівник', '')))
 
     df_att = pd.DataFrame(att_data)
@@ -66,19 +66,19 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
         cell_center = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
         cell_left = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
 
-        # --- ЛИСТ "ЯВКА" ---
+        # --- "ЯВКА" SHEET ---
         if not df_att.empty:
             ws_att = writer.sheets['Явка']
             format_yes = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#006100', 'bg_color': '#C6EFCE', 'bold': True})
             format_no = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C0006', 'bg_color': '#FFC7CE', 'bold': True})
 
-            # 🔥 НОВЕ: М'які кольори для різних причин відсутності
-            format_sick = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#1E3A8A', 'bg_color': '#DBEAFE', 'bold': True}) # М'який синій
-            format_vacation = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#064E3B', 'bg_color': '#D1FAE5', 'bold': True}) # М'який зелений
-            format_personal = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#78350F', 'bg_color': '#FEF3C7', 'bold': True}) # М'який жовтий
-            format_truancy = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#7F1D1D', 'bg_color': '#FEE2E2', 'bold': True}) # М'який червоний
+            # 🔥 NEW: soft colours for the different absence reasons
+            format_sick = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#1E3A8A', 'bg_color': '#DBEAFE', 'bold': True}) # Soft blue
+            format_vacation = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#064E3B', 'bg_color': '#D1FAE5', 'bold': True}) # Soft green
+            format_personal = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#78350F', 'bg_color': '#FEF3C7', 'bold': True}) # Soft yellow
+            format_truancy = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#7F1D1D', 'bg_color': '#FEE2E2', 'bold': True}) # Soft red
 
-            # М'який жовтий формат для нестандартних годин
+            # Soft yellow format for non-standard hours
             format_warn_time = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1, 'font_color': '#9C6500', 'bg_color': '#FFF2CC', 'bold': True})
 
             max_col_idx = len(df_att.columns) - 1
@@ -93,16 +93,16 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             last_row_idx = len(att_data) + 2
 
-            # 🔥 ПІДСВІТКА КОЛЬОРАМИ
+            # 🔥 COLOUR HIGHLIGHTING
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Так"', 'format': format_yes})
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Лікарняний"', 'format': format_sick})
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Відпустка"', 'format': format_vacation})
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Відгул / За свій рахунок"', 'format': format_personal})
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Прогул"', 'format': format_truancy})
-            # Фолбек для звичайного "Ні"
+            # Fallback for a plain "Ні"
             ws_att.conditional_format(f'C3:C{last_row_idx}', {'type': 'cell', 'criteria': '==', 'value': '"Ні"', 'format': format_no})
 
-            # Умовне форматування для годин (Жовтий колір для відхилень)
+            # Conditional formatting for hours (yellow for deviations)
             ws_att.conditional_format(f'D3:D{last_row_idx}', {
                 'type': 'formula',
                 'criteria': '=AND(D3<>"9 год", D3<>"-", D3<>"")',
@@ -110,11 +110,11 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
             })
 
             # ==========================================
-            # 🔥 ВІДНОВЛЕНИЙ БЛОК ПІДСУМКІВ
+            # 🔥 RESTORED TOTALS BLOCK
             # ==========================================
             spec_counts = {}
             for row in att_data:
-                # Рахуємо тільки тих, хто "Так" (тобто присутній)
+                # Count only those marked "Так" (i.e. present)
                 if row.get('Явка') == 'Так':
                     sp = row.get('Спеціалізація', '')
                     spec_counts[sp] = spec_counts.get(sp, 0) + 1
@@ -132,14 +132,14 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
             ws_att.print_area(0, 0, current_row - 1, max_col_idx)
 
-            # Налаштування сторінки
+            # Page setup
             ws_att.set_paper(1) # Letter (1)
             ws_att.set_margins(left=0.25, right=0.25, top=0.25, bottom=0.25)
             ws_att.center_horizontally()
             ws_att.center_vertically()
             ws_att.fit_to_pages(1, 1)
 
-        # --- ЛИСТ "ВИРОБІТОК" ---
+        # --- "ВИРОБІТОК" SHEET ---
         if not df_log.empty:
             ws_log = writer.sheets['Виробіток']
             max_col_idx_log = len(df_log.columns) - 1
@@ -165,13 +165,13 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
 
 # =================================================================
-# 2. КОРПОРАТИВНИЙ ЗВІТ ВИРОБІТКУ -> ЛЕТИТЬ ТІЛЬКИ НА GOOGLE DRIVE
+# 2. CORPORATE OUTPUT REPORT -> GOES TO GOOGLE DRIVE ONLY
 # =================================================================
 def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_name="Невідомо") -> io.BytesIO:
-    """Генерує суворий Enterprise звіт виключно по виробництву (БЕЗ ЯВКИ)"""
+    """Produces a strict enterprise report covering production only (NO ATTENDANCE)"""
     if not target_date:
-        # today_kyiv(), а не date.today(): контейнер може стартувати з іншим TZ,
-        # і тоді після 22:00 звіт підписувався вже завтрашнім числом.
+        # today_kyiv() rather than date.today(): the container may start with a different
+        # TZ, and then after 22:00 the report was dated tomorrow.
         target_date = today_kyiv()
     date_str = target_date.strftime('%d.%m.%Y')
 
@@ -179,7 +179,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
     workbook = xlsxwriter.Workbook(output, {'in_memory': True})
     worksheet = workbook.add_worksheet('Виробництво')
 
-    # --- КОЛОРИСТИКА APPLE/TESLA ---
+    # --- APPLE/TESLA COLOUR SCHEME ---
     COLOR_HEAD_BG = '#1E293B'
     COLOR_HEAD_FG = '#FFFFFF'
     COLOR_ZEBRA_1 = '#F8FAFC'
@@ -190,7 +190,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
     COLOR_DEF_FG  = '#991B1B'
     COLOR_BORDER  = '#E2E8F0'
 
-    # --- ФОРМАТИ ---
+    # --- FORMATS ---
     head_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': COLOR_HEAD_BG, 'font_color': COLOR_HEAD_FG, 'border': 1, 'border_color': COLOR_BORDER, 'font_size': 11})
     title_format = workbook.add_format({'bold': True, 'align': 'left', 'valign': 'vcenter', 'font_size': 14, 'font_color': '#1E293B'})
 
@@ -203,7 +203,7 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
     norm_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': COLOR_NORM_BG, 'font_color': COLOR_NORM_FG, 'border': 1, 'border_color': COLOR_BORDER})
     def_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': COLOR_DEF_BG, 'font_color': COLOR_DEF_FG, 'border': 1, 'border_color': COLOR_BORDER})
 
-    # --- ШАПКА ---
+    # --- HEADER ---
     worksheet.merge_range('A1:G1', f"ЗВІТ ВИРОБНИЦТВА | Бригадир: {foreman_name} | Дата: {date_str}", title_format)
     worksheet.set_row(0, 35)
 
@@ -212,12 +212,12 @@ def generate_corporate_worklog_buffer(log_data: list, target_date=None, foreman_
         worksheet.write(2, col_idx, h, head_format)
         worksheet.set_row(2, 25)
 
-    # Ширина колонок
+    # Column widths
     col_widths = {0: 6, 1: 35, 2: 30, 3: 15, 4: 15, 5: 12, 6: 15}
     for col, width in col_widths.items():
         worksheet.set_column(col, col, width)
 
-    # --- ДАНІ ---
+    # --- DATA ---
     phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
 
     row_idx = 3

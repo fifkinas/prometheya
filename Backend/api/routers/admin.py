@@ -75,9 +75,9 @@ async def get_leaderboard(
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    # Раніше маршрут був відкритий і анонімно віддавав по кожному працівнику
-    # unique_code, усі ставки зарплати та прапорець is_hidden. Саме звідси
-    # бралися коди, які підставлялися в заголовок admin-code.
+    # This route used to be open and anonymously returned each worker's
+    # unique_code, every hourly rate and the is_hidden flag. This is where the codes
+    # came from that were then passed in the admin-code header.
     data = await admin_service.get_leaderboard_data(db)
     return {"status": "success", "data": data}
 
@@ -98,8 +98,8 @@ async def export_logs(
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
 ):
-    # Період необов'язковий, але за замовчуванням це останні 90 днів,
-    # а не вся історія: журнал друку росте на кожну етикетку.
+    # The period is optional, but defaults to the last 90 days rather than all
+    # history: the print log grows by a row per label.
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 

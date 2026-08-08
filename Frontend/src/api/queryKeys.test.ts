@@ -11,17 +11,17 @@ import {
     statsKeys,
 } from './queryKeys';
 
-/** Чи скине `invalidateQueries({ queryKey: prefix })` кеш під ключем `key`. */
+/** Whether `invalidateQueries({ queryKey: prefix })` clears the cache under `key`. */
 function invalidates(prefix: readonly unknown[], key: readonly unknown[]) {
     return prefix.every((segment, i) => key[i] === segment);
 }
 
 describe('directorKeys', () => {
     it('скидання за префіксом `director` зачіпає дашборд', () => {
-        // Саме цього й не було. Дашборд жив під ['director_dashboard', date] —
-        // в окремому просторі імен, — тому invalidateQueries(['director'])
-        // після реєстрації працівника оновлював список батарей і журнал дій,
-        // але НЕ дашборд, тобто єдиний екран, який мав змінитися.
+        // This is exactly what was missing. The dashboard lived under
+        // ['director_dashboard', date] -- its own namespace -- so invalidateQueries(['director'])
+        // after registering a worker refreshed the battery list and the action log,
+        // but NOT the dashboard: the one screen that was supposed to change.
         expect(invalidates(directorKeys.all, directorKeys.dashboard('2026-08-07'))).toBe(true);
     });
 
@@ -56,9 +56,9 @@ describe('foremanKeys', () => {
     });
 
     it('різні запити бригадира не збігаються між собою', () => {
-        // Перша версія перевірки порівнювала лише ПЕРШИЙ елемент масиву,
-        // тому ['foreman','workers'] і ['foreman','shift'] виглядали
-        // однаковими — і перевірка не ловила б нічого.
+        // The first version of this check compared only the FIRST element of the array,
+        // so ['foreman','workers'] and ['foreman','shift'] looked identical --
+        // and the check would have caught nothing.
         const keys = [
             foremanKeys.session(),
             foremanKeys.workers(),
@@ -93,13 +93,13 @@ describe('простори імен не перетинаються', () => {
 
 describe('ключі не розповзаються по коду', () => {
     it('жоден компонент не пише ключ масивом просто в місці виклику', () => {
-        // Це і є причина, чому файл queryKeys.ts узагалі з'явився. Ключі
-        // писалися літералами там, де вони знадобилися: і там, де запит
-        // оголошено, і окремо в кожному invalidateQueries, який має його
-        // оновити. ['foreman','workers'] зустрічався у трьох файлах.
-        // Перейменували в одному місці, забули в іншому — і екран просто
-        // перестає оновлюватися після збереження. У рев'ю це не видно
-        // взагалі, видно лише бригадиру, який дивиться на застарілий список.
+        // This is why queryKeys.ts exists at all. Keys were written as literals
+        // wherever they were needed: both where the query is declared and
+        // separately in every invalidateQueries meant to refresh it.
+        // ['foreman','workers'] appeared in three files. Rename it in one place,
+        // forget the other, and the screen simply stops updating after a save.
+        // That is invisible in review -- visible only to the foreman who is
+        // staring at a stale list.
         const offenders: string[] = [];
         const root = join(process.cwd(), 'src');
 
@@ -111,7 +111,7 @@ describe('ключі не розповзаються по коду', () => {
                     continue;
                 }
                 if (!/\.tsx?$/.test(entry)) continue;
-                // Сам реєстр ключів і тести, де літерал — це фікстура.
+                // The key registry itself, and tests where a literal is a fixture.
                 if (entry === 'queryKeys.ts' || /\.test\.tsx?$/.test(entry)) continue;
 
                 const source = readFileSync(full, 'utf-8');

@@ -6,16 +6,16 @@ import HRTab from '@/TabletApp/components/director/HRTab';
 import { Button, FullScreenLoader } from '@/components/ui';
 
 export default function HRDashboardDirect() {
-    // 1. Вся защита в одной строке! Передаем роли, которым сюда можно.
+    // 1. All the protection in one line: pass the roles allowed in here.
     const { isLoading: isAuthChecking, workerCode } = useProtectedRoute(['hr', 'super_admin']);
 
-    // 2. Берем новую функцию выхода из стора
+    // 2. Take the new sign-out function from the store
     const { clearAuth } = useAuthStore();
 
     const [attDate] = useState<string>(new Date().toISOString().split('T')[0]);
     const { data: dashboardData, isLoading: isDataLoading, isError } = useDirectorData(workerCode, attDate);
 
-    // Пока проверяем авторизацию или грузим данные — показываем лоадер
+    // While authorisation is being checked or data is loading, show the loader
     if (isAuthChecking || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }

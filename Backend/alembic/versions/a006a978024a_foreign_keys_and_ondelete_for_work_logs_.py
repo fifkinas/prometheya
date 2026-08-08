@@ -4,20 +4,20 @@ Revision ID: a006a978024a
 Revises: 7cb62549afdc
 Create Date: 2026-08-07 07:11:04.505786
 
-Автогенерація тут безсила: Alembic не порівнює правила ondelete і не помічає
-зовнішніх ключів, яких у базі ніколи не було. Написано вручну, і головне —
-з очищенням даних ПЕРЕД накладанням обмежень, інакше на заводській базі
-міграція впаде на першому ж записі-сироті.
+Autogenerate is helpless here: Alembic does not compare ondelete rules and does not
+notice foreign keys that never existed in the database. Written by hand, and above all
+with the data cleaned up BEFORE the constraints go on -- otherwise the migration dies
+on the factory database at the first orphaned row.
 
-Що виправляємо:
-  * work_logs.worker_id — зовнішнього ключа не було зовсім, а працівників
-    видаляють назавжди. Записи виробітку лишалися з посиланням у нікуди
-    і мовчки випадали зі звітів через внутрішнє з'єднання.
-  * work_logs.order_id — панель бригадира надсилала 0, тобто посилання на
-    неіснуюче замовлення.
-  * work_logs.shift_id — без ondelete нічне очищення старих змін падало
-    з ForeignKeyViolation.
-  * склад — проводки захищаємо від каскадного зникнення разом з матеріалом.
+What this fixes:
+  * work_logs.worker_id -- there was no foreign key at all, and workers are deleted
+    permanently. Output rows were left pointing nowhere and silently dropped out of
+    the reports through an inner join.
+  * work_logs.order_id -- the foreman panel sent 0, i.e. a reference to an order
+    that does not exist.
+  * work_logs.shift_id -- without ondelete, the nightly cleanup of old shifts died
+    with a ForeignKeyViolation.
+  * warehouse -- transactions are protected from disappearing along with their material.
 """
 from typing import Sequence, Union
 
@@ -62,22 +62,22 @@ def upgrade() -> None:
     conn = op.get_bind()
 
     # ------------------------------------------------------------------
-    # 1. Спершу дані, потім обмеження.
+    # 1. Data first, constraints second.
     # ------------------------------------------------------------------
 
-    # order_id = 0 (саме його слав фронтенд) та будь-які інші посилання на
-    # неіснуючі замовлення перетворюємо на NULL. Звіти вже вміють це читати:
-    # вони роблять outerjoin і підставляють battery_name.
+    # order_id = 0 (exactly what the frontend sent) and any other reference to an order
+    # that does not exist become NULL. The reports already read that correctly: they
+    # outerjoin and fall back to battery_name.
     orders_fixed = conn.execute(sa.text("""
         UPDATE work_logs SET order_id = NULL
         WHERE order_id IS NOT NULL
           AND order_id NOT IN (SELECT id FROM production_orders)
     """)).rowcount
-    print(f"[MIGRATION] work_logs.order_id: знешкоджено хибних посилань — {orders_fixed}")
+    print(f"[MIGRATION] work_logs.order_id: bad references neutralised -- {orders_fixed}")
 
-    # worker_id мусить стати nullable ДО очищення: інакше NULL туди не записати.
-    # Видаляти самі рядки не можна — це історія виробітку, яка входить
-    # у загальні підсумки цеху.
+    # worker_id has to become nullable BEFORE the cleanup, or NULL cannot be written there.
+    # The rows themselves must not be deleted -- this is production history, and it feeds
+    # the shop's overall totals.
     op.alter_column('work_logs', 'worker_id', existing_type=sa.INTEGER(), nullable=True)
 
     workers_fixed = conn.execute(sa.text("""
@@ -85,7 +85,7 @@ def upgrade() -> None:
         WHERE worker_id IS NOT NULL
           AND worker_id NOT IN (SELECT id FROM workers)
     """)).rowcount
-    print(f"[MIGRATION] work_logs.worker_id: осиротілих записів виробітку — {workers_fixed}")
+    print(f"[MIGRATION] work_logs.worker_id: orphaned output rows -- {workers_fixed}")
 
     # ------------------------------------------------------------------
     # 2. Constraints.
@@ -143,8 +143,8 @@ def downgrade() -> None:
         ['shift_id'], ['id'],
     )
 
-    # Повернення NOT NULL можливе лише за відсутності NULL — інакше
-    # відкат впаде. Осиротілі записи прибираємо, бо в старій схемі
-    # їх просто не могло існувати.
+    # Restoring NOT NULL is only possible when no NULLs remain, otherwise the downgrade
+    # fails. Orphaned rows are removed, because under the old schema they simply could
+    # not have existed.
     op.execute("DELETE FROM work_logs WHERE worker_id IS NULL")
     op.alter_column('work_logs', 'worker_id', existing_type=sa.INTEGER(), nullable=False)

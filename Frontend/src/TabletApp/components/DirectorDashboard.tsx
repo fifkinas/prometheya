@@ -105,8 +105,8 @@ export default function DirectorDashboard() {
 
     return (
         <div className="min-h-screen w-full overflow-x-hidden bg-canvas px-3 py-3 text-ink md:px-8 md:py-5">
-            {/* Раніше це був власний портал з підкладкою: без Escape, без пастки
-                фокуса й без role="dialog". Примітив дає все це безкоштовно. */}
+            {/* This used to be its own portal with a backdrop: no Escape, no focus
+                trap and no role="dialog". The primitive gives all of that for free. */}
             <Modal
                 isOpen={showSalaryModal}
                 onClose={() => setShowSalaryModal(false)}
@@ -158,9 +158,9 @@ export default function DirectorDashboard() {
                 </div>
             </header>
 
-            {/* Примітив Tabs існував із Фази 4, але не був підключений ніде —
-                смуга вкладок тут була просто рядком кнопок. Тепер це справжні
-                role="tab" зі стрілками, Home/End і зв'язком із панеллю. */}
+            {/* The Tabs primitive existed from Phase 4 but was adopted nowhere --
+                the tab strip here was just a row of buttons. These are now real
+                role="tab" elements with arrows, Home/End and a link to the panel. */}
             <Tabs
                 className="mb-6"
                 active={activeTab}
@@ -181,7 +181,7 @@ export default function DirectorDashboard() {
             </TabPanel>
             <TabPanel id="batteries" active={activeTab}><BatteriesTab /></TabPanel>
             <TabPanel id="staff" active={activeTab}><RegisterWorkerPanel /></TabPanel>
-            {/* adminCode is the director's own табельний номер — PrintPanel only
+            {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}
             <TabPanel id="print" active={activeTab}><PrintPanel foremanCode={adminCode || ''} /></TabPanel>
             <TabPanel id="audit" active={activeTab}><AuditTab /></TabPanel>

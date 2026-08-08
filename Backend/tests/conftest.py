@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 """
-Спільні фікстури.
+Shared fixtures.
 
-Головне правило цього файлу: **тест не має права нічого залишити в базі**.
-Раніше перевірки писалися разовими скриптами, які створювали зміну, а потім
-самі ж її видаляли. Це працює рівно доти, доки тест не впаде посередині —
-далі в базі лишається сміття, а наступний запуск бачить чужі дані й може
-пройти або впасти без жодного зв'язку зі змінами в коді.
+The rule this file exists to enforce: **a test may not leave anything behind in
+the database**. Checks used to be written as one-off scripts that created a
+shift and then deleted it themselves. That works right up until a test fails
+halfway -- after which the database keeps the debris, and the next run sees
+someone else's data and may pass or fail for reasons unrelated to the code.
 
-Тому кожен тест виконується всередині зовнішньої транзакції, яку по
-завершенні відкочують. Застосунок усередині запиту спокійно кличе
-`db.commit()` — завдяки join_transaction_mode="create_savepoint" це знімає
-SAVEPOINT, а не фіксує зовнішню транзакцію.
+So every test runs inside an outer transaction that is rolled back afterwards.
+The application is free to call `db.commit()` inside a request -- thanks to
+join_transaction_mode="create_savepoint" that releases a SAVEPOINT rather than
+committing the outer transaction.
 """
 import os
 import uuid
@@ -22,10 +22,10 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-# JWT_SECRET_KEY читається на імпорті core.security і без нього застосунок
-# навмисно не стартує. У контейнері він приходить із .env; у CI бази даних
-# і секретів немає, тому підставляємо тестовий — цим ключем підписуються
-# лише токени всередині тестів.
+# JWT_SECRET_KEY is read when core.security is imported, and without it the
+# application deliberately refuses to start. In the container it comes from .env;
+# CI has neither a database nor secrets, so a test key is supplied -- it signs
+# nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
 from database.config import engine, get_db  # noqa: E402
@@ -37,7 +37,7 @@ from main import app  # noqa: E402
 
 @pytest_asyncio.fixture
 async def db() -> AsyncSession:
-    """Сесія в транзакції, яку буде відкочено."""
+    """A session inside a transaction that will be rolled back."""
     connection = await engine.connect()
     transaction = await connection.begin()
     session = AsyncSession(
@@ -56,10 +56,10 @@ async def db() -> AsyncSession:
 @pytest_asyncio.fixture
 async def client(db: AsyncSession) -> AsyncClient:
     """
-    HTTP-клієнт до застосунку, що ділить транзакцію з тестом.
+    An HTTP client to the application, sharing the test's transaction.
 
-    ASGITransport навмисно не запускає lifespan: інакше кожен тест піднімав би
-    планувальник нічних задач і робітника черги друку.
+    ASGITransport deliberately does not run the lifespan: otherwise every test
+    would start the nightly job scheduler and the print queue worker.
     """
     async def override_get_db():
         yield db
@@ -76,17 +76,17 @@ async def client(db: AsyncSession) -> AsyncClient:
 
 
 # --------------------------------------------------------------------------
-# Фабрики
+# Factories
 # --------------------------------------------------------------------------
 
 @pytest_asyncio.fixture
 def make_worker(db: AsyncSession):
     """
-    Створює працівника з унікальним табельним номером.
+    Creates a worker with a unique payroll number.
 
-    tg_chat_id проставляється керівним ролям не для краси: get_current_user
-    віддає 403 керівнику без прив'язки до Telegram (другий фактор), тож без
-    цього поля всі тести керівництва падали б на 403 замість перевірки суті.
+    tg_chat_id is set on management roles for a reason: get_current_user returns
+    403 for a manager with no Telegram link (the second factor), so without this
+    field every management test would fail on a 403 instead of testing anything.
     """
     async def _make(role: str = "worker", **kwargs) -> Worker:
         suffix = uuid.uuid4().hex[:8]
@@ -109,11 +109,11 @@ def make_worker(db: AsyncSession):
 @pytest.fixture
 def auth_cookie():
     """
-    Cookie сесії — рівно те, що ставить бекенд після входу.
+    The session cookie -- exactly what the backend sets after a login.
 
-    Повертається саме заголовок, а не параметр cookies=: у httpx per-request
-    cookies оголошені застарілими, а тримати їх на клієнті не можна, бо в
-    одному тесті ходять кілька різних людей.
+    A header is returned rather than a cookies= parameter: per-request cookies are
+    deprecated in httpx, and they cannot be kept on the client either, because one
+    test acts as several different people.
     """
     def _headers(worker: Worker) -> dict:
         token = create_access_token(

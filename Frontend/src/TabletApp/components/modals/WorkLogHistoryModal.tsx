@@ -4,8 +4,8 @@ import { Badge, Button, Input, Modal } from '@/components/ui';
 import type { WorkLogItem } from '@/types';
 
 /**
- * Згорнутий рядок виробітку, який відкривають, щоб переглянути або
- * скоригувати окремі записи. Форма збігається з AggregatedLog у WorkLogsTab.
+ * A collapsed output row, opened to review or correct the individual entries.
+ * The shape matches AggregatedLog in WorkLogsTab.
  */
 interface AggLogView {
     worker_name: string;

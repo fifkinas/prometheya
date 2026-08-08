@@ -143,8 +143,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     });
 
     const handleLogout = async () => {
-        // Було: кнопка «озброювалася» на 3 секунди й тихо поверталася назад.
-        // Хто відвернувся — не дізнавався, у якому вона стані.
+        // Previously: the button "armed" itself for 3 seconds and quietly reverted.
+        // Anyone who looked away had no way to tell which state it was in.
         const ok = await confirm({
             title: 'Вийти з профілю?',
             message: 'Доступ до панелі керування буде закрито.',

@@ -1,4 +1,4 @@
-/* Єдина точка імпорту примітивів:
+/* A single import point for the primitives:
    import { Button, Modal, useToast } from '@/components/ui'; */
 
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';

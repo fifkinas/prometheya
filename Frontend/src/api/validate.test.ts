@@ -23,13 +23,13 @@ describe('validate', () => {
     });
 
     it('НЕ кидає виняток, коли бекенд віддав щось інше', () => {
-        // Це головна властивість модуля, а не дрібниця.
+        // This is the module's central property, not a detail.
         //
-        // Раніше getMaterials робив schema.parse(), тобто кидав. А
-        // useDirectorData ловить помилки запиту в порожній масив — отже
-        // будь-яке косметичне перейменування поля на бекенді мовчки
-        // спорожняло екран складу посеред зміни. Тепер невідповідність
-        // їде в консоль і Sentry, а дані проходять далі.
+        // getMaterials used to call schema.parse(), i.e. throw. And
+        // useDirectorData turns query errors into an empty array -- so any
+        // cosmetic field rename on the backend silently emptied the warehouse
+        // screen mid-shift. Now a mismatch goes to the console and Sentry
+        // while the data passes through.
         expect(() => validate(Worker, { id: 'не число', full_name: 5 }, 'worker')).not.toThrow();
     });
 
@@ -59,8 +59,8 @@ describe('validateList', () => {
     });
 
     it('повертає порожній масив, якщо замість списку прийшов об’єкт', () => {
-        // Тут порожній масив — правильна відповідь: викликач збирається
-        // робити .map(), і краще порожній список, ніж падіння рендера.
+        // Here an empty array is the correct answer: the caller is about to call
+        // .map(), and an empty list beats a crashed render.
         expect(validateList(Worker, { data: [] }, 'workers')).toEqual([]);
     });
 

@@ -11,7 +11,7 @@ import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
  * The QR path needs the new hire's own phone, a free tablet and a two-minute
  * window — three things a foreman rarely has at once, and two foremen working
  * the same tablet knocked each other's sessions out. This panel just posts the
- * name and the post, and shows back the табельний номер that was assigned.
+ * name and the post, and shows back the payroll number that was assigned.
  */
 export default function RegisterWorkerPanel() {
     const toast = useToast();

@@ -7,8 +7,8 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
     size?: 'sm' | 'md';
 }
 
-// Кольорові стани подаємо напівпрозорою заливкою + насиченим текстом:
-// суцільний фон на дрібному тексті погано читається в обох темах.
+// Coloured states use a translucent fill plus saturated text: a solid
+// background under small text reads badly in both themes.
 const tones: Record<BadgeTone, string> = {
     neutral: 'bg-surface-hover text-ink-muted border-line',
     accent: 'bg-accent/15 text-accent-text border-accent/30',

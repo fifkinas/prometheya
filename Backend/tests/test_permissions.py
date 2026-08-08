@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
-Матриця прав. Чистий Python, без бази.
+The permission matrix. Pure Python, no database.
 
-Ці перевірки виглядають тривіально, але кожна відповідає реальній діри,
-знайденій під час аудиту, і саме такі помилки найлегше повернути назад
-однією «нешкідливою» правкою словника.
+These checks look trivial, but each one corresponds to a real hole found during
+the audit -- and this is exactly the kind of mistake that a single "harmless"
+edit to a dictionary brings straight back.
 """
 import pytest
 
@@ -13,10 +13,10 @@ from core.security import MANAGEMENT_ROLES, Permission, ROLE_PERMISSIONS
 
 def test_director_and_hr_have_permissions():
     """
-    Ролі director і hr жили в даних і у фільтрах запитів, але запису в
-    ROLE_PERMISSIONS не мали. `.get(role, [])` тихо повертав порожній список,
-    тому такий користувач отримував 403 на кожному захищеному маршруті —
-    включно з панеллю, заради якої роль і заводили.
+    The director and hr roles lived in the data and in query filters but had no
+    entry in ROLE_PERMISSIONS. `.get(role, [])` quietly returned an empty list, so
+    such a user got a 403 on every protected route -- including the very panel the
+    role was created for.
     """
     for role in ("director", "hr"):
         assert ROLE_PERMISSIONS.get(role), f"роль {role} лишилася без прав"
@@ -34,14 +34,14 @@ def test_worker_cannot_see_other_peoples_data():
 @pytest.mark.parametrize("role", ["worker", "shift_supervisor", "hr"])
 def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
     """
-    Записи складу колись були захищені правом на ЧИТАННЯ (VIEW_ALL_LOGS),
-    яким володіє керівник зміни. Тобто будь-хто з доступом до звітів міг
-    списати залишки в нуль. Право на запис тепер окреме.
+    Warehouse writes were once protected by a READ permission (VIEW_ALL_LOGS),
+    which the shift supervisor holds. So anyone with access to the reports could
+    write the stock down to zero. The write permission is now its own.
     """
     perms = ROLE_PERMISSIONS[role]
     assert Permission.MANAGE_WAREHOUSE not in perms
     if role == "shift_supervisor":
-        # Читання при цьому лишається — інакше зламали б звіти.
+        # Reading is still allowed -- taking it away would break the reports.
         assert Permission.VIEW_ALL_LOGS in perms
 
 
@@ -51,20 +51,20 @@ def test_only_top_roles_manage_the_system():
 
 
 def test_management_roles_are_all_known():
-    """MANAGEMENT_ROLES вимикає вхід без Telegram — там не має бути описки."""
+    """MANAGEMENT_ROLES turns off login without Telegram -- there must be no typo in it."""
     for role in MANAGEMENT_ROLES:
         assert role in ROLE_PERMISSIONS, f"{role} згаданий як керівний, але прав не має"
 
 
 def test_admin_code_header_is_gone_from_the_codebase():
     """
-    `curl -H 'admin-code: 001'` давав повні права super_admin: номери
-    видаються послідовно, тож підібрати їх було справою одного запиту.
+    `curl -H 'admin-code: 001'` granted full super_admin rights: the numbers are
+    handed out sequentially, so guessing one took a single request.
 
-    Тест дивиться на дерево розбору, а не на текст: згадка в коментарі чи
-    docstring — це пояснення історії й нікому не шкодить, а от рядок
-    "admin-code" у виразі (наприклад, у Header(alias=...)) означає, що
-    заголовок знову хтось читає.
+    The test looks at the parse tree, not at the text: a mention in a comment or a
+    docstring explains the history and harms nobody, whereas the string
+    "admin-code" in an expression (in Header(alias=...), say) means something is
+    reading that header again.
     """
     import ast
     import pathlib
@@ -72,10 +72,10 @@ def test_admin_code_header_is_gone_from_the_codebase():
     root = pathlib.Path(__file__).resolve().parent.parent
     offenders = []
 
-    # observability.py згадує заголовок у списку того, що ВИРІЗАЄТЬСЯ з подій
-    # Sentry. Це протилежність вразливості, і прибирати згадку звідти не треба:
-    # якщо колись хтось знову надішле такий заголовок, він хоча б не поїде
-    # у зовнішній сервіс.
+    # observability.py mentions the header in the list of what is STRIPPED from
+    # Sentry events. That is the opposite of a vulnerability, and the mention must
+    # stay: if someone ever sends such a header again, at least it will not travel
+    # to an external service.
     ALLOWED = {root / "core" / "observability.py"}
 
     sources = [
@@ -86,7 +86,7 @@ def test_admin_code_header_is_gone_from_the_codebase():
     for path in sources:
         tree = ast.parse(path.read_text(encoding="utf-8"))
 
-        # Docstring-и — це задокументована історія, а не діючий код.
+        # Docstrings are documented history, not live code.
         docstrings = {
             id(node.body[0].value)
             for node in ast.walk(tree)
@@ -106,7 +106,7 @@ def test_admin_code_header_is_gone_from_the_codebase():
             ):
                 offenders.append(f"{path.relative_to(root)}:{node.lineno}")
 
-        # Окремо: параметр із такою назвою в сигнатурі маршруту.
+        # Separately: a route parameter carrying that name.
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 names = [a.arg for a in node.args.args + node.args.kwonlyargs]

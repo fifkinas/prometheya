@@ -10,7 +10,7 @@ import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 
 export default function WarehouseApp() {
     const queryClient = useQueryClient();
-    const { workerCode } = useAuthStore(); // Залишаємо для enabled в useQuery
+    const { workerCode } = useAuthStore(); // Kept for `enabled` in useQuery
 
     const {
         searchQuery, setSearchQuery,
@@ -56,8 +56,8 @@ export default function WarehouseApp() {
         m.name.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
-    // Стор тримає лише id та назву, а спільній формі потрібен сам матеріал
-    // (їй є що показати, крім назви — наприклад одиниці виміру).
+    // The store holds only an id and a name, while the shared form needs the material
+    // itself (it has more to show than the name -- units of measure, for instance).
     const selectedMaterial = materials?.find(m => m.id === selectedMaterialId) ?? null;
 
     if (isMaterialsLoading) {
@@ -114,10 +114,10 @@ export default function WarehouseApp() {
                 })}
             </div>
 
-            {/* Раніше тут був власний портал, майже байт-у-байт збіг із
-                WarehouseTxModal, який уже існував окремим файлом. Дві копії
-                однієї форми означають, що будь-яка правка складу має шанс
-                потрапити лише в одну з них. */}
+            {/* This used to be its own portal, almost byte-for-byte identical to
+                WarehouseTxModal, which already existed as its own file. Two copies of
+                one form mean any warehouse change stands a good chance of landing
+                in only one of them. */}
             <WarehouseTxModal
                 isOpen={isModalOpen}
                 material={selectedMaterial}

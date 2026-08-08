@@ -4,7 +4,7 @@ import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
 
 // ==========================================
-// 🛡️ ZOD СХЕМИ
+// 🛡️ ZOD SCHEMAS
 // ==========================================
 // Everything the director's dashboard renders used to be typed `any[]`, so a
 // renamed backend field showed up as a blank cell rather than an error. The
@@ -122,12 +122,12 @@ export interface BatteryConfigPayload {
 }
 
 // ==========================================
-// 🚀 API КЛІЄНТ ДИРЕКТОРА
+// 🚀 DIRECTOR API CLIENT
 // ==========================================
 
 export const directorApi = {
-    // --- АНАЛІТИКА ТА ДАШБОРДИ ---
-    // Ніяких adminCode в параметрах: сервер розпізнає користувача по HttpOnly cookie.
+    // --- ANALYTICS AND DASHBOARDS ---
+    // No adminCode in the parameters: the server identifies the user by the HttpOnly cookie.
 
     getLiveShifts: async (): Promise<ShiftLiveStatus[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/shifts/live');
@@ -170,7 +170,7 @@ export const directorApi = {
             { params: { start_date: startDate, end_date: endDate, rate_high: rateHigh, rate_low: rateLow } },
         ),
 
-    // --- 🔋 ДОВІДНИК БАТАРЕЙ ---
+    // --- 🔋 BATTERY CATALOGUE ---
 
     getBatteries: async (): Promise<BatteryConfig[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/batteries');
@@ -183,7 +183,7 @@ export const directorApi = {
     updateBattery: (batteryId: number, payload: BatteryConfigPayload) =>
         api.put<{ status: string }>(`/api/v1/director/batteries/${batteryId}`, payload),
 
-    // --- 📦 СКЛАД 2.0 ТА СПЕЦИФІКАЦІЇ (WMS) ---
+    // --- 📦 WAREHOUSE 2.0 AND BILLS OF MATERIAL (WMS) ---
 
     getMaterials: async (): Promise<Material[]> => {
         const rawData = await api.get<unknown>('/api/v1/director/materials');

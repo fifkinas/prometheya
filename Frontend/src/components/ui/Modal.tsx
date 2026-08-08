@@ -9,18 +9,18 @@ export interface ModalProps {
     children: React.ReactNode;
     footer?: React.ReactNode;
     size?: 'sm' | 'md' | 'lg' | 'xl';
-    /** Заборонити закриття кліком по підкладці й клавішею Escape. */
+    /** Disable closing by backdrop click and by the Escape key. */
     dismissible?: boolean;
     /**
-     * bottom — «шторка» знизу екрана. Не косметика: на планшеті в цеху
-     * верх екрана пальцем не дістати, тому вибір причини відсутності
-     * і скарга по зміні відкриваються саме там.
+     * bottom -- a sheet from the bottom of the screen. Not cosmetic: on a shop
+     * tablet the top of the screen is out of thumb reach, so choosing an absence
+     * reason and filing a shift complaint open down there.
      */
     placement?: 'center' | 'bottom';
     /**
-     * false — примітив дає лише портал, підкладку, Escape, пастку фокуса
-     * й role="dialog", а рамку та відступи малює сам вміст. Потрібно там,
-     * де вікно виглядає як список дій, а не як картка з шапкою.
+     * false -- the primitive supplies only the portal, backdrop, Escape, focus trap
+     * and role="dialog", while the content draws its own frame and padding. Needed
+     * where the dialog looks like a list of actions rather than a card with a header.
      */
     chrome?: boolean;
     className?: string;
@@ -33,24 +33,24 @@ const sizes = {
     xl: 'max-w-4xl',
 };
 
-/** Елементи, до яких можна дійти клавішею Tab. */
+/** Elements reachable with the Tab key. */
 const FOCUSABLE =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * Модальне вікно.
+ * Modal dialog.
  *
- * До цього дванадцять компонентів самостійно винаходили портал з підкладкою
- * трьома різними способами, і жоден з них не закривався клавішею Escape,
- * не тримав фокус усередині й не повертав його назад. Для планшета в цеху
- * це означало глухий кут: закрити вікно можна було, лише влучивши пальцем
- * у маленький хрестик.
+ * Before this, twelve components each reinvented a portal with a backdrop in
+ * three different ways, and not one of them closed on Escape, kept focus inside
+ * or returned it afterwards. On a tablet in the shop that was a dead end: the
+ * only way to close a dialog was to hit a small cross with a finger.
+ * 
  *
- * Примітив написали ще у Фазі 4, але підключили рівно в одному місці —
- * решта так і лишилася на власних `fixed inset-0 z-[999999]`. Тепер сюди
- * переведені всі, а props `placement` і `chrome` існують саме для того,
- * щоб два несхожі вікна (шторка причин і кольорова картка складу) не
- * лишалися винятками «бо примітив не вміє».
+ * The primitive was written back in Phase 4 but adopted in exactly one place --
+ * everything else stayed on its own `fixed inset-0 z-[999999]`. All of them are
+ * on it now, and the `placement` and `chrome` props exist precisely so that two
+ * unusual dialogs (the reasons sheet and the coloured warehouse card) do not
+ * remain exceptions "because the primitive cannot do it".
  */
 export const Modal: React.FC<ModalProps> = ({
     isOpen,
@@ -67,9 +67,9 @@ export const Modal: React.FC<ModalProps> = ({
 }) => {
     const panelRef = useRef<HTMLDivElement>(null);
     const previouslyFocused = useRef<HTMLElement | null>(null);
-    // useId, а не useRef(Math.random()).current: читати .current під час
-    // рендера — порушення правил React (а компілятор React тут увімкнено),
-    // і на сервері такий ідентифікатор не збігався б із клієнтським.
+    // useId rather than useRef(Math.random()).current: reading .current during
+    // render breaks React's rules (and the React Compiler is enabled here),
+    // and on the server such an id would not match the client's.
     const baseId = useId();
     const titleId = `${baseId}-title`;
     const descId = `${baseId}-desc`;
@@ -84,8 +84,8 @@ export const Modal: React.FC<ModalProps> = ({
 
             if (e.key !== 'Tab' || !panelRef.current) return;
 
-            // Пастка фокуса: Tab не має випускати користувача у вміст
-            // під вікном, який зараз недоступний.
+            // Focus trap: Tab must not let the user escape into the content
+            // beneath the dialog, which is currently unreachable.
             const items = Array.from(
                 panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE),
             ).filter((el) => el.offsetParent !== null);
@@ -114,14 +114,14 @@ export const Modal: React.FC<ModalProps> = ({
 
         previouslyFocused.current = document.activeElement as HTMLElement;
 
-        // Сторінка під вікном не має прокручуватися разом з ним.
+        // The page under the dialog must not scroll along with it.
         const prevOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
 
         document.addEventListener('keydown', handleKeyDown, true);
 
-        // Фокус переносимо всередину, інакше клавіатура лишається
-        // на кнопці, що відкрила вікно.
+        // Move focus inside, otherwise the keyboard stays
+        // on the button that opened the dialog.
         const raf = requestAnimationFrame(() => {
             const target =
                 panelRef.current?.querySelector<HTMLElement>(FOCUSABLE) ?? panelRef.current;
@@ -132,7 +132,7 @@ export const Modal: React.FC<ModalProps> = ({
             cancelAnimationFrame(raf);
             document.removeEventListener('keydown', handleKeyDown, true);
             document.body.style.overflow = prevOverflow;
-            // Повертаємо фокус туди, звідки його забрали.
+            // Return focus where it was taken from.
             previouslyFocused.current?.focus?.();
         };
     }, [isOpen, handleKeyDown]);
@@ -140,25 +140,25 @@ export const Modal: React.FC<ModalProps> = ({
     if (!isOpen) return null;
 
     return createPortal(
-        // Підкладка навмисно лишається неінтерактивною для клавіатури:
-        // закриття з клавіатури — це Escape (обробляється вище), а дублювати
-        // його ще й фокусованою підкладкою означало б додати у пастку фокуса
-        // зайву зупинку, яку нічим не озвучити.
+        // The backdrop is deliberately left non-interactive for the keyboard:
+        // closing from the keyboard is Escape (handled above), and duplicating it
+        // with a focusable backdrop as well would add a stop to the focus trap
+        // that nothing could announce.
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions
         <div
-            // Підкладка описана тут, а не класом .modal-overlay у index.css.
-            // Той клас був оголошений двічі — чисто в index.css і ще раз
-            // у DirectorDashboard.scss з одинадцятьма !important, — тож
-            // те саме вікно виглядало по-різному залежно від того, який
-            // екран його відкрив.
+            // The backdrop is described here rather than by a .modal-overlay class in
+            // index.css. That class was declared twice -- cleanly in index.css and
+            // again in DirectorDashboard.scss with eleven !important declarations --
+            // so the same dialog looked different depending on which screen
+            // had opened it.
             className={[
                 'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)] backdrop-blur-sm',
                 placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-5',
             ].join(' ')}
             onMouseDown={(e) => {
-                // Саме mousedown і саме по підкладці: інакше вікно закривалося б,
-                // коли користувач почав виділяти текст усередині й відпустив
-                // кнопку вже за межами панелі.
+                // mousedown specifically, and on the backdrop specifically: otherwise the dialog
+                // would close when the user started selecting text inside it and released the
+                // button outside the panel.
                 if (dismissible && e.target === e.currentTarget) onClose();
             }}
         >

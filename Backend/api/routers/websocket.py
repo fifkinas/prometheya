@@ -18,14 +18,14 @@ router = APIRouter()
 
 async def _may_watch_dashboard(websocket: WebSocket) -> bool:
     """
-    Чи має власник цього сокета право бачити оновлення дашборда.
+    Whether this socket's owner is allowed to see dashboard updates.
 
-    Сам сигнал не містить даних, але й факт «щойно змінили табель» не для
-    сторонніх очей, тому перевіряємо ту саму cookie й те саме право, що й
-    HTTP-маршрути, які клієнт потім перезапитує.
+    The signal itself carries no data, but even the fact that "the timesheet just
+    changed" is not for outside eyes, so we check the same cookie and the same
+    permission as the HTTP routes the client re-fetches afterwards.
 
-    Depends() тут не працює: у WebSocket немає стандартного ланцюжка залежностей
-    FastAPI для cookie-автентифікації, тому перевірка виконується вручну.
+    Depends() does not work here: a WebSocket has no standard FastAPI dependency
+    chain for cookie authentication, so the check is done by hand.
     """
     worker_code = verify_token_safe(websocket.cookies.get("worker_code"))
     if not worker_code:
@@ -68,10 +68,10 @@ async def websocket_endpoint(websocket: WebSocket):
             if action == "pong":
                 continue
             elif action == "get_qr":
-                # Раніше тут стояло uuid4()[:8] — 8 шістнадцяткових символів.
-                # Ідентифікатор QR-сесії тепер єдине, що стоїть між чужою
-                # людиною і розблокованим планшетом, тому він має бути
-                # криптографічно випадковим, а не обрізаним UUID.
+                # This used to be uuid4()[:8] -- 8 hexadecimal characters.
+                # The QR session id is now the only thing standing between a
+                # stranger and an unlocked tablet, so it has to be
+                # cryptographically random, not a truncated UUID.
                 new_session_id = secrets.token_urlsafe(12)
                 manager.assign_session(new_session_id, websocket)
                 await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
@@ -91,9 +91,9 @@ async def websocket_endpoint(websocket: WebSocket):
                     await websocket.send_json({"type": "print_error", "message": "Помилка даних."})
                     continue
 
-                # Друк дозволений лише тому, хто щойно відсканував QR.
-                # Раніше перевірки не було зовсім: будь-хто в цеховій мережі
-                # відкривав /ws і ставив у чергу тисячу етикеток на чуже ім'я.
+                # Printing is allowed only to whoever just scanned the QR.
+                # There was no check at all: anyone on the plant network could
+                # open /ws and queue a thousand labels under someone else's name.
                 if not manager.use_print_grant(print_req.print_token, print_req.worker_id):
                     await websocket.send_json({
                         "type": "print_error",
@@ -101,7 +101,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     })
                     continue
 
-                # 🔥 ПОВНІСТЮ АСИНХРОННИЙ БЛОК БЕЗ THREADPOOL
+                # 🔥 Fully asynchronous, no thread pool
                 async with AsyncSessionLocal() as db:
                     worker, new_log = await create_print_log(db, print_req.worker_id, print_req.role, print_req.amount)
 

@@ -2,17 +2,17 @@ import axe from 'axe-core';
 import { expect } from 'vitest';
 
 /**
- * Проганяє axe по вузлу й падає зі списком порушень.
+ * Runs axe over a node and fails with the list of violations.
  *
- * Використовується axe-core напряму, без обгортки vitest-axe: остання
- * зупинилася на версії 0.1.0 задовго до vitest 4 і тягне за собою власну,
- * старішу копію того самого axe-core.
+ * axe-core is used directly, without the vitest-axe wrapper: the latter stopped
+ * at version 0.1.0 long before vitest 4 and drags in its own, older copy of
+ * that same axe-core.
  */
 export async function expectNoA11yViolations(container: HTMLElement) {
     const results = await axe.run(container, {
-        // Правила, що вимагають повної сторінки (регіони, порядок заголовків,
-        // унікальність landmark-ів), на ізольованому компоненті дають
-        // помилкові спрацювання — їх перевіряє наскрізний прохід по екранах.
+        // Rules that need a whole page (regions, heading order, landmark uniqueness)
+        // produce false positives on an isolated component -- those are covered by an
+        // end-to-end pass over the screens.
         rules: {
             region: { enabled: false },
             'page-has-heading-one': { enabled: false },

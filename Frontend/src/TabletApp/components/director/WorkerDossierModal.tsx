@@ -182,7 +182,7 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
                     </div>
                 </div>
 
-                {/* ІСТОРІЯ ВІДМІТОК */}
+                {/* ATTENDANCE HISTORY */}
                 <div className="bg-surface p-4 rounded-2xl border border-surface-hover mb-6 shadow-inner">
                     <span className="text-xs text-info font-black uppercase tracking-widest mb-3 block">📋 Історія відміток (Сьогодні)</span>
                     {activeAttRecord && activeAttRecord.marks.length > 0 ? (
@@ -214,7 +214,7 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
                     )}
                 </div>
 
-                {/* КОРЕКЦІЯ ЯВКИ */}
+                {/* ATTENDANCE CORRECTION */}
                 {overrideData && (
                     <div className="bg-accent/5 p-5 rounded-2xl border border-accent/30 mb-6">
                         <span className="text-xs text-accent-text font-black uppercase tracking-widest mb-4 block">🔧 Корекція явки (Директор)</span>
@@ -253,11 +253,11 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
                     </div>
                 )}
 
-                {/* ФІНАНСИ */}
+                {/* FINANCES */}
                 <div className="bg-canvas p-4 rounded-2xl border border-surface-hover mb-6">
-                    {/* Справжня кнопка, а не <div onClick>: це розкривний блок,
-                        і без aria-expanded читалка не повідомляє, чи він
-                        розгорнутий, а з клавіатури до нього взагалі не дійти. */}
+                    {/* A real button, not a <div onClick>: this is a disclosure block,
+                        and without aria-expanded a screen reader does not say whether it
+                        is open, while the keyboard cannot reach it at all. */}
                     <button
                         type="button"
                         aria-expanded={showPersonalRates}
@@ -277,7 +277,7 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
                     )}
                 </div>
 
-                {/* СТЕЛС РЕЖИМ */}
+                {/* STEALTH MODE */}
                 <Switch
                     checked={editData.is_hidden}
                     onChange={checked => setEditData({ ...editData, is_hidden: checked })}

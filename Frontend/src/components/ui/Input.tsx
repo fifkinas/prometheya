@@ -3,7 +3,7 @@ import React, { forwardRef, useId } from 'react';
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
     label?: string;
     error?: string;
-    /** Підказка під полем: формат, приклад тощо. */
+    /** A hint under the field: format, example and so on. */
     hint?: string;
     inputSize?: 'sm' | 'md' | 'lg' | 'xl';
 }
@@ -36,8 +36,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                 <input
                     ref={ref}
                     id={inputId}
-                    // aria-invalid + aria-describedby: без них читалка бачить
-                    // лише червону рамку, тобто нічого.
+                    // aria-invalid + aria-describedby: without them a screen reader sees
+                    // nothing but a red border, which is to say nothing at all.
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? errorId : hint ? hintId : undefined}
                     className={[
@@ -50,9 +50,9 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
                     {...props}
                 />
 
-                {/* Пропс error приймався й фарбував рамку, але сам текст
-                    не виводився НІДЕ — користувач бачив червоне поле
-                    і не мав жодної підказки, що саме не так. */}
+                {/* The error prop was accepted and coloured the border, but the text
+                    itself was rendered NOWHERE -- the user saw a red field and had
+                    no hint at all about what was wrong. */}
                 {error ? (
                     <p id={errorId} role="alert" className="pl-2 text-xs font-semibold text-danger">
                         {error}

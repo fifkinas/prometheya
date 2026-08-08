@@ -8,7 +8,7 @@ import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/TabletApp/components/director/useDirectorData';
 import { useConfirm, useToast } from '@/components/ui';
 
-// Импорт новых виджетов
+// Imports of the new widgets
 import StatsRow from '@/TabletApp/components/director/widgets/StatsRow';
 import LiveShiftsPanel from '@/TabletApp/components/director/widgets/LiveShiftsPanel';
 
@@ -162,7 +162,7 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
 
     const handleBroadcast = async (target: 'telegram' | 'audio') => {
         if (!broadcastText.trim()) { toast.warning('Текст не може бути порожнім'); return; }
-        // Розсилка йде В УСІ телефони цеху — тут підтвердження обов'язкове.
+        // The broadcast goes to EVERY phone in the shop -- confirmation is mandatory here.
         const ok = await confirm({
             title: 'Надіслати повідомлення всьому цеху?',
             message: broadcastText,
@@ -176,7 +176,7 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
         <div className="flex flex-col gap-8 animate-fade-in pb-12">
             {selectedWorker && <WorkerDossierModal worker={selectedWorker} onClose={() => setSelectedWorker(null)} loadData={loadData} liveAttendance={liveAttendance} liveShifts={liveShifts} />}
 
-            {/* Вынесенный виджет */}
+            {/* Extracted widget */}
             <StatsRow analytics={analytics} />
 
             <div className="bg-surface border border-surface-raised rounded-[32px] p-8 shadow-lg">
@@ -184,9 +184,9 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
                 <div className="w-full h-[280px]">
                     <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={phasesData}>
-                            {/* Recharts приймає значення кольору, а не класи Tailwind,
-                                тому тут посилаємося на змінні шару токенів напряму —
-                                так графік теж перемальовується разом зі зміною теми. */}
+                            {/* Recharts takes a colour value rather than Tailwind classes,
+                                so this refers to the token layer's variables directly --
+                                that way the chart repaints along with a theme change too. */}
                             <CartesianGrid strokeDasharray="3 3" stroke="var(--p-line)" vertical={false} />
                             <XAxis dataKey="name" stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dy={10} />
                             <YAxis stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dx={-10} />
@@ -198,7 +198,7 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* Вынесенный виджет */}
+                {/* Extracted widget */}
                 <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
 
                 <div className="bg-surface border border-surface-raised rounded-[32px] p-8 shadow-lg flex flex-col max-h-[450px]">
@@ -255,11 +255,11 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
                             const hasConflict = record?.has_conflict || false;
 
                             return (
-                                // <button>, а не <div onClick>: картка відкриває
-                                // досьє працівника, тобто це дія, а не текст.
-                                // Раніше до неї не можна було дійти з клавіатури
-                                // й читалка не повідомляла, що вона взагалі
-                                // натискається.
+                                // <button>, not <div onClick>: the card opens the
+                                // worker's profile, so it is an action, not text.
+                                // It used to be unreachable from the keyboard, and a
+                                // screen reader did not announce that it could be
+                                // pressed at all.
                                 <button
                                     key={w.id}
                                     type="button"

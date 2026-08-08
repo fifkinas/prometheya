@@ -7,7 +7,7 @@ interface HRTabProps {
     data: DashboardData;
 }
 
-/** Одна клітинка зведення вгорі. */
+/** One summary cell at the top. */
 function Metric({ title, value, tone }: { title: string; value: number; tone: string }) {
     return (
         <Card padding="sm" className="flex flex-col items-center justify-center gap-1">
@@ -17,7 +17,7 @@ function Metric({ title, value, tone }: { title: string; value: number; tone: st
     );
 }
 
-/** Причина відсутності → підпис і колір бейджа. */
+/** Absence reason -> badge label and colour. */
 const REASONS: Record<string, { label: string; tone: BadgeTone }> = {
     sick: { label: 'Лікарняний', tone: 'info' },
     vacation: { label: 'Відпустка', tone: 'success' },

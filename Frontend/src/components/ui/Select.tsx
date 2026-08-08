@@ -67,8 +67,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
                         ))}
                     </select>
 
-                    {/* Власна стрілка: нативна в темній темі лишається світлою
-                        і виглядає чужорідно. */}
+                    {/* A custom arrow: the native one stays light in the dark theme
+                        and looks out of place. */}
                     <span
                         aria-hidden="true"
                         className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-ink-subtle"

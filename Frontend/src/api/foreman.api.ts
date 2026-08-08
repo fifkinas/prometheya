@@ -86,11 +86,11 @@ export const foremanApi = {
             { cache: 'no-store', params: { t: Date.now() } },
         ),
 
-    // 🔥 ДОБАВЛЕНО: Синхронизация/закрытие смены (IDOR исправлен)
+    // 🔥 ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>
         api.post<{ status: string, detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
-    // 🔥 ДОБАВЛЕНО: Удаление сотрудника (IDOR исправлен)
+    // 🔥 ADDED: worker deletion (IDOR fixed)
     deleteWorker: (workerId: number) =>
         api.delete<{ status: string, detail?: string }>(`/api/v1/admin/worker/${workerId}`),
 

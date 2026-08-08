@@ -9,9 +9,9 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("КРИТИЧНА ПОМИЛКА: Змінна DATABASE_URL не задана!")
 
-# Приводимо URL до асинхронного драйвера psycopg3 (пакет psycopg[binary] у requirements.txt).
-# Раніше тут стояв asyncpg, якого немає в залежностях — будь-який URL виду
-# postgresql:// призводив до ModuleNotFoundError під час старту.
+# Normalise the URL onto the async psycopg3 driver (the psycopg[binary] package in requirements.txt).
+# This used to say asyncpg, which is not among the dependencies -- so any URL of
+# the form postgresql:// caused a ModuleNotFoundError during startup.
 ASYNC_DB_URL = DATABASE_URL
 if ASYNC_DB_URL.startswith("postgresql://"):
     ASYNC_DB_URL = ASYNC_DB_URL.replace("postgresql://", "postgresql+psycopg://", 1)
@@ -38,13 +38,13 @@ Base = declarative_base()
 
 async def get_db():
     """
-    Сесія на один запит.
+    One session per request.
 
-    rollback при винятку обов'язковий: без нього незавершена транзакція
-    поверталася в пул як є. Наступний запит, який брав те саме з'єднання,
-    міг або успадкувати чужі незакомічені зміни, або одразу отримати
-    InFailedSqlTransaction — і помилка виглядала так, ніби зламався
-    зовсім інший, ні в чому не винний маршрут.
+    The rollback on exception is mandatory: without it an unfinished transaction was
+    returned to the pool as-is. The next request to pick up that connection could
+    either inherit someone else's uncommitted changes or immediately get an
+    InFailedSqlTransaction -- and the error then looked as though some entirely
+    different, blameless route had broken.
     """
     async with AsyncSessionLocal() as session:
         try:

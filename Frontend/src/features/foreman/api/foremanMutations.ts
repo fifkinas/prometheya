@@ -31,25 +31,25 @@ export const useDeleteWorkLogMutation = () => {
     });
 };
 
-// 🔥 ДОБАВЛЕНО: Мутация синхронизации
+// 🔥 ADDED: sync mutation
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
-            // При успешном закрытии автоматически обновляем статус смены в UI
+            // On a successful close, refresh the shift status in the UI automatically
             queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
 
-// 🔥 ДОБАВЛЕНО: Мутация удаления
+// 🔥 ADDED: deletion mutation
 export const useDeleteWorkerMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId),
         onSuccess: () => {
-            // Автоматически обновляем список сотрудников
+            // Refresh the worker list automatically
             queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
         }
     });

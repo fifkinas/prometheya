@@ -4,25 +4,25 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Перевірки шару токенів.
+ * Checks on the token layer.
  *
- * Пройти по всіх дев'яти екранах в обох темах очима — робота людини, і вона
- * попереду. Але один клас помилок ловиться механічно й коштує найдорожче:
- * токен, оголошений лише в одній темі. Тоді в другій темі змінна не має
- * значення, колір стає прозорим або успадкованим, і текст зникає — при
- * цьому нічого не падає, збірка зелена, а бригадир бачить порожню картку.
+ * Walking all nine screens in both themes by eye is a person's job, and it is
+ * still ahead. But one class of mistake is catchable mechanically and costs most:
+ * a token declared in only one theme. In the other theme the variable then has no
+ * value, the colour becomes transparent or inherited, and the text disappears --
+ * nothing crashes, the build is green, and a foreman looks at a blank card.
  */
 
-// Читаємо файл із диска, а не через import: нас цікавить сам CSS-текст,
-// а не те, у що його перетворить збирач.
+// The file is read from disk rather than imported: what matters is the CSS text
+// itself, not what the bundler turns it into.
 const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf-8');
 
 /**
- * Тіло правила для теми.
+ * The body of a theme's rule.
  *
- * Селектор шукається саме з початку рядка: `[data-theme="dark"]` уперше
- * трапляється всередині @custom-variant вгорі файлу, і пошук простим
- * indexOf розбирав би той рядок замість самого блоку з токенами.
+ * The selector is matched from the start of a line deliberately: `[data-theme="dark"]`
+ * first appears inside the @custom-variant at the top of the file, and a plain
+ * indexOf search would parse that line instead of the token block itself.
  */
 function bodyOf(theme: 'dark' | 'light'): string {
     const rule = new RegExp(`^\\[data-theme="${theme}"\\]\\s*\\{`, 'm');
@@ -55,9 +55,9 @@ describe('шар токенів', () => {
     });
 
     it('жоден токен не лишився з тим самим значенням в обох темах помилково', () => {
-        // Акцент навмисно однаковий (фірмовий бурштин), решта кольорів
-        // поверхонь і тексту зобов'язані відрізнятися — інакше одна з тем
-        // просто не намальована.
+        // The accent is identical on purpose (the brand amber); the remaining surface
+        // and text colours are obliged to differ -- otherwise one of the themes simply
+        // has not been drawn.
         const surfaces = ['--p-canvas', '--p-surface', '--p-ink', '--p-line'];
 
         for (const token of surfaces) {
@@ -68,8 +68,8 @@ describe('шар токенів', () => {
     });
 
     it('кожен семантичний токен Tailwind посилається на наявну змінну', () => {
-        // @theme inline мапить --color-* на var(--p-*). Якщо змінна зникне,
-        // утиліта bg-surface мовчки перестане давати колір.
+        // @theme inline maps --color-* onto var(--p-*). If a variable disappears, the
+        // bg-surface utility silently stops producing a colour.
         const themeBlock = css.slice(css.indexOf('@theme inline'), css.indexOf('/* ====', css.indexOf('@theme inline')));
         const referenced = [...themeBlock.matchAll(/var\((--p-[a-z0-9-]+)\)/g)].map((m) => m[1]);
 
@@ -80,9 +80,9 @@ describe('шар токенів', () => {
     });
 
     it('у проєкті не лишилося конкурентних блоків :root', () => {
-        // Колись їх було три — у App.scss, TabletApp.scss і
-        // DirectorDashboard.scss, — і перемагав той, що опинявся останнім
-        // у каскаді. Тепер джерело правди одне.
+        // There used to be three of these -- in App.scss, TabletApp.scss and
+        // DirectorDashboard.scss -- and whichever landed last in the cascade won.
+        // There is now a single source of truth.
         const rootBlocks = [...css.matchAll(/^:root\b/gm)];
         expect(rootBlocks.length).toBeLessThanOrEqual(1);
     });

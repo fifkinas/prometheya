@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Склад: знак операції та заборона від'ємного залишку.
+Warehouse: the sign of an operation, and the ban on negative stock.
 
-`current_stock += data.amount` без звірки зі типом операції означало, що
-транзакція 'OUT' із додатною сумою ЗБІЛЬШУВАЛА залишок. Клієнт при цьому
-жодного разу не надсилав мінус — тобто кожна видача зі складу поповнювала
-його. Знак тепер визначає сервер.
+`current_stock += data.amount` with no reference to the operation type meant an
+'OUT' transaction with a positive amount INCREASED the stock. The client never
+sent a minus sign even once -- so every issue from the warehouse topped it up
+instead. The sign is now decided by the server.
 """
 import pytest
 from fastapi import BackgroundTasks, HTTPException
@@ -48,7 +48,7 @@ async def test_outgoing_decreases_the_stock(db, material):
 
 
 async def test_a_positive_amount_on_an_outgoing_transaction_still_subtracts(db, material):
-    """Саме той баг: додатна сума при 'OUT' колись давала +30 замість -30."""
+    """The bug itself: a positive amount on 'OUT' once gave +30 instead of -30."""
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=+30, tx_type="OUT", comment="тест"),
@@ -59,7 +59,7 @@ async def test_a_positive_amount_on_an_outgoing_transaction_still_subtracts(db, 
 
 
 async def test_a_negative_amount_on_an_incoming_transaction_still_adds(db, material):
-    """Дзеркальний випадок: знак від клієнта не має значення взагалі."""
+    """The mirror case: the sign from the client must not matter at all."""
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=-10, tx_type="IN", comment="тест"),

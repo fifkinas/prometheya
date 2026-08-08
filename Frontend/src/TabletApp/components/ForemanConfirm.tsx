@@ -12,13 +12,13 @@ import { Button, Card, Spinner } from '@/components/ui';
  * index.css. None of it could follow the theme, and the whole card was invisible
  * to a keyboard.
  */
-/** Токен підтвердження з посилання, надісланого в Telegram. */
+/** The confirmation token from the link sent over Telegram. */
 const readSessionFromUrl = () => new URLSearchParams(window.location.search).get('session');
 
 export default function ForemanConfirm() {
-    // Адреса сторінки відома вже на першому рендері, тож читаємо її ліниво,
-    // а не в ефекті: раніше екран встигав показати кнопку «Підтвердити» ще
-    // до того, як з'ясується, що токена в посиланні немає взагалі.
+    // The page URL is known on the first render, so it is read lazily rather than
+    // in an effect: the screen used to show a "Підтвердити" button before it
+    // turned out that the link carried no token at all.
     const [sessionId] = useState<string | null>(readSessionFromUrl);
     const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>(
         () => (readSessionFromUrl() ? 'prompt' : 'error'),

@@ -35,6 +35,17 @@ Rule of thumb: **if a worker, foreman, or director can see it, it is Ukrainian. 
 
 Log messages are for developers, so English — but keep them greppable against the Ukrainian UI they describe.
 
+**CI enforces this for comments.** `python3 scripts/check_comment_language.py` fails the build on a comment or docstring containing Cyrillic, and runs in `quality-control` before the tests. Until it existed this section was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed.
+
+Ukrainian **in quotes** is allowed and encouraged: naming the string a worker actually sees is the clearest way to describe it. Text inside `'…'`, `"…"`, `` `…` `` or `«…»` is exempt, so both of these pass:
+
+```python
+# Fallback for a plain "Ні"
+# A single shared string put "Оберіть посаду" under the name field.
+```
+
+The checker only ever looks at comments. String literals are the UI and are supposed to be Ukrainian — it never reads them.
+
 ## Commands
 
 All paths below are relative to the repo root (the directory holding `docker-compose.yml`).
