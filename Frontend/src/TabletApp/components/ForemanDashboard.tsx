@@ -75,7 +75,7 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
 
                 {/* Акцентная кнопка сохранения */}
                 <button
-                    className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
+                    className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger-solid text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
                     onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
                 >
                     {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : '💾 Зберегти зміну'}

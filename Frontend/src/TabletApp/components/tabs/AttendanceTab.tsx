@@ -115,7 +115,7 @@ export default function AttendanceTab({
                         <button
                             aria-pressed={showAbsent}
                             onClick={() => setShowAbsent(!showAbsent)}
-                            className={`flex-1 py-3 rounded-[12px] text-[14px] font-semibold transition-all border-none cursor-pointer ${showAbsent ? 'bg-danger text-white shadow-md' : 'bg-transparent text-ink-muted'}`}
+                            className={`flex-1 py-3 rounded-[12px] text-[14px] font-semibold transition-all border-none cursor-pointer ${showAbsent ? 'bg-danger-solid text-white shadow-md' : 'bg-transparent text-ink-muted'}`}
                         >
                             Відсутні
                         </button>

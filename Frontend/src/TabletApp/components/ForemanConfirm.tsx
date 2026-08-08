@@ -53,7 +53,7 @@ export default function ForemanConfirm() {
 
     return (
         <div className="flex min-h-screen w-full flex-col items-center justify-center bg-canvas p-5">
-            <Card padding="lg" className={`w-full max-w-[420px] animate-fade-in-up border-2 text-center ${borderTone}`}>
+            <Card padding="lg" className={`w-full max-w-[420px] animate-rise border-2 text-center ${borderTone}`}>
                 {status === 'prompt' && (
                     <>
                         <div aria-hidden="true" className="mb-4 text-7xl">🔐</div>

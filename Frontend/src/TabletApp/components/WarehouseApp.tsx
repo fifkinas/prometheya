@@ -104,7 +104,7 @@ export default function WarehouseApp() {
                                 <button
                                     onClick={() => openTransactionModal(mat.id, mat.name, 'OUT')}
                                     disabled={isOut}
-                                    className={`flex-1 font-black uppercase text-sm py-3 rounded-xl transition-transform active:scale-95 ${isOut ? 'bg-surface-hover text-ink-subtle' : 'bg-danger hover:opacity-90 text-white'}`}
+                                    className={`flex-1 font-black uppercase text-sm py-3 rounded-xl transition-transform active:scale-95 ${isOut ? 'bg-surface-hover text-ink-subtle' : 'bg-danger-solid hover:opacity-90 text-white'}`}
                                 >
                                     - Видача
                                 </button>

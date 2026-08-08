@@ -64,7 +64,7 @@ export default function TabletApp() {
 
             {/* Головний екран (QR) */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && (
-                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
+                <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     {state.isConnected ? (
                         <>
                             {/* Біле тло тут не тема, а вимога сканера: QR-код
@@ -110,7 +110,7 @@ export default function TabletApp() {
 
             {/* Екран батарей */}
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
-                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
+                <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     <h1 className="mb-10 text-center text-5xl font-black uppercase tracking-wider text-ink">
                         Друк батарей
                     </h1>
@@ -201,7 +201,7 @@ export default function TabletApp() {
 
             {/* Вибір ролі */}
             {state.viewMode === 'main' && state.currentStep === 'ROLE_SELECT' && (
-                <div className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10">
+                <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     <h1 className="mb-14 text-center text-5xl font-black uppercase tracking-wider text-ink">
                         {state.workerFullName ? `Хто ви сьогодні, ${state.workerFullName}?` : 'Хто ви сьогодні?'}
                     </h1>
@@ -236,7 +236,7 @@ export default function TabletApp() {
             {/* Параметри друку */}
             {state.viewMode === 'main' && state.currentStep === 'AMOUNT_INPUT' && (
                 <form
-                    className="flex w-full max-w-[800px] animate-fade-in flex-col items-center px-5 py-10"
+                    className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10"
                     onSubmit={(e) => { e.preventDefault(); actions.handlePrint(); }}
                 >
                     <h1 className="mb-12 text-center text-5xl font-black uppercase tracking-wider text-ink">

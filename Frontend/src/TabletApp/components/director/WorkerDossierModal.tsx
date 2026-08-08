@@ -146,7 +146,7 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
             <button
                 type="button"
                 disabled={worker.system_role === 'super_admin'}
-                className={`flex-1 rounded-xl py-4 font-black uppercase tracking-widest transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-line-strong text-ink-subtle' : 'bg-danger text-white hover:opacity-90'}`}
+                className={`flex-1 rounded-xl py-4 font-black uppercase tracking-widest transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-line-strong text-ink-subtle' : 'bg-danger-solid text-white hover:opacity-90'}`}
                 onClick={handleDeleteWorker}
             >
                 {worker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️ ВИДАЛИТИ'}
@@ -221,7 +221,7 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
 
                         <div className="flex gap-3 mb-4">
                             <button className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${overrideData.is_present ? 'bg-success text-on-accent' : 'bg-surface-hover text-ink-muted'}`} onClick={() => setOverrideData({ ...overrideData, is_present: true, absence_reason: '' })}>Присутній</button>
-                            <button className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${!overrideData.is_present ? 'bg-danger text-white' : 'bg-surface-hover text-ink-muted'}`} onClick={() => setOverrideData({ ...overrideData, is_present: false, hours: 0, minutes: 0 })}>Відсутній</button>
+                            <button className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${!overrideData.is_present ? 'bg-danger-solid text-white' : 'bg-surface-hover text-ink-muted'}`} onClick={() => setOverrideData({ ...overrideData, is_present: false, hours: 0, minutes: 0 })}>Відсутній</button>
                         </div>
 
                         {overrideData.is_present ? (
