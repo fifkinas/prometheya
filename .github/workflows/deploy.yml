@@ -18,10 +18,23 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
 
+      # The version comes from Frontend/.nvmrc, not from a literal here, so
+      # there is one place that says which Node this project runs on.
+      #
+      # This step used to pin '20' while jsdom 30 and undici 8 both require
+      # Node 22+. `npm ci` installed them anyway -- an engine mismatch is only a
+      # warning by default -- and the run then died eight times over with
+      #
+      #     TypeError: webidl.util.markAsUncloneable is not a function
+      #
+      # from inside undici, which reads that symbol from node:worker_threads
+      # where it does not exist before Node 22. Nothing in the message named the
+      # cause. Frontend/.npmrc now sets engine-strict, so a wrong version fails
+      # at install instead.
       - name: 📦 Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version-file: './Frontend/.nvmrc'
           cache: 'npm'
           cache-dependency-path: './Frontend/package-lock.json'
 

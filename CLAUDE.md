@@ -106,10 +106,31 @@ that `deploy` depended on could never fail. There are three referenced projects 
 ### CI
 
 `.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
-`quality-control` (tsc -b, eslint with `--max-warnings=5`, vitest, production
-build) and `backend-tests` (postgres + redis service containers, `alembic upgrade
-head` from empty, pytest). The warning ceiling is deliberate: five known
-`exhaustive-deps` warnings on mount-only effects are pinned so a sixth fails.
+`quality-control` (`tsc -b --force`, eslint at `--max-warnings=0`, the comment
+language guard, vitest, production build) and `backend-tests` (postgres + redis
+service containers, `alembic upgrade head` from empty, pytest).
+
+**Node version: `Frontend/.nvmrc` is the one place that says it, and
+`Frontend/.npmrc` sets `engine-strict=true` so a wrong one fails at install.**
+CI reads `.nvmrc` through `node-version-file`, and `Frontend/Dockerfile` pins the
+same major. The workflow used to hardcode `20` while `package.json` requires
+Node 22+: `npm ci` installed jsdom 30 and undici 8 anyway — an engine mismatch is
+only a warning by default — and the run then died eight times over with
+
+    TypeError: webidl.util.markAsUncloneable is not a function
+
+which names neither Node nor the version. undici reads that symbol from
+`node:worker_threads`, where it does not exist before Node 22. Nothing about it
+was reproducible locally, because local was Node 26.
+
+So: **"green on my machine" says nothing about CI unless the Node major matches.**
+To check a change against the version CI actually runs, without installing it:
+
+```bash
+docker run --rm -v "$PWD/Frontend:/src:ro" -w /work node:24 bash -c \
+  'cd /src && tar cf - --exclude=./node_modules --exclude=./dist . | (cd /work && tar xf -); \
+   cd /work && npm ci && npx tsc -b --force && npm run lint -- --max-warnings=0 && npm test && npm run build'
+```
 
 Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
 

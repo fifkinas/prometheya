@@ -17,6 +17,12 @@
 Dockerfile text eol=lf
 *.conf text eol=lf
 
+# .nvmrc is read by actions/setup-node and by nvm; .npmrc is copied into the
+# frontend build image. Both are one-line configs where a stray CR would end up
+# inside the value.
+.nvmrc text eol=lf
+.npmrc text eol=lf
+
 # Excel fixtures and label output are binary; never let git rewrite bytes in them.
 *.xlsx binary
 *.png binary

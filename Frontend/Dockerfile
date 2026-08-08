@@ -1,12 +1,18 @@
 # ==========================================
 # Stage 1: build
 # ==========================================
-FROM node:20-alpine as build-stage
+# Keep this major in step with Frontend/.nvmrc, which CI reads. It said 20 here
+# while package.json declares Node 22+; the image built anyway only because jsdom
+# -- the dependency that actually needs 22 -- is a test dependency and a
+# production build never loads it. That is luck, not a contract.
+FROM node:24-alpine as build-stage
 
 WORKDIR /app
 
-# Cache the dependency layers
-COPY package.json package-lock.json ./
+# Cache the dependency layers. .npmrc comes along on purpose: it carries
+# engine-strict, so a wrong base image fails here with "unsupported engine"
+# instead of building on a runtime the project says it does not support.
+COPY package.json package-lock.json .npmrc ./
 
 # npm ci rather than npm install: faster, and reproducible from the lockfile
 RUN npm ci
