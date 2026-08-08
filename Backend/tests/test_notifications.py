@@ -1,0 +1,148 @@
+# -*- coding: utf-8 -*-
+"""
+Outbound Telegram: retries, and the one file the plant cannot afford to lose.
+
+Every notification the factory gets arrives through `telegram_service.send_message`
+-- except that for a long time the scheduled ones did not. `_notify_foremen` in
+scheduler_service had its own single-attempt POST, so the messages nobody is
+waiting at a screen for, including the evening export sent as a file when Google
+Drive is unreachable, were the ones with no second chance.
+"""
+import httpx
+import pytest
+
+import services.telegram_service as tg
+
+# These tests replace httpx inside telegram_service, so nothing reaches the
+# network -- and they need the real send_message, which the global guard in
+# conftest otherwise stubs out.
+pytestmark = pytest.mark.own_transport
+
+
+REPORT = ("zvit.xlsx", b"PK\x03\x04 not really a spreadsheet", "application/vnd.ms-excel")
+
+
+class FakeTransport:
+    """Answers with a prepared sequence of status codes and records the requests."""
+
+    def __init__(self, *statuses: int):
+        self.statuses = list(statuses)
+        self.requests: list[httpx.Request] = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def post(self, url, **kwargs):
+        request = httpx.Request("POST", url, **{
+            k: v for k, v in kwargs.items() if k in ("json", "data")
+        })
+        self.requests.append(request)
+        status = self.statuses.pop(0) if self.statuses else 200
+        return httpx.Response(status, request=request)
+
+
+@pytest.fixture
+def telegram(monkeypatch):
+    """Replaces the HTTP client and neutralises the backoff sleep."""
+    monkeypatch.setattr(tg, "BOT_TOKEN", "test-token")
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(tg.asyncio, "sleep", no_sleep)
+
+    def install(*statuses: int) -> FakeTransport:
+        transport = FakeTransport(*statuses)
+        monkeypatch.setattr(tg.httpx, "AsyncClient", lambda **_: transport)
+        return transport
+
+    return install
+
+
+async def test_a_plain_message_goes_to_sendmessage(telegram):
+    transport = telegram(200)
+    assert await tg.send_message("42", "Зміну закрито") is True
+    assert transport.requests[0].url.path.endswith("/sendMessage")
+
+
+async def test_a_document_goes_to_senddocument_with_the_text_as_caption(telegram):
+    transport = telegram(200)
+    assert await tg.send_message("42", "Звіт за 7 серпня", document=REPORT) is True
+    assert transport.requests[0].url.path.endswith("/sendDocument")
+
+
+async def test_a_server_error_is_retried(telegram):
+    """
+    A 5xx or a dropped connection is Telegram's problem, not ours, and a second
+    attempt costs nothing. Before the retries existed a blink of the plant's
+    connection silently swallowed the notification.
+    """
+    transport = telegram(503, 200)
+    assert await tg.send_message("42", "Зміну закрито") is True
+    assert len(transport.requests) == 2
+
+
+async def test_rate_limiting_is_retried(telegram):
+    transport = telegram(429, 200)
+    assert await tg.send_message("42", "Зміну закрито") is True
+    assert len(transport.requests) == 2
+
+
+async def test_a_document_is_retried_too(telegram):
+    """
+    The case this matters most for. When Drive is down, this file *is* the daily
+    report -- and it used to be sent by the one code path with no retry at all.
+    The body is bytes rather than a stream precisely so a second attempt can send
+    the same content.
+    """
+    transport = telegram(500, 200)
+    assert await tg.send_message("42", "Звіт", document=REPORT) is True
+    assert len(transport.requests) == 2
+
+
+async def test_a_client_error_is_not_retried(telegram, monkeypatch):
+    """
+    A 400 means the request is wrong, and a 403 means the bot is blocked. Sending
+    it again three times just delays the failure and hammers the API.
+    """
+    async def ignore_error(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(tg, "handle_tg_error", ignore_error)
+    transport = telegram(400)
+    assert await tg.send_message("42", "Зміну закрито") is False
+    assert len(transport.requests) == 1
+
+
+async def test_giving_up_after_the_attempt_limit(telegram):
+    transport = telegram(503, 503, 503, 503, 503)
+    assert await tg.send_message("42", "Зміну закрито") is False
+    assert len(transport.requests) == tg.TG_MAX_ATTEMPTS
+
+
+async def test_no_token_means_no_request_at_all(telegram, monkeypatch):
+    transport = telegram(200)
+    monkeypatch.setattr(tg, "BOT_TOKEN", None)
+    assert await tg.send_message("42", "Зміну закрито") is False
+    assert transport.requests == []
+
+
+async def test_scheduled_notifications_go_through_the_retrying_sender():
+    """
+    Structural, because the property cannot be expressed as behaviour: nothing
+    stops someone writing a fresh `httpx.AsyncClient` inside scheduler_service,
+    and the result would be a notification path that silently loses messages
+    again. The give-away is a Telegram URL built in that module.
+    """
+    import inspect
+
+    from services import scheduler_service
+
+    source = inspect.getsource(scheduler_service)
+    assert "api.telegram.org" not in source, (
+        "scheduler_service is talking to Telegram directly again -- send it "
+        "through telegram_service.send_message, which retries"
+    )

@@ -38,7 +38,8 @@ async def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
 
 
 async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = None,
-                       parse_mode: str | None = "HTML", context: str = "TG") -> bool:
+                       parse_mode: str | None = "HTML", context: str = "TG",
+                       document: tuple | None = None) -> bool:
     """
     The single point where anything is sent to Telegram, with retries.
 
@@ -46,23 +47,43 @@ async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = N
     5xx and 429. On a 4xx (bot blocked, wrong chat_id) we give up at once --
     persistence changes nothing there.
 
+    `document` is an httpx file tuple, `(filename, content, mime_type)`, and turns
+    the call into sendDocument with `text` as the caption. It exists so the one
+    caller that ships a file -- the evening export, when Google Drive is
+    unreachable and Telegram is the only copy of the report -- goes through this
+    retry logic like everything else. It had its own single-attempt httpx call in
+    scheduler_service, so the delivery that mattered most was the one with no
+    second chance. `content` must be bytes, not a stream: a retry has to be able
+    to send the same body twice.
+
     Returns True if the message went out.
     """
     if not chat_id or not BOT_TOKEN:
         return False
 
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    body: dict = {"chat_id": chat_id, "text": text}
-    if parse_mode:
-        body["parse_mode"] = parse_mode
-    if reply_markup:
-        body["reply_markup"] = reply_markup
+    if document:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendDocument"
+        form: dict = {"chat_id": chat_id, "caption": text}
+        if parse_mode:
+            form["parse_mode"] = parse_mode
+        body = None
+    else:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+        form = None
+        body = {"chat_id": chat_id, "text": text}
+        if parse_mode:
+            body["parse_mode"] = parse_mode
+        if reply_markup:
+            body["reply_markup"] = reply_markup
 
     delay = 1.0
     for attempt in range(1, TG_MAX_ATTEMPTS + 1):
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                res = await client.post(url, json=body)
+                if document:
+                    res = await client.post(url, data=form, files={"document": document}, timeout=30.0)
+                else:
+                    res = await client.post(url, json=body)
             res.raise_for_status()
             return True
 
