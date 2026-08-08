@@ -452,7 +452,13 @@ async def analyze_stock_and_predict():
                 await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
+            # Re-raised, like the export and the backup. job_guard turns an
+            # escaping exception into a Sentry event and a Telegram message to
+            # the director; a job that swallows its own defeats that, and a
+            # silent failure of the stock forecast is indistinguishable from
+            # "nothing is running low".
+            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}", exc_info=True)
+            raise
 
 async def auto_backup_database():
     """Automatic PostgreSQL backup at 04:00"""
