@@ -345,6 +345,115 @@ async def process_complaint(shift_id: int, worker_code: str, text: str, db: Asyn
 
     background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
 
+UNKNOWN_BATTERY = "Невідомо"
+
+# Below this, a stock delta is rounding noise from Float arithmetic rather than a
+# real movement, and writing a ledger row for it would be dishonest.
+STOCK_EPSILON = 1e-9
+
+
+async def _consumption_for_output(db: AsyncSession, logs) -> dict:
+    """
+    Material implied by a set of output rows: {material_id: quantity}.
+
+    Accepts either WorkLog rows or the payload's WorkLogItem objects -- both carry
+    `battery_name` and `amount`, and the calculation must be identical for the two
+    or the before/after comparison in `_charge_shift_for_output` would compare
+    quantities derived two different ways.
+
+    Two queries regardless of how many rows arrive. It used to be one query per
+    row plus another per component, which on a full shift's output was a few
+    hundred round trips inside the request that closes the shift.
+    """
+    per_battery: dict = {}
+    for log in logs:
+        name = getattr(log, "battery_name", None)
+        if not name or name == UNKNOWN_BATTERY:
+            continue
+        per_battery[name] = per_battery.get(name, 0) + log.amount
+
+    if not per_battery:
+        return {}
+
+    specs = (await db.execute(
+        select(BatterySpec).where(BatterySpec.battery_name.in_(per_battery.keys()))
+    )).scalars().all()
+
+    consumption: dict = {}
+    for spec in specs:
+        quantity = spec.quantity_per_unit * per_battery[spec.battery_name]
+        consumption[spec.material_id] = consumption.get(spec.material_id, 0.0) + quantity
+    return consumption
+
+
+async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman_name: str):
+    """
+    Brings the warehouse in line with what this shift has produced.
+
+    The rule is stated as a target, not as an increment: after this runs, the
+    material charged to `shift` equals the material its output implies. So the
+    same report arriving twice moves nothing the second time, and a corrected
+    report moves only the correction.
+
+    That distinction is the whole point. The tablet keeps a report in IndexedDB
+    and retries it every 30 seconds until the server answers, and a lost response
+    is indistinguishable from a lost request -- so a report that was committed
+    perfectly well comes back again. Charging the full amount per arrival drifted
+    stock downwards with no matching production, and wrote a second AUTO_SPEND
+    row, so the ledger corroborated the wrong figure.
+    """
+    already_charged: dict = {}
+    rows = (await db.execute(
+        select(MaterialTransaction).where(
+            MaterialTransaction.shift_id == shift.id,
+            MaterialTransaction.tx_type == "AUTO_SPEND",
+        )
+    )).scalars().all()
+    for row in rows:
+        # Stored negative (a write-off); compared as a positive quantity.
+        already_charged[row.material_id] = already_charged.get(row.material_id, 0.0) - row.amount
+
+    should_be_charged = await _consumption_for_output(db, logs)
+
+    material_ids = set(already_charged) | set(should_be_charged)
+    if not material_ids:
+        return
+
+    materials = {
+        m.id: m for m in (await db.execute(
+            select(Material).where(Material.id.in_(material_ids))
+        )).scalars().all()
+    }
+
+    for material_id in material_ids:
+        delta = should_be_charged.get(material_id, 0.0) - already_charged.get(material_id, 0.0)
+        if abs(delta) < STOCK_EPSILON:
+            continue
+        material = materials.get(material_id)
+        if not material:
+            # The bill of materials names a material that has been deleted. Skip
+            # rather than fail: refusing the whole report would cost the shift's
+            # attendance -- payroll -- over a warehouse record.
+            logger.warning(
+                "[СКЛАД] Зміна %s: матеріал %s не знайдено, списання пропущено",
+                shift.id, material_id,
+            )
+            continue
+
+        material.current_stock -= delta
+        # A negative delta is a give-back: a corrected report claiming less output
+        # than the previous one. Recorded as its own row rather than by editing the
+        # original, because the ledger is an append-only financial record.
+        note = "Авто-списання" if delta > 0 else "Коригування авто-списання"
+        db.add(MaterialTransaction(
+            material_id=material.id,
+            amount=-delta,
+            tx_type="AUTO_SPEND",
+            shift_id=shift.id,
+            comment=f"{note}. Зміна №{shift.id}, бригадир: {foreman_name}",
+        ))
+
+
 async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker):
     # The foreman is whoever is authenticated, not whoever the request body names.
     # payload.foreman_code stays in the schema for compatibility with old drafts
@@ -375,31 +484,37 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
                 absence_reason=None if a.is_present else getattr(a, "absence_reason", None)
             ))
 
-    res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    for old_log in res_wl.scalars().all():
-        await db.delete(old_log)
+    # Output is replaced only by a payload that actually carries some.
+    #
+    # This endpoint has two callers with different intentions. A tablet that was
+    # offline all shift replays the whole shift at once, and its list is
+    # authoritative -- replacing is right, and appending would duplicate every row
+    # on the next retry. But the ordinary close from the foreman panel sends
+    # attendance and `work_logs: []`, because output went in through
+    # POST /shift/{id}/log as it happened. Treating that empty list as
+    # authoritative deleted every row of the shift's output, so the act of
+    # closing a shift erased what the shift had produced -- and the «Виробіток»
+    # sheet came out empty again, this time with the rows genuinely gone rather
+    # than merely unjoined.
+    if payload.work_logs:
+        res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
+        for old_log in res_wl.scalars().all():
+            await db.delete(old_log)
 
-    # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
-    # store .value so the column holds the same format as it does in the router.
-    new_logs = [WorkLog(shift_id=shift.id, worker_id=w.worker_id, battery_name=getattr(w, "battery_name", "Невідомо"),
-                        order_id=getattr(w, "order_id", None),
-                        task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
-                        amount=w.amount, time_period=getattr(w, "time_period", "MORNING"),
-                        is_defect=getattr(w, "is_defect", False)) for w in payload.work_logs]
-    if new_logs: db.add_all(new_logs)
+        # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
+        # store .value so the column holds the same format as it does in the router.
+        db.add_all([
+            WorkLog(shift_id=shift.id, worker_id=w.worker_id,
+                    battery_name=getattr(w, "battery_name", UNKNOWN_BATTERY),
+                    order_id=getattr(w, "order_id", None),
+                    task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
+                    amount=w.amount, time_period=getattr(w, "time_period", "MORNING"),
+                    is_defect=getattr(w, "is_defect", False))
+            for w in payload.work_logs
+        ])
+        await db.flush()
 
-    if new_logs:
-        for log in payload.work_logs:
-            bat_name = getattr(log, "battery_name", None)
-            if bat_name and bat_name != "Невідомо":
-                res_spec = await db.execute(select(BatterySpec).where(BatterySpec.battery_name == bat_name))
-                for spec in res_spec.scalars().all():
-                    res_m = await db.execute(select(Material).where(Material.id == spec.material_id))
-                    material = res_m.scalar_one_or_none()
-                    if material:
-                        spent_amount = spec.quantity_per_unit * log.amount
-                        material.current_stock -= spent_amount
-                        db.add(MaterialTransaction(material_id=material.id, amount=-spent_amount, tx_type="AUTO_SPEND", comment=f"Авто-списання ({log.task_type}). Бригадир: {foreman.full_name}, Батарея: {bat_name}, {log.amount} шт."))
+        await _charge_shift_for_output(db, shift, payload.work_logs, foreman.full_name)
 
     shift.status = "closed"
     shift.submitted_at = datetime.now(KYIV_TZ)

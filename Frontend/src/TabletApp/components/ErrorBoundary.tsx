@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import * as Sentry from '@sentry/react';
 
 interface Props {
     children: ReactNode;
@@ -7,36 +8,75 @@ interface Props {
 
 interface State {
     hasError: boolean;
-    error: Error | null;
+    /**
+     * The Sentry event id, shown to the worker as a reference.
+     *
+     * The screen used to print `error.message` instead. That is an English
+     * technical string on an otherwise Ukrainian screen, it means nothing to
+     * anyone on the shop floor, and it is the wrong thing to publish on a wall
+     * display in any case. A short reference someone can read out over the phone
+     * is what actually gets the crash looked at.
+     */
+    eventId: string | null;
 }
 
+/**
+ * Last line of defence for a React crash, and the only place one becomes visible.
+ *
+ * It used to say «Ми вже зафіксували помилку» — we have logged this — while
+ * `componentDidCatch` did nothing but `console.error`. Nobody reads a kiosk's
+ * console, so every crash on the shop floor was lost, and the screen said
+ * otherwise. Telling the user something false about the system is worse than
+ * saying nothing, so either the claim or the reporting had to go; the reporting
+ * is the useful half.
+ */
 export class ErrorBoundary extends Component<Props, State> {
     public state: State = {
         hasError: false,
-        error: null
+        eventId: null,
     };
 
-    public static getDerivedStateFromError(error: Error): State {
-        return { hasError: true, error };
+    public static getDerivedStateFromError(): Partial<State> {
+        return { hasError: true };
     }
 
     public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
         console.error('Uncaught error:', error, errorInfo);
-        // Sentry will be wired in here later to forward logs to Telegram
+
+        // Sentry is a no-op without VITE_SENTRY_DSN (see main.tsx), and
+        // captureException still returns an id in that case. It is only ever
+        // displayed, so an id nobody can look up costs nothing.
+        const eventId = Sentry.captureException(error, {
+            contexts: { react: { componentStack: errorInfo.componentStack } },
+            tags: { boundary: 'root', route: window.location.pathname },
+        });
+        this.setState({ eventId });
     }
 
     public render() {
         if (this.state.hasError) {
             return (
-                <div className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink">
-                    <div className="rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
-                        <div className="mb-4 text-6xl">🔥</div>
+                <div
+                    role="alert"
+                    className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink"
+                >
+                    <div className="max-w-md rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
+                        <div className="mb-4 text-6xl" aria-hidden="true">🔥</div>
                         <h1 className="mb-2 text-2xl font-black uppercase text-danger">Системний збій</h1>
-                        <p className="mb-6 text-ink-muted">Щось пішло не так. Ми вже зафіксували помилку.</p>
+                        <p className="mb-6 text-ink-muted">
+                            Щось пішло не так. Натисніть кнопку, щоб продовжити роботу.
+                        </p>
 
-                        <div className="mb-6 max-w-md rounded-xl bg-canvas p-4 text-left text-sm text-danger overflow-auto">
-                            <code>{this.state.error?.message}</code>
-                        </div>
+                        {this.state.eventId && (
+                            <div className="mb-6 rounded-xl bg-canvas p-4">
+                                <p className="mb-1 text-xs uppercase tracking-wide text-ink-subtle">
+                                    Код помилки для адміністратора
+                                </p>
+                                <code className="select-all break-all font-mono text-sm text-ink">
+                                    {this.state.eventId}
+                                </code>
+                            </div>
+                        )}
 
                         <button
                             onClick={() => window.location.reload()}

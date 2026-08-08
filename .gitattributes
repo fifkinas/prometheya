@@ -1,0 +1,24 @@
+# Line endings for the files that run inside Linux containers.
+#
+# The repo has no .gitattributes and development happens on Windows with
+# core.autocrlf=true, so `git checkout` hands the working tree CRLF. For most
+# files that is harmless. For a shell script it is not: `#!/bin/sh` followed by
+# a CR becomes `/bin/sh\r`, and the container dies with
+#
+#     exec /app/prestart.sh: no such file or directory
+#
+# which names the file it just found, and sends you looking for a missing file.
+# prestart.sh is the backend's ENTRYPOINT -- it applies the migrations -- so the
+# failure is "the factory does not start", from a checkout that looked clean.
+#
+# It has not happened yet only because the server and the CI runner are Linux,
+# where autocrlf is off. Anyone building the image on Windows would hit it.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.conf text eol=lf
+
+# Excel fixtures and label output are binary; never let git rewrite bytes in them.
+*.xlsx binary
+*.png binary
+*.ico binary
+*.woff2 binary

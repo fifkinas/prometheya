@@ -8,7 +8,7 @@ docker-compose down
 
 echo "⚙️ 2. Застосовуємо бойові налаштування..."
 if [ -f "./Backend/.env.prod" ]; then
-    # Копіюємо серверний конфіг і робимо його активним
+    # Copy the server config over and make it the active one
     cp ./Backend/.env.prod ./Backend/.env
     echo "✅ Бойовий .env.prod успішно застосовано!"
 else

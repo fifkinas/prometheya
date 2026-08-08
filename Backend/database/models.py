@@ -202,6 +202,18 @@ class MaterialTransaction(Base):
     amount = Column(Float, nullable=False) # Can be + (receipt) or - (issue/write-off)
     tx_type = Column(String, nullable=False) # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
     comment = Column(String, nullable=True) # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
+    # Which shift's output caused this movement. Set on AUTO_SPEND only; manual
+    # receipts and issues have no shift and stay NULL.
+    #
+    # This is what makes a re-sent shift report safe. The tablet's offline queue
+    # retries a report whenever the response was lost -- which says nothing about
+    # whether the server committed -- and each arrival used to deduct the same
+    # material again. The already-charged quantity is now a fact that can be read
+    # back per shift, so a repeat applies the difference (usually zero) instead.
+    #
+    # SET NULL rather than CASCADE: cleanup_old_shifts deletes shifts over 90 days
+    # old, and the ledger is a financial record that has to outlive them.
+    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
     material = relationship("Material")
@@ -209,6 +221,9 @@ class MaterialTransaction(Base):
     __table_args__ = (
         # The daily stock forecast computes 7 days of consumption per material.
         Index("ix_material_tx_material_ts", "material_id", "timestamp"),
+        # "What has this shift already been charged?" -- read on the sync path,
+        # inside the request that closes a shift.
+        Index("ix_material_transactions_shift_id", "shift_id"),
     )
 
 # 🔥 ENTITY 3: bills of material (how much goes into one battery)

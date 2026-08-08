@@ -25,7 +25,7 @@
     }
   },
   "include": ["src"],
-  /* Тести живуть у власному проєкті (tsconfig.test.json): їм потрібні типи
-     node, а застосунку — ні. */
+  /* The tests live in their own project (tsconfig.test.json): they need node's
+     types and the application does not. */
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test"]
 }

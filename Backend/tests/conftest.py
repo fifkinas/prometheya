@@ -35,6 +35,43 @@ from core.timeutils import today_kyiv  # noqa: E402
 from main import app  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_outbound_telegram(request, monkeypatch):
+    """
+    Nothing leaves the machine during a test run.
+
+    This is not tidiness. `AUTH_BOT_TOKEN` in the container is the **factory's
+    live bot**, and several of the paths under test notify admins in the
+    background: closing a shift, syncing one, a login request. The suite was
+    posting to api.telegram.org on every run -- the captured logs showed
+    "[TG ЗВІТ] Telegram відмовив (400)", a 400 only because the fixtures' chat ids
+    are fake. A test that happened to use a real `tg_chat_id` would have messaged
+    the plant's management, and a failing CI network would have been
+    indistinguishable from a failing test.
+
+    Patched at `send_message`, which is the single point every outbound message
+    goes through, including the scheduled ones and the export document.
+
+    Tests marked `own_transport` are exempt: they replace httpx itself, so nothing
+    reaches the network there either, and they need the real `send_message` --
+    it is the thing under test.
+    """
+    if "own_transport" in request.keywords:
+        return
+
+    import services.telegram_service as tg
+
+    async def refuse(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(tg, "send_message", refuse)
+    # Modules that imported the name directly hold their own reference.
+    for module_name in ("services.scheduler_service",):
+        module = __import__(module_name, fromlist=["send_message"])
+        if hasattr(module, "send_message"):
+            monkeypatch.setattr(module, "send_message", refuse)
+
+
 @pytest_asyncio.fixture
 async def db() -> AsyncSession:
     """A session inside a transaction that will be rolled back."""

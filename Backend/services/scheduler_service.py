@@ -20,8 +20,10 @@ from core.logger import logger
 from core.observability import report
 from core.schemas import ROLE_TRANSLATIONS
 from core.timeutils import as_aware, EPOCH, today_kyiv
+from core.timesheet import consolidate_attendance, records_disagree
 from services.excel_service import generate_shift_report_buffer, generate_corporate_worklog_buffer
 from services.gdrive_service import upload_excel_to_drive
+from services.telegram_service import send_message
 
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -48,21 +50,21 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
 
 async def _notify_foremen(chat_ids: set, text: str, document: Optional[tuple] = None):
-    if not BOT_TOKEN or not chat_ids:
+    """
+    Fan a scheduled notification out to a set of chats.
+
+    Delegates to telegram_service.send_message rather than calling httpx here.
+    This used to be its own single-attempt POST: no retry, no backoff, and a bare
+    `except Exception` -- so every scheduled notification, including the evening
+    export sent as a file when Google Drive is down, had exactly one chance and a
+    log line if it missed. Which is the opposite of the priority: these are the
+    messages nobody is waiting at a screen for.
+    """
+    if not chat_ids:
         return
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        for chat_id in chat_ids:
-            try:
-                if document:
-                    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendDocument"
-                    res = await client.post(url, data={"chat_id": chat_id, "caption": text, "parse_mode": "HTML"}, files={"document": document})
-                else:
-                    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-                    res = await client.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
-                res.raise_for_status()
-            except Exception as e:
-                logger.error(f"[TG ERROR] Помилка відправки Telegram ({chat_id}): {e}")
+    for chat_id in chat_ids:
+        await send_message(chat_id, text, document=document, context="ПЛАНУВАЛЬНИК")
 
 # 🔥 ONE REMINDER ONLY (17:30), TO WHOEVER HAS A DRAFT
 async def draft_reminder_to_foremen():
@@ -212,37 +214,24 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             consolidated_att = {}
             conflict_flag = False
 
+            # The rule lives in core.timesheet, shared with the admin's on-demand
+            # export. Both produce the same day's payroll figures, and each used to
+            # carry its own copy of the logic.
             for wid, w_data in worker_attendances.items():
                 records = w_data["records"]
+                if records_disagree(records):
+                    conflict_flag = True
 
-                unique_records = set()
-                for r in records:
-                    if r["is_present"]:
-                        unique_records.add((True, r["hours"], r["minutes"], None))
-                    else:
-                        unique_records.add((False, 0, 0, r.get("absence_reason")))
+                paid = consolidate_attendance(records)
+                if not paid:
+                    continue
 
-                if len(unique_records) > 1: conflict_flag = True
-
-                records.sort(key=lambda x: x["submitted_at"], reverse=True)
-                latest_record = records[0]
-                final_is_present = latest_record["is_present"]
-                final_absence_reason = latest_record.get("absence_reason")
-
-                if final_is_present:
-                    present_records = [r for r in records if r["is_present"]]
-                    if present_records:
-                        min_record = min(present_records, key=lambda x: (x["hours"], x["minutes"]))
-                        final_hours = min_record["hours"]
-                        final_minutes = min_record["minutes"]
-                    else:
-                        final_hours = 0
-                        final_minutes = 0
-                else:
-                    final_hours = 0
-                    final_minutes = 0
-
-                consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason}
+                consolidated_att[wid] = {
+                    "Працівник": w_data["Працівник"],
+                    "Спеціалізація": w_data["Спеціалізація"],
+                    "worker_obj": w_data["worker_obj"],
+                    **paid,
+                }
 
             # Both joins are outer joins.
             # ProductionOrder: order_id is mostly empty, and an inner join

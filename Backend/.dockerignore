@@ -1,12 +1,13 @@
-# Docker НЕ читає .gitignore. Без цього файлу `COPY . .` затягував у образ
-# усе, що лежить у папці, — зокрема 388 МБ віндового venv і живі секрети.
+# Docker does NOT read .gitignore. Without this file, `COPY . .` pulled
+# everything in the folder into the image -- including a 388 MB Windows venv and
+# live secrets.
 
-# --- Секрети. Найважливіше ---
-# .env приходить у контейнер через env_file у docker-compose, а не з образу.
-# Ключі Google монтуються томом у /app/secrets (теж read-only).
-# Раніше всі три файли лежали всередині шару образу: будь-хто з доступом
-# до Docker на сервері діставав з них пароль БД, токен бота, JWT-ключ
-# і безстроковий refresh_token на Google Drive.
+# --- Secrets. The important part ---
+# .env reaches the container through env_file in docker-compose, not the image.
+# The Google keys are mounted as a volume at /app/secrets (read-only as well).
+# All three files used to sit inside an image layer: anyone with Docker access on
+# the server could pull the database password, the bot token, the JWT key and a
+# Google Drive refresh token that never expires out of them.
 .env
 .env.*
 !.env.example
@@ -14,8 +15,8 @@ credentials.json
 token.json
 secrets/
 
-# --- Віртуальні оточення ---
-# Зібране під Windows, у Linux-образі не працює й ніколи не використовується.
+# --- Virtual environments ---
+# Built for Windows; useless in a Linux image and never used there.
 venv/
 .venv/
 venv_linux/
@@ -23,15 +24,20 @@ venv_windows/
 env/
 ENV/
 
-# --- Тести ---
-# У прод-образі їм нічого робити: pytest ставиться з requirements-dev.txt,
-# якого образ не бачить, а тести ганяє CI на власній базі. Прибирає зайвий
-# шар і виключає найменший шанс, що щось із tests/ виконається в бою.
+# --- Tests ---
+# They have no business in a production image: pytest is installed from
+# requirements-dev.txt, which the image does not see, and CI runs the suite
+# against its own database. Saves a layer and removes any chance of something
+# under tests/ executing in production.
+#
+# The consequence, so nobody loses an afternoon to it: `docker compose exec
+# backend pytest` cannot work against this image. Run the suite from Backend/ on
+# the host, or copy tests/ and pytest.ini in first.
 tests/
 pytest.ini
 requirements-dev.txt
 
-# --- Кеш і артефакти ---
+# --- Caches and build artefacts ---
 __pycache__/
 *.py[cod]
 *$py.class
@@ -41,15 +47,15 @@ __pycache__/
 .coverage
 htmlcov/
 
-# --- Логи (у контейнері це окремий том) ---
+# --- Logs (a separate volume in the container) ---
 logs/
 *.log
 
-# --- Локальні бази ---
+# --- Local databases ---
 *.db
 *.sqlite3
 
-# --- Службове ---
+# --- Housekeeping ---
 .git
 .gitignore
 .idea/

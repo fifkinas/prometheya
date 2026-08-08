@@ -41,12 +41,12 @@ function tokensOf(theme: 'dark' | 'light'): Set<string> {
 const dark = tokensOf('dark');
 const light = tokensOf('light');
 
-describe('шар токенів', () => {
-    it('темна тема визначає щось осмислене', () => {
+describe('the token layer', () => {
+    it('the dark theme defines something meaningful', () => {
         expect(dark.size).toBeGreaterThan(15);
     });
 
-    it('світла тема визначає рівно ті самі токени, що й темна', () => {
+    it('the light theme defines exactly the same tokens as the dark one', () => {
         const missingInLight = [...dark].filter((t) => !light.has(t));
         const missingInDark = [...light].filter((t) => !dark.has(t));
 
@@ -54,7 +54,7 @@ describe('шар токенів', () => {
         expect(missingInDark, `немає у темній темі: ${missingInDark}`).toEqual([]);
     });
 
-    it('жоден токен не лишився з тим самим значенням в обох темах помилково', () => {
+    it('no token was left with the same value in both themes by mistake', () => {
         // The accent is identical on purpose (the brand amber); the remaining surface
         // and text colours are obliged to differ -- otherwise one of the themes simply
         // has not been drawn.
@@ -67,7 +67,7 @@ describe('шар токенів', () => {
         }
     });
 
-    it('кожен семантичний токен Tailwind посилається на наявну змінну', () => {
+    it('every semantic Tailwind token points at a variable that exists', () => {
         // @theme inline maps --color-* onto var(--p-*). If a variable disappears, the
         // bg-surface utility silently stops producing a colour.
         const themeBlock = css.slice(css.indexOf('@theme inline'), css.indexOf('/* ====', css.indexOf('@theme inline')));
@@ -79,7 +79,7 @@ describe('шар токенів', () => {
         }
     });
 
-    it('у проєкті не лишилося конкурентних блоків :root', () => {
+    it('no competing :root blocks are left in the project', () => {
         // There used to be three of these -- in App.scss, TabletApp.scss and
         // DirectorDashboard.scss -- and whichever landed last in the cascade won.
         // There is now a single source of truth.
