@@ -7,7 +7,7 @@ import { Badge, Button, Card, Input, Select, Switch, TabPanel, Tabs } from './in
 import { expectNoA11yViolations } from '@/test/a11y';
 
 describe('Input', () => {
-    it('показує текст помилки, а не тільки червону рамку', () => {
+    it('shows the error text, not just a red border', () => {
         // The error prop was accepted and coloured the border, but the text was rendered
         // NOWHERE: the user saw a red field with no hint at all about what
         // was wrong.
@@ -15,7 +15,7 @@ describe('Input', () => {
         expect(screen.getByText('Вкажіть прізвище та ім’я')).toBeInTheDocument();
     });
 
-    it('прив’язує помилку до поля для читалки', () => {
+    it('ties the error to the field for a screen reader', () => {
         render(<Input label="Прізвище" error="Вкажіть прізвище та ім’я" />);
 
         const field = screen.getByLabelText('Прізвище');
@@ -23,29 +23,29 @@ describe('Input', () => {
         expect(field).toHaveAccessibleDescription('Вкажіть прізвище та ім’я');
     });
 
-    it('підказка показується, коли помилки немає', () => {
+    it('the hint shows when there is no error', () => {
         render(<Input label="Телефон" hint="Формат: +380…" />);
         expect(screen.getByLabelText('Телефон')).toHaveAccessibleDescription('Формат: +380…');
     });
 
-    it('помилка витісняє підказку, а не додається до неї', () => {
+    it('an error replaces the hint rather than joining it', () => {
         render(<Input label="Телефон" hint="Формат: +380…" error="Невірний номер" />);
         expect(screen.queryByText('Формат: +380…')).not.toBeInTheDocument();
     });
 
-    it('label пов’язаний із полем', () => {
+    it('the label is associated with the field', () => {
         render(<Input label="Прізвище" />);
         expect(screen.getByLabelText('Прізвище')).toBeInTheDocument();
     });
 
-    it('не має порушень доступності', async () => {
+    it('has no accessibility violations', async () => {
         const { container } = render(<Input label="Прізвище" error="Помилка" />);
         await expectNoA11yViolations(container);
     });
 });
 
 describe('Button', () => {
-    it('не гасить індикатор фокуса', () => {
+    it('does not suppress the focus indicator', () => {
         // The primitive carried focus:outline-none focus:ring-0 -- the button
         // removed the only sign of where the keyboard was, by itself.
         const { container } = render(<Button>Зберегти</Button>);
@@ -55,7 +55,7 @@ describe('Button', () => {
         expect(cls).not.toContain('focus:ring-0');
     });
 
-    it('під час завантаження не приймає натискань', async () => {
+    it('ignores clicks while loading', async () => {
         const onClick = vi.fn();
         render(<Button isLoading onClick={onClick}>Зберегти</Button>);
 
@@ -63,7 +63,7 @@ describe('Button', () => {
         expect(onClick).not.toHaveBeenCalled();
     });
 
-    it('спрацьовує з клавіатури', async () => {
+    it('activates from the keyboard', async () => {
         const onClick = vi.fn();
         render(<Button onClick={onClick}>Зберегти</Button>);
 
@@ -76,12 +76,12 @@ describe('Button', () => {
 });
 
 describe('Select', () => {
-    it('label пов’язаний зі списком', () => {
+    it('the label is associated with the select', () => {
         render(<Select label="Посада" options={[{ value: 'a', label: 'Пайщик' }]} />);
         expect(screen.getByLabelText('Посада')).toBeInTheDocument();
     });
 
-    it('не має порушень доступності', async () => {
+    it('has no accessibility violations', async () => {
         const { container } = render(
             <Select label="Посада" options={[{ value: 'a', label: 'Пайщик' }]} />,
         );
@@ -90,7 +90,7 @@ describe('Select', () => {
 });
 
 describe('Switch', () => {
-    it('це справжній чекбокс — працює з клавіатури', async () => {
+    it('it is a real checkbox, so it works from the keyboard', async () => {
         function Harness() {
             const [on, setOn] = useState(false);
             return <Switch checked={on} onChange={setOn} label="Стелс-режим" />;
@@ -104,7 +104,7 @@ describe('Switch', () => {
         expect(screen.getByRole('switch')).toBeChecked();
     });
 
-    it('має доступну назву', () => {
+    it('has an accessible name', () => {
         render(<Switch checked={false} onChange={() => {}} label="Стелс-режим" />);
         expect(screen.getByRole('switch')).toHaveAccessibleName(/Стелс-режим/);
     });
@@ -137,7 +137,7 @@ describe('Tabs', () => {
         );
     }
 
-    it('лише активна вкладка бере фокус клавішею Tab', () => {
+    it('only the active tab is reachable with Tab', () => {
         render(<Harness />);
         const tabs = screen.getAllByRole('tab');
 
@@ -145,7 +145,7 @@ describe('Tabs', () => {
         expect(tabs[1]).toHaveAttribute('tabindex', '-1');
     });
 
-    it('стрілка вправо перемикає на наступну вкладку', async () => {
+    it('the right arrow moves to the next tab', async () => {
         render(<Harness />);
         const user = userEvent.setup();
 
@@ -155,7 +155,7 @@ describe('Tabs', () => {
         expect(screen.getByRole('tab', { name: 'HR' })).toHaveAttribute('aria-selected', 'true');
     });
 
-    it('End веде на останню вкладку', async () => {
+    it('End moves to the last tab', async () => {
         render(<Harness />);
         const user = userEvent.setup();
 
@@ -168,19 +168,19 @@ describe('Tabs', () => {
         );
     });
 
-    it('не має порушень доступності', async () => {
+    it('has no accessibility violations', async () => {
         const { container } = render(<Harness />);
         await expectNoA11yViolations(container);
     });
 });
 
-describe('Badge і Card', () => {
-    it('Badge не має порушень доступності', async () => {
+describe('Badge and Card', () => {
+    it('Badge has no accessibility violations', async () => {
         const { container } = render(<Badge tone="danger">Прогул</Badge>);
         await expectNoA11yViolations(container);
     });
 
-    it('Card не має порушень доступності', async () => {
+    it('Card has no accessibility violations', async () => {
         const { container } = render(
             <Card padding="md">
                 <p>Вміст</p>

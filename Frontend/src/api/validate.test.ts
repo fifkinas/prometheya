@@ -17,12 +17,12 @@ beforeEach(() => {
 });
 
 describe('validate', () => {
-    it('повертає розібрані дані, коли форма збігається', () => {
+    it('returns the parsed data when the shape matches', () => {
         const result = validate(Worker, { id: 1, full_name: 'Петренко Іван' }, 'worker');
         expect(result).toEqual({ id: 1, full_name: 'Петренко Іван' });
     });
 
-    it('НЕ кидає виняток, коли бекенд віддав щось інше', () => {
+    it('does NOT throw when the backend returns something else', () => {
         // This is the module's central property, not a detail.
         //
         // getMaterials used to call schema.parse(), i.e. throw. And
@@ -33,19 +33,19 @@ describe('validate', () => {
         expect(() => validate(Worker, { id: 'не число', full_name: 5 }, 'worker')).not.toThrow();
     });
 
-    it('пропускає дані далі як є, навіть якщо вони не пройшли перевірку', () => {
+    it('passes the data through unchanged even when it fails validation', () => {
         const broken = { id: '7', full_name: null };
         expect(validate(Worker, broken, 'worker')).toBe(broken);
     });
 
-    it('пише в консоль назву поля, а не просто «щось не так»', () => {
+    it('logs the field path, not just that something is wrong', () => {
         validate(Worker, { id: 'нi', full_name: 'Іван' }, 'worker');
 
         const [, issues] = vi.mocked(console.error).mock.calls[0];
         expect(String(issues)).toContain('id');
     });
 
-    it('повідомляє Sentry про розбіжність контракту', async () => {
+    it('reports a contract mismatch to Sentry', async () => {
         const Sentry = await import('@sentry/react');
         validate(Worker, { id: 'нi' }, 'worker');
         expect(Sentry.captureMessage).toHaveBeenCalled();
@@ -53,23 +53,23 @@ describe('validate', () => {
 });
 
 describe('validateList', () => {
-    it('повертає елементи, коли масив коректний', () => {
+    it('returns the items when the array is valid', () => {
         const rows = [{ id: 1, full_name: 'А' }, { id: 2, full_name: 'Б' }];
         expect(validateList(Worker, rows, 'workers')).toEqual(rows);
     });
 
-    it('повертає порожній масив, якщо замість списку прийшов об’єкт', () => {
+    it('returns an empty array when an object arrives instead of a list', () => {
         // Here an empty array is the correct answer: the caller is about to call
         // .map(), and an empty list beats a crashed render.
         expect(validateList(Worker, { data: [] }, 'workers')).toEqual([]);
     });
 
-    it('не втрачає рядки, у яких зіпсовано лише частину полів', () => {
+    it('does not drop rows where only some fields are malformed', () => {
         const rows = [{ id: 1, full_name: 'А' }, { id: 'два', full_name: 'Б' }];
         expect(validateList(Worker, rows, 'workers')).toHaveLength(2);
     });
 
-    it('не падає на null', () => {
+    it('survives null', () => {
         expect(validateList(Worker, null, 'workers')).toEqual([]);
     });
 });

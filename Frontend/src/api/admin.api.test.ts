@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 describe('updateWorkerProfile', () => {
-    it('завжди надсилає is_hidden', async () => {
+    it('always sends is_hidden', async () => {
         // The mobile panel did not send this field. On the backend it defaults to
         // false, so "absent from the request" meant not "leave it alone" but
         // "show them". Because of that, a manager who corrected the rate of
@@ -55,7 +55,7 @@ describe('updateWorkerProfile', () => {
         expect(payload).toHaveProperty('is_hidden', true);
     });
 
-    it('б’є саме в маршрут працівника за його id', async () => {
+    it('hits the worker route for that exact id', async () => {
         await adminApi.updateWorkerProfile(42, {
             specialization: 'welder',
             hourly_rate: 0,
@@ -71,21 +71,21 @@ describe('updateWorkerProfile', () => {
 });
 
 describe('getStaff', () => {
-    it('повертає рядки, що відповідають схемі', async () => {
+    it('returns the rows that match the schema', async () => {
         vi.mocked(api.get).mockResolvedValue({ status: 'ok', data: [staffMember()] });
         const staff = await adminApi.getStaff();
         expect(staff).toHaveLength(1);
         expect(staff[0].full_name).toBe('Петренко Іван');
     });
 
-    it('віддає порожній список, а не падає, якщо бекенд не надіслав масив', async () => {
+    it('returns an empty list rather than throwing when the backend sends no array', async () => {
         vi.mocked(api.get).mockResolvedValue({ status: 'ok', data: null });
         await expect(adminApi.getStaff()).resolves.toEqual([]);
     });
 });
 
 describe('selectForemen', () => {
-    it('лишає тільки тих, кому можна видавати матеріали', () => {
+    it('keeps only the people who may be issued materials', () => {
         const roster = [
             staffMember({ id: 1, system_role: 'worker' }),
             staffMember({ id: 2, system_role: 'sub_admin' }),
@@ -101,7 +101,7 @@ describe('selectForemen', () => {
         expect(ids).toEqual([2, 3]);
     });
 
-    it('на порожньому штаті повертає порожній список', () => {
+    it('returns an empty list for an empty roster', () => {
         expect(selectForemen([])).toEqual([]);
     });
 });

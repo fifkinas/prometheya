@@ -26,12 +26,12 @@ function Harness({ dismissible = true }: { dismissible?: boolean }) {
 }
 
 describe('Modal', () => {
-    it('нічого не малює, доки закритий', () => {
+    it('renders nothing while closed', () => {
         render(<Modal isOpen={false} onClose={() => {}} title="Тест">вміст</Modal>);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('оголошується читалці як діалог із назвою', () => {
+    it('announces itself to a screen reader as a named dialog', () => {
         render(<Modal isOpen onClose={() => {}} title="Розрахунок ЗП">вміст</Modal>);
 
         const dialog = screen.getByRole('dialog');
@@ -39,7 +39,7 @@ describe('Modal', () => {
         expect(dialog).toHaveAccessibleName('Розрахунок ЗП');
     });
 
-    it('закривається клавішею Escape', async () => {
+    it('closes on Escape', async () => {
         // Eleven dialogs out of twelve drew their own backdrop and did not
         // react to Escape at all. On a tablet in the shop that meant the only
         // way out was hitting a small close cross with a finger.
@@ -53,7 +53,7 @@ describe('Modal', () => {
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('не закривається по Escape, якщо dismissible=false', async () => {
+    it('does not close on Escape when dismissible=false', async () => {
         const user = userEvent.setup();
         render(<Harness dismissible={false} />);
 
@@ -63,7 +63,7 @@ describe('Modal', () => {
         expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 
-    it('переносить фокус усередину вікна', async () => {
+    it('moves focus inside the dialog', async () => {
         const user = userEvent.setup();
         render(<Harness />);
 
@@ -74,7 +74,7 @@ describe('Modal', () => {
         );
     });
 
-    it('тримає фокус усередині: Tab з останнього елемента веде на перший', async () => {
+    it('traps focus: Tab from the last element goes to the first', async () => {
         const user = userEvent.setup();
         render(<Harness />);
         await user.click(screen.getByText('Відкрити'));
@@ -90,7 +90,7 @@ describe('Modal', () => {
         expect(dialog).toContainElement(document.activeElement as HTMLElement);
     });
 
-    it('Shift+Tab з першого елемента не випускає назовні', async () => {
+    it('Shift+Tab from the first element does not escape the dialog', async () => {
         const user = userEvent.setup();
         render(<Harness />);
         await user.click(screen.getByText('Відкрити'));
@@ -103,7 +103,7 @@ describe('Modal', () => {
         expect(dialog).toContainElement(document.activeElement as HTMLElement);
     });
 
-    it('повертає фокус на кнопку, яка його відкрила', async () => {
+    it('returns focus to the button that opened it', async () => {
         const user = userEvent.setup();
         render(<Harness />);
 
@@ -114,7 +114,7 @@ describe('Modal', () => {
         expect(document.activeElement).toBe(opener);
     });
 
-    it('клік по підкладці закриває, клік по панелі — ні', async () => {
+    it('a backdrop click closes it, a panel click does not', async () => {
         const onClose = vi.fn();
         render(<Modal isOpen onClose={onClose} title="Тест">вміст</Modal>);
 
@@ -126,7 +126,7 @@ describe('Modal', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('блокує прокрутку сторінки під вікном і повертає її після закриття', async () => {
+    it('locks page scrolling underneath and restores it on close', async () => {
         const user = userEvent.setup();
         render(<Harness />);
 
@@ -137,7 +137,7 @@ describe('Modal', () => {
         expect(document.body.style.overflow).not.toBe('hidden');
     });
 
-    it('chrome={false} віддає вміст без шапки, але лишає роль діалогу', () => {
+    it('chrome={false} drops the header but keeps the dialog role', () => {
         render(
             <Modal isOpen onClose={() => {}} chrome={false}>
                 <div>Власна картка</div>
@@ -149,7 +149,7 @@ describe('Modal', () => {
         expect(screen.getByText('Власна картка')).toBeInTheDocument();
     });
 
-    it('placement="bottom" притискає вікно донизу', () => {
+    it('placement="bottom" pins the dialog to the bottom', () => {
         render(
             <Modal isOpen onClose={() => {}} placement="bottom" title="Причина">
                 вміст
@@ -160,7 +160,7 @@ describe('Modal', () => {
         expect(overlay.className).toContain('items-end');
     });
 
-    it('не має порушень доступності', async () => {
+    it('has no accessibility violations', async () => {
         const { baseElement } = render(
             <Modal isOpen onClose={() => {}} title="Розрахунок ЗП" description="Ставки">
                 <input aria-label="Від" />

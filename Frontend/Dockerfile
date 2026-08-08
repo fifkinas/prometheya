@@ -1,29 +1,29 @@
 # ==========================================
-# Этап 1: Сборка проекта (Build Stage)
+# Stage 1: build
 # ==========================================
 FROM node:20-alpine as build-stage
 
 WORKDIR /app
 
-# Кешуємо шари залежностей
+# Cache the dependency layers
 COPY package.json package-lock.json ./
 
-# Оптимізація: використовуємо npm ci замість npm install для швидкої та детермінованої збірки
+# npm ci rather than npm install: faster, and reproducible from the lockfile
 RUN npm ci
 
-# Копіюємо код та збираємо проект
+# Then the source, and build
 COPY . .
 RUN npm run build
 
 # ==========================================
-# Этап 2: Раздача статики (Production Stage)
+# Stage 2: serve the static build
 # ==========================================
 FROM nginx:stable-alpine
 
-# Копіюємо білд Vite в Nginx
+# The Vite build goes into nginx's document root
 COPY --from=build-stage /app/dist /usr/share/nginx/html
 
-# Замінюємо конфіг для коректної роботи React Router
+# Our own config, so client-side routing works (React Router)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80

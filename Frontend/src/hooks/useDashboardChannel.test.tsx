@@ -62,14 +62,14 @@ afterEach(() => {
 });
 
 describe('useDashboardChannel', () => {
-    it('не відкриває сокет, доки не ввійшли', () => {
+    it('does not open a socket until signed in', () => {
         renderHook(() => useDashboardChannel(['director'], false), {
             wrapper: wrapper(queryClient),
         });
         expect(FakeSocket.instances).toHaveLength(0);
     });
 
-    it('підписується одразу після відкриття з’єднання', () => {
+    it('subscribes as soon as the connection opens', () => {
         renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -80,7 +80,7 @@ describe('useDashboardChannel', () => {
         expect(JSON.parse(socket.sent[0])).toEqual({ action: 'subscribe_dashboard' });
     });
 
-    it('відповідає на ping, бо мовчазні сокети сервер розриває через 60 с', () => {
+    it('answers a ping, because the server drops silent sockets after 60 s', () => {
         renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -92,7 +92,7 @@ describe('useDashboardChannel', () => {
         expect(socket.sent.map((s) => JSON.parse(s))).toContainEqual({ action: 'pong' });
     });
 
-    it('скидає кеш саме за переданим ключем, коли прийшов сигнал', () => {
+    it('invalidates exactly the key it was given when a signal arrives', () => {
         const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
         renderHook(() => useDashboardChannel(['director', 'dashboard', '2026-08-07'], true), {
@@ -108,7 +108,7 @@ describe('useDashboardChannel', () => {
         });
     });
 
-    it('вважає канал живим лише після підтвердження підписки', () => {
+    it('counts the channel as live only after the subscription is confirmed', () => {
         const { result } = renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -122,7 +122,7 @@ describe('useDashboardChannel', () => {
         expect(result.current).toBe(true);
     });
 
-    it('відмова в підписці не ламає екран — просто канал не живий', () => {
+    it('a refused subscription does not break the screen, the channel is just not live', () => {
         const { result } = renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -136,7 +136,7 @@ describe('useDashboardChannel', () => {
         expect(result.current).toBe(false);
     });
 
-    it('переживає сміття замість JSON', () => {
+    it('survives garbage in place of JSON', () => {
         renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -147,7 +147,7 @@ describe('useDashboardChannel', () => {
         expect(() => act(() => socket.onmessage?.({ data: 'не json' }))).not.toThrow();
     });
 
-    it('нове значення ключа не перевідкриває з’єднання', () => {
+    it('a new key value does not reopen the connection', () => {
         const { rerender } = renderHook(
             ({ key }: { key: string[] }) => useDashboardChannel(key, true),
             { wrapper: wrapper(queryClient), initialProps: { key: ['director', 'a'] } },
@@ -161,7 +161,7 @@ describe('useDashboardChannel', () => {
         expect(FakeSocket.instances).toHaveLength(1);
     });
 
-    it('після зміни ключа сигнал скидає ВЖЕ НОВИЙ ключ', () => {
+    it('after the key changes, a signal invalidates the NEW key', () => {
         const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
         const { rerender } = renderHook(
@@ -178,7 +178,7 @@ describe('useDashboardChannel', () => {
         expect(invalidate).toHaveBeenCalledWith({ queryKey: ['director', 'сьогодні'] });
     });
 
-    it('закриває сокет при розмонтуванні', () => {
+    it('closes the socket on unmount', () => {
         const { unmount } = renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),
         });
@@ -189,7 +189,7 @@ describe('useDashboardChannel', () => {
         expect(socket.closed).toBe(true);
     });
 
-    it('не перепідключається після навмисного закриття', () => {
+    it('does not reconnect after a deliberate close', () => {
         vi.useFakeTimers();
         const { unmount } = renderHook(() => useDashboardChannel(['director'], true), {
             wrapper: wrapper(queryClient),

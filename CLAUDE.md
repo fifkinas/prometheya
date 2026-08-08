@@ -35,7 +35,13 @@ Rule of thumb: **if a worker, foreman, or director can see it, it is Ukrainian. 
 
 Log messages are for developers, so English — but keep them greppable against the Ukrainian UI they describe.
 
-**CI enforces this for comments.** `python3 scripts/check_comment_language.py` fails the build on a comment or docstring containing Cyrillic, and runs in `quality-control` before the tests. Until it existed this section was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed.
+**CI enforces this.** `python3 scripts/check_comment_language.py` fails the build on Cyrillic in developer-facing text, and runs in `quality-control` before the tests. Until it existed this section was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed. Three things are checked:
+
+- **comments and docstrings** in `Backend/` and `Frontend/src` (`.py`, `.ts`, `.tsx`);
+- **test names** — the description passed to `describe`/`it`/`test` in a `*.test.ts(x)` file. Those are string literals, so the comment rule cannot see them, and 76 of them were Ukrainian while the check reported everything clean;
+- **comments in the infrastructure files** — `docker-compose.yml`, both Dockerfiles, `prestart.sh`, `nginx.conf`, `.dockerignore`, the tsconfigs, listed explicitly in `INFRA_FILES`. The first sweep covered only source files, which left the ones somebody reads at three in the morning when a deploy has failed — and four of those were in *Russian*.
+
+Deliberately **not** checked, and Ukrainian on purpose: `Frontend/index.html` and `public/manifest.json` (page title and app name, which a worker sees), the `.md` documents, and `deploy.sh`'s `echo` lines — progress output read by whoever is standing at the terminal deploying the factory.
 
 Ukrainian **in quotes** is allowed and encouraged: naming the string a worker actually sees is the clearest way to describe it. Text inside `'…'`, `"…"`, `` `…` `` or `«…»` is exempt, so both of these pass:
 
@@ -44,7 +50,7 @@ Ukrainian **in quotes** is allowed and encouraged: naming the string a worker ac
 # A single shared string put "Оберіть посаду" under the name field.
 ```
 
-The checker only ever looks at comments. String literals are the UI and are supposed to be Ukrainian — it never reads them.
+Outside test names, the checker never reads a string literal: those are the UI and are supposed to be Ukrainian. Ukrainian *inside* a test stays Ukrainian too — `getByText('ЗМІНУ ЗАКРИТО')` is asserting real UI text.
 
 ## Commands
 
@@ -76,7 +82,12 @@ pip install -r requirements-dev.txt
 python -m pytest                       # everything
 python -m pytest tests/test_daily_export.py -q
 python -m pytest -k "ownership"        # by name
-docker compose exec -T backend python -m pytest -q   # inside the container
+
+# `docker compose exec backend pytest` does NOT work on its own: .dockerignore
+# keeps tests/ and pytest.ini out of the image deliberately. Copy them in first.
+docker compose cp Backend/tests backend:/app/
+docker compose cp Backend/pytest.ini backend:/app/
+docker compose exec -T backend python -m pytest -q
 
 # Migrations (from Backend/, DATABASE_URL must be set)
 alembic revision --autogenerate -m "message"
@@ -134,9 +145,13 @@ Status flows `draft` → `closed` → `exported`.
 
 Several foremen each get their **own** `Shift` row for the same date and independently mark attendance for overlapping sets of workers. Reconciliation happens in `services/scheduler_service.py`:
 
-- `execute_export_for_date` merges the day's closed shifts: presence/absence comes from the **most recently submitted** record, but hours come from the **minimum** among records marking the worker present. It then builds Excel, uploads to Google Drive, Telegrams the admins, and flips the shifts to `exported`.
+- `execute_export_for_date` merges the day's closed shifts, builds Excel, uploads to Google Drive, Telegrams the admins, and flips the shifts to `exported`.
 - `check_and_spam_conflicts` runs every 10 minutes but returns immediately unless the hour is 17 — it pressures foremen to agree before the 17:40 export.
 - `catch_up_missed_exports` runs 5 seconds after boot and exports any still-`closed` day, so a server that was down over an evening self-heals.
+
+**The merge rule lives in `core/timesheet.py` and nowhere else.** Presence comes from the **most recently submitted** record; hours come from the **minimum among the records that say present**. That last qualifier is the whole subtlety: a minimum over *all* records would let an earlier absence's zero win, so a worker marked present for a full day by the foreman who closed last would be paid nothing, with the timesheet still showing them present. `consolidate_attendance` was written twice — once in the 17:40 export and once in the admin's on-demand export — and the two copies happened to agree while nothing kept them agreeing. They are the same day's payroll in two documents. `tests/test_timesheet_merge.py` pins the rule and asserts neither service has grown its own copy again.
+
+Closing a shift goes through `POST /foreman/sync-shift`, not `POST /shift/{id}/close` — no client calls the latter. Its payload replaces the shift's output **only when it actually carries `work_logs`**; an empty list means "leave the output alone", because the panel records output during the shift via `/shift/{id}/log` and sends `work_logs: []` at close. Treating that empty list as authoritative deleted every output row on the shift, so the act of closing a shift erased what it had produced — and the «Виробіток» sheet came out empty again, this time with the rows genuinely gone rather than merely unjoined. `tests/test_shift_close.py`.
 
 Which workers a foreman may see is decided by `foreman_service.get_allowed_workers` — management roles are filtered out, and `senior_welder`/`senior_solderer` see only their own specialization.
 
@@ -194,7 +209,9 @@ The 04:00 job uploads `prometheya_db_backup_<date>.sql.enc`, not `.sql`. The dum
 
 ### Warehouse
 
-`BatterySpec` maps a battery name to material quantities. Stock is auto-deducted **only** in `foreman_service.process_offline_sync` (`POST /api/v1/foreman/sync-shift`). Closing a shift via `POST /shift/{id}/close` does not touch stock — this asymmetry is easy to trip over.
+`BatterySpec` maps a battery name to material quantities. Stock is auto-deducted **only** in `foreman_service.process_offline_sync` (`POST /api/v1/foreman/sync-shift`), and only when that payload actually carries `work_logs`. Closing a shift via `POST /shift/{id}/close` does not touch stock — this asymmetry is easy to trip over. Note that no current client sends output through sync-shift (`WorkLogsTab` posts each row to `/shift/{id}/log` as it happens), so in practice the automatic deduction does not fire; whether recording output should move stock is a business decision nobody has made.
+
+`material_transactions.shift_id` is what makes the sync safe to repeat. The deduction is expressed as a **target, not an increment**: after a sync, the material charged to that shift equals what its output implies, so the same report arriving twice moves nothing the second time and a corrected report moves only the difference. The tablet retries a queued report every 30 s until the server answers, and a lost *response* is indistinguishable from a lost request — so a report that committed perfectly well comes back. Do not rewrite this as `current_stock -= amount`.
 
 The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`.
 
@@ -248,12 +265,16 @@ Every test corresponds to a defect that actually shipped — the suite is a reco
 
 Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
 
-Three checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine).
+**Nothing leaves the machine during a test run.** An autouse fixture stubs `telegram_service.send_message`, the single point every outbound message goes through. `AUTH_BOT_TOKEN` in the container is the factory's *live* bot, and closing a shift, syncing one and requesting a login all notify admins in the background — the suite was posting to api.telegram.org on every run, and a fixture that happened to carry a real `tg_chat_id` would have messaged the plant's management. Tests marked `own_transport` are exempt because they replace httpx itself; `tests/test_notifications.py` is the only one.
+
+Five checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine); neither export service may grow its own copy of the payroll rule; and `scheduler_service` must not contain a Telegram URL, which would mean it had gone back to sending notifications without retries.
 
 ## Known broken/rough spots
 
 These are present in the current code; don't assume they're your change breaking things.
 
+- **`alembic check` reports one false positive.** `ix_workers_full_name_lower` is a functional index on `lower(full_name)`, created with raw SQL in migration `ac819c646915` because a model cannot declare it in a form autogenerate recognises — so `check` always wants to drop it. Everything else it reports is real.
+- **`.gitattributes` pins `*.sh` to LF.** Development is on Windows with `core.autocrlf=true` and there was no `.gitattributes`, so a checkout would have handed `prestart.sh` CRLF endings, and the container would have died with `exec /app/prestart.sh: no such file or directory` — a message that names the file it just found. It had never happened only because the server and the CI runner are Linux.
 - **`is_hidden`** is now `NOT NULL DEFAULT false` (migration `7cb62549afdc`, which backfills first). Still filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. That is what emptied the director's foreman list, and old code elsewhere may still hold NULLs.
 - **The foreman panel does not use production orders at all.** It sends `order_id: null` and identifies work by `battery_name`; reports `outerjoin` `ProductionOrder` and fall back to the battery name, so the "Замовлення" column shows a battery rather than an order number. (It used to send `0` — a reference to a non-existent order, now nulled by migration `a006a978024a` and blocked by an FK.)
 - **Both report queries must `outerjoin` `Worker`, not `join`.** Workers are hard-deleted (`admin_service.remove_worker`), and `work_logs.worker_id` is `ON DELETE SET NULL` — an inner join silently drops a departed worker's entire output from the daily export and the shop total. Rows with no worker are labelled "Видалений працівник".

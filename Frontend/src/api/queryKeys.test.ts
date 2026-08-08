@@ -17,7 +17,7 @@ function invalidates(prefix: readonly unknown[], key: readonly unknown[]) {
 }
 
 describe('directorKeys', () => {
-    it('скидання за префіксом `director` зачіпає дашборд', () => {
+    it('invalidating the `director` prefix reaches the dashboard', () => {
         // This is exactly what was missing. The dashboard lived under
         // ['director_dashboard', date] -- its own namespace -- so invalidateQueries(['director'])
         // after registering a worker refreshed the battery list and the action log,
@@ -25,7 +25,7 @@ describe('directorKeys', () => {
         expect(invalidates(directorKeys.all, directorKeys.dashboard('2026-08-07'))).toBe(true);
     });
 
-    it('скидання за префіксом `director` зачіпає всі решту екранів керівника', () => {
+    it('invalidating the `director` prefix reaches every other management screen', () => {
         for (const key of [
             directorKeys.actionLogs(),
             directorKeys.batteries(),
@@ -35,7 +35,7 @@ describe('directorKeys', () => {
         }
     });
 
-    it('дашборди за різні дати — це різні записи кешу', () => {
+    it('dashboards for different dates are separate cache entries', () => {
         expect(directorKeys.dashboard('2026-08-06')).not.toEqual(
             directorKeys.dashboard('2026-08-07'),
         );
@@ -43,7 +43,7 @@ describe('directorKeys', () => {
 });
 
 describe('foremanKeys', () => {
-    it('префікс `foreman` зачіпає всі запити бригадира', () => {
+    it('the `foreman` prefix reaches every foreman query', () => {
         for (const key of [
             foremanKeys.session(),
             foremanKeys.workers(),
@@ -55,7 +55,7 @@ describe('foremanKeys', () => {
         }
     });
 
-    it('різні запити бригадира не збігаються між собою', () => {
+    it('different foreman queries do not collide with each other', () => {
         // The first version of this check compared only the FIRST element of the array,
         // so ['foreman','workers'] and ['foreman','shift'] looked identical --
         // and the check would have caught nothing.
@@ -69,13 +69,13 @@ describe('foremanKeys', () => {
         expect(new Set(keys).size).toBe(keys.length);
     });
 
-    it('префікс бригадира не зачіпає екранів керівника', () => {
+    it('the foreman prefix does not reach the management screens', () => {
         expect(invalidates(foremanKeys.all, directorKeys.dashboard('2026-08-07'))).toBe(false);
     });
 });
 
-describe('простори імен не перетинаються', () => {
-    it('кожна група має власний перший сегмент', () => {
+describe('namespaces do not overlap', () => {
+    it('every group has its own first segment', () => {
         const roots = [
             directorKeys.all[0],
             foremanKeys.all[0],
@@ -86,13 +86,13 @@ describe('простори імен не перетинаються', () => {
         expect(new Set(roots).size).toBe(roots.length);
     });
 
-    it('статистика розділена за працівниками', () => {
+    it('stats are partitioned per worker', () => {
         expect(statsKeys.worker('001')).not.toEqual(statsKeys.worker('002'));
     });
 });
 
-describe('ключі не розповзаються по коду', () => {
-    it('жоден компонент не пише ключ масивом просто в місці виклику', () => {
+describe('keys do not spread through the codebase', () => {
+    it('no component writes a key array at the call site', () => {
         // This is why queryKeys.ts exists at all. Keys were written as literals
         // wherever they were needed: both where the query is declared and
         // separately in every invalidateQueries meant to refresh it.

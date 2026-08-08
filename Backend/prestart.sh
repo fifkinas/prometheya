@@ -1,38 +1,37 @@
 #!/bin/sh
 # =============================================================
-# Підготовка бази перед стартом застосунку.
+# Preparing the database before the application starts.
 #
-# Раніше схему створював Base.metadata.create_all() під час старту.
-# Це працює лише для нових таблиць: додати колонку в наявну таблицю
-# create_all не вміє, тому будь-яка зміна моделі мовчки не доїжджала
-# до продакшена. Тепер джерело правди — Alembic.
+# The schema used to be created by Base.metadata.create_all() during startup.
+# That only works for new tables: create_all cannot add a column to an existing
+# one, so any change to a model silently failed to reach production. Alembic is
+# the source of truth now.
 #
-# Скрипт розрізняє три випадки, щоб не вимагати ручних дій на заводі:
-#   1) база має таблиці, але не має alembic_version -> це історична база,
-#      створена create_all. Позначаємо її baseline'ом і накочуємо міграції.
-#   2) в alembic_version стоїть версія, якої НЕМАЄ в поточному ланцюжку
-#      міграцій -> залишок від старих міграцій, видалених разом із
-#      переходом на новий baseline. Сама схема при цьому ціла, тому
-#      перепозначаємо базу baseline'ом і йдемо далі.
-#   3) база порожня або вже під контролем Alembic -> просто upgrade.
+# The script distinguishes three cases so the factory never needs manual steps:
+#   1) the database has tables but no alembic_version -> a historical database
+#      created by create_all. Stamp it with the baseline and migrate.
+#   2) alembic_version holds a revision that is NOT in the current chain ->
+#      a leftover from the old migrations that were deleted along with the move
+#      to a new baseline. The schema itself is intact, so re-stamp and carry on.
+#   3) the database is empty or already managed by Alembic -> just upgrade.
 #
-# Випадок 2 колись поклав завод: alembic upgrade head падав з
-# "Can't locate revision identified by ...", контейнер ішов у нескінченний
-# перезапуск, і бекенд не піднімався взагалі.
+# Case 2 took the factory down once: `alembic upgrade head` failed with
+# "Can't locate revision identified by ...", the container went into a restart
+# loop, and the backend never came up at all.
 # =============================================================
 set -e
 
-echo "[PRESTART] Перевірка стану бази..."
+echo "[PRESTART] Checking the state of the database..."
 
 BASELINE_REV="c5e4c87f84ab"
 
-# Чекаємо, поки Postgres почне приймати з'єднання.
+# Wait until Postgres starts accepting connections.
 python - <<'PY'
 import os, time, sys
 from sqlalchemy import create_engine, text
 
 url = os.environ["DATABASE_URL"]
-# Alembic та ця перевірка ходять синхронним драйвером.
+# Alembic and this check both use the synchronous driver.
 sync_url = url.replace("+asyncpg", "+psycopg")
 
 for attempt in range(30):
@@ -40,16 +39,16 @@ for attempt in range(30):
         eng = create_engine(sync_url, pool_pre_ping=True)
         with eng.connect() as c:
             c.execute(text("SELECT 1"))
-        print(f"[PRESTART] Базу доступно (спроба {attempt + 1})")
+        print(f"[PRESTART] Database reachable (attempt {attempt + 1})")
         sys.exit(0)
     except Exception as e:
         if attempt == 29:
-            print(f"[PRESTART] Базу недоступно: {e}")
+            print(f"[PRESTART] Database unreachable: {e}")
             sys.exit(1)
         time.sleep(2)
 PY
 
-# Визначаємо, чи треба перепозначити базу baseline'ом.
+# Decide whether the database needs re-stamping with the baseline.
 NEEDS_STAMP=$(python - <<'PY'
 import os
 import re
@@ -61,25 +60,24 @@ url = os.environ["DATABASE_URL"].replace("+asyncpg", "+psycopg")
 engine = create_engine(url)
 tables = set(inspect(engine).get_table_names())
 
-# Порожньої таблиці alembic_version недостатньо, щоб вважати базу керованою:
-# її створює навіть `alembic revision --autogenerate`, не записуючи жодної
-# версії. Тому дивимось саме на наявність РЯДКА з версією.
+# An empty alembic_version table is not enough to call the database managed:
+# even `alembic revision --autogenerate` creates it without writing a version.
+# So what matters is whether a ROW with a version is present.
 current = None
 if "alembic_version" in tables:
     with engine.connect() as conn:
         row = conn.execute(text("SELECT version_num FROM alembic_version")).first()
         current = row[0] if row else None
 
-# Які версії взагалі існують у цьому образі.
+# Which revisions exist in this image at all.
 known = set()
 for path in Path("alembic/versions").glob("*.py"):
     match = re.search(r"^revision(?::\s*str)?\s*=\s*['\"]([^'\"]+)['\"]", path.read_text(encoding="utf-8"), re.M)
     if match:
         known.add(match.group(1))
 
-# Стампимо лише тоді, коли схема вже існує: інакше на порожній базі
-# ми б збрехали Alembic, що таблиці створено, і жодна міграція не
-# відпрацювала б.
+# Only stamp when the schema already exists: on an empty database that would
+# tell Alembic the tables had been created, and no migration would ever run.
 schema_exists = "workers" in tables
 
 if not schema_exists:
@@ -87,7 +85,7 @@ if not schema_exists:
 elif current is None:
     print("fresh")
 elif current not in known:
-    # Версія-сирота від видалених міграцій.
+    # An orphaned revision from the deleted migrations.
     print(f"orphan:{current}")
 else:
     print("none")
@@ -96,24 +94,24 @@ PY
 
 case "$NEEDS_STAMP" in
     fresh)
-        echo "[PRESTART] Наявну базу створено без Alembic — позначаємо baseline'ом ${BASELINE_REV}"
+        echo "[PRESTART] Existing database was created without Alembic -- stamping baseline ${BASELINE_REV}"
         alembic stamp "$BASELINE_REV"
         ;;
     orphan:*)
         OLD_REV="${NEEDS_STAMP#orphan:}"
-        echo "[PRESTART] У базі стоїть версія ${OLD_REV}, якої немає в поточному ланцюжку міграцій."
-        echo "[PRESTART] Це залишок від старих міграцій. Схема ціла — перепозначаємо baseline'ом ${BASELINE_REV}."
-        # Саме --purge: звичайний stamp спершу намагається знайти ПОТОЧНУ
-        # версію в ланцюжку й падає з тією ж "Can't locate revision".
-        # --purge спорожнює alembic_version перед записом нової мітки.
+        echo "[PRESTART] The database holds revision ${OLD_REV}, which is not in the current migration chain."
+        echo "[PRESTART] That is a leftover from the old migrations. The schema is intact -- re-stamping baseline ${BASELINE_REV}."
+        # --purge specifically: a plain stamp first tries to locate the CURRENT
+        # revision in the chain and fails with the same "Can't locate revision".
+        # --purge empties alembic_version before writing the new marker.
         alembic stamp --purge "$BASELINE_REV"
         ;;
     *)
         ;;
 esac
 
-echo "[PRESTART] Накочуємо міграції..."
+echo "[PRESTART] Applying migrations..."
 alembic upgrade head
 
-echo "[PRESTART] Готово. Запускаємо застосунок."
+echo "[PRESTART] Done. Starting the application."
 exec "$@"

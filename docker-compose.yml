@@ -3,7 +3,7 @@ services:
     image: postgres:15-alpine
     container_name: prometheya_postgres
     restart: unless-stopped
-    # Докер сам прочитает логин, пароль и имя базы из этого файла:
+    # Docker reads the user, password and database name from this file.
     env_file:
       - ./Backend/.env
     ports:
@@ -22,16 +22,16 @@ services:
     networks:
       - prometeya-network
   # -----------------------------------------------------
-  # Сервис Бэкенда
+  # Backend service
   # -----------------------------------------------------
   backend:
     build:
-      context: ./Backend # Путь к папке с бэкендом (с учетом регистра)
+      context: ./Backend # Path to the backend folder (case-sensitive)
       dockerfile: Dockerfile
     container_name: prometheya_backend
     ports:
-      - "8000:8000" # Пробрасываем порт 8000 наружу
-    restart: unless-stopped # Автоматически перезапускать при падении или перезагрузке сервера
+      - "8000:8000" # Publish port 8000
+    restart: unless-stopped # Restart on a crash or a server reboot
     command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000"
     env_file:
       - ./Backend/.env
@@ -39,23 +39,23 @@ services:
     privileged: true
     volumes:
       - ./Backend/logs:/app/logs
-      # Ключі Google Drive монтуються ззовні й лише на читання. У образ вони
-      # більше не потрапляють (див. Backend/.dockerignore): раніше token.json
-      # із безстроковим refresh_token лежав усередині шару образу.
+      # The Google Drive keys are mounted from outside, read-only. They no
+      # longer go into the image (see Backend/.dockerignore): token.json, with
+      # a refresh token that never expires, used to sit in an image layer.
       - ./Backend/secrets:/app/secrets:ro
       - /dev:/dev
       - /sys:/sys
     environment:
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
-      # Хост Redis — це ім'я сервісу в цій же compose-мережі.
-      # Значення за замовчуванням у коді (localhost) вказує на сам контейнер
-      # бекенда, тому вхід керівництва (rate limit + сесії 2FA) падав з
-      # ConnectionError. Тут топологія, а не секрет — тримаємо в compose.
+      # The Redis host is the service name on this compose network. The code's
+      # default (localhost) points at the backend's own container, so a
+      # management login -- rate limiting plus the 2FA sessions -- died with a
+      # ConnectionError. This is topology, not a secret, so it lives here.
       - REDIS_URL=redis://redis:6379/0
-      # Чиїм заголовкам X-Forwarded-For можна вірити при обмеженні частоти
-      # запитів. nginx звертається до бекенда з мережі compose (172.16/12);
-      # усе інше вважаємо прямим клієнтом і беремо адресу сокета.
+      # Whose X-Forwarded-For header the rate limiter may trust. nginx reaches
+      # the backend from the compose network (172.16/12); anything else counts
+      # as a direct client and its socket address is used instead.
       - TRUSTED_PROXY_CIDRS=127.0.0.0/8,::1/128,172.16.0.0/12
 
     depends_on:
@@ -73,9 +73,9 @@ services:
     depends_on:
       - db
     restart: unless-stopped
-    # Міграції накочує ТІЛЬКИ бекенд. Бот використовує той самий образ,
-    # тому обходимо його entrypoint — інакше два контейнери одночасно
-    # запускали б `alembic upgrade head` і билися за блокування.
+    # ONLY the backend applies migrations. The bot shares the same image, so
+    # its entrypoint is overridden -- otherwise two containers would run
+    # `alembic upgrade head` at once and fight over the lock.
     entrypoint: ["python"]
     command: ["auth_bot.py"]
     env_file:
@@ -85,17 +85,17 @@ services:
     networks:
       - prometeya-network
   # -----------------------------------------------------
-  # Сервис Фронтенда
+  # Frontend service
   # -----------------------------------------------------
   frontend:
     build:
-      context: ./Frontend # Путь к папке с фронтендом (убедитесь в правильности регистра)
+      context: ./Frontend # Path to the frontend folder (case-sensitive)
       dockerfile: Dockerfile
     container_name: prometheya_frontend
     ports:
-      - "3000:80" # Пробрасываем порт: на локальной машине 3000, в контейнере Nginx слушает 80
+      - "3000:80" # 3000 on the host; nginx listens on 80 in the container
     depends_on:
-      - backend # Говорим Докеру: "Сначала запусти бэкенд, потом фронтенд"
+      - backend # Start the backend first, then the frontend
     restart: unless-stopped
     networks:
       - prometeya-network
