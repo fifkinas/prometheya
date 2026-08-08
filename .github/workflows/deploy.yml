@@ -46,13 +46,14 @@ jobs:
         working-directory: ./Frontend
         run: npx tsc -b --force
 
-      # Помилок бути не має; попереджень зараз рівно 5 — це навмисні
-      # ефекти «лише на монтуванні» в useTabletCore.ts і WorkLogsTab.tsx.
-      # Ліміт зафіксовано, щоб шосте попередження зупинило пайплайн,
-      # а не тихо осіло в логах.
+      # Нуль, а не 5. Тут стояв ліміт у 5 попереджень навколо навмисних
+      # ефектів «лише на монтуванні» — але вони були навмисними лише тому,
+      # що санітизацію збереженого стану робили ефектом замість ініціалізатора.
+      # Після переносу в usePersistentState попереджень не лишилося зовсім,
+      # тож будь-яке нове тепер зупиняє деплой, а не вміщується в допуск.
       - name: 🧹 ESLint
         working-directory: ./Frontend
-        run: npm run lint -- --max-warnings=5
+        run: npm run lint -- --max-warnings=0
 
       # Збірка ловить те, чого не бачить tsc: Tailwind/PostCSS, маніфест
       # PWA, розбиття на чанки. Тут же перевіряється, що прод-бандл узагалі
@@ -168,6 +169,13 @@ jobs:
           # означає, що повний дамп бачить кожен, з ким поділилися звітами.
           echo "GDRIVE_BACKUP_FOLDER_ID=${{ secrets.GDRIVE_BACKUP_FOLDER_ID }}" >> ./Backend/.env
 
+          # Пароль шифрування нічного дампа. Обов'язковий: без нього бекап
+          # свідомо не виконується, бо повний дамп (ПІБ, телефони, хеші PIN,
+          # ставки) інакше лежав би на Google Drive у відкритому вигляді.
+          # Перевіряється нижче разом з рештою обов'язкових секретів, щоб
+          # деплой упав тут, а не тихо о четвертій ранку.
+          echo "BACKUP_ENCRYPTION_KEY=${{ secrets.BACKUP_ENCRYPTION_KEY }}" >> ./Backend/.env
+
           # Ці значення не є секретами, тому їм місце у вкладці Variables.
           # Але читаємо з обох вкладок: якщо їх завели як Secrets, вони все
           # одно підхопляться. Інакше в .env поїхав би порожній рядок, і,
@@ -194,7 +202,7 @@ jobs:
         run: |
           # Помилку краще побачити тут, ніж у впалому контейнері о 6 ранку.
           missing=""
-          for var in JWT_SECRET_KEY DATABASE_URL AUTH_BOT_TOKEN POSTGRES_PASSWORD; do
+          for var in JWT_SECRET_KEY DATABASE_URL AUTH_BOT_TOKEN POSTGRES_PASSWORD BACKUP_ENCRYPTION_KEY; do
             grep -q "^${var}=." ./Backend/.env || missing="$missing $var"
           done
           if [ -n "$missing" ]; then
