@@ -68,6 +68,8 @@ INFRA_FILES = [
     "Backend/Dockerfile",
     "Backend/prestart.sh",
     "Backend/pytest.ini",
+    "Backend/requirements.txt",
+    "Backend/requirements-dev.txt",
     "Frontend/Dockerfile",
     "Frontend/nginx.conf",
     "Frontend/.npmrc",

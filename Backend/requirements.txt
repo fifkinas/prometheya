@@ -17,15 +17,15 @@ apscheduler>=3.10.0
 gTTS>=2.3.2
 redis>=5.0.0
 
-# --- Автентифікація ---
-# bcrypt викликається напряму з core/passwords.py. passlib прибрано свідомо:
-# версія 1.7.4 (останній реліз — 2020 рік) несумісна з bcrypt 5.x і падає
-# з ValueError на першому ж хешуванні, усередині власної процедури
-# детекції багів (passlib/handlers/bcrypt.py:380).
+# --- Authentication ---
+# bcrypt is called directly from core/passwords.py. passlib was removed on
+# purpose: 1.7.4 (its last release, in 2020) is incompatible with bcrypt 5.x and
+# raises ValueError on the very first hash, inside its own bug-detection routine
+# (passlib/handlers/bcrypt.py:380).
 bcrypt>=4.0.0
 PyJWT>=2.8.0
 
-# --- Спостережуваність ---
-# Вмикається лише за наявності SENTRY_DSN (див. core/observability.py).
-# Без змінної пакет просто лежить без діла.
+# --- Observability ---
+# Only switches on when SENTRY_DSN is set (see core/observability.py). Without
+# the variable the package just sits there.
 sentry-sdk[fastapi]>=2.0.0
