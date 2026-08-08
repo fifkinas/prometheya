@@ -84,10 +84,21 @@ python -m pytest tests/test_daily_export.py -q
 python -m pytest -k "ownership"        # by name
 
 # `docker compose exec backend pytest` does NOT work on its own: .dockerignore
-# keeps tests/ and pytest.ini out of the image deliberately. Copy them in first.
+# keeps tests/, pytest.ini and requirements-dev.txt out of the image
+# deliberately, so pytest itself is not installed either. Copy them in first.
 docker compose cp Backend/tests backend:/app/
 docker compose cp Backend/pytest.ini backend:/app/
+docker compose cp Backend/requirements-dev.txt backend:/app/
+docker compose exec -T backend pip install -q -r /app/requirements-dev.txt
 docker compose exec -T backend python -m pytest -q
+
+# The backend image bakes the code in, so after editing anything under Backend/
+# rebuild before running tests against it:
+docker compose up -d --build backend
+
+# Does a migration survive a database that is already broken? (See "Migrations".)
+docker compose cp scripts/check_migration_repairs.py backend:/app/
+docker compose exec -T -w /app backend python check_migration_repairs.py
 
 # Migrations (from Backend/, DATABASE_URL must be set)
 alembic revision --autogenerate -m "message"
@@ -108,7 +119,9 @@ that `deploy` depended on could never fail. There are three referenced projects 
 `.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
 `quality-control` (`tsc -b --force`, eslint at `--max-warnings=0`, the comment
 language guard, vitest, production build) and `backend-tests` (postgres + redis
-service containers, `alembic upgrade head` from empty, pytest).
+service containers, `alembic upgrade head` from empty, pytest, and
+`scripts/check_migration_repairs.py` — migrating a deliberately damaged
+database).
 
 **Node version: `Frontend/.nvmrc` is the one place that says it, and
 `Frontend/.npmrc` sets `engine-strict=true` so a wrong one fails at install.**
@@ -132,7 +145,59 @@ docker run --rm -v "$PWD/Frontend:/src:ro" -w /work node:24 bash -c \
    cd /work && npm ci && npx tsc -b --force && npm run lint -- --max-warnings=0 && npm test && npm run build'
 ```
 
+### The database enforces the rules, not only the code
+
+Until migration `d3f1a70c9e42` this schema had two unique constraints — both
+incidental, from `unique=True` on a column — and **no CHECK constraints at all**.
+One shift per foreman per day, one timesheet row per worker, stock is not
+negative, hours are hours: every one of those lived only in Python, on one code
+path, and none of them held when two requests raced.
+
+So: **a rule about what the data may be belongs in the schema.** The service
+layer still checks it — that is what produces a Ukrainian 422 a person can act
+on — but the constraint is what makes it true.
+
+- **Natural keys**: `shifts(foreman_id, date)`, `attendances(shift_id, worker_id)`,
+  `battery_specs(battery_name, material_id)`. Insert against these with
+  `INSERT … ON CONFLICT` (`pg_insert` from `sqlalchemy.dialects.postgresql`),
+  never select-then-insert. Two shifts for one foreman did not merely duplicate:
+  both call sites read the shift with `scalar_one_or_none()`, so from that moment
+  the panel answered **500 to every open and every close** of that day.
+- **Anything that violates a constraint reaches the user through
+  `CONSTRAINT_MESSAGES` in `main.py`** as a Ukrainian sentence and a 409/422, not
+  the generic 500. `tests/test_schema_contract.py` fails if a constraint is added
+  without a message.
+- Value CHECKs cover `shifts.status`, `workers.system_role` and
+  `material_transactions.tx_type` — closed sets, every writer of which is in this
+  repository. **`work_logs.task_type` is deliberately not constrained**: today's
+  code always writes a `TaskType` value, but the column has years of history
+  written by code that did not, and a repair step would have to guess at content
+  nobody here can see.
+- `default=` in a model is **client-side** — SQLAlchemy fills it in as the ORM
+  builds the INSERT, and it does not exist in the database. Columns that matter
+  carry `server_default` as well.
+
+### Migrations
+
 Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
+
+**A migration that fails is the factory not starting.** `prestart.sh` is the
+ENTRYPOINT, so `alembic upgrade head` runs before uvicorn does — at six in the
+morning, on a shift day, against data nobody here can inspect. Two rules follow:
+
+1. **Repair, then constrain, in the same migration.** Backfill the NULLs, clamp
+   the out-of-range values, map the unknown enum values, merge the duplicates —
+   and only then add the constraint. Never delete a row that carries
+   information: `d3f1a70c9e42` merges duplicate shifts by moving their output and
+   timesheets onto the survivor, and re-parents the audit trail before dropping a
+   duplicate timesheet row. Every repair prints how many rows it touched.
+2. **Prove it on a broken database.** `alembic upgrade head` from empty proves
+   nothing — an empty database satisfies every constraint ever written.
+   `scripts/check_migration_repairs.py` builds a scratch database at the previous
+   revision, damages it every way the constraints would reject (duplicate shifts
+   with output on both, a NULL presence flag, a 99-hour day, `NaN` stock, an
+   `AUTO_SPENT` typo), migrates it, and checks the repairs preserved the data. It
+   runs in CI.
 
 ## Architecture
 
@@ -234,6 +299,31 @@ The 04:00 job uploads `prometheya_db_backup_<date>.sql.enc`, not `.sql`. The dum
 
 `material_transactions.shift_id` is what makes the sync safe to repeat. The deduction is expressed as a **target, not an increment**: after a sync, the material charged to that shift equals what its output implies, so the same report arriving twice moves nothing the second time and a corrected report moves only the difference. The tablet retries a queued report every 30 s until the server answers, and a lost *response* is indistinguishable from a lost request — so a report that committed perfectly well comes back. Do not rewrite this as `current_stock -= amount`.
 
+**Quantities are `Numeric(18, 4)` and `Decimal`, never float.** The ledger has to
+agree with the sum of its own movements for as long as the plant runs, and the
+evidence that `double precision` could not do that is the code it forced:
+`STOCK_EPSILON = 1e-9`, needed because "already charged" and "should be charged"
+were the same number computed two ways and did not compare equal. Both are gone.
+The wire format is unchanged — FastAPI's encoder writes a `Decimal` as a JSON
+number — but **a route declaring a `response_model` with a Decimal field would
+serialise it as a string** and break the frontend's zod schema mid-shift; no
+warehouse route has one, and `tests/test_schema_contract.py` fails if that
+changes.
+
+**Stock arithmetic happens in SQL**, `SET current_stock = current_stock ± :delta`
+with the balance test in the same `WHERE`, never read-modify-write in Python.
+Two movements committing together used to lose one of them, and the "is there
+enough" check tested a value already stale by the time it committed, so both of
+two issues could pass it. PostgreSQL re-evaluates that `WHERE` against the
+committed row after waiting for the other writer, so exactly one wins. Pass
+`synchronize_session=False`: the new value comes from `RETURNING`, and leaving
+the ORM to synchronise makes it evaluate the expression in Python instead.
+
+The automatic write-off skips a material it cannot deduct rather than failing —
+`tests/test_concurrency.py` covers the rest. Losing the shift's attendance, which
+is payroll, over a warehouse record is the wrong trade, and an `IntegrityError`
+from the CHECK constraint would abort the whole transaction.
+
 The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`.
 
 ### Offline support
@@ -284,11 +374,11 @@ The socket carries a **signal, not data** — the dashboard is assembled from se
 
 Every test corresponds to a defect that actually shipped — the suite is a record of what went wrong, not a coverage exercise. When fixing a bug here, add the test that would have caught it and say in a comment what the symptom was; the symptom is the part nobody can reconstruct later. The single most valuable file is `tests/test_daily_export.py`: an inner join on a column the foreman panel never fills made the «Виробіток» sheet ship empty for months, with no error anywhere.
 
-Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
+Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. **`tests/test_concurrency.py` is the exception and has to be**: one transaction on one connection cannot exhibit a race, so those tests open real sessions, commit, and clean up after themselves. They force the interleaving rather than hoping for it — one session takes the row lock, the racer is started and asserted to be *blocked*, and only then does the first commit. `asyncio.gather` would usually interleave the same way and occasionally would not, which is the one thing a regression test may not do. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
 
 **Nothing leaves the machine during a test run.** An autouse fixture stubs `telegram_service.send_message`, the single point every outbound message goes through. `AUTH_BOT_TOKEN` in the container is the factory's *live* bot, and closing a shift, syncing one and requesting a login all notify admins in the background — the suite was posting to api.telegram.org on every run, and a fixture that happened to carry a real `tg_chat_id` would have messaged the plant's management. Tests marked `own_transport` are exempt because they replace httpx itself; `tests/test_notifications.py` is the only one.
 
-Five checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine); neither export service may grow its own copy of the payroll rule; and `scheduler_service` must not contain a Telegram URL, which would mean it had gone back to sending notifications without retries.
+Seven checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine); neither export service may grow its own copy of the payroll rule; `scheduler_service` must not contain a Telegram URL, which would mean it had gone back to sending notifications without retries; every named constraint must have a Ukrainian message; and warehouse quantities must arrive on the wire as JSON numbers.
 
 ## Known broken/rough spots
 

@@ -8,6 +8,7 @@ import httpx
 from typing import Optional
 from urllib.parse import urlparse, unquote
 from datetime import datetime, timedelta, date
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -425,7 +426,9 @@ async def analyze_stock_and_predict():
             usage_by_material = {mid: abs(total or 0) for mid, total in res_usage.all()}
 
             for mat in materials:
-                avg_daily_usage = usage_by_material.get(mat.id, 0) / 7.0
+                # Decimal(7), not 7.0: the quantities are Numeric now, and
+                # Decimal / float is a TypeError rather than a rounding question.
+                avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
 
                 if avg_daily_usage > 0:
                     days_left = mat.current_stock / avg_daily_usage

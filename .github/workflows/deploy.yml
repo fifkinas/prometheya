@@ -151,6 +151,16 @@ jobs:
         working-directory: ./Backend
         run: python -m pytest -q
 
+      # `alembic upgrade head` on an empty database proves nothing: an empty
+      # database satisfies every constraint ever written. prestart.sh runs the
+      # migrations as the backend's ENTRYPOINT, so one that cannot cope with the
+      # plant's real data is the whole system refusing to start at six in the
+      # morning -- and the plant's data is exactly what cannot be inspected from
+      # here. This builds a database at the previous revision, damages it in
+      # every way the constraints would reject, and migrates that.
+      - name: 🗃️ Migrations survive a damaged database
+        run: python scripts/check_migration_repairs.py
+
   # The deploy runs ONLY if both checks passed.
   deploy:
     name: 🏭 Build & Deploy

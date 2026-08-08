@@ -1,4 +1,9 @@
+from decimal import Decimal
+
 from fastapi import HTTPException, BackgroundTasks
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from database.models import Material, MaterialTransaction, BatterySpec, Worker
@@ -16,33 +21,73 @@ async def create_new_material(db: AsyncSession, data: MaterialCreate):
 
     new_mat = Material(name=data.name, unit=data.unit, current_stock=data.initial_stock)
     db.add(new_mat)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Two people adding the same material at once. The check above lost the
+        # race; the unique index did not. Same answer either way.
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
     await db.refresh(new_mat)
     return new_mat
 
-async def process_transaction(db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks) -> float:
+async def process_transaction(db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks) -> Decimal:
+    """
+    Records one warehouse movement and returns the resulting stock.
+
+    The arithmetic happens in the database, not in Python. It used to read
+    current_stock into a variable, add to it and write the result back, which
+    loses an update whenever two movements commit at the same time: both read
+    100, one writes 90, the other writes 95, and five kilogrammes are gone from
+    the shelf with two transaction rows saying otherwise.
+
+    The "is there enough" test moved into the same statement for the same
+    reason. Checked in Python it tested a number already stale by the time it
+    committed, so both of two concurrent issues could pass it and still overdraw
+    the shelf. `WHERE current_stock + :delta >= 0` is re-evaluated by PostgreSQL
+    against the committed row after it waits for the other writer's lock, so
+    exactly one of them wins and the loser is told why.
+    """
     res = await db.execute(select(Material).where(Material.id == data.material_id))
     mat = res.scalar_one_or_none()
     if not mat:
         raise HTTPException(status_code=404, detail="Матеріал не знайдено")
 
-    if data.tx_type not in ("IN", "OUT", "AUTO_SPEND"):
-        raise HTTPException(status_code=422, detail="Невідомий тип операції")
     if data.amount == 0:
         raise HTTPException(status_code=422, detail="Кількість не може дорівнювати нулю")
 
     # The sign is decided by the server from the operation type, not by the client.
     # The amount used to be added as-is, so an "issue" with a positive amount INCREASED the stock.
     delta = abs(data.amount) if data.tx_type == "IN" else -abs(data.amount)
+    material_name, material_unit = mat.name, mat.unit
 
-    new_stock = (mat.current_stock or 0) + delta
-    if new_stock < 0:
+    updated = await db.execute(
+        update(Material)
+        .where(Material.id == data.material_id, Material.current_stock + delta >= 0)
+        .values(current_stock=Material.current_stock + delta)
+        .returning(Material.current_stock)
+        # The new value is read from RETURNING, so there is nothing for the ORM
+        # to synchronise. Left on 'auto' it tries to evaluate `current_stock +
+        # delta` against the objects already in the session, which fails
+        # outright when one of them was built in Python with a float.
+        .execution_options(synchronize_session=False)
+    )
+    new_stock = updated.scalar_one_or_none()
+
+    if new_stock is None:
+        # No row matched. The row exists -- it was read two statements ago -- so
+        # the only condition that can have failed is the balance one. Nothing has
+        # been written and the transaction is healthy, so there is nothing to
+        # roll back; re-read instead, and quote the stock as it actually stands
+        # rather than the value this request happened to see first.
+        current = (await db.execute(
+            select(Material.current_stock).where(Material.id == data.material_id)
+        )).scalar_one_or_none() or Decimal(0)
         raise HTTPException(
             status_code=409,
-            detail=f"Недостатньо на складі: залишок {mat.current_stock:.2f} {mat.unit}, потрібно {abs(delta):.2f}"
+            detail=f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}"
         )
 
-    mat.current_stock = new_stock
     tx = MaterialTransaction(
         material_id=data.material_id,
         amount=delta,
@@ -61,9 +106,11 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
         f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))
         foreman = f_res.scalar_one_or_none()
         if foreman and foreman.tg_chat_id:
-            background_tasks.add_task(send_warehouse_confirmation, foreman.tg_chat_id, tx.id, mat.name, abs(data.amount))
+            background_tasks.add_task(send_warehouse_confirmation, foreman.tg_chat_id, tx.id, material_name, abs(data.amount))
 
-    return mat.current_stock
+    # From RETURNING, not from the ORM object: `mat` was loaded before the UPDATE
+    # and its current_stock is one version behind whatever the database now holds.
+    return new_stock
 
 async def get_all_specs(db: AsyncSession) -> list[dict]:
     # One join instead of a separate query per material for each bill of material:
@@ -86,14 +133,25 @@ async def get_all_specs(db: AsyncSession) -> list[dict]:
     ]
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
-    res = await db.execute(select(BatterySpec).where(BatterySpec.battery_name == data.battery_name, BatterySpec.material_id == data.material_id))
-    existing = res.scalar_one_or_none()
+    """
+    One line of a battery's bill of materials, inserted or updated.
 
-    if existing:
-        existing.quantity_per_unit = data.quantity_per_unit
-    else:
-        spec = BatterySpec(battery_name=data.battery_name, material_id=data.material_id, quantity_per_unit=data.quantity_per_unit)
-        db.add(spec)
+    A single statement rather than "look, then insert or update". Two of those
+    racing left two rows for the same pair, and _consumption_for_output sums per
+    row -- so the duplicate silently doubled the material charged against every
+    shift building that battery, with nothing anywhere reporting an error.
+    """
+    stmt = pg_insert(BatterySpec).values(
+        battery_name=data.battery_name,
+        material_id=data.material_id,
+        quantity_per_unit=data.quantity_per_unit,
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_battery_specs_name_material",
+            set_={"quantity_per_unit": stmt.excluded.quantity_per_unit},
+        )
+    )
     await db.commit()
 
 async def update_material_info(db: AsyncSession, material_id: int, data):

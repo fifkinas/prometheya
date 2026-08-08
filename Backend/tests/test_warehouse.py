@@ -7,8 +7,12 @@ Warehouse: the sign of an operation, and the ban on negative stock.
 sent a minus sign even once -- so every issue from the warehouse topped it up
 instead. The sign is now decided by the server.
 """
+import uuid
+from decimal import Decimal
+
 import pytest
 from fastapi import BackgroundTasks, HTTPException
+from pydantic import ValidationError
 
 from core.schemas import MaterialTxCreate
 from database.models import Material
@@ -19,9 +23,9 @@ pytestmark = pytest.mark.db
 
 @pytest.fixture
 async def material(db):
-    import uuid
-
-    mat = Material(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м", current_stock=100.0)
+    # Decimal, not 100.0. The column is numeric now, and a float here would be a
+    # different type from anything the database ever hands back.
+    mat = Material(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м", current_stock=Decimal("100"))
     db.add(mat)
     await db.flush()
     return mat
@@ -93,10 +97,37 @@ async def test_zero_amount_is_rejected(db, material):
 
 
 async def test_unknown_transaction_type_is_rejected(db, material):
-    with pytest.raises(HTTPException) as exc:
+    """
+    The rejection moved from the service to the schema, and stayed a 422.
+
+    tx_type was a free string checked with an `if` inside process_transaction.
+    It is a Literal now, so it never reaches the service -- FastAPI answers 422
+    with the field named. That matters beyond tidiness: _charge_shift_for_output
+    finds what a shift has already been charged with
+    `WHERE tx_type = 'AUTO_SPEND'`, so one row saved as 'AUTO_SPENT' would be
+    invisible to it and the material would be deducted twice. The same closed set
+    is now a CHECK constraint on the column, so nothing can write one at all.
+    """
+    with pytest.raises(ValidationError):
+        MaterialTxCreate(material_id=material.id, amount=5, tx_type="СПИСАТИ", comment="тест")
+
+
+async def test_the_ledger_is_exact(db, material):
+    """
+    Quantities that binary floating point cannot represent still add up.
+
+    0.1 + 0.2 is 0.30000000000000004 in a float column, and the write-off path
+    used to need STOCK_EPSILON = 1e-9 to decide which differences were real.
+    Three tenths taken from a hundred is 99.7, exactly, or the ledger and the
+    shelf drift apart a little more every day for as long as the plant runs.
+    """
+    for amount in ("0.1", "0.2"):
         await process_transaction(
             db,
-            MaterialTxCreate(material_id=material.id, amount=5, tx_type="СПИСАТИ", comment="тест"),
+            MaterialTxCreate(material_id=material.id, amount=Decimal(amount), tx_type="OUT"),
             BackgroundTasks(),
         )
-    assert exc.value.status_code == 422
+
+    await db.refresh(material)
+    assert material.current_stock == Decimal("99.7")
+    assert str(material.current_stock) == "99.7000", "the stored value is not exactly 99.7"

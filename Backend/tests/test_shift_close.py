@@ -7,6 +7,8 @@ it is also the endpoint the tablet's offline queue replays. Both facts matter:
 the payload it sends carries attendance and an *empty* `work_logs` list, and it
 can arrive more than once for the same shift.
 """
+from decimal import Decimal
+
 import pytest
 
 from sqlalchemy import select
@@ -152,12 +154,12 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     shift = await make_shift(foreman, status="draft")
     headers = auth_cookie(foreman)
 
-    material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=1000.0)
+    material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=Decimal("1000"))
     db.add(material)
     await db.flush()
     db.add(
         BatterySpec(
-            battery_name="6СТ-190", material_id=material.id, quantity_per_unit=2.0
+            battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2")
         )
     )
     await db.flush()
@@ -177,7 +179,11 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
         assert response.status_code == 200, response.text
 
     await db.refresh(material)
-    assert material.current_stock == pytest.approx(980.0), (
+    # Exactly, not approximately. This assertion used to need pytest.approx
+    # because the column was double precision and the write-off compared two
+    # roundings of the same number; that is also why the code needed
+    # STOCK_EPSILON. Both are gone.
+    assert material.current_stock == Decimal("980"), (
         "10 batteries × 2 kg is 20 kg of lead, however many times the report arrives"
     )
 
@@ -188,7 +194,7 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
             )
         )
     ).scalars().all()
-    assert sum(t.amount for t in spends) == pytest.approx(-20.0)
+    assert sum(t.amount for t in spends) == Decimal("-20")
 
 
 async def test_a_foreman_cannot_close_another_foremans_shift(

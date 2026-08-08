@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, Cookie, Header
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List, Optional
@@ -155,18 +156,25 @@ async def update_attendance(
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
 
-    res = await db.execute(select(Attendance).where(Attendance.worker_id == worker_id, Attendance.shift_id == shift_id))
-    current_att = res.scalar_one_or_none()
-
-    if not current_att:
-        new_att = Attendance(shift_id=shift_id, worker_id=worker_id, is_present=data.is_present, hours=final_hours, minutes=final_minutes, absence_reason=final_reason)
-        db.add(new_att)
-    else:
-        current_att.is_present = data.is_present
-        current_att.hours = final_hours
-        current_att.minutes = final_minutes
-        current_att.absence_reason = final_reason
-
+    # One statement, so two foremen marking the same worker at the same moment
+    # cannot both find no row and both insert one. A duplicate here is not a
+    # cosmetic problem: the payroll merge reads two rows for one worker as two
+    # foremen disagreeing, and pays the lower of the two.
+    stmt = pg_insert(Attendance).values(
+        shift_id=shift_id, worker_id=worker_id, is_present=data.is_present,
+        hours=final_hours, minutes=final_minutes, absence_reason=final_reason,
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendances_shift_worker",
+            set_={
+                "is_present": stmt.excluded.is_present,
+                "hours": stmt.excluded.hours,
+                "minutes": stmt.excluded.minutes,
+                "absence_reason": stmt.excluded.absence_reason,
+            },
+        )
+    )
     await db.commit()
     # Management panels already open learn about the edit immediately, instead of
     # re-fetching the whole dashboard on a 15-second loop.
