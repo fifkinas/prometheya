@@ -1,13 +1,44 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import TabletApp from '@/TabletApp/TabletApp.tsx';
-import MobileAuth from '@/MobileAuth/MobileAuth.tsx';
-import ForemanConfirm from '@/TabletApp/components/ForemanConfirm.tsx';
-import ReadOnlyShift from '@/TabletApp/components/ReadOnlyShift.tsx';
-import ForemanDashboardDirect from '@/TabletApp/components/ForemanDashboardDirect.tsx';
-import DirectorDashboard from '@/TabletApp/components/DirectorDashboard.tsx';
-import WarehouseApp from '@/TabletApp/components/WarehouseApp.tsx';
-import ShopDashboard from '@/TabletApp/components/ShopDashboard';
-import HRDashboardDirect from '@/TabletApp/components/HRDashboardDirect';
+import { lazy, Suspense } from 'react';
+
+/**
+ * Every route is loaded on demand.
+ *
+ * These were static imports, so a single chunk held the kiosk, the phone
+ * cabinet, the foreman panel, the director dashboard, HR and the warehouse.
+ * Lighthouse measured 157 KiB of that 187 KiB chunk as unused on /tv: the
+ * shop-floor TV downloaded and parsed every management screen in the product in
+ * order to show a leaderboard, on a device that never navigates anywhere else.
+ *
+ * It matters most on the two screens that are not personal computers -- the TV,
+ * which runs unattended for a whole shift, and the wall tablet, which reloads on
+ * every kiosk reset.
+ *
+ * The service worker precaches the chunks, so the extra request happens once per
+ * deploy rather than once per load.
+ */
+const MobileAuth = lazy(() => import('@/MobileAuth/MobileAuth.tsx'));
+const TabletApp = lazy(() => import('@/TabletApp/TabletApp.tsx'));
+const ForemanConfirm = lazy(() => import('@/TabletApp/components/ForemanConfirm.tsx'));
+const ReadOnlyShift = lazy(() => import('@/TabletApp/components/ReadOnlyShift.tsx'));
+const ForemanDashboardDirect = lazy(() => import('@/TabletApp/components/ForemanDashboardDirect.tsx'));
+const DirectorDashboard = lazy(() => import('@/TabletApp/components/DirectorDashboard.tsx'));
+const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
+const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));
+const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
+
+/**
+ * Deliberately blank, and deliberately the same shape as what replaces it.
+ *
+ * A spinner here would be a layout shift in waiting: it occupies a different box
+ * from the screen that follows, so the first paint would move. `min-h-screen
+ * bg-canvas` matches the root element of every route, which makes the swap
+ * invisible. The chunk comes from the service worker or the same LAN, so there
+ * is nothing worth announcing in between.
+ */
+function RouteFallback() {
+    return <div className="min-h-screen bg-canvas" />;
+}
 
 export default function App() {
     return (
@@ -20,25 +51,27 @@ export default function App() {
                 so that <main> can never appear twice on one page, which breaks
                 the landmark just as thoroughly as its absence. */}
             <main>
-                <Routes>
-                    {/* 📱 Home page (phone/desktop) -- profile or registration */}
-                    <Route path="/" element={<MobileAuth />} />
+                <Suspense fallback={<RouteFallback />}>
+                    <Routes>
+                        {/* 📱 Home page (phone/desktop) -- profile or registration */}
+                        <Route path="/" element={<MobileAuth />} />
 
-                    {/* Redirect from the old link so existing QR codes keep working. */}
-                    <Route path="/auth" element={<Navigate to="/" replace />} />
+                        {/* Redirect from the old link so existing QR codes keep working. */}
+                        <Route path="/auth" element={<Navigate to="/" replace />} />
 
-                    {/* 🖥️ Tablet kiosk with the QR code */}
-                    <Route path="/tablet" element={<TabletApp />} />
+                        {/* 🖥️ Tablet kiosk with the QR code */}
+                        <Route path="/tablet" element={<TabletApp />} />
 
-                    {/* The remaining system screens */}
-                    <Route path="/foreman-confirm" element={<ForemanConfirm />} />
-                    <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
-                    <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
-                    <Route path="/director" element={<DirectorDashboard />} />
-                    <Route path="/warehouse" element={<WarehouseApp />} />
-                    <Route path="/tv" element={<ShopDashboard />} />
-                    <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
-                </Routes>
+                        {/* The remaining system screens */}
+                        <Route path="/foreman-confirm" element={<ForemanConfirm />} />
+                        <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
+                        <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
+                        <Route path="/director" element={<DirectorDashboard />} />
+                        <Route path="/warehouse" element={<WarehouseApp />} />
+                        <Route path="/tv" element={<ShopDashboard />} />
+                        <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
+                    </Routes>
+                </Suspense>
             </main>
         </BrowserRouter>
     );
