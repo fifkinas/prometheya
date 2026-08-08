@@ -161,6 +161,36 @@ jobs:
       - name: 🗃️ Migrations survive a damaged database
         run: python scripts/check_migration_repairs.py
 
+      # The runner ships whatever Postgres client Ubuntu currently defaults to,
+      # and the whole point of the check below is that the client major must
+      # equal the server major -- postgres:15-alpine above, and postgres:15 on
+      # the factory server. Installed from PGDG for the same reason the backend
+      # image pins it: the version has to be stated, not inherited.
+      - name: 🐘 Postgres client matching the server
+        run: |
+          sudo install -d /usr/share/keyrings
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+            | sudo gpg --dearmor -o /usr/share/keyrings/pgdg.gpg
+          echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-client-15
+          # The versioned directory, not /usr/bin: there `pg_dump` is Debian's
+          # pg_wrapper, which picks the highest installed version and would hand
+          # back the runner's preinstalled client -- the exact mistake being
+          # tested for. GITHUB_PATH applies to the following steps.
+          echo /usr/lib/postgresql/15/bin >> "$GITHUB_PATH"
+
+      # A backup that has never been restored is a hope. This one was uploaded
+      # nightly, encrypted, pruned and reported as successful for as long as it
+      # existed, and it did not restore: an unpinned client wrote a dump the
+      # server could not read back, and `pg_dump -c` without `--if-exists` fails
+      # on the empty database every real recovery starts from. Neither is
+      # visible from anything except actually restoring the file, so CI restores
+      # it -- through the backup job's own code.
+      - name: 💾 The backup restores
+        run: python scripts/check_backup_restore.py
+
   # The deploy runs ONLY if both checks passed.
   deploy:
     name: 🏭 Build & Deploy

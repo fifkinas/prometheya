@@ -518,6 +518,169 @@ async def analyze_stock_and_predict():
             logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}", exc_info=True)
             raise
 
+# Every one of these was proven necessary by restoring a dump into an empty
+# database, which is the only target a real recovery ever has:
+#
+#   --clean --if-exists  `--clean` alone emits bare `DROP TABLE public.work_logs;`.
+#                        On a database that was just created nothing exists yet,
+#                        so the first DROP is an error: a restore run properly
+#                        (ON_ERROR_STOP=1) stopped on line 21 with nothing
+#                        restored, and one run without it printed 103 errors and
+#                        exited 0 -- which is worse, because the operator cannot
+#                        tell the expected noise from the failure that matters.
+#   --no-owner           the dump otherwise carries `ALTER TABLE ... OWNER TO admin`
+#   --no-privileges      and the matching GRANTs. Restoring anywhere that role
+#                        does not exist -- a rented box, a colleague's laptop, a
+#                        fresh compose stack -- then fails on every object.
+#
+# tests/test_backup_restore.py fails if any of them is dropped again.
+PG_DUMP_FLAGS = ("--clean", "--if-exists", "--no-owner", "--no-privileges")
+
+# Throwaway database used to prove the backup restores. Created and dropped by
+# the job; never the live one (see the guard in _verify_backup_restores).
+RESTORE_CHECK_DB = "prometheya_restore_check"
+
+# Verification restores the whole dump, so it costs roughly what the dump cost.
+# It can be turned off, loudly, for an installation where that is too much.
+BACKUP_VERIFY = os.getenv("BACKUP_VERIFY", "1").lower() not in ("0", "false", "no")
+
+
+def _pg_conn_args(parsed) -> list:
+    """Host/port/user for the postgres client tools, from the SQLAlchemy URL."""
+    return [
+        "-h", parsed.hostname or "db",
+        "-p", str(parsed.port or 5432),
+        "-U", unquote(parsed.username or "postgres"),
+    ]
+
+
+def _pg_dbname(parsed) -> str:
+    return (parsed.path or "/postgres").lstrip("/")
+
+
+def build_pg_dump_command(parsed, dump_path: str) -> list:
+    """The exact pg_dump invocation the backup uses. Separate so a test can read it."""
+    return [
+        "pg_dump", *_pg_conn_args(parsed),
+        "-d", _pg_dbname(parsed),
+        *PG_DUMP_FLAGS,
+        "-f", dump_path,
+    ]
+
+
+async def _run(args: list, env: dict) -> tuple:
+    """Runs a postgres client tool and returns (returncode, stderr)."""
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    stdout, stderr = await proc.communicate()
+    return proc.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+
+
+async def _table_counts(parsed, env: dict, dbname: str) -> dict:
+    """Row count per public table, read with psql so it works on any database."""
+    names_sql = (
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
+    )
+    code, out, err = await _run(
+        ["psql", *_pg_conn_args(parsed), "-d", dbname, "-tAc", names_sql], env
+    )
+    if code != 0:
+        raise RuntimeError(f"psql не зміг прочитати список таблиць у {dbname}: {err[:200]}")
+
+    tables = [t.strip() for t in out.splitlines() if t.strip()]
+    if not tables:
+        return {}
+
+    union = " UNION ALL ".join(
+        f"SELECT '{t}' AS t, count(*) FROM \"{t}\"" for t in tables
+    )
+    code, out, err = await _run(
+        ["psql", *_pg_conn_args(parsed), "-d", dbname, "-tAF", "|", "-c", union], env
+    )
+    if code != 0:
+        raise RuntimeError(f"psql не зміг порахувати рядки у {dbname}: {err[:200]}")
+
+    counts = {}
+    for line in out.splitlines():
+        if "|" in line:
+            name, _, value = line.partition("|")
+            counts[name.strip()] = int(value.strip())
+    return counts
+
+
+async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
+    """
+    Restores the file that is about to be (or has just been) uploaded, into a
+    throwaway database, and checks the factory comes back out of it.
+
+    This exists because the two things that made the backup unrestorable were
+    both invisible to any amount of looking at the file: it was the right size,
+    it decrypted to the right bytes, and it restored nothing. A backup is not a
+    backup until it has been restored, so the job restores it -- from the
+    ciphertext, so what gets proven is the whole chain the disaster will use:
+    decrypt, then psql with ON_ERROR_STOP=1, the way a careful person does it.
+
+    Returns a one-line Ukrainian summary for the success message. Raises if the
+    dump does not restore, which reaches the director through job_guard.
+    """
+    from core.backup_crypto import decrypt_file
+
+    source_db = _pg_dbname(parsed)
+    if RESTORE_CHECK_DB == source_db:
+        raise RuntimeError(
+            f"Перевірочна база не може збігатися з робочою ({source_db}). Перевірку скасовано."
+        )
+
+    plain_path = f"/tmp/{RESTORE_CHECK_DB}.sql"
+    try:
+        await asyncio.to_thread(decrypt_file, enc_path, plain_path, BACKUP_ENCRYPTION_KEY)
+
+        await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
+        code, _, err = await _run(["createdb", *_pg_conn_args(parsed), RESTORE_CHECK_DB], env)
+        if code != 0:
+            raise RuntimeError(f"Не вдалося створити перевірочну базу: {err[:200]}")
+
+        # ON_ERROR_STOP is the whole point. Without it psql walks past a fatal
+        # error and exits 0, leaving a half-restored database that looks fine.
+        code, _, err = await _run(
+            ["psql", *_pg_conn_args(parsed), "-d", RESTORE_CHECK_DB,
+             "-q", "-v", "ON_ERROR_STOP=1", "-f", plain_path],
+            env,
+        )
+        if code != 0:
+            last = err.strip().splitlines()[-1] if err.strip() else "?"
+            raise RuntimeError(f"Дамп не відновлюється: {last[:300]}")
+
+        before = await _table_counts(parsed, env, source_db)
+        after = await _table_counts(parsed, env, RESTORE_CHECK_DB)
+
+        missing = sorted(set(before) - set(after))
+        if missing:
+            raise RuntimeError(f"Після відновлення бракує таблиць: {', '.join(missing)}")
+
+        # The live database keeps working while the dump is restored, so a row
+        # added in between is expected. Fewer rows than the dump held is not.
+        short = {t: (before[t], after[t]) for t in before if after[t] < before[t]}
+        if short:
+            detail = ", ".join(f"{t}: {b}->{a}" for t, (b, a) in sorted(short.items()))
+            raise RuntimeError(f"Після відновлення бракує рядків ({detail})")
+
+        total = sum(after.values())
+        logger.info(
+            f"[BACKUP] Restore check passed: {len(after)} tables, {total} rows."
+        )
+        return f"✅ Копію перевірено відновленням: {len(after)} таблиць, {total} рядків."
+    finally:
+        await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
+        if os.path.exists(plain_path):
+            os.remove(plain_path)
+
+
 async def auto_backup_database():
     """Automatic PostgreSQL backup at 04:00"""
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
@@ -551,23 +714,12 @@ async def auto_backup_database():
         if parsed.password:
             dump_env["PGPASSWORD"] = unquote(parsed.password)
 
-        process = await asyncio.create_subprocess_exec(
-            "pg_dump",
-            "-h", parsed.hostname or "db",
-            "-p", str(parsed.port or 5432),
-            "-U", unquote(parsed.username or "postgres"),
-            "-d", (parsed.path or "/postgres").lstrip("/"),
-            "-c", "-f", dump_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=dump_env,
-        )
-        _, stderr = await process.communicate()
+        code, _, stderr = await _run(build_pg_dump_command(parsed, dump_path), dump_env)
 
-        if process.returncode != 0:
+        if code != 0:
             # There used to be a quiet return here: the backup failed and management received
             # nothing. Silence became indistinguishable from success.
-            raise RuntimeError(f"pg_dump завершився з кодом {process.returncode}: {stderr.decode()[:400]}")
+            raise RuntimeError(f"pg_dump завершився з кодом {code}: {stderr[:400]}")
 
         # An empty or suspiciously small dump is worse than none:
         # it looks like a backup but will restore nothing.
@@ -600,6 +752,20 @@ async def auto_backup_database():
                 link = await asyncio.to_thread(
                     upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
                 )
+
+            # Verified after the upload, deliberately. If the copy turns out not
+            # to restore we want it on Drive anyway -- an unverified copy still
+            # beats no copy -- and the job to fail loudly rather than the file to
+            # be withheld. What must not happen is the message saying the backup
+            # succeeded when nobody has established that it can be restored.
+            if BACKUP_VERIFY:
+                verify_note = await _verify_backup_restores(parsed, dump_env, enc_path)
+            else:
+                verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
+                logger.warning(
+                    "[BACKUP] BACKUP_VERIFY is off: this copy has not been restored, "
+                    "so nothing here establishes that it can be."
+                )
         finally:
             for path in (dump_path, enc_path):
                 if os.path.exists(path):
@@ -622,6 +788,7 @@ async def auto_backup_database():
             msg = (
                 f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
                 f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
+                f"{verify_note}\n"
                 f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
             )
             if removed:
