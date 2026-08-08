@@ -1,6 +1,6 @@
 # Lighthouse baseline — 2026-08-08
 
-First recorded audit of all nine routes. Reproduce with:
+Reproduce with:
 
 ```bash
 cd Frontend
@@ -18,46 +18,63 @@ Port 5173 is required, not preferred: it is the origin the dev backend allows in
 `CORS_ORIGINS`, so the management screens reach the API instead of failing
 preflight and being scored as an error state.
 
-Run: Edge 3-something headless, Lighthouse 13.4.1, default mobile emulation and
-throttling, against `vite preview` on localhost. Absolute performance numbers are
-therefore not comparable to the factory server — they are a baseline to regress
-against, not a promise about the shop floor.
+Run: Edge headless, Lighthouse 13.4.1, default mobile emulation and throttling,
+against `vite preview` on localhost. Absolute numbers are therefore not
+comparable to the factory server — this is a baseline to regress against, not a
+promise about the shop floor. Performance varies ±5 between runs on the same
+build; accessibility and CLS do not.
 
-## Scores
+## Current
 
 | Route | Perf | A11y | LCP | CLS | TBT |
 |---|---|---|---|---|---|
-| `/` | 90 | **100** | 2.9 s | 0 | 110 ms |
-| `/tablet` | 90 | **89** | 2.9 s | 0 | 60 ms |
-| `/foreman-confirm` | 90 | **100** | 2.9 s | 0 | 60 ms |
-| `/read-only-shift/1` | 90 | **100** | 2.9 s | 0 | 90 ms |
-| `/foreman-dashboard` | 89 | **100** | 2.9 s | 0 | 140 ms |
-| `/director` | 90 | **100** | 2.9 s | 0 | 100 ms |
-| `/warehouse` | 90 | **100** | 2.9 s | 0 | 90 ms |
-| `/tv` | **75** | **100** | 3.1 s | **0.248** | 160 ms |
-| `/hr-dashboard` | 90 | **100** | 2.9 s | 0 | 90 ms |
+| `/` | 95 | **100** | 2.6 s | 0 | 30 ms |
+| `/tablet` | 95 | **100** | 2.6 s | 0 | 0 ms |
+| `/foreman-confirm` | 97 | **100** | 2.4 s | 0 | 20 ms |
+| `/read-only-shift/1` | 95 | **100** | 2.6 s | 0 | 0 ms |
+| `/foreman-dashboard` | 92 | **100** | 3.0 s | 0 | 90 ms |
+| `/director` | 94 | **100** | 2.7 s | 0 | 10 ms |
+| `/warehouse` | 95 | **100** | 2.5 s | 0 | 10 ms |
+| `/tv` | 91 | **100** | 3.1 s | 0 | 120 ms |
+| `/hr-dashboard` | 96 | **100** | 2.5 s | 0 | 20 ms |
 
-## What the first run found
+Accessibility 100 and CLS 0 on all nine routes, no failing audits.
 
-**`/tablet` and `/foreman-confirm` scored 0, with `NO_FCP`** — the browser
-reported no First Contentful Paint at all. Not a flake: four consecutive runs,
-same result. Both routes put every pixel of content inside `.animate-fade-in` /
-`.animate-fade-in-up`, whose keyframes start at `opacity: 0`. Chrome runs opacity
-animations on the compositor, so nothing repaints on the main thread and FCP is
-never recorded. Confirmed by disabling the animation in the built CSS: the same
-page went from `NO_FCP` to 90 / 97.
+## Where it started
+
+| Route | Perf | A11y | CLS |
+|---|---|---|---|
+| `/` | 90 | 100 | 0 |
+| `/tablet` | 90 | **89** | 0 |
+| `/foreman-confirm` | **0 (NO_FCP)** | — | — |
+| `/read-only-shift/1` | 90 | 100 | 0 |
+| `/foreman-dashboard` | 89 | 100 | 0 |
+| `/director` | 90 | 100 | 0 |
+| `/warehouse` | 90 | 100 | 0 |
+| `/tv` | **75** | 100 | **0.248** |
+| `/hr-dashboard` | 90 | 100 | 0 |
+
+## What the audits found
+
+**`/tablet` and `/foreman-confirm` scored 0 with `NO_FCP`** — the browser
+reported no First Contentful Paint at all, four runs running. Both routes put
+every pixel of content inside `.animate-fade-in` / `.animate-fade-in-up`, whose
+keyframes start at `opacity: 0`. Chrome runs opacity animations on the
+compositor, so nothing repaints on the main thread and FCP is never recorded.
+Confirmed by disabling the animation in the built CSS: the same page went from
+`NO_FCP` to 90 / 97.
 
 The score was the symptom. The defect was that those wrappers held the entire
 screen blank for the first 350–500 ms — on a wall-mounted kiosk, a black panel
 after every reset — and no monitoring could see it, because the browser was not
-reporting a paint either. Fixed by giving page-level wrappers `.animate-rise`,
-which slides without fading, so text is legible on the first frame. Overlays keep
+reporting a paint either. Page-level wrappers now use `.animate-rise`, which
+slides without fading, so text is legible on the first frame. Overlays keep
 `.animate-fade-in-up`: a modal fading in over already-painted content is correct
 and does not gate first paint.
 
 **`landmark-one-main` failed on all nine routes.** There was no `<main>` element
-anywhere in the app, so screen reader users had no way to skip to the primary
-content. One wrapper in `App/App.tsx` fixed every route.
+anywhere, so screen reader users had no way to skip to the primary content. One
+wrapper in `App/App.tsx` fixed every route.
 
 **`color-contrast` on `/foreman-dashboard`**: white on `--p-danger` `#ef4444`
 measured 3.76 against the 4.5 that 14 px text requires. `--p-danger` is tuned for
@@ -66,26 +83,67 @@ red *text* on a dark background, which is a different job. Added
 carrying white text, and moved the six sites that were doing this — including the
 `Button` primitive's `danger` variant — onto it.
 
-## Known deviations
+**One chunk held every screen.** 157 KiB of the 187 KiB main chunk was unused on
+`/tv`: the shop-floor TV downloaded and parsed the director dashboard, HR, the
+warehouse and the kiosk in order to show a leaderboard. Routes are now lazy, and
+recharts is split out of the director dashboard behind a fixed-height box.
 
-**`/tablet` sits at 89 because of `meta-viewport`.** The kiosk sets
-`user-scalable=no` deliberately (`useTabletCore.ts`): the wall tablet is shared,
-and an accidental pinch left it zoomed for the next worker with no obvious way
-back. This is a real accessibility trade-off against WCAG 1.4.4, taken knowingly
-and scoped to that one route — `index.html` allows zoom everywhere else. Revisit
-it if a way to reset zoom on the kiosk's existing inactivity timer can be tested
-on the actual tablet; changing it blind risks leaving the tablet permanently
-zoomed, which is worse than the current state.
+| chunk | before | after |
+|---|---|---|
+| entry | 187 KiB | 39 KiB |
+| director dashboard | 406 KiB | 57 KiB (+ 350 KiB recharts, deferred) |
+| unused JS on `/tv` | 206 KiB | 45 KiB |
 
-## Open, not yet fixed
+**`/tv` had CLS 0.248**, almost all of it one element: the status banner. `ЗМІНУ
+ЗАКРИТО` became `ВИРОБНИЦТВО АКТИВНЕ` when the first poll landed, a ~200 px
+horizontal jump of a 96 px-tall banner. It now renders every candidate label in
+one grid cell and shows one, so the box is as wide as the longest and cannot
+resize — and adding a fourth status cannot reintroduce the shift. The clock and
+countdown gained `tabular-nums`, which stops a 72 px readout changing width as
+its digits change.
 
-**`/tv` has CLS 0.248 and Perf 75** — by a wide margin the worst route, and the
-one that runs unattended on a screen in the shop all day. The layout shifts as
-data arrives. Reserving height for the leaderboard while it loads is the obvious
-fix; it has not been done, so the number above is a baseline, not a result.
+## Two defects the screenshots found that Lighthouse did not
+
+**The `/tv` status banner was invisible.** The pill was `bg-success` and its
+heading took the same token with `bg-` replaced by `text-` through string
+surgery — green text on a green pill. The largest element on the wall display,
+the one that says whether the shop is running, was a blank coloured bar in
+production. axe's contrast rule passed it. Fixed by giving each state an explicit
+foreground.
+
+**The `/tv` layout overflowed the screen.** `min-h-screen` let the content grow
+past the viewport, and flex items default to `min-height: auto` so they refuse to
+shrink below their content: the page scrolled, and the "Кінець зміни через" panel
+sat permanently half off the bottom of a screen nobody can scroll. Now
+`h-screen` with `min-h-0` on the flex children.
+
+Neither is visible in a Lighthouse score. Both were obvious in a screenshot.
+
+## The kiosk zoom lock, and why it is gone
+
+`/tablet` sat at 89 because the kiosk pinned `maximum-scale=1.0,
+user-scalable=no`. The reasoning was real — the tablet is shared, and an
+accidental pinch left it zoomed for the next worker — but the trade was the wrong
+way round. WCAG 1.4.4 exists for exactly the people standing at that tablet: it
+is on a wall, at a fixed distance, and someone who needs larger text has no other
+way to get it.
+
+Locking a shared device between users is a *device* responsibility, and the
+platforms do it properly: an Android kiosk launcher, iPadOS Guided Access, or
+Chrome with `--kiosk`. Spending an accessibility requirement to buy a weaker
+version of what the OS already provides is a bad deal.
+
+Zoom is now allowed, and the kiosk asks the browser to return to 1x when it
+resets for the next worker (`kioskViewport.ts`). That reset is best-effort: there
+is no API for it, so it briefly declares `maximum-scale=1` and takes it straight
+back off, with two independent idempotent restores. If a browser ignores the
+clamp, the tablet stays at whatever zoom the worker chose — the accessible
+default. The enhancement may fail; the accessible behaviour does not depend on
+it. `kioskViewport.test.ts` covers the invariant that a lock can never persist.
 
 ## Not covered by this audit
 
 Lighthouse is not a substitute for the passes that still need a person: a
 keyboard-only walk of each route, a screen-reader pass, both themes checked by
-eye, and a run on the real shop tablet, a phone, and the TV.
+eye, and a run on the real shop tablet, a phone, and the TV. In particular, that
+zoom reset has never run on a touch device.

@@ -3,13 +3,70 @@ import { useEffect, useMemo, useState } from 'react';
 import { publicApi } from '@/api/public.api';
 import { publicKeys } from '@/api/queryKeys';
 
+/** How many leaderboard slots the screen reserves, loaded or not. */
+const LEADER_SLOTS = 5;
+
+/**
+ * The three states of the shop banner, each with its own foreground.
+ *
+ * The colour used to be one token reused for both roles: the pill got
+ * `bg-success` and the heading got the same token with `bg-` swapped for `text-`
+ * by string surgery. That renders green text on a green pill -- the largest
+ * element on the wall display, showing whether the shop is running, was a blank
+ * coloured bar. It had been like that in production, and axe's contrast rule
+ * passed it, so nothing caught it but a screenshot.
+ */
+const STATUS = {
+    loading: { label: 'ОНОВЛЕННЯ ДАНИХ', surface: 'bg-line-strong', ink: 'text-ink' },
+    active: { label: 'ВИРОБНИЦТВО АКТИВНЕ', surface: 'bg-success', ink: 'text-on-accent' },
+    closed: { label: 'ЗМІНУ ЗАКРИТО', surface: 'bg-danger-solid', ink: 'text-white' },
+} as const;
+
+const STATUS_LABELS = Object.values(STATUS).map((s) => s.label);
+
+/**
+ * Renders one label but reserves the width of the longest.
+ *
+ * All candidates occupy the same grid cell, so the cell is as wide as the widest
+ * and the visible one never resizes it. `ЗМІНУ ЗАКРИТО` becoming
+ * `ВИРОБНИЦТВО АКТИВНЕ` when the first poll lands was a ~200 px horizontal jump
+ * of a 96 px-tall banner, and the single largest contributor to this screen's
+ * 0.248 CLS.
+ *
+ * `visibility: hidden` rather than `display: none` on purpose: it keeps the box
+ * for measurement and still leaves the text out of the accessibility tree. It
+ * also means adding a fourth status cannot reintroduce the shift.
+ */
+function ReservedLabel({ options, active, className }: {
+    options: readonly string[];
+    active: string;
+    className?: string;
+}) {
+    return (
+        <span className="grid">
+            {options.map((option) => (
+                <span
+                    key={option}
+                    className={`col-start-1 row-start-1 ${className ?? ''} ${option === active ? '' : 'invisible'}`}
+                >
+                    {option}
+                </span>
+            ))}
+        </span>
+    );
+}
+
 /**
  * The wall clock, isolated on purpose.
  *
- * It ticks every second, and it used to sit in `ShopDashboard`'s own state —
+ * It ticks every second, and it used to sit in `ShopDashboard`'s own state --
  * so once a second the whole TV screen re-rendered: the leaderboard, every
  * shift row, the countdown. A component that owns the ticking state re-renders
  * alone, and the rest of the screen only redraws when the data actually changes.
+ *
+ * `tabular-nums` is not cosmetic here: with proportional digits a 72 px clock
+ * changes width as the numbers change, which is a layout shift once a second for
+ * as long as the screen is up.
  */
 function ShopClock() {
     const [now, setNow] = useState(() => new Date());
@@ -20,13 +77,13 @@ function ShopClock() {
     }, []);
 
     return (
-        <span className="text-7xl font-black text-accent-text tracking-tighter">
+        <span className="text-7xl font-black text-accent-text tracking-tighter tabular-nums">
             {now.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
         </span>
     );
 }
 
-/** Same reasoning as ShopClock: minute-resolution, so it ticks once a minute. */
+/** Same reasoning as ShopClock: minute resolution, so it ticks once a minute. */
 function ShiftCountdown() {
     const [now, setNow] = useState(() => new Date());
 
@@ -45,17 +102,51 @@ function ShiftCountdown() {
     return <>{`${h}г ${m}хв`}</>;
 }
 
+/**
+ * One leaderboard slot.
+ *
+ * The row's height comes from the 64 px rank badge, which is taller than any
+ * text it contains, so a placeholder row and a filled row are exactly the same
+ * size by construction rather than by a measured magic number. That is what lets
+ * the list swap from loading to loaded without moving anything.
+ */
+function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?: number }) {
+    const pending = name === undefined;
+
+    return (
+        <div className="flex shrink-0 items-center justify-between gap-4 rounded-2xl border border-line-strong bg-surface p-6">
+            <div className="flex min-w-0 items-center gap-6">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-line-strong text-3xl font-black text-accent-text tabular-nums">
+                    #{rank}
+                </div>
+                {pending ? (
+                    <div className="h-9 w-64 animate-pulse rounded-lg bg-line-strong" />
+                ) : (
+                    <h3 className="truncate text-3xl font-bold uppercase text-ink">{name}</h3>
+                )}
+            </div>
+            {pending ? (
+                <div className="h-12 w-28 shrink-0 animate-pulse rounded-lg bg-line-strong" />
+            ) : (
+                <div className="shrink-0 text-6xl font-black text-accent-text tabular-nums">
+                    {total} <span className="text-2xl text-ink-subtle">шт</span>
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function ShopDashboard() {
     // The TV calls the public routes: they return only a name and a counter.
     // A hardcoded admin-code used to sit here, which shipped in the bundle
     // and gave full API access to anyone who opened DevTools.
-    const { data: leaderboard = [] } = useQuery({
+    const { data: leaderboard = [], isPending: leaderboardPending } = useQuery({
         queryKey: publicKeys.leaderboard(),
         queryFn: () => publicApi.getLeaderboard(),
         refetchInterval: 15000,
     });
 
-    const { data: liveShifts = [] } = useQuery({
+    const { data: liveShifts = [], isPending: shiftsPending } = useQuery({
         queryKey: publicKeys.liveShifts(),
         queryFn: () => publicApi.getLiveShifts(),
         refetchInterval: 15000,
@@ -64,107 +155,129 @@ export default function ShopDashboard() {
     // Sorted inside useMemo and on a copy: .sort() mutates the array in place,
     // and this is the very object sitting in the React Query cache.
     const topWorkers = useMemo(
-        () => [...leaderboard].sort((a, b) => b.today_total - a.today_total).slice(0, 5),
-        [leaderboard]
+        () => [...leaderboard].sort((a, b) => b.today_total - a.today_total).slice(0, LEADER_SLOTS),
+        [leaderboard],
     );
     const activeShifts = useMemo(
         () => liveShifts.filter((s) => s.status !== 'closed' && s.status !== 'exported'),
         [liveShifts],
     );
 
-    // Work out the shop's overall status (the traffic light)
-    const getFactoryStatus = () => {
-        // Tokens rather than raw Tailwind palette: otherwise the traffic light does not
-        // change with the theme and "green" here differs from green everywhere else.
-        if (activeShifts.length > 0) return { text: "ВИРОБНИЦТВО АКТИВНЕ", color: "bg-success", glow: "shadow-success/50" };
-        return { text: "ЗМІНУ ЗАКРИТО", color: "bg-danger", glow: "shadow-danger/50" };
-    };
-
-    const status = getFactoryStatus();
+    // "Shift closed" is a claim about the factory, and until the first poll
+    // answers we do not know it. Asserting it and then correcting it a moment
+    // later is both a layout shift and, on a wall display, a lie.
+    const status = shiftsPending
+        ? STATUS.loading
+        : activeShifts.length > 0
+            ? STATUS.active
+            : STATUS.closed;
 
     return (
-        <div className="min-h-screen bg-canvas text-ink font-sans overflow-hidden flex flex-col p-8">
+        // h-screen with min-h-0 on the flex children, not min-h-screen.
+        //
+        // min-h-screen let the content grow past the viewport, and flex items
+        // default to min-height:auto so they refuse to shrink below their
+        // content -- the page scrolled and the "Кінець зміни через" panel sat
+        // permanently half off the bottom of a screen nobody can scroll.
+        <div className="flex h-screen flex-col overflow-hidden bg-canvas p-8 font-sans text-ink">
 
-            {/* HEADER: clock and traffic light */}
-            <header className="flex justify-between items-center mb-10 bg-canvas p-6 rounded-3xl border border-surface shadow-2xl">
-                <div className="flex flex-col">
-                    <span className="text-ink-muted text-2xl font-bold uppercase tracking-widest">Prometheya | Дашборд Цеху</span>
+            {/* HEADER: clock and status banner */}
+            <header className="mb-8 flex shrink-0 items-center justify-between gap-8 rounded-3xl border border-surface bg-canvas p-6 shadow-2xl">
+                <div className="flex min-w-0 flex-col">
+                    <span className="text-2xl font-bold uppercase tracking-widest text-ink-muted">
+                        Prometheya | Дашборд цеху
+                    </span>
                     <ShopClock />
                 </div>
 
-                {/* Traffic light */}
-                <div className={`flex items-center gap-6 px-10 py-6 rounded-2xl ${status.color} ${status.glow} shadow-[0_0_50px_rgba(0,0,0,0.5)] border-2`}>
-                    <div className={`w-12 h-12 rounded-full ${status.color} shadow-[0_0_30px_currentColor] animate-pulse`}></div>
-                    <h1 className={`text-4xl font-black tracking-widest ${status.color.replace('bg-', 'text-')}`}>
-                        {status.text}
+                <div className={`flex shrink-0 items-center gap-6 rounded-2xl px-10 py-6 ${status.surface}`}>
+                    {/* bg-current so the dot takes the foreground colour: it used to
+                        take the same token as the pill and was invisible too. */}
+                    <div className={`h-12 w-12 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`} />
+                    <h1 className={`text-4xl font-black tracking-widest ${status.ink}`}>
+                        <ReservedLabel options={STATUS_LABELS} active={status.label} />
                     </h1>
                 </div>
             </header>
 
-            <div className="flex gap-8 flex-1">
+            <div className="flex min-h-0 flex-1 gap-8">
 
-                {/* LEFT COLUMN: leaderboard (top 5) */}
-                <div className="flex-1 bg-canvas rounded-3xl border border-surface p-8 shadow-2xl flex flex-col">
-                    <h2 className="text-3xl font-black text-ink uppercase tracking-wider mb-8 flex items-center gap-4">
-                        🏆 Лідери дня (Друк)
+                {/* LEFT COLUMN: leaderboard */}
+                <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
+                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-black uppercase tracking-wider text-ink">
+                        🏆 Лідери дня (друк)
                     </h2>
 
-                    <div className="flex flex-col gap-6 flex-1">
-                        {/* Keyed by name: the public leaderboard row deliberately
-                            carries no id — it is the one payload the TV in the
-                            shop can read without a session — so `worker.id` was
-                            always undefined and React fell back to the index. */}
-                        {topWorkers.map((worker, index) => (
-                            <div key={worker.full_name} className="flex items-center justify-between bg-surface p-6 rounded-2xl border border-line-strong">
-                                <div className="flex items-center gap-6">
-                                    <div className="w-16 h-16 rounded-full bg-line-strong flex items-center justify-center text-3xl font-black text-accent-text">
-                                        #{index + 1}
-                                    </div>
-                                    <div>
-                                        <h3 className="text-3xl font-bold text-ink uppercase">{worker.full_name}</h3>
-                                    </div>
-                                </div>
-                                <div className="text-6xl font-black text-accent-text">
-                                    {worker.today_total} <span className="text-2xl text-ink-subtle">шт</span>
-                                </div>
-                            </div>
-                        ))}
-                        {topWorkers.length === 0 && (
-                            <div className="text-ink-subtle text-2xl font-bold text-center mt-5">Немає даних за сьогодні</div>
+                    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden">
+                        {leaderboardPending
+                            // Placeholder rows rather than "no data": the same
+                            // geometry, and it does not claim anything untrue
+                            // while the first request is still in flight.
+                            ? Array.from({ length: LEADER_SLOTS }, (_, i) => (
+                                <LeaderRow key={`slot-${i}`} rank={i + 1} />
+                            ))
+                            : topWorkers.map((worker, index) => (
+                                // Keyed by name: the public leaderboard row deliberately
+                                // carries no id -- it is the one payload the TV in the
+                                // shop can read without a session -- so `worker.id` was
+                                // always undefined and React fell back to the index.
+                                <LeaderRow
+                                    key={worker.full_name}
+                                    rank={index + 1}
+                                    name={worker.full_name}
+                                    total={worker.today_total}
+                                />
+                            ))}
+                        {!leaderboardPending && topWorkers.length === 0 && (
+                            <p className="mt-5 text-center text-2xl font-bold text-ink-subtle">
+                                Немає даних за сьогодні
+                            </p>
                         )}
                     </div>
-                </div>
+                </section>
 
                 {/* RIGHT COLUMN: crew status and plan */}
-                <div className="w-1/3 flex flex-col gap-8">
+                <div className="flex w-1/3 min-h-0 shrink-0 flex-col gap-8">
 
-                    {/* Active foremen */}
-                    <div className="bg-canvas rounded-3xl border border-surface p-8 shadow-2xl flex-1">
-                        <h2 className="text-3xl font-black text-ink uppercase tracking-wider mb-8">
+                    <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
+                        <h2 className="mb-6 shrink-0 text-3xl font-black uppercase tracking-wider text-ink">
                             👷 На зміні
                         </h2>
-                        <div className="flex flex-col gap-4">
-                            {activeShifts.length > 0 ? activeShifts.map((shift) => (
-                                // The public route deliberately does not return the foreman's id,
-                                // so the key is the name -- this used to be shift.foreman_id,
-                                // which was never in this response.
-                                <div key={shift.foreman_name} className="bg-surface p-5 rounded-2xl border-l-4 border-success flex justify-between items-center">
-                                    <span className="text-2xl font-bold text-ink uppercase">{shift.foreman_name}</span>
-                                    <span className="bg-success/20 text-success px-4 py-2 rounded-lg font-black tracking-wider">ПРАЦЮЄ</span>
-                                </div>
-                            )) : (
-                                <div className="text-ink-subtle text-xl font-bold">Всі зміни закриті</div>
+                        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+                            {shiftsPending ? (
+                                <div className="h-16 animate-pulse rounded-2xl bg-surface" />
+                            ) : activeShifts.length > 0 ? (
+                                activeShifts.map((shift) => (
+                                    // The public route deliberately does not return the foreman's id,
+                                    // so the key is the name -- this used to be shift.foreman_id,
+                                    // which was never in this response.
+                                    <div
+                                        key={shift.foreman_name}
+                                        className="flex shrink-0 items-center justify-between gap-4 rounded-2xl border-l-4 border-success bg-surface p-5"
+                                    >
+                                        <span className="truncate text-2xl font-bold uppercase text-ink">
+                                            {shift.foreman_name}
+                                        </span>
+                                        <span className="shrink-0 rounded-lg bg-success/20 px-4 py-2 font-black tracking-wider text-success">
+                                            ПРАЦЮЄ
+                                        </span>
+                                    </div>
+                                ))
+                            ) : (
+                                <p className="text-xl font-bold text-ink-subtle">Всі зміни закриті</p>
                             )}
                         </div>
-                    </div>
+                    </section>
 
-                    {/* Information panel (time left in the shift) */}
-                    <div className="bg-gradient-to-br from-accent-hover to-accent rounded-3xl p-8 shadow-2xl shadow-accent/20 flex flex-col justify-center items-center text-center">
-                        <span className="text-on-accent font-black text-2xl uppercase tracking-widest mb-2">Кінець зміни через</span>
-                        <div className="text-7xl font-black text-on-accent">
+                    {/* Time left in the shift */}
+                    <section className="flex shrink-0 flex-col items-center justify-center rounded-3xl bg-gradient-to-br from-accent-hover to-accent p-8 text-center shadow-2xl shadow-accent/20">
+                        <span className="mb-2 text-2xl font-black uppercase tracking-widest text-on-accent">
+                            Кінець зміни через
+                        </span>
+                        <div className="text-7xl font-black tabular-nums text-on-accent">
                             <ShiftCountdown />
                         </div>
-                    </div>
+                    </section>
 
                 </div>
             </div>

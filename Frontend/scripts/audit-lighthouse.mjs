@@ -33,6 +33,12 @@ const ROUTES = [
     ['/hr-dashboard', 'hr-dashboard'],
 ];
 
+const LIGHTHOUSE_BIN = join(process.cwd(), 'node_modules', 'lighthouse', 'cli', 'index.js');
+if (!existsSync(LIGHTHOUSE_BIN)) {
+    console.error('lighthouse is not installed. Run: npm i -D lighthouse');
+    process.exit(1);
+}
+
 const ORIGIN = process.env.AUDIT_ORIGIN || 'http://localhost:5173';
 const OUT = join(process.cwd(), '.lighthouse');
 mkdirSync(OUT, { recursive: true });
@@ -67,7 +73,11 @@ for (const [route, slug] of ROUTES) {
     if (headersPath) args.push(`--extra-headers=${headersPath}`);
 
     try {
-        execFileSync('npx', ['lighthouse', ...args], { stdio: 'ignore', shell: true });
+        // The lighthouse bin is resolved and run directly rather than through
+        // `npx` with shell: true -- node warns about that (DEP0190) because the
+        // arguments are concatenated into a shell string rather than escaped,
+        // and one of ours is a URL.
+        execFileSync(process.execPath, [LIGHTHOUSE_BIN, ...args], { stdio: 'ignore' });
     } catch {
         // Lighthouse still writes a report describing the failure.
     }

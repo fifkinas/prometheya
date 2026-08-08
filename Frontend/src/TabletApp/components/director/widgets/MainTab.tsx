@@ -1,6 +1,10 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, lazy, Suspense } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+
+// recharts is ~96 KiB of the director chunk and none of it is needed to paint
+// the metrics or the worker cards. Loading it separately lets the dashboard
+// shell appear first; the chart drops into a box whose height is already fixed.
+const PhasesChart = lazy(() => import('@/TabletApp/components/director/widgets/PhasesChart'));
 import WorkerDossierModal from '@/TabletApp/components/director/WorkerDossierModal';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel, shortenName, formatTime } from '@/TabletApp/components/director/director.utils';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
@@ -181,19 +185,12 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
 
             <div className="bg-surface border border-surface-raised rounded-[32px] p-8 shadow-lg">
                 <h2 className="text-xl font-black text-accent-text uppercase tracking-widest mb-8">📈 Динаміка по фазах (Сьогодні)</h2>
+                {/* Fixed height, so the lazily-loaded chart lands in a box that
+                    already exists and nothing below it moves. */}
                 <div className="w-full h-[280px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={phasesData}>
-                            {/* Recharts takes a colour value rather than Tailwind classes,
-                                so this refers to the token layer's variables directly --
-                                that way the chart repaints along with a theme change too. */}
-                            <CartesianGrid strokeDasharray="3 3" stroke="var(--p-line)" vertical={false} />
-                            <XAxis dataKey="name" stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dy={10} />
-                            <YAxis stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dx={-10} />
-                            <Tooltip contentStyle={{ backgroundColor: 'var(--p-surface)', borderColor: 'var(--p-line-strong)', borderRadius: '16px', color: 'var(--p-ink)', fontWeight: 'bold' }} itemStyle={{ color: 'var(--p-accent-text)', fontWeight: '900' }} cursor={{ fill: 'var(--p-surface-hover)' }} />
-                            <Bar dataKey="Кількість" fill="var(--p-accent)" radius={[12, 12, 0, 0]} maxBarSize={70} />
-                        </BarChart>
-                    </ResponsiveContainer>
+                    <Suspense fallback={<div className="h-full w-full animate-pulse rounded-2xl bg-surface-hover" />}>
+                        <PhasesChart data={phasesData} />
+                    </Suspense>
                 </div>
             </div>
 
