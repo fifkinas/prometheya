@@ -1,50 +1,62 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createPortal } from 'react-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useAuthStore } from '@/store/useAuthStore';
+import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
 import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
+import { Button, Card, FullScreenLoader, Input, Modal, TabPanel, Tabs, useConfirm } from '@/components/ui';
 
 import MainTab from '@/TabletApp/components/director/widgets/MainTab.tsx';
 import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import BatteriesTab from '@/TabletApp/components/director/BatteriesTab';
+import PrintPanel from '@/features/staff/PrintPanel';
+import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
-import '@/TabletApp/components/DirectorDashboard.scss';
+import { directorKeys } from '@/api/queryKeys';
+
+type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
+
+const TABS = [
+    { id: 'main', label: '📊 Головна' },
+    { id: 'warehouse', label: '📦 Склад' },
+    { id: 'hr', label: '📅 HR-Календар' },
+    { id: 'batteries', label: '🔋 Батареї' },
+    { id: 'staff', label: '➕ Штат' },
+    { id: 'print', label: '🖨 Друк' },
+    { id: 'audit', label: '🛡️ Журнал' },
+];
 
 function AuditTab() {
-    const [logs, setLogs] = useState<any[]>([]);
-
-    // 🔥 IDOR исправлен
-    useEffect(() => {
-        fetch('/api/v1/director/action-logs', { credentials: 'include' })
-            .then(res => res.json())
-            .then(d => setLogs(d.data || []));
-    }, []);
+    const { data: logs = [] } = useQuery({
+        queryKey: directorKeys.actionLogs(),
+        queryFn: () => directorApi.getActionLogs(),
+    });
 
     return (
-        <div className="panel max-w-[800px] mx-auto">
-            <h2 className="panel-title text-blue-500">🛡️ Журнал дій (Останні 50)</h2>
+        <Card padding="md" className="mx-auto max-w-[800px]">
+            <h2 className="mb-4 border-b border-line pb-2.5 text-lg font-black uppercase text-info">
+                🛡️ Журнал дій (Останні 50)
+            </h2>
             {logs.length === 0 ? (
-                <div className="text-[#71717a] p-5 text-center">Історія порожня</div>
+                <div className="text-ink-subtle p-5 text-center">Історія порожня</div>
             ) : (
                 <div className="flex flex-col gap-2">
-                    {logs.map((log, i) => (
-                        <div key={i} className={`bg-[#121214] p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-red-500' : 'border-blue-500'}`}>
+                    {logs.map((log) => (
+                        <div key={log.id} className={`bg-canvas p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}>
                             <div className="flex justify-between mb-1">
-                                <span className="text-white font-bold">👤 {log.admin}</span>
-                                <span className="text-[#a1a1aa] text-xs">{log.time}</span>
+                                <span className="text-ink font-bold">👤 {log.admin}</span>
+                                <span className="text-ink-muted text-xs">{log.time}</span>
                             </div>
-                            <div className="text-[#a1a1aa] text-sm leading-relaxed">{log.desc}</div>
+                            <div className="text-ink-muted text-sm leading-relaxed">{log.desc}</div>
                         </div>
                     ))}
                 </div>
             )}
-        </div>
+        </Card>
     );
 }
 
@@ -53,8 +65,9 @@ export default function DirectorDashboard() {
 
     const { isLoading: isAuthChecking, workerCode: adminCode } = useProtectedRoute(['super_admin']);
     const { clearAuth } = useAuthStore();
+    const confirm = useConfirm();
 
-    const [activeTab, setActiveTab] = usePersistentState<'main' | 'warehouse' | 'hr' | 'batteries' | 'audit'>('director_active_tab', 'main');
+    const [activeTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
 
     const { data: dashboardData, isLoading: isDataLoading, isError, refetch: loadData } = useDirectorData(adminCode || '', attDate);
@@ -62,103 +75,116 @@ export default function DirectorDashboard() {
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
     const [salaryEnd, setSalaryEnd] = useState<string>('');
-    const [isDownloading, setIsDownloading] = useState(false);
     const [salaryError, setSalaryError] = useState<string | null>(null);
     const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
 
-    const handleLogout = () => { if (window.confirm("🚪 Вийти з профілю?")) clearAuth(); };
+    const handleLogout = async () => {
+        const ok = await confirm({ title: 'Вийти з профілю?', confirmLabel: 'Вийти', danger: true });
+        if (ok) clearAuth();
+    };
 
-    const downloadSalaryReport = async () => {
+    const salaryExport = useMutation({
+        mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd, rateHigh, rateLow),
+        onSuccess: () => setShowSalaryModal(false),
+        onError: (error: Error) => setSalaryError(`❌ ${error.message || 'Немає закритих змін.'}`),
+    });
+
+    const downloadSalaryReport = () => {
         setSalaryError(null);
-        if (!salaryStart || !salaryEnd) return setSalaryError("Оберіть дати!");
-        setIsDownloading(true);
-        try {
-            const res = await fetch(`/api/v1/director/export/salary?start_date=${salaryStart}&end_date=${salaryEnd}&rate_high=${rateHigh}&rate_low=${rateLow}`, { credentials: 'include' });
-            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Немає закритих змін.`);
-            const url = window.URL.createObjectURL(await res.blob());
-            const link = document.createElement('a'); link.href = url; link.download = `Salary_${salaryStart}_to_${salaryEnd}.xlsx`;
-            document.body.appendChild(link); link.click(); link.remove(); window.URL.revokeObjectURL(url);
-            setShowSalaryModal(false);
-        } catch (e: any) {
-            setSalaryError(`❌ ${e.message}`);
-        } finally {
-            setIsDownloading(false);
+        if (!salaryStart || !salaryEnd) {
+            setSalaryError('Оберіть дати!');
+            return;
         }
+        salaryExport.mutate();
     };
 
     if (isAuthChecking || (isDataLoading && !dashboardData)) {
-        return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
+        return <FullScreenLoader label="Завантажуємо панель" />;
     }
 
     return (
-        <div className="director-container">
-            {showSalaryModal && createPortal(
-                <div className="modal-overlay" onClick={() => setShowSalaryModal(false)}>
-                    <div className="modal-content border border-[#10b981]" onClick={e => e.stopPropagation()}>
-                        <div className="text-5xl mb-2 text-center">💰</div>
-                        <h2 className="text-white mt-0 text-center text-xl font-black uppercase">Розрахунок ЗП</h2>
-                        <p className="text-[#a1a1aa] mb-6 text-sm text-center">({rateHigh}₴ / {rateLow}₴)</p>
-
-                        {salaryError && (
-                            <div className="bg-red-500/10 text-red-500 p-3 rounded-lg mb-5 border border-red-500/30">
-                                {salaryError}
-                            </div>
-                        )}
-
-                        <div className="flex flex-col gap-4 mb-6">
-                            <Input
-                                label="ВІД:"
-                                type="date"
-                                value={salaryStart}
-                                onChange={e => { setSalaryStart(e.target.value); setSalaryError(null); }}
-                            />
-                            <Input
-                                label="ДО:"
-                                type="date"
-                                value={salaryEnd}
-                                onChange={e => { setSalaryEnd(e.target.value); setSalaryError(null); }}
-                            />
-                        </div>
-
-                        <Button
-                            variant="success"
-                            size="lg"
-                            className="w-full"
-                            onClick={downloadSalaryReport}
-                            isLoading={isDownloading}
-                        >
-                            ЗАВАНТАЖИТИ EXCEL
-                        </Button>
+        <div className="min-h-screen w-full overflow-x-hidden bg-canvas px-3 py-3 text-ink md:px-8 md:py-5">
+            {/* This used to be its own portal with a backdrop: no Escape, no focus
+                trap and no role="dialog". The primitive gives all of that for free. */}
+            <Modal
+                isOpen={showSalaryModal}
+                onClose={() => setShowSalaryModal(false)}
+                title="💰 Розрахунок ЗП"
+                description={`Ставки: ${rateHigh}₴ / ${rateLow}₴`}
+                size="sm"
+                footer={
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="w-full"
+                        onClick={downloadSalaryReport}
+                        isLoading={salaryExport.isPending}
+                    >
+                        ЗАВАНТАЖИТИ EXCEL
+                    </Button>
+                }
+            >
+                {salaryError && (
+                    <div role="alert" className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger">
+                        {salaryError}
                     </div>
-                </div>, document.body
-            )}
+                )}
 
-            <header className="director-header">
-                <div className="title-block"><h1>КОМАНДНИЙ ЦЕНТР</h1></div>
-                <div className="flex gap-2 flex-wrap">
-                    <Button variant="outline" size="sm" onClick={() => navigate('/foreman-dashboard')} className="border-blue-500 text-blue-500 hover:text-blue-500">👷 Бригадир</Button>
-                    <Button variant="outline" size="sm" onClick={() => setShowSalaryModal(true)} className="border-emerald-500 text-emerald-500 hover:text-emerald-500">💰 Зарплата</Button>
+                <div className="flex flex-col gap-4">
+                    <Input
+                        label="ВІД:"
+                        type="date"
+                        value={salaryStart}
+                        onChange={e => { setSalaryStart(e.target.value); setSalaryError(null); }}
+                    />
+                    <Input
+                        label="ДО:"
+                        type="date"
+                        value={salaryEnd}
+                        onChange={e => { setSalaryEnd(e.target.value); setSalaryError(null); }}
+                    />
+                </div>
+            </Modal>
+
+            <header className="mb-4 flex flex-col gap-4 border-b border-line pb-4 md:mb-6 md:flex-row md:items-center md:justify-between">
+                <h1 className="m-0 text-center text-2xl font-black uppercase tracking-tight text-accent-text md:text-left">
+                    КОМАНДНИЙ ЦЕНТР
+                </h1>
+                <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => navigate('/foreman-dashboard')} className="border-info text-info hover:border-info">👷 Бригадир</Button>
+                    <Button variant="outline" size="sm" onClick={() => setShowSalaryModal(true)} className="border-success text-success hover:border-success">💰 Зарплата</Button>
                     <Button variant="secondary" size="sm" onClick={handleLogout}>🚪 Вийти</Button>
                 </div>
             </header>
 
-            <div className="tabs-container">
-                <Button variant={activeTab === 'main' ? 'primary' : 'secondary'} size="sm" onClick={() => setActiveTab('main')}>📊 Головна</Button>
-                <Button variant={activeTab === 'warehouse' ? 'primary' : 'secondary'} size="sm" onClick={() => setActiveTab('warehouse')}>📦 Склад</Button>
-                <Button variant={activeTab === 'hr' ? 'primary' : 'secondary'} size="sm" onClick={() => setActiveTab('hr')}>📅 HR-Календар</Button>
-                <Button variant={activeTab === 'batteries' ? 'primary' : 'secondary'} size="sm" onClick={() => setActiveTab('batteries')}>🔋 Батареї</Button>
-                <Button variant={activeTab === 'audit' ? 'primary' : 'secondary'} size="sm" onClick={() => setActiveTab('audit')}>🛡️ Журнал</Button>
-            </div>
+            {/* The Tabs primitive existed from Phase 4 but was adopted nowhere --
+                the tab strip here was just a row of buttons. These are now real
+                role="tab" elements with arrows, Home/End and a link to the panel. */}
+            <Tabs
+                className="mb-6"
+                active={activeTab}
+                onChange={(id) => setActiveTab(id as TabId)}
+                tabs={TABS}
+            />
 
-            {isError && <div className="text-red-500 text-center mb-5 font-bold">⚠️ Втрачено зв'язок із сервером.</div>}
+            {isError && <div className="text-danger text-center mb-5 font-bold">⚠️ Втрачено зв'язок із сервером.</div>}
 
-            {/* 🔥 Убрали лишние adminCode из пропсов */}
-            {activeTab === 'main' && dashboardData && <MainTab data={dashboardData} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
-            {activeTab === 'warehouse' && dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} loadData={loadData} />}
-            {activeTab === 'hr' && dashboardData && <HRTab data={dashboardData} />}
-            {activeTab === 'batteries' && <BatteriesTab />}
-            {activeTab === 'audit' && <AuditTab />}
+            <TabPanel id="main" active={activeTab}>
+                {dashboardData && <MainTab data={dashboardData} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
+            </TabPanel>
+            <TabPanel id="warehouse" active={activeTab}>
+                {dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} loadData={loadData} />}
+            </TabPanel>
+            <TabPanel id="hr" active={activeTab}>
+                {dashboardData && <HRTab data={dashboardData} />}
+            </TabPanel>
+            <TabPanel id="batteries" active={activeTab}><BatteriesTab /></TabPanel>
+            <TabPanel id="staff" active={activeTab}><RegisterWorkerPanel /></TabPanel>
+            {/* adminCode is the director's own payroll number -- PrintPanel only
+                uses it to gate the workers query, same as the foreman panel. */}
+            <TabPanel id="print" active={activeTab}><PrintPanel foremanCode={adminCode || ''} /></TabPanel>
+            <TabPanel id="audit" active={activeTab}><AuditTab /></TabPanel>
         </div>
     );
 }

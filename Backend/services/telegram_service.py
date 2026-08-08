@@ -16,9 +16,9 @@ BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Скільки разів пробуємо достукатися до Telegram. Раніше кожне повідомлення
-# надсилалося рівно один раз: моргнув інтернет на заводі — і сповіщення про
-# зданий звіт, скаргу чи запит на вхід просто зникало, лишивши рядок у лозі.
+# How many times we try to reach Telegram. Every message used to be sent exactly
+# once: the plant's connection blinked and the notification about a submitted
+# report, a complaint or a login request simply vanished, leaving a log line.
 TG_MAX_ATTEMPTS = int(os.getenv("TG_MAX_ATTEMPTS", 3))
 
 
@@ -40,13 +40,13 @@ async def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
 async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = None,
                        parse_mode: str | None = "HTML", context: str = "TG") -> bool:
     """
-    Єдина точка відправки в Telegram, з повторними спробами.
+    The single point where anything is sent to Telegram, with retries.
 
-    Повторюємо лише те, що має шанс минути саме собою: мережеві збої,
-    5xx і 429. На 4xx (заблокований бот, невірний chat_id) здаємося одразу —
-    наполегливість тут нічого не змінить.
+    Only what stands a chance of passing on its own is retried: network failures,
+    5xx and 429. On a 4xx (bot blocked, wrong chat_id) we give up at once --
+    persistence changes nothing there.
 
-    Повертає True, якщо повідомлення пішло.
+    Returns True if the message went out.
     """
     if not chat_id or not BOT_TOKEN:
         return False
@@ -78,7 +78,7 @@ async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = N
             logger.warning(f"[{context}] Збій зв'язку з Telegram ({e}), спроба {attempt}/{TG_MAX_ATTEMPTS}")
 
         if attempt < TG_MAX_ATTEMPTS:
-            # Джитер, щоб кілька сповіщень поспіль не били по API синхронно.
+            # Jitter, so several notifications in a row do not hit the API in lockstep.
             await asyncio.sleep(delay + random.uniform(0, 0.3))
             delay *= 2
 
@@ -96,8 +96,8 @@ async def send_tg_alert(chat_id: str):
 
 async def send_tg_confirmation(chat_id: str, confirm_token: str):
     """
-    Надсилає другий фактор. confirm_token існує ЛИШЕ в цьому повідомленні —
-    клієнт, який ініціював вхід, його не бачить і підтвердити себе сам не може.
+    Sends the second factor. confirm_token exists ONLY in this message -- the
+    client that started the login never sees it and cannot confirm itself.
     """
     confirm_url = f"{FRONTEND_URL}/foreman-confirm?session={confirm_token}"
     await send_message(
@@ -111,9 +111,9 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str):
     )
 
 async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_id: int, text: str):
-    # Екрануємо все, що прийшло від користувача: повідомлення надсилається
-    # з parse_mode="HTML", тому без escape текст скарги міг вставити
-    # довільну розмітку й підроблені посилання в особисте листування керівництва.
+    # Escape everything that came from a user: the message is sent with
+    # parse_mode="HTML", so without escaping the text of a complaint could inject
+    # arbitrary markup and forged links into management's private chats.
     await send_message(
         author_chat_id,
         f"⚠️ <b>СКАРГА НА ВАШ ЗВІТ!</b>\n\nБригадир <b>{html.escape(complainer_name)}</b> знайшов розбіжності у звіті №{shift_id}.\n\n"
@@ -133,7 +133,7 @@ async def send_conflict_spam(chat_id: str, conflicting_workers: list):
     )
 
 async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
-    """🔥 ОЧИЩЕНА ФУНКЦІЯ БЕЗ EXCEL І БЕЗ ПОМИЛОК GOOGLE DRIVE"""
+    """🔥 CLEANED-UP FUNCTION: NO EXCEL, NO GOOGLE DRIVE ERRORS"""
     if not BOT_TOKEN: return
 
     if submitted_at:
@@ -144,7 +144,7 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
 
     report_link = f"{FRONTEND_URL}/read-only-shift/{shift_id}"
 
-    # Тільки чистий текст, ніяких генераторів Excel!
+    # Plain text only, no Excel generators!
     message = (
         f"📝 <b>Бригадир {html.escape(foreman_name)} зберіг звіт!</b> (о {time_str})\n\n"
         f"Переглянути відмітки або відхилити звіт:"

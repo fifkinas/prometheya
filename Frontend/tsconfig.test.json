@@ -1,0 +1,34 @@
+{
+  /* Тести — окремий проєкт, а не частина застосунку.
+
+     Причина конкретна: файлам тестів потрібні типи node (читання index.css
+     з диска, process.cwd), а коду застосунку вони не потрібні й шкідливі —
+     маючи їх під рукою, легко випадково написати в компоненті щось, чого
+     в браузері не існує. Тут types розширено, у tsconfig.app.json — ні. */
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "esnext",
+    "types": ["node", "vite/client"],
+    "skipLibCheck": true,
+
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true,
+
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/**/*.ts"]
+}

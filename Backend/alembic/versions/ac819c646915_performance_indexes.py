@@ -4,14 +4,14 @@ Revision ID: ac819c646915
 Revises: a006a978024a
 Create Date: 2026-08-07 07:33:09.649612
 
-До цієї міграції в базі не було жодного індексу, крім первинних ключів
-і кількох унікальних колонок. Кожен звіт, кожне відкриття панелі бригадира
-і кожен вхід через QR читали таблиці послідовно — а print_logs, work_logs
-і attendances поповнюються щозміни й зупинятися не збираються.
+Before this migration the database had no indexes at all beyond primary keys
+and a few unique columns. Every report, every opening of the foreman panel
+and every QR login read the tables sequentially -- and print_logs, work_logs
+and attendances grow every shift and show no sign of stopping.
 
-Індекси створюються звичайним CREATE INDEX (без CONCURRENTLY): деплой і так
-починається з `docker compose down`, тобто в цей момент у базу ніхто не пише,
-а CONCURRENTLY не працює всередині транзакції, якою Alembic обгортає міграцію.
+Indexes are created with a plain CREATE INDEX (no CONCURRENTLY): the deploy starts
+with `docker compose down` anyway, so nothing is writing to the database at that
+moment, and CONCURRENTLY cannot run inside the transaction Alembic wraps a migration in.
 """
 from typing import Sequence, Union
 
@@ -44,10 +44,10 @@ def upgrade() -> None:
     op.execute('CREATE INDEX IF NOT EXISTS ix_workers_tg_chat_id ON workers (tg_chat_id)')
     # ### end Alembic commands ###
 
-    # Функціональний індекс — автогенерація такі не бачить.
-    # Реєстрація шукає збіг за ПІБ без урахування регістру
-    # (auth_service: func.lower(Worker.full_name) == ...), і без цього
-    # індексу кожна реєстрація читала таблицю працівників цілком.
+    # A functional index -- autogenerate does not see these.
+    # Registration matches on full name case-insensitively
+    # (auth_service: func.lower(Worker.full_name) == ...), and without this
+    # index every registration read the entire workers table.
     op.execute("CREATE INDEX IF NOT EXISTS ix_workers_full_name_lower ON workers (lower(full_name))")
 
 

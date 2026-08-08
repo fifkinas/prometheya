@@ -1,0 +1,116 @@
+# -*- coding: utf-8 -*-
+"""
+The permission matrix. Pure Python, no database.
+
+These checks look trivial, but each one corresponds to a real hole found during
+the audit -- and this is exactly the kind of mistake that a single "harmless"
+edit to a dictionary brings straight back.
+"""
+import pytest
+
+from core.security import MANAGEMENT_ROLES, Permission, ROLE_PERMISSIONS
+
+
+def test_director_and_hr_have_permissions():
+    """
+    The director and hr roles lived in the data and in query filters but had no
+    entry in ROLE_PERMISSIONS. `.get(role, [])` quietly returned an empty list, so
+    such a user got a 403 on every protected route -- including the very panel the
+    role was created for.
+    """
+    for role in ("director", "hr"):
+        assert ROLE_PERMISSIONS.get(role), f"роль {role} лишилася без прав"
+        assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS[role]
+
+
+def test_worker_cannot_see_other_peoples_data():
+    perms = ROLE_PERMISSIONS["worker"]
+    assert Permission.VIEW_ALL_LOGS not in perms
+    assert Permission.DOWNLOAD_EXCEL not in perms
+    assert Permission.MANAGE_WAREHOUSE not in perms
+    assert Permission.MANAGE_SYSTEM not in perms
+
+
+@pytest.mark.parametrize("role", ["worker", "shift_supervisor", "hr"])
+def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
+    """
+    Warehouse writes were once protected by a READ permission (VIEW_ALL_LOGS),
+    which the shift supervisor holds. So anyone with access to the reports could
+    write the stock down to zero. The write permission is now its own.
+    """
+    perms = ROLE_PERMISSIONS[role]
+    assert Permission.MANAGE_WAREHOUSE not in perms
+    if role == "shift_supervisor":
+        # Reading is still allowed -- taking it away would break the reports.
+        assert Permission.VIEW_ALL_LOGS in perms
+
+
+def test_only_top_roles_manage_the_system():
+    holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
+    assert holders == {"super_admin", "director"}
+
+
+def test_management_roles_are_all_known():
+    """MANAGEMENT_ROLES turns off login without Telegram -- there must be no typo in it."""
+    for role in MANAGEMENT_ROLES:
+        assert role in ROLE_PERMISSIONS, f"{role} згаданий як керівний, але прав не має"
+
+
+def test_admin_code_header_is_gone_from_the_codebase():
+    """
+    `curl -H 'admin-code: 001'` granted full super_admin rights: the numbers are
+    handed out sequentially, so guessing one took a single request.
+
+    The test looks at the parse tree, not at the text: a mention in a comment or a
+    docstring explains the history and harms nobody, whereas the string
+    "admin-code" in an expression (in Header(alias=...), say) means something is
+    reading that header again.
+    """
+    import ast
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent
+    offenders = []
+
+    # observability.py mentions the header in the list of what is STRIPPED from
+    # Sentry events. That is the opposite of a vulnerability, and the mention must
+    # stay: if someone ever sends such a header again, at least it will not travel
+    # to an external service.
+    ALLOWED = {root / "core" / "observability.py"}
+
+    sources = [
+        p for p in list((root / "api").rglob("*.py")) + list((root / "core").rglob("*.py"))
+        if p not in ALLOWED
+    ]
+
+    for path in sources:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+
+        # Docstrings are documented history, not live code.
+        docstrings = {
+            id(node.body[0].value)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        }
+
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "admin-code" in node.value.lower()
+                and id(node) not in docstrings
+            ):
+                offenders.append(f"{path.relative_to(root)}:{node.lineno}")
+
+        # Separately: a route parameter carrying that name.
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                names = [a.arg for a in node.args.args + node.args.kwonlyargs]
+                if "admin_code" in names:
+                    offenders.append(f"{path.relative_to(root)}:{node.lineno} ({node.name})")
+
+    assert not offenders, f"admin-code повернувся в код: {offenders}"

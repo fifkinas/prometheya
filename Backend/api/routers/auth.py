@@ -21,9 +21,9 @@ from services.ws_manager import manager
 logger = logging.getLogger("auth_router")
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
-# Єдиний спосіб для робітника отримати сесію — відсканувати QR з планшета.
-# Раніше /login видавав токен будь-кому, хто знав чужий номер телефону:
-# session_id приймався, але ніде не перевірявся.
+# The only way for a worker to get a session is by scanning the QR on the tablet.
+# /login used to hand a token to anyone who knew someone else's phone number:
+# session_id was accepted but never checked anywhere.
 QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте код на планшеті ще раз."
 
 
@@ -37,18 +37,18 @@ class LoginRequest(BaseModel):
     contact_info: str
     pin_code: Optional[str] = None
 
-# Прапорці беруться з core.security (керуються змінною COOKIE_SECURE),
-# щоб увімкнути secure одним перемикачем після переходу на HTTPS.
+# The flags come from core.security (driven by COOKIE_SECURE), so secure can be
+# turned on with a single switch once the plant is on HTTPS.
 COOKIE_SETTINGS = {**COOKIE_PARAMS, "max_age": ACCESS_TOKEN_EXPIRE_MINUTES * 60}
 
-# Для видалення cookie прапорці мають збігатися з тими, з якими її встановили,
-# інакше браузер не вважає це тією самою cookie і не прибирає її.
+# To delete a cookie the flags must match the ones it was set with, otherwise the
+# browser does not consider it the same cookie and leaves it in place.
 COOKIE_DELETE_PARAMS = {k: v for k, v in COOKIE_PARAMS.items() if k != "key"}
 
 @router.post("/register", dependencies=[Depends(RateLimit("auth_register", limit=20, window=3600))])
 async def register_worker(data: WorkerRegistration, response: Response, db: AsyncSession = Depends(get_db)):
-    # Перевіряємо QR ДО створення запису: інакше невдала спроба лишала б
-    # у базі напівживого працівника з виданим табельним номером.
+    # Check the QR BEFORE creating the record: otherwise a failed attempt left a
+    # half-created worker in the database holding a payroll number.
     require_qr_session(data.session_id)
 
     worker = await process_registration(data, db)
@@ -82,18 +82,18 @@ async def check_session(
         worker_code: Optional[str] = Cookie(default=None),
         db: AsyncSession = Depends(get_db)
 ):
-    # Телефон відкрив сторінку за QR-посиланням. Позначаємо сесію як
-    # відскановану: далі людині може знадобитися кілька хвилин на заповнення
-    # реєстрації, і 120-секундного вікна показу коду на це не вистачить.
+    # The phone opened the page from the QR link. Mark the session as scanned: filling
+    # in the registration form can take someone a few minutes, and the 120-second
+    # window the code is displayed for is not enough for that.
     if session_id:
         manager.claim_session(session_id)
 
     if not worker_code:
         return {"status": "not_authorized"}
 
-    # М'яка перевірка: протермінований або підроблений cookie не має кидати 401.
-    # Інакше фронтенд назавжди показує екран помилки замість форми реєстрації,
-    # і вийти з цього стану можна лише ручним очищенням cookie у браузері.
+    # Soft check: an expired or forged cookie must not raise 401. Otherwise the frontend
+    # shows the error screen forever instead of the registration form, and the only way
+    # out is clearing the cookie by hand in the browser.
     target_code = verify_token_safe(worker_code)
 
     if not target_code:

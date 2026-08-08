@@ -1,5 +1,8 @@
 import { useState, useEffect } from 'react';
 
+import { ApiError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
+
 interface UseForemanLoginProps {
     onLogin: (code: string) => void;
 }
@@ -8,46 +11,49 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const [localCode, setLocalCode] = useState<string>('');
     const [pinCode, setPinCode] = useState<string>('');
     const [step, setStep] = useState<'INPUT' | 'WAITING'>('INPUT');
-    // Токен ЛИШЕ для опитування статусу. Підтвердити вхід ним не можна —
-    // для цього потрібен окремий секрет, який приходить у Telegram.
+    // A token for status polling ONLY. It cannot confirm a login -- that needs a
+    // separate secret, which arrives over Telegram.
     const [pollToken, setPollToken] = useState<string>('');
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
 
-    // Більше ніякого автологіну (isChecking прибрано).
-    // Планшет — це кіоск, тут кожен вхід має бути авторизованим!
+    // No more auto-login (isChecking has been removed).
+    // The tablet is a kiosk: every login here has to be authorised.
 
-    // Полінг статусу (очікування підтвердження з Telegram) залишається
+    // Status polling (waiting for confirmation from Telegram) stays
     useEffect(() => {
-        if (step === 'WAITING' && pollToken) {
-            const interval = setInterval(async () => {
-                try {
-                    const res = await fetch(`/api/v1/foreman/auth-status/${pollToken}`, { credentials: 'include' });
+        if (step !== 'WAITING' || !pollToken) return;
 
-                    if (res.status === 404) {
-                        // Сесія згоріла: минув час підтвердження або вхід
-                        // уже виконано. Далі опитувати немає сенсу.
-                        clearInterval(interval);
-                        setStep('INPUT');
-                        setPollToken('');
-                        setErrorMsg('Час підтвердження минув. Спробуйте ще раз.');
-                        return;
-                    }
+        let cancelled = false;
 
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (data.status === 'approved') {
-                            clearInterval(interval);
-                            onLogin(localCode);
-                        }
-                    }
-                } catch (e) {
-                    console.error('Помилка перевірки статусу:', e);
+        const interval = setInterval(async () => {
+            try {
+                const data = await foremanApi.getAuthStatus(pollToken);
+                if (!cancelled && data.status === 'approved') {
+                    clearInterval(interval);
+                    onLogin(localCode);
                 }
-            }, 2000);
-            return () => clearInterval(interval);
-        }
+            } catch (error) {
+                // A 404 means the session is burnt: either the confirmation window passed or
+                // the login already happened. There is no point polling further.
+                if (error instanceof ApiError && error.status === 404) {
+                    clearInterval(interval);
+                    if (cancelled) return;
+                    setStep('INPUT');
+                    setPollToken('');
+                    setErrorMsg('Час підтвердження минув. Спробуйте ще раз.');
+                    return;
+                }
+                // The network may have blinked -- that is no reason to abandon the wait.
+                console.error('Помилка перевірки статусу:', error);
+            }
+        }, 2000);
+
+        return () => {
+            cancelled = true;
+            clearInterval(interval);
+        };
     }, [step, pollToken, localCode, onLogin]);
 
     const handleCodeInput = (value: string) => {
@@ -63,29 +69,18 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const requestAuth = async () => {
         setIsLoading(true);
         try {
-            const payload = { foreman_code: localCode, pin_code: pinCode };
+            const data = await foremanApi.requestAuth(localCode, pinCode);
+            setPollToken(data.poll_token);
+            setStep('WAITING');
+        } catch (error) {
+            const errText = error instanceof Error && error.message
+                ? error.message
+                : 'Помилка авторизації';
+            setErrorMsg(errText);
 
-            const res = await fetch('/api/v1/foreman/request-auth', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify(payload)
-            });
-            const data = await res.json();
-
-            if (res.ok) {
-                setPollToken(data.poll_token);
-                setStep('WAITING');
-            } else {
-                const errText = data.detail || 'Помилка авторизації';
-                setErrorMsg(errText);
-
-                if (errText.includes("Telegram не прив'язано") || errText.includes("Telegram не привязан")) {
-                    setShowTgBinding(true);
-                }
+            if (errText.includes("Telegram не прив'язано") || errText.includes('Telegram не привязан')) {
+                setShowTgBinding(true);
             }
-        } catch (err) {
-            setErrorMsg('Помилка з\'єднання з сервером');
         } finally {
             setIsLoading(false);
         }

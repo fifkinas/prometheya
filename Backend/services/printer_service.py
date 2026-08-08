@@ -18,7 +18,7 @@ SERIAL_BATTERIES = "254607DA"
 PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
 PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
 
-# ... (функції get_printer_port_by_serial, generate_ezpl_command, generate_battery_ezpl_command залишаються без змін) ...
+# ... (get_printer_port_by_serial, generate_ezpl_command and generate_battery_ezpl_command are unchanged) ...
 def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
     if default_mock == "MOCK": return "MOCK"
     for i in range(10):
@@ -85,12 +85,12 @@ def send_to_hardware(device_path: str, data: bytes):
 
 async def _notify(websocket, payload: dict) -> None:
     """
-    Повідомити планшет про хід друку.
+    Tell the tablet how the print job is going.
 
-    Обірваний сокет тут не помилка: планшет міг перезавантажитися, а друк
-    усе одно має тривати. Але ловимо саме Exception, а не все підряд:
-    голий `except` перехоплював ще й CancelledError, ламаючи коректну
-    зупинку сервера, і робив це мовчки.
+    A dropped socket is not an error here: the tablet may have rebooted, and the
+    print must carry on regardless. But we catch Exception specifically rather than
+    everything: a bare `except` also swallowed CancelledError, breaking a clean
+    server shutdown, and did so silently.
     """
     if not websocket:
         return
@@ -117,21 +117,21 @@ async def _attempt_print(ezpl_bytes: bytes, target_serial: str, target_mock: str
             raise double_fault
 
 # ==========================================
-# ПОСТАНОВКА ЗАВДАНЬ У ЧЕРГУ (HTTP-шлях)
+# QUEUING JOBS (THE HTTP PATH)
 # ==========================================
-# Планшет ставить завдання напряму через WebSocket (api/routers/websocket.py),
-# а телефон і панель керівництва — через ці дві функції.
+# The tablet queues jobs directly over the WebSocket (api/routers/websocket.py);
+# the phone and the management panel go through these two functions.
 
 ALLOWED_PRINT_ROLES = {"welder", "solderer"}
 
 
 async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worker) -> str:
     """
-    Ставить у чергу друк етикеток для працівника й повертає його ім'я.
+    Queues label printing for a worker and returns their name.
 
-    За замовчуванням людина друкує собі. Якщо вказано target_worker_code —
-    друк іде для іншого працівника, і це дозволено лише керівництву:
-    інакше будь-який робітник міг би накрутити чужу статистику друку.
+    By default a person prints for themselves. If target_worker_code is given the
+    print goes to a different worker, and that is allowed to management only:
+    otherwise any worker could inflate someone else's print statistics.
     """
     if request.role not in ALLOWED_PRINT_ROLES:
         raise HTTPException(status_code=422, detail="Невідома роль для друку етикеток")
@@ -173,7 +173,7 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
 
 
 async def submit_battery_print_job(request) -> None:
-    """Ставить у чергу друк етикеток для батарей (окремий принтер)."""
+    """Queues label printing for batteries (a separate printer)."""
     await print_queue.put({
         "job_type": "batteries",
         "battery_type": request.battery_type,
@@ -183,7 +183,7 @@ async def submit_battery_print_job(request) -> None:
     logger.info(f"[ДРУК] Черга батарей {request.battery_type} — {request.amount} шт.")
 
 
-# 🔥 ПОВНІСТЮ АСИНХРОННИЙ ВОРКЕР
+# 🔥 FULLY ASYNCHRONOUS WORKER
 async def print_worker():
     logger.info(f"[СИСТЕМА] Воркер друку запущено.")
     while True:
@@ -207,14 +207,14 @@ async def print_worker():
                     await _notify(websocket, {"type": "print_success", "message": f"Готово: {final_text}"})
 
         except asyncio.CancelledError:
-            # Зупинка сервера — не помилка друку. Пробрасуємо далі, інакше
-            # воркер не завершиться і контейнер висітиме до примусового kill.
+            # A server shutdown is not a printing error. Re-raise it, or the worker never
+            # finishes and the container hangs until it is killed.
             raise
         except Exception as e:
-            # Повторних спроб тут навмисно НЕМАЄ: принтер міг встигнути
-            # видати частину етикеток, і повтор надрукував би дублікати
-            # з тими самими номерами. Аварію показуємо людині — вона
-            # вирішить, друкувати заново чи ні.
+            # There are deliberately NO retries here: the printer may already have
+            # produced some of the labels, and a retry would print duplicates
+            # carrying the same numbers. The failure is surfaced to a person, who
+            # decides whether to print again.
             logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({job_type}): {e}", exc_info=True)
             await _notify(websocket, {"type": "print_error", "message": "Системна помилка принтера."})
         finally:

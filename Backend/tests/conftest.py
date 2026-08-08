@@ -1,0 +1,136 @@
+# -*- coding: utf-8 -*-
+"""
+Shared fixtures.
+
+The rule this file exists to enforce: **a test may not leave anything behind in
+the database**. Checks used to be written as one-off scripts that created a
+shift and then deleted it themselves. That works right up until a test fails
+halfway -- after which the database keeps the debris, and the next run sees
+someone else's data and may pass or fail for reasons unrelated to the code.
+
+So every test runs inside an outer transaction that is rolled back afterwards.
+The application is free to call `db.commit()` inside a request -- thanks to
+join_transaction_mode="create_savepoint" that releases a SAVEPOINT rather than
+committing the outer transaction.
+"""
+import os
+import uuid
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+# JWT_SECRET_KEY is read when core.security is imported, and without it the
+# application deliberately refuses to start. In the container it comes from .env;
+# CI has neither a database nor secrets, so a test key is supplied -- it signs
+# nothing but tokens inside the tests.
+os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
+
+from database.config import engine, get_db  # noqa: E402
+from database.models import Worker  # noqa: E402
+from core.security import create_access_token  # noqa: E402
+from core.timeutils import today_kyiv  # noqa: E402
+from main import app  # noqa: E402
+
+
+@pytest_asyncio.fixture
+async def db() -> AsyncSession:
+    """A session inside a transaction that will be rolled back."""
+    connection = await engine.connect()
+    transaction = await connection.begin()
+    session = AsyncSession(
+        bind=connection,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    try:
+        yield session
+    finally:
+        await session.close()
+        await transaction.rollback()
+        await connection.close()
+
+
+@pytest_asyncio.fixture
+async def client(db: AsyncSession) -> AsyncClient:
+    """
+    An HTTP client to the application, sharing the test's transaction.
+
+    ASGITransport deliberately does not run the lifespan: otherwise every test
+    would start the nightly job scheduler and the print queue worker.
+    """
+    async def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+# --------------------------------------------------------------------------
+# Factories
+# --------------------------------------------------------------------------
+
+@pytest_asyncio.fixture
+def make_worker(db: AsyncSession):
+    """
+    Creates a worker with a unique payroll number.
+
+    tg_chat_id is set on management roles for a reason: get_current_user returns
+    403 for a manager with no Telegram link (the second factor), so without this
+    field every management test would fail on a 403 instead of testing anything.
+    """
+    async def _make(role: str = "worker", **kwargs) -> Worker:
+        suffix = uuid.uuid4().hex[:8]
+        management = role in ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
+        worker = Worker(
+            full_name=kwargs.pop("full_name", f"Тест {suffix}"),
+            unique_code=kwargs.pop("unique_code", f"T{suffix}"),
+            system_role=role,
+            specialization=kwargs.pop("specialization", "solderer"),
+            tg_chat_id=kwargs.pop("tg_chat_id", "1000000" if management else None),
+            **kwargs,
+        )
+        db.add(worker)
+        await db.flush()
+        return worker
+
+    return _make
+
+
+@pytest.fixture
+def auth_cookie():
+    """
+    The session cookie -- exactly what the backend sets after a login.
+
+    A header is returned rather than a cookies= parameter: per-request cookies are
+    deprecated in httpx, and they cannot be kept on the client either, because one
+    test acts as several different people.
+    """
+    def _headers(worker: Worker) -> dict:
+        token = create_access_token(
+            {"sub": worker.unique_code}, expires_delta=timedelta(minutes=30)
+        )
+        return {"Cookie": f"worker_code={token}"}
+    return _headers
+
+
+@pytest_asyncio.fixture
+def make_shift(db: AsyncSession):
+    from database.models import Shift
+
+    async def _make(foreman: Worker, status: str = "draft", date=None) -> Shift:
+        shift = Shift(foreman_id=foreman.id, date=date or today_kyiv(), status=status)
+        db.add(shift)
+        await db.flush()
+        return shift
+
+    return _make

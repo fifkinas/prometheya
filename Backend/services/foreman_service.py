@@ -22,21 +22,21 @@ from core.redis_client import redis_client
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Хто має право правити чужі зміни, а не лише власну.
+# Who is allowed to edit shifts other than their own.
 SHIFT_SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
 
-# Скільки живе запит на вхід. Було 3600 секунд — година на те, щоб натиснути
-# кнопку в Telegram, це надто широке вікно для незавершеної автентифікації.
+# How long a login request lives. It was 3600 seconds -- an hour to press a button
+# in Telegram is far too wide a window for an unfinished authentication.
 AUTH_SESSION_TTL = int(os.getenv("AUTH_SESSION_TTL", 300))
 
 
 async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -> Shift:
     """
-    Перевіряє, що користувач має право змінювати саме цю зміну.
+    Checks that the user is allowed to modify this particular shift.
 
-    Без цієї перевірки будь-який бригадир міг переписати табель чужої зміни:
-    id зміни — звичайне ціле число, а результат злиття табелів прямо впливає
-    на нарахування зарплати.
+    Without this check any foreman could rewrite another shift's timesheet: a shift
+    id is an ordinary integer, and the merged timesheet feeds payroll directly.
+    
     """
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
@@ -56,7 +56,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
 
 
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]:
-    # isnot(True), а не == False: NULL у is_hidden інакше ховає працівника геть.
+    # isnot(True) rather than == False: a NULL in is_hidden otherwise hides the worker entirely.
     stmt = select(Worker).where(Worker.is_hidden.isnot(True))
     management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
 
@@ -77,33 +77,33 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]
 
 async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSession, background_tasks) -> str:
     """
-    Перший крок входу керівництва: номер + пароль, далі підтвердження в Telegram.
+    First step of a management login: number plus password, then confirmation in Telegram.
 
-    Повертає poll_token — ідентифікатор, за яким планшет опитує статус.
-    Токен підтвердження (той, що йде в Telegram) — ІНШЕ значення й клієнту
-    не віддається. Раніше обидві ролі виконував один session_id з тіла
-    відповіді, тому зловмисник просто викликав /confirm-auth сам собі,
-    і другий фактор не існував як захист.
+    Returns poll_token -- the identifier the tablet polls the status with.
+    The confirmation token (the one that goes to Telegram) is a DIFFERENT value and
+    is never given to the client. Both roles used to be played by one session_id
+    from the response body, so an attacker simply called /confirm-auth on
+    themselves, and the second factor did not exist as a defence.
     """
     res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
     foreman = res.scalar_one_or_none()
 
     if not foreman:
         raise HTTPException(status_code=404, detail="Невірний номер")
-    # Раніше сюди пускало лише sub_admin і super_admin, тому директор, HR
-    # і керівник зміни не могли увійти взагалі — при тому, що права для них
-    # у системі описані.
+    # Only sub_admin and super_admin used to be let in here, so the director, HR and
+    # the shift supervisor could not sign in at all -- even though the system
+    # describes permissions for them.
     if foreman.system_role not in MANAGEMENT_ROLES:
         raise HTTPException(status_code=403, detail="Доступ заборонено. Тільки для керівництва.")
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
-    # 1. Перевірка блокування у Redis
+    # 1. Check the Redis lockout
     is_locked = await redis_client.get(f"lockout:{foreman.id}")
     if is_locked:
         raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!")
 
-    # 2. Rate Limits (Анти-спам)
+    # 2. Rate limits (anti-spam)
     rate_key = f"rate:{foreman.id}"
     attempts = await redis_client.incr(rate_key)
     if attempts == 1:
@@ -111,10 +111,10 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     elif attempts > 5:
         raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
 
-    # 3. Перевірка пароля.
-    # bcrypt із сіллю; застаріле значення pin_code (несолений SHA-256 або
-    # взагалі відкритий текст) приймається один раз і тут же переїжджає
-    # у password_hash — див. core/passwords.py.
+    # 3. Password check.
+    # Salted bcrypt; a legacy pin_code value (unsalted SHA-256 or outright
+    # plaintext) is accepted once and immediately moved into
+    # password_hash -- see core/passwords.py.
     if not await verify_and_upgrade_secret(db, foreman, pin_code):
         fails_key = f"fails:{foreman.id}"
         fails = await redis_client.incr(fails_key)
@@ -131,10 +131,10 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
 
     await redis_client.delete(f"fails:{foreman.id}")
 
-    # Два незалежні секрети замість одного:
-    #   poll_token    — у відповіді клієнту, тільки для опитування статусу;
-    #   confirm_token — тільки в особистому повідомленні Telegram.
-    # Володіння poll_token не дозволяє підтвердити вхід, а це і є суть 2FA.
+    # Two independent secrets instead of one:
+    #   poll_token    -- in the response to the client, for status polling only;
+    #   confirm_token -- only in the Telegram direct message.
+    # Holding poll_token does not let you confirm a login, and that is the whole point of 2FA.
     poll_token = secrets.token_urlsafe(32)
     confirm_token = secrets.token_urlsafe(32)
 
@@ -154,9 +154,9 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
     if session["status"] != "approved":
         return session["status"], None
 
-    # Сесія одноразова: cookie видається рівно один раз, після чого запит
-    # на вхід згоряє. Інакше той самий токен лишався б дійсним увесь TTL
-    # і давав повторний вхід без нового підтвердження в Telegram.
+    # The session is single-use: the cookie is issued exactly once, after which the
+    # login request is burnt. Otherwise the same token would stay valid for its whole
+    # TTL and allow a repeat login with no fresh Telegram confirmation.
     await redis_client.delete(f"auth_session:{poll_token}")
 
     res = await db.execute(select(Worker).where(Worker.id == session["foreman_id"]))
@@ -167,12 +167,12 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
     return "approved", worker
 
 async def confirm_session(confirm_token: str):
-    """Підтвердження з Telegram. Приймає токен, який існує лише в тому чаті."""
+    """Confirmation from Telegram. Takes the token that exists only in that chat."""
     poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
     if not poll_token:
         raise HTTPException(status_code=404, detail="Запит не знайдено або час підтвердження минув")
 
-    # Посилання одноразове: повторний перехід за ним нічого не підтвердить.
+    # The link is single-use: following it a second time confirms nothing.
     await redis_client.delete(f"auth_confirm:{confirm_token}")
 
     data = await redis_client.get(f"auth_session:{poll_token}")
@@ -182,7 +182,7 @@ async def confirm_session(confirm_token: str):
     session = json.loads(data)
     session["status"] = "approved"
 
-    # Строк життя не подовжуємо: підтвердження має вкластися у вихідне вікно.
+    # The lifetime is not extended: confirmation has to fit in the original window.
     ttl = await redis_client.ttl(f"auth_session:{poll_token}")
     await redis_client.setex(f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session))
     return True
@@ -269,8 +269,8 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     res_f = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
     foreman = res_f.scalar_one_or_none()
 
-    # Раніше foreman.id читався до перевірки на None (нижче у гілці if) —
-    # якщо бригадира видалили, закриття зміни падало з AttributeError.
+    # foreman.id used to be read before the None check (in the if branch below) --
+    # if the foreman had been deleted, closing the shift died with an AttributeError.
     if not foreman:
         logger.warning(f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено")
         return
@@ -308,8 +308,12 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
         "status": "success",
         "foreman_name": foreman.full_name if foreman else "Невідомо",
         "submitted_at": shift.submitted_at.isoformat() if shift.submitted_at else None,
+        # Row ids travel with the payload so the frontend can key its lists on
+        # something stable. Keyed by array index, React reused the wrong card
+        # whenever a row was inserted above an existing one.
         "attendances": [
             {
+                "id": a.id,
                 "worker_name": worker_map.get(a.worker_id, {}).get("name", "Невідомо"),
                 "role": worker_map.get(a.worker_id, {}).get("role", ""), "is_present": a.is_present,
                 "hours": a.hours, "minutes": getattr(a, "minutes", 0), "absence_reason": getattr(a, "absence_reason", None)
@@ -317,6 +321,7 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
         ],
         "work_logs": [
             {
+                "id": wl.id,
                 "worker_name": worker_map.get(wl.worker_id, {}).get("name", "Невідомо"),
                 "battery_name": getattr(wl, "battery_name", "Невідомо"),
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
@@ -341,9 +346,9 @@ async def process_complaint(shift_id: int, worker_code: str, text: str, db: Asyn
     background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
 
 async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker):
-    # Бригадир — це той, хто авторизований, а не той, кого вказали в тілі запиту.
-    # payload.foreman_code лишається у схемі заради сумісності зі старими
-    # чернетками в IndexedDB на планшетах, але більше ні на що не впливає.
+    # The foreman is whoever is authenticated, not whoever the request body names.
+    # payload.foreman_code stays in the schema for compatibility with old drafts
+    # in IndexedDB on the tablets, but no longer affects anything.
     foreman = current_user
 
     res_s = await db.execute(select(Shift).where(Shift.date == payload.shift_date, Shift.foreman_id == foreman.id))
@@ -374,8 +379,8 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
     for old_log in res_wl.scalars().all():
         await db.delete(old_log)
 
-    # task_type приходить енумом (WorkLogItem успадковує WorkLogCreate) —
-    # зберігаємо .value, щоб у колонці був той самий формат, що й у роутері.
+    # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
+    # store .value so the column holds the same format as it does in the router.
     new_logs = [WorkLog(shift_id=shift.id, worker_id=w.worker_id, battery_name=getattr(w, "battery_name", "Невідомо"),
                         order_id=getattr(w, "order_id", None),
                         task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,

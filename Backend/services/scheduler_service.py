@@ -27,16 +27,22 @@ BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
 
-# Окрема тека для дампів бази. Раніше вони лягали поруч зі щоденним звітом
-# явки, тобто кожен, з ким поділилися текою звітів (бухгалтер, керівник),
-# отримував і повний дамп: ПІБ, телефони, пошти, tg_chat_id, хеші паролів
-# і ставки зарплат усіх працівників.
-# Якщо змінну не задано — лишається стара поведінка, щоб бекап не зник зовсім.
+# A separate folder for database dumps. They used to land next to the daily
+# attendance report, which meant everyone the reports folder was shared with
+# (the bookkeeper, a manager) also received the full dump: names, phones, emails,
+# tg_chat_id, password hashes and every worker's hourly rate.
+# If the variable is unset the old behaviour remains, so the backup does not vanish entirely.
 GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_ID
 
-# Скільки днів тримаємо нічні копії й скільки лишаємо завжди.
+# How many days the nightly copies are kept, and how many always survive.
 BACKUP_KEEP_DAYS = int(os.getenv("BACKUP_KEEP_DAYS", 30))
 BACKUP_KEEP_MINIMUM = int(os.getenv("BACKUP_KEEP_MINIMUM", 7))
+
+# Passphrase for the nightly dump. Deliberately has no default: without it the
+# backup job refuses to run rather than shipping the personnel file in the
+# clear. Removing the public 'anyone' share left the Drive folder ACL as the
+# only protection, and an ACL is one mis-click wide.
+BACKUP_ENCRYPTION_KEY = os.getenv("BACKUP_ENCRYPTION_KEY")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
@@ -58,9 +64,9 @@ async def _notify_foremen(chat_ids: set, text: str, document: Optional[tuple] = 
             except Exception as e:
                 logger.error(f"[TG ERROR] Помилка відправки Telegram ({chat_id}): {e}")
 
-# 🔥 ТІЛЬКИ ОДНЕ НАГАДУВАННЯ (17:30) ТИМ, У КОГО ЧЕРНЕТКА
+# 🔥 ONE REMINDER ONLY (17:30), TO WHOEVER HAS A DRAFT
 async def draft_reminder_to_foremen():
-    """17:30 - Нагадування ТІЛЬКИ для тих, у кого є активна чернетка (draft)"""
+    """17:30 -- a reminder ONLY for those with an active draft"""
     async with AsyncSessionLocal() as db:
         try:
             target_date = today_kyiv()
@@ -69,7 +75,7 @@ async def draft_reminder_to_foremen():
             draft_shifts = res_shifts.scalars().all()
 
             if not draft_shifts:
-                return # Нікого не турбуємо, якщо чернеток немає
+                return # Nobody is disturbed if there are no drafts
 
             foreman_ids = [s.foreman_id for s in draft_shifts]
 
@@ -87,7 +93,7 @@ async def draft_reminder_to_foremen():
             logger.error(f"[ПЛАНУВАЛЬНИК] Помилка у draft_reminder: {e}")
 
 async def check_and_spam_conflicts():
-    """Детектор розбіжностей. Працює жорстко з 17:00 до 18:00."""
+    """Discrepancy detector. Runs strictly between 17:00 and 18:00."""
     now = datetime.now(KYIV_TZ)
     if now.hour != 17:
         return
@@ -186,7 +192,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             shift_ids = [s.id for s in closed_shifts]
             res_att = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
             attendances = res_att.all()
-            # as_aware: наївний datetime.min поруч з timestamptz валив сортування нижче.
+            # as_aware: a naive datetime.min next to a timestamptz crashed the sort below.
             shift_time_map = {s.id: as_aware(s.submitted_at) for s in closed_shifts}
 
             worker_attendances = {}
@@ -198,8 +204,8 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "hours": att.hours,
                     "minutes": getattr(att, "minutes", 0),
                     "absence_reason": getattr(att, "absence_reason", None),
-                    # EPOCH, а не datetime.min: значення нижче сортуються поруч
-                    # з timestamptz, і наївна межа валила sorted() з TypeError.
+                    # EPOCH rather than datetime.min: the values below are sorted alongside
+                    # timestamptz, and a naive bound crashed sorted() with a TypeError.
                     "submitted_at": shift_time_map.get(att.shift_id, EPOCH)
                 })
 
@@ -238,12 +244,12 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
                 consolidated_att[wid] = {"Працівник": w_data["Працівник"], "Спеціалізація": w_data["Спеціалізація"], "worker_obj": w_data["worker_obj"], "is_present": final_is_present, "hours": final_hours, "minutes": final_minutes, "absence_reason": final_absence_reason}
 
-            # Обидва з'єднання — зовнішні.
-            # ProductionOrder: order_id здебільшого порожній, і внутрішнє
-            # з'єднання викидало весь виробіток зі щоденного звіту.
-            # Worker: працівників видаляють назавжди, а виробіток лишається.
-            # Внутрішнє з'єднання мовчки ховало вироблене звільненими людьми —
-            # добовий підсумок цеху виходив заниженим без жодної помилки.
+            # Both joins are outer joins.
+            # ProductionOrder: order_id is mostly empty, and an inner join
+            # threw all output out of the daily report.
+            # Worker: workers are deleted permanently while their output remains.
+            # An inner join silently hid what people who had left had produced --
+            # the shop's daily total came out understated with no error at all.
             res_logs = await db.execute(
                 select(WorkLog, Worker, ProductionOrder)
                 .outerjoin(Worker, WorkLog.worker_id == Worker.id)
@@ -286,10 +292,10 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                     "Відпрацьований час": time_str
                 })
 
-            # to_thread: pandas і xlsxwriter — синхронні й повністю займають потік.
-            # Виклик просто з async-функції зупиняв увесь event loop о 17:40 —
-            # рівно тоді, коли бригадири здають зміни, а планшети друкують
-            # етикетки. Сервер на кілька секунд переставав відповідати всім.
+            # to_thread: pandas and xlsxwriter are synchronous and occupy the thread fully.
+            # Calling them straight from an async function stopped the entire event loop at
+            # 17:40 -- exactly when foremen submit shifts and the tablets are printing
+            # labels. The server stopped answering anyone for several seconds.
             output_buffer = await asyncio.to_thread(
                 generate_shift_report_buffer, att_data, log_data, target_date
             )
@@ -342,9 +348,9 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 await _notify_foremen(chat_ids, f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}", document=(file_name, output_buffer.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
 
         except Exception as e:
-            # Пробрасуємо далі: зверху стоїть job_guard, який доповість
-            # про збій у Telegram. Раніше помилка тут і закінчувалася —
-            # рядком у файлі логів, якого ніхто не читає.
+            # Re-raise: job_guard sits above and reports the failure to Telegram.
+            # The error used to end right here -- as a line in a log file
+            # that nobody reads.
             logger.error(f"[ЕКСПОРТ] Помилка злиття за {target_date}: {e}", exc_info=True)
             raise
 
@@ -365,7 +371,7 @@ async def catch_up_missed_exports():
         try:
             await execute_export_for_date(d, is_catchup=True)
         except Exception as e:
-            # Один зіпсований день не має зупиняти надолуження решти.
+            # One broken day must not stop the catch-up for the rest.
             logger.error(f"[НАДОЛУЖЕННЯ] Дата {d} не експортувалася: {e}", exc_info=True)
             report(e, job="catch_up_missed_exports", target_date=d)
             failed.append(d)
@@ -375,11 +381,11 @@ async def catch_up_missed_exports():
 
 async def cleanup_old_shifts():
     """
-    Прибирає зміни, старші за 60 днів.
+    Removes shifts older than 60 days.
 
-    Спершу видаляємо дочірні записи вручну: у WorkLog.shift_id немає ondelete,
-    тому пряме видалення Shift падало з ForeignKeyViolation щоночі, а помилка
-    лише потрапляла в лог.
+    Child rows are deleted by hand first: WorkLog.shift_id has no ondelete, so
+    deleting a Shift directly died with a ForeignKeyViolation every night, and the
+    error only reached the log.
     """
     async with AsyncSessionLocal() as db:
         try:
@@ -400,7 +406,7 @@ async def cleanup_old_shifts():
             logger.error(f"[ОЧИЩЕННЯ] Помилка видалення старих змін: {e}")
 
 async def analyze_stock_and_predict():
-    """🤖 AI-Аналітика: Рахує, на скільки днів вистачить матеріалів, і попереджає Директора."""
+    """🤖 AI analytics: works out how many days the materials will last and warns the director."""
     from database.models import Material, MaterialTransaction
     from sqlalchemy import func
 
@@ -413,9 +419,9 @@ async def analyze_stock_and_predict():
             alerts = []
             seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
 
-            # Одна агрегація на всі матеріали замість запиту на кожен.
-            # Раніше це був класичний N+1: на складі з 40 позицій — 41 запит
-            # до бази щоранку, і кожен читав material_transactions без індексу.
+            # One aggregate for all materials instead of a query per material.
+            # This used to be a textbook N+1: a warehouse of 40 items meant 41 queries every
+            # morning, each of them reading material_transactions with no index.
             res_usage = await db.execute(
                 select(
                     MaterialTransaction.material_id,
@@ -457,7 +463,7 @@ async def analyze_stock_and_predict():
             logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
 
 async def auto_backup_database():
-    """Автоматичний бекап PostgreSQL о 04:00"""
+    """Automatic PostgreSQL backup at 04:00"""
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
     try:
         db_url = os.getenv("DATABASE_URL")
@@ -465,14 +471,25 @@ async def auto_backup_database():
             logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
             return
 
-        date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
-        file_name = f"prometheya_db_backup_{date_str}.sql"
-        dump_path = f"/tmp/{file_name}"
+        # Checked before pg_dump runs, not after: there is no point spending
+        # minutes dumping a database we have already decided not to upload.
+        if not BACKUP_ENCRYPTION_KEY:
+            raise RuntimeError(
+                "BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп "
+                "з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive "
+                "у відкритому вигляді."
+            )
 
-        # pg_dump не розуміє схему SQLAlchemy (postgresql+psycopg://) — саме через
-        # це нічний бекап падав щоночі, а помилка лише писалася в лог.
-        # Пароль передаємо через PGPASSWORD, а не в рядку команди: аргументи
-        # процесу видно будь-кому, хто виконає ps у тому ж контейнері.
+        date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
+        base_name = f"prometheya_db_backup_{date_str}.sql"
+        file_name = f"{base_name}.enc"
+        dump_path = f"/tmp/{base_name}"
+        enc_path = f"/tmp/{file_name}"
+
+        # pg_dump does not understand the SQLAlchemy scheme (postgresql+psycopg://) --
+        # which is exactly why the nightly backup failed every night, with the error only
+        # written to the log. The password goes through PGPASSWORD, not the command line:
+        # process arguments are visible to anyone who runs ps in the same container.
         parsed = urlparse(db_url.replace("+psycopg", "").replace("+asyncpg", ""))
         dump_env = {**os.environ}
         if parsed.password:
@@ -492,29 +509,50 @@ async def auto_backup_database():
         _, stderr = await process.communicate()
 
         if process.returncode != 0:
-            # Раніше тут був тихий return: бекап не вийшов, а керівництво
-            # не отримувало нічого. Мовчання ставало невідрізнюваним від успіху.
+            # There used to be a quiet return here: the backup failed and management received
+            # nothing. Silence became indistinguishable from success.
             raise RuntimeError(f"pg_dump завершився з кодом {process.returncode}: {stderr.decode()[:400]}")
 
-        # Порожній або підозріло малий дамп гірший за його відсутність:
-        # він виглядає як бекап, але нічого не відновить.
+        # An empty or suspiciously small dump is worse than none:
+        # it looks like a backup but will restore nothing.
         dump_size = os.path.getsize(dump_path) if os.path.exists(dump_path) else 0
         if dump_size < 1024:
             raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним.")
 
-        with open(dump_path, 'rb') as f:
-            file_buffer = io.BytesIO(f.read())
-
+        from core.backup_crypto import encrypt_file
         from services.gdrive_service import upload_backup_to_drive, prune_old_backups
-        link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_BACKUP_FOLDER_ID)
 
-        if os.path.exists(dump_path):
+        try:
+            # AES-256-GCM, key derived from the passphrase with scrypt. Runs in a
+            # worker thread: it is CPU-bound file I/O, and blocking the event loop
+            # here would stall every request for the length of the backup.
+            enc_size = await asyncio.to_thread(
+                encrypt_file, dump_path, enc_path, BACKUP_ENCRYPTION_KEY
+            )
+            logger.info(
+                f"[BACKUP] Дамп зашифровано: {dump_size} Б -> {enc_size} Б ({file_name})"
+            )
+
+            # The plaintext dump dies here, before anything leaves the process --
+            # not in a cleanup step that an upload failure could skip.
             os.remove(dump_path)
+
+            # Streamed straight from disk instead of io.BytesIO(f.read()): the
+            # dump only grows, and there is no reason to hold a second copy of it
+            # in the container's memory while Google is uploading the first.
+            with open(enc_path, 'rb') as f:
+                link = await asyncio.to_thread(
+                    upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
+                )
+        finally:
+            for path in (dump_path, enc_path):
+                if os.path.exists(path):
+                    os.remove(path)
 
         if not link:
             raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
 
-        # Прибираємо старі копії лише після успішного завантаження нової.
+        # Old copies are pruned only after the new one has uploaded successfully.
         removed = await asyncio.to_thread(
             prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
         )
@@ -527,8 +565,8 @@ async def auto_backup_database():
             size_mb = dump_size / (1024 * 1024)
             msg = (
                 f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
-                f"База даних збережена ({size_mb:.1f} МБ).\n"
-                f"🔗 <a href='{link}'>Завантажити дамп (.sql)</a>"
+                f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
+                f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
             )
             if removed:
                 msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
@@ -536,13 +574,13 @@ async def auto_backup_database():
             await _notify_foremen(chat_ids, msg)
 
     except Exception as e:
-        # Мовчазний провал бекапу — найгірший зі сценаріїв: про відсутність
-        # копій дізнаються рівно тоді, коли вони знадобляться.
+        # A silent backup failure is the worst case of all: the absence of copies is
+        # discovered at exactly the moment they are needed.
         logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}", exc_info=True)
         raise
 
 async def weekly_defect_report():
-    """Аналітика браку: відправляється щоп'ятниці о 18:30"""
+    """Defect analytics: sent every Friday at 18:30"""
     logger.info("[АНАЛІТИКА] Запуск щотижневого аналізу браку...")
     async with AsyncSessionLocal() as db:
         try:
@@ -588,7 +626,7 @@ async def weekly_defect_report():
             logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}")
 
 async def _alert_admins_job_failed(job_name: str, error: Exception):
-    """Повідомити керівництво, що нічна задача не відпрацювала."""
+    """Tell management that a nightly job did not run."""
     try:
         async with AsyncSessionLocal() as db:
             res = await db.execute(
@@ -614,12 +652,12 @@ async def _alert_admins_job_failed(job_name: str, error: Exception):
 
 def job_guard(job_name: str):
     """
-    Обгортка для задач планувальника.
+    Wrapper for scheduler jobs.
 
-    Раніше кожна нічна задача ловила виняток і писала рядок у файл логів
-    усередині контейнера. Провал експорту о 17:40 чи бекапу о 04:00 виглядав
-    точно так само, як успіх, — про поламану ніч дізнавалися через дні,
-    коли не сходився звіт. Тепер про це одразу знають у Telegram.
+    Every nightly job used to catch its exception and write a line to a log file
+    inside the container. A failure of the 17:40 export or the 04:00 backup looked
+    exactly like success -- a broken night was found days later, when a report did
+    not add up. Now it shows up in Telegram immediately.
     """
     def decorator(fn):
         @functools.wraps(fn)
@@ -637,8 +675,8 @@ def job_guard(job_name: str):
 
 
 def start_scheduler():
-    # Кожну задачу загортаємо: будь-який виняток, що прослизнув повз
-    # внутрішні обробники, доїде до Telegram і Sentry, а не загубиться.
+    # Every job gets wrapped: any exception that slipped past the inner handlers
+    # reaches Telegram and Sentry instead of being lost.
     scheduler.add_job(job_guard("Нагадування про чернетки")(draft_reminder_to_foremen), CronTrigger(hour=17, minute=30))
     scheduler.add_job(job_guard("Детектор конфліктів")(check_and_spam_conflicts), CronTrigger(minute="*/10"))
     scheduler.add_job(job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40))
@@ -646,9 +684,9 @@ def start_scheduler():
     scheduler.add_job(job_guard("Надолуження пропущених експортів")(catch_up_missed_exports), trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
     scheduler.add_job(job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45))
     scheduler.add_job(job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0))
-    # Друга копія — одразу після вечірнього експорту, коли дані за день уже
-    # повні. З однією нічною копією збій о 17:00 коштував би цілої зміни:
-    # явка й виробіток усього цеху, тобто зарплата за день.
+    # A second copy, taken right after the evening export when the day's data is
+    # complete. With only one nightly copy, a failure at 17:00 would cost a whole
+    # shift: attendance and output for the entire shop, i.e. a day's pay.
     scheduler.add_job(job_guard("Резервна копія БД після зміни")(auto_backup_database), CronTrigger(hour=18, minute=10))
     scheduler.add_job(job_guard("Щотижневий звіт по браку")(weekly_defect_report), CronTrigger(day_of_week='fri', hour=18, minute=30))
 

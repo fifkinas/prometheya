@@ -4,7 +4,7 @@ interface WarehouseState {
     searchQuery: string;
     setSearchQuery: (query: string) => void;
 
-    // Управление модальным окном транзакций
+    // Controls the transaction modal
     isModalOpen: boolean;
     selectedMaterialId: number | null;
     selectedMaterialName: string;

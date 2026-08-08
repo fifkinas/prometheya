@@ -1,10 +1,10 @@
 """
-Єдина точка роботи з часом.
+The single place time is dealt with.
 
-Контейнер живе в TZ=Europe/Kyiv, а колонки в базі мають тип timestamptz.
-Через це наївний datetime.now() у порівняннях із timestamptz зсував вікна
-вибірки на 2-3 години, а datetime.min поруч з aware-значенням валив sorted()
-з TypeError. Усі нові розрахунки часу мають іти через ці функції.
+The container runs in TZ=Europe/Kyiv, and the database columns are timestamptz.
+Because of that, a naive datetime.now() compared against timestamptz shifted
+query windows by 2-3 hours, and datetime.min next to an aware value crashed
+sorted() with a TypeError. All new time arithmetic must go through these.
 """
 
 from datetime import datetime, date, timedelta
@@ -12,33 +12,33 @@ from zoneinfo import ZoneInfo
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Aware-межа для сортування записів без часу подання.
+# An aware floor for sorting rows that have no submission time.
 EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
 
 def now_kyiv() -> datetime:
-    """Поточний момент із часовим поясом заводу."""
+    """The current moment in the plant's timezone."""
     return datetime.now(KYIV_TZ)
 
 
 def today_kyiv() -> date:
-    """Сьогоднішня дата за київським часом (а не за часом процесу)."""
+    """Today's date in Kyiv time (not in the process's time)."""
     return datetime.now(KYIV_TZ).date()
 
 
 def start_of_day_kyiv(day: date | None = None) -> datetime:
-    """Опівніч указаної доби як aware-значення — придатне для порівняння з timestamptz."""
+    """Midnight of the given day as an aware value -- comparable with timestamptz."""
     target = day or today_kyiv()
     return datetime(target.year, target.month, target.day, tzinfo=KYIV_TZ)
 
 
 def days_ago_start(days: int) -> datetime:
-    """Опівніч доби, що була N днів тому."""
+    """Midnight of the day N days ago."""
     return start_of_day_kyiv(today_kyiv() - timedelta(days=days))
 
 
 def to_kyiv(dt: datetime | None) -> datetime | None:
-    """Переводить значення з бази в київський час; наївне вважає UTC."""
+    """Converts a value from the database to Kyiv time; a naive value is treated as UTC."""
     if not dt:
         return None
     if dt.tzinfo is None:
@@ -47,24 +47,24 @@ def to_kyiv(dt: datetime | None) -> datetime | None:
 
 
 def as_aware(dt: datetime | None) -> datetime:
-    """Значення для сортування: None перетворюється на найранішу можливу мітку."""
+    """A sort key: None becomes the earliest possible timestamp."""
     return to_kyiv(dt) or EPOCH
 
 
 def content_disposition(filename: str) -> dict[str, str]:
     """
-    Заголовок вивантаження файлу з українською назвою.
+    Content-Disposition header for a file with a Ukrainian name.
 
-    HTTP-заголовки кодуються latin-1, тому кирилиця в filename валила відповідь
-    з UnicodeEncodeError (звіти взагалі не вивантажувалися). За RFC 5987 віддаємо
-    ASCII-запасний варіант плюс filename* у відсотковому кодуванні UTF-8.
+    HTTP headers are latin-1, so Cyrillic in filename killed the response with a
+    UnicodeEncodeError (reports would not download at all). Per RFC 5987 we send an
+    ASCII fallback plus filename* percent-encoded as UTF-8.
     """
     import re
     from urllib.parse import quote
 
     stripped = filename.encode("ascii", "ignore").decode("ascii")
-    # Якщо після відкидання кирилиці не лишилось нічого змістовного
-    # (напр. «Звіт_2026-08-06.xlsx» -> «__2026-08-06.xlsx»), беремо родову назву.
+    # If nothing meaningful survives dropping the Cyrillic
+    # (e.g. "Звіт_2026-08-06.xlsx" -> "__2026-08-06.xlsx"), fall back to a generic name.
     if not re.search(r"[A-Za-z0-9]", stripped.rsplit(".", 1)[0]):
         suffix = filename.rsplit(".", 1)[-1] if "." in filename else "xlsx"
         stripped = f"report.{suffix}"

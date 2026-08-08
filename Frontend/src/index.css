@@ -51,6 +51,11 @@
   /* Стани */
   --color-success: var(--p-success);
   --color-danger: var(--p-danger);
+  /* Filled red surface carrying white text. Separate from --color-danger,
+     which is tuned for red TEXT on a dark background and is too light to sit
+     under white: bg-danger + text-white measured 3.76 against the 4.5 that
+     14px text needs, on the foreman's presence filter. */
+  --color-danger-solid: var(--p-danger-solid);
   --color-warning: var(--p-warning);
   --color-info: var(--p-info);
 
@@ -86,6 +91,7 @@
 
   --p-success: #10b981;
   --p-danger: #ef4444;
+  --p-danger-solid: #dc2626;  /* white text: 4.83 */
   --p-warning: #f59e0b;
   --p-info: #3b82f6;
 
@@ -120,6 +126,8 @@
 
   --p-success: #059669;
   --p-danger: #dc2626;
+  --p-danger-solid: #b91c1c;  /* white text: 7.0 — darker still, because the
+                                 surface behind it here is white */
   --p-warning: #d97706;
   --p-info: #2563eb;
 
@@ -145,7 +153,23 @@
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Сірий прямокутник під пальцем на планшеті виглядає як збій. */
+    -webkit-tap-highlight-color: transparent;
+    /* Смуга прокрутки завжди на місці: інакше вміст стрибає вбік щоразу,
+       коли сторінка стає трохи довшою за екран. */
+    overflow-y: scroll;
+    overflow-x: hidden;
   }
+
+  /* Перенесено з видаленого TabletApp.scss — там ці правила були
+     глобальними разом із блоком :root, який ламав світлу тему. */
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--p-canvas); }
+  ::-webkit-scrollbar-thumb {
+    background: var(--p-line-strong);
+    border-radius: 10px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--p-accent); }
 
   /* Плавний перехід при перемиканні теми — але лише для кольорів,
      інакше «попливе» кожна анімація в застосунку. */
@@ -188,10 +212,9 @@
    УТИЛІТИ
    ========================================= */
 @layer utilities {
-  .modal-overlay {
-    @apply fixed inset-0 z-[999999] flex items-center justify-center p-5 backdrop-blur-sm;
-    background-color: var(--p-overlay);
-  }
+  /* .modal-overlay тут більше немає: підкладка живе в components/ui/Modal.tsx.
+     Клас був оголошений і тут, і в DirectorDashboard.scss (з !important),
+     через що вигляд вікна залежав від того, з якого екрана його відкрили. */
 
   .full-screen-loader {
     @apply flex min-h-screen flex-col items-center justify-center bg-canvas;
@@ -199,6 +222,17 @@
 
   .loader-spinner {
     @apply mb-5 animate-spin text-6xl;
+  }
+
+  /* Використовується у 5 місцях (списки змін, фільтри, історія виробітку)
+     і приходило з плагіна, якого в проєкті немає — смуга прокрутки
+     лишалася видимою всупереч задуму. */
+  .scrollbar-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -219,8 +253,34 @@
   animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Використовувався у 7 місцях і не був визначений ніде —
-   ті компоненти просто з'являлися без анімації. */
+/* Was used in 7 places and defined in none of them — those components simply
+   appeared with no animation at all. */
 .animate-fade-in-up {
   animation: fadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Page-level entry: slides, but never starts transparent.
+ *
+ * fadeUp begins at opacity 0, and Chrome runs opacity animations on the
+ * compositor — content that is fully transparent at its first paint produces no
+ * paint event, so First Contentful Paint never fires at all. On /tablet and
+ * /foreman-confirm every pixel lives inside one of these wrappers, and
+ * Lighthouse scored both routes 0 with NO_FCP while the other seven scored
+ * 89-90. Verified by disabling the animation: the same page went to 90/97.
+ *
+ * The point is not the score. Those wrappers held the entire screen blank for
+ * the first 350-500 ms, which on a wall-mounted kiosk is a black panel on every
+ * reset, and no real-user monitoring could measure it because the browser was
+ * not reporting a paint either. Sliding without fading shows the text on the
+ * first frame and keeps the movement.
+ *
+ * Overlays keep .animate-fade-in-up: a modal or toast fading in over content
+ * that is already painted is exactly right, and it does not gate first paint. */
+@keyframes rise {
+  0% { transform: translateY(20px); }
+  100% { transform: translateY(0); }
+}
+
+.animate-rise {
+  animation: rise 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

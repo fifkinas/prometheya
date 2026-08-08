@@ -35,6 +35,17 @@ Rule of thumb: **if a worker, foreman, or director can see it, it is Ukrainian. 
 
 Log messages are for developers, so English — but keep them greppable against the Ukrainian UI they describe.
 
+**CI enforces this for comments.** `python3 scripts/check_comment_language.py` fails the build on a comment or docstring containing Cyrillic, and runs in `quality-control` before the tests. Until it existed this section was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed.
+
+Ukrainian **in quotes** is allowed and encouraged: naming the string a worker actually sees is the clearest way to describe it. Text inside `'…'`, `"…"`, `` `…` `` or `«…»` is exempt, so both of these pass:
+
+```python
+# Fallback for a plain "Ні"
+# A single shared string put "Оберіть посаду" under the name field.
+```
+
+The checker only ever looks at comments. String literals are the UI and are supposed to be Ukrainian — it never reads them.
+
 ## Commands
 
 All paths below are relative to the repo root (the directory holding `docker-compose.yml`).
@@ -51,18 +62,43 @@ npm install
 npm run dev
 npm run build                # tsc -b && vite build — build fails on type errors
 npm run lint
+npm test                     # vitest run
+npm test -- Modal            # a single file / pattern
+npm run test:watch
 
 # Backend — run from inside Backend/ so `from core...`, `from api...` resolve
 cd Backend
 uvicorn main:app --reload --port 8000
 python auth_bot.py           # Telegram bot, separate process
 
+# Backend tests — need db + redis up (they use the real schema)
+pip install -r requirements-dev.txt
+python -m pytest                       # everything
+python -m pytest tests/test_daily_export.py -q
+python -m pytest -k "ownership"        # by name
+docker compose exec -T backend python -m pytest -q   # inside the container
+
 # Migrations (from Backend/, DATABASE_URL must be set)
 alembic revision --autogenerate -m "message"
 alembic upgrade head
 ```
 
-There is no test suite, no pytest config, and no CI. Verify changes by running the stack.
+### Type-checking
+
+Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution
+file (`"files": []` plus `references`), so `tsc --noEmit` compiles **zero files**
+and exits 0. CI carried that mistake for months: the "strict type check" gate
+that `deploy` depended on could never fail. There are three referenced projects —
+`tsconfig.app.json` (the app), `tsconfig.node.json` (build configs),
+`tsconfig.test.json` (tests, the only one with node types).
+
+### CI
+
+`.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
+`quality-control` (tsc -b, eslint with `--max-warnings=5`, vitest, production
+build) and `backend-tests` (postgres + redis service containers, `alembic upgrade
+head` from empty, pytest). The warning ceiling is deliberate: five known
+`exhaustive-deps` warnings on mount-only effects are pinned so a sixth fails.
 
 Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
 
@@ -147,6 +183,15 @@ Every job is wrapped in `job_guard("name")` at registration: an escaping excepti
 
 Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unless `SENTRY_DSN` / `VITE_SENTRY_DSN` is set; both scrub cookies and headers so the `worker_code` session token never leaves the plant.
 
+### Database backups are encrypted
+
+The 04:00 job uploads `prometheya_db_backup_<date>.sql.enc`, not `.sql`. The dump is the entire personnel file — names, phones, emails, PIN hashes, `tg_chat_id`, hourly rates — so `core/backup_crypto.py` seals it with AES-256-GCM (key from `BACKUP_ENCRYPTION_KEY` via scrypt) before a byte leaves the process, and the plaintext `/tmp` dump is deleted immediately after, not in a cleanup step an upload failure could skip.
+
+- **`BACKUP_ENCRYPTION_KEY` has no default and the job refuses to run without it.** That is deliberate: the alternative is silently shipping the file in the clear. `deploy.yml` checks it alongside `JWT_SECRET_KEY`, so a missing secret fails the deploy instead of the 04:00 job.
+- **Restore:** `python -m core.backup_crypto decrypt backup.sql.enc backup.sql`, with `BACKUP_ENCRYPTION_KEY` set. Verified against a real `pg_dump`: byte-identical round trip, 52 bytes of overhead.
+- **Store the passphrase somewhere other than the Drive account holding the backups.** Losing it loses every copy — there is no recovery path, by design.
+- The format is chunked and each chunk authenticates its own index plus an end-of-file flag, so a truncated or reordered file fails to open rather than restoring as a plausible partial database. `tests/test_backup_crypto.py` proves that.
+
 ### Warehouse
 
 `BatterySpec` maps a battery name to material quantities. Stock is auto-deducted **only** in `foreman_service.process_offline_sync` (`POST /api/v1/foreman/sync-shift`). Closing a shift via `POST /shift/{id}/close` does not touch stock — this asymmetry is easy to trip over.
@@ -159,7 +204,7 @@ The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api
 
 ### Design system
 
-`src/index.css` is the single source of truth for colour. It replaced three competing `:root` blocks (a dead light palette in `App.scss`, a dark one in `TabletApp.scss`, and `--dir-*` in `DirectorDashboard.scss`) that all shipped together, with the cascade deciding the winner.
+`src/index.css` is the single source of truth for colour, and the only stylesheet — there is no `.scss` left in `src/`. It replaced three competing `:root` blocks (a dead light palette in `App.scss`, a dark one in `TabletApp.scss`, and `--dir-*` in `DirectorDashboard.scss`) that all shipped together, with the cascade deciding the winner. The Sass toolchain (`sass-embedded`, `sass-loader`, `scss`) and `autoprefixer` are gone with them; Tailwind v4 prefixes on its own.
 
 Tokens are **semantic, not colour-named** — write `bg-surface`, never `bg-zinc-900`. The `@theme inline` block maps Tailwind utilities onto `var(--p-*)`; `inline` is what makes runtime theme switching possible, since without it Tailwind bakes literal colours into the utilities. Themes are `[data-theme="dark"]` (default) and `[data-theme="light"]`, set on `<html>`.
 
@@ -167,19 +212,43 @@ Available: `canvas`, `surface`, `surface-raised`, `surface-hover`, `ink`, `ink-m
 
 Theme state lives in `src/theme/useTheme.ts`, outside React (localStorage + an attribute on `<html>`) because it must apply before first paint; `applyThemeEarly()` runs in `main.tsx` before render. Choices are `dark` / `light` / `system`.
 
-Primitives are in `src/components/ui` (barrel export). `Modal` has a focus trap, Escape, and focus restore — use it rather than hand-rolling a portal. `useToast()` and `useConfirm()` replace `alert()`/`confirm()`; both providers wrap the app in `main.tsx`. `useConfirm` is promise-based: `if (await confirm({ title, danger: true })) …`.
+Primitives are in `src/components/ui` (barrel export). **Every** modal in the app goes through `Modal` — it owns the portal, the backdrop, Escape, the focus trap and focus restore. Do not hand-roll `fixed inset-0 z-[999999]`; the primitive existed for a phase while twelve components ignored it, and none of those twelve closed on Escape. Two props exist so the awkward cases don't become exceptions: `placement="bottom"` for thumb-reachable sheets on the tablet, and `chrome={false}` when the content draws its own card. `Tabs` + `TabPanel` always ship together — a tab's `aria-controls` points at the panel's id, so `Tabs` alone is a dangling ARIA reference. `useToast()` and `useConfirm()` replace `alert()`/`confirm()`; both providers wrap the app in `main.tsx`. `useConfirm` is promise-based: `if (await confirm({ title, danger: true })) …`.
+
+`eslint-plugin-jsx-a11y` is on. `jsx-a11y/no-autofocus` is deliberately disabled — every `autoFocus` here is inside a just-opened dialog or the first step of the shop-floor kiosk, where focusing the field is the point.
 
 Two traps specific to Tailwind v4 here: `tailwind.config.js` is **not read** (no `@config` directive) and has been deleted — configure via `@theme` in CSS. And bare numeric classes use the spacing scale, so `mt-30` means `30 × 0.25rem = 120px`, not 30px; several screens silently rendered 4× too large. Use `mt-[30px]` when you mean pixels.
 
-Most screens still carry hardcoded hex from before the token layer — migrating them is Phase 5 work. The legacy `--bg-*` / `--dir-*` names now alias the tokens, so those screens follow the theme even before they're rewritten.
+Hardcoded hex is gone from components: the only literals left in `src/` are the token definitions in `index.css` itself. `src/test/theme.test.ts` asserts the two themes declare an identical set of tokens — a token present in one theme and missing in the other leaves text with no colour, which breaks nothing at build time and everything on screen.
 
 ### Frontend state and API layer
 
 - Server state: TanStack Query, 30 s `staleTime`, `refetchOnWindowFocus`.
 - Client state: zustand + `persist` → localStorage keys `auth-storage`, `foreman-ui-storage`.
-- HTTP: `src/api/client.ts` — always `credentials: 'include'`, and `ApiError` unwraps FastAPI's `detail` (including Pydantic validation arrays). Base URL from `VITE_API_BASE_URL` (`.env.development` / `.env.production`). Some components bypass this and call `fetch('/api/...')` directly, relying on the Vite dev proxy or nginx; prefer the `api` client for new code.
+- HTTP: `src/api/client.ts` is the **only** place that calls `fetch`. It always sends `credentials: 'include'`, and `ApiError` unwraps FastAPI's `detail` (including Pydantic validation arrays), so a caller can show `error.message` directly — it is already Ukrainian. Base URL from `VITE_API_BASE_URL`. `api.download()` handles the two Excel routes, which answer with a file on success and JSON on failure.
+- Endpoints live in `src/api/*.api.ts`, one module per backend router. Components never write a `/api/v1/...` path.
+- **Query keys live in `src/api/queryKeys.ts`** and nowhere else. Writing a key literal at a call site is how `['director']` ended up not matching `['director_dashboard', date]`, so registering a worker refreshed everything except the dashboard.
+- Responses are checked against zod schemas via `src/api/validate.ts`, which **reports and passes through** rather than throwing. A strict `schema.parse()` inside a query function turns a renamed backend field into a blank screen mid-shift; contract drift goes to the console and Sentry instead, with the field paths.
 - Path alias `@/` → `Frontend/src`, declared in both `vite.config.ts` and `tsconfig.app.json`.
-- The React Compiler is enabled via `@rolldown/plugin-babel` — it will reject code that violates the Rules of React.
+- `strict` is on in `tsconfig.app.json`. It only earns its keep where `any` isn't, so prefer a real type — the payload types are exported from the `.api.ts` modules.
+- The React Compiler is enabled via `@rolldown/plugin-babel` — it will reject code that violates the Rules of React. In particular `eslint` here fails on writing a ref during render and on `setState` inside an effect; both have idiomatic replacements (`useId`, a lazy initializer, or adjusting state during render against a "previous value" state).
+
+### Live dashboard updates
+
+The management dashboards do **not** poll. `/ws` accepts `{"action":"subscribe_dashboard"}`, checks the same cookie and `VIEW_ALL_LOGS` permission as the HTTP routes, and thereafter receives `{"type":"dashboard_update","reason":…}` whenever attendance, output, a shift or the warehouse changes (`manager.notify_dashboard(...)`, fired from the routers after commit).
+
+The socket carries a **signal, not data** — the dashboard is assembled from seven endpoints with different permissions, and pushing payloads would mean reimplementing that authorization inside the message bus. `useDashboardChannel` invalidates the query and lets the normal fetch path re-check who may see what.
+
+`useDirectorData` keeps a slow `refetchInterval` (120 s) as a safety net: a socket can die quietly behind a proxy, and a dashboard that looks live while showing this morning's numbers is worse than a slow one. Do not remove it, and do not lower it back toward the old 15 s.
+
+## Tests
+
+`Backend/tests/` (pytest) and `Frontend/src/**/*.test.ts{,x}` (vitest). Both run in CI before deploy.
+
+Every test corresponds to a defect that actually shipped — the suite is a record of what went wrong, not a coverage exercise. When fixing a bug here, add the test that would have caught it and say in a comment what the symptom was; the symptom is the part nobody can reconstruct later. The single most valuable file is `tests/test_daily_export.py`: an inner join on a column the foreman panel never fills made the «Виробіток» sheet ship empty for months, with no error anywhere.
+
+Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
+
+Three checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine).
 
 ## Known broken/rough spots
 

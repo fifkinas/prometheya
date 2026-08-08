@@ -42,11 +42,11 @@ async def create_print_log(
     printed_by_id: int | None = None,
 ) -> tuple[Worker | None, PrintLog | None]:
     """
-    Створює запис у журналі друку.
+    Creates a row in the print log.
 
-    printed_by_id фіксує, хто саме натиснув кнопку: під час друку з панелі
-    керівництва етикетки можуть друкуватися для іншого працівника.
-    Якщо не передано — вважаємо, що людина друкувала сама собі.
+    printed_by_id records who actually pressed the button: when printing from a
+    management panel the labels may be printed for a different worker.
+    If it is not supplied, we assume the person printed for themselves.
     """
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     worker = res.scalar_one_or_none()

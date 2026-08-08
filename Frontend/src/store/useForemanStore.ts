@@ -2,8 +2,11 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { WorkerInfo } from '@/types';
 
+/** PRINT and STAFF replace trips to the wall tablet — see features/staff. */
+export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF';
+
 interface ForemanUIState {
-    foremanStep: 'ATTENDANCE' | 'WORK_LOGS';
+    foremanStep: ForemanStep;
     searchQuery: string;
     showPresent: boolean;
     showAbsent: boolean;
@@ -13,12 +16,12 @@ interface ForemanUIState {
     infoModalWorker: WorkerInfo | null;
     deleteConfirmWorkerId: number | null;
 
-    setForemanStep: (step: 'ATTENDANCE' | 'WORK_LOGS') => void;
+    setForemanStep: (step: ForemanStep) => void;
     setSearchQuery: (query: string) => void;
     setShowPresent: (show: boolean) => void;
     setShowAbsent: (show: boolean) => void;
     toggleFilter: (spec: string) => void;
-    setFiltersBatch: (updates: Record<string, boolean>) => void; // НОВА ФУНКЦІЯ
+    setFiltersBatch: (updates: Record<string, boolean>) => void; // NEW FUNCTION
     setSelectedWorkerId: (id: string) => void;
     setModalConfig: (config: { show: boolean; type: 'initial' | 'overwrite' | null }) => void;
     setInfoModalWorker: (worker: WorkerInfo | null) => void;

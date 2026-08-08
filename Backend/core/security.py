@@ -8,13 +8,13 @@ from sqlalchemy.future import select
 
 from database.config import get_db
 from database.models import Worker
-# Хешування живе в окремому модулі без залежностей — його ділять застосунок
-# і Telegram-бот. Реекспорт лишається заради сумісності викликів.
+# Hashing lives in a separate, dependency-free module shared by the application
+# and the Telegram bot. The re-export stays for call-site compatibility.
 from core.passwords import hash_secret, verify_secret
 
-# Ключ підпису токенів. Раніше тут стояло значення за замовчуванням просто в коді —
-# отже, будь-хто з доступом до репозиторію міг підробити токен на будь-який
-# табельний номер. Тепер без JWT_SECRET_KEY застосунок не стартує взагалі.
+# The token signing key. This used to have a default value right there in the code --
+# so anyone with access to the repository could forge a token for any payroll
+# number. The application now refuses to start at all without JWT_SECRET_KEY.
 SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip()
 if not SECRET_KEY:
     raise RuntimeError(
@@ -26,12 +26,12 @@ if len(SECRET_KEY) < 32:
 
 ALGORITHM = "HS256"
 
-# Термін життя сесії. Було 30 днів — надто довго для облікового запису,
-# який дає доступ до зарплатних даних.
+# Session lifetime. It was 30 days -- far too long for an account that grants
+# access to payroll data.
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 12))
 
-# Прапорці cookie. secure=True вмикається однією змінною, коли на заводі
-# з'явиться HTTPS; поки що лишається вимкненим свідомо.
+# Cookie flags. secure=True is switched on with a single variable once the plant
+# has HTTPS; for now it stays off deliberately.
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
 COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
 
@@ -51,12 +51,12 @@ class Permission(str, Enum):
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
     SUBMIT_REPORTS = "submit_reports"
-    # Зміна залишків і довідників складу. Раніше запис у склад був захищений
-    # правом на ЧИТАННЯ (VIEW_ALL_LOGS), тому керівник зміни міг правити залишки.
+    # Changing warehouse stock and catalogues. Writing to the warehouse used to be
+    # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
     MANAGE_WAREHOUSE = "manage_warehouse"
     MANAGE_SYSTEM = "manage_system"
 
-# Ролі, для яких обов'язкова прив'язка Telegram (другий фактор).
+# Roles for which a linked Telegram account is mandatory (the second factor).
 MANAGEMENT_ROLES = ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
 
 ROLE_PERMISSIONS = {
@@ -71,13 +71,17 @@ ROLE_PERMISSIONS = {
         Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
         Permission.SUBMIT_REPORTS, Permission.MANAGE_WAREHOUSE, Permission.MANAGE_SYSTEM
     ],
+    # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
+    # shift's attendance, so denying them the ability to add the person they
+    # are marking present made no sense — it forced every new hire through the
+    # tablet QR flow, which needs the worker's own phone to be present.
     "shift_supervisor": [
         Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.SUBMIT_REPORTS
+        Permission.DOWNLOAD_EXCEL, Permission.SUBMIT_REPORTS, Permission.REGISTER_WORKERS
     ],
-    # Ролі director і hr зустрічалися в даних і у фільтрах запитів, але запису
-    # в ROLE_PERMISSIONS не мали. `.get(role, [])` мовчки повертав порожній
-    # список, тож такі користувачі отримували 403 на кожному захищеному маршруті.
+    # The director and hr roles appeared in the data and in query filters but had no
+    # entry in ROLE_PERMISSIONS. `.get(role, [])` silently returned an empty list, so
+    # those users got a 403 on every protected route.
     "director": [
         Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
         Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
@@ -97,14 +101,14 @@ def get_password_hash(password: str) -> str:
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    # timezone.utc, а не datetime.utcnow(): останній повертає наївний час
-    # і в Python 3.12 позначений застарілим.
+    # timezone.utc rather than datetime.utcnow(): the latter returns a naive time
+    # and is deprecated as of Python 3.12.
     expire = datetime.now(timezone.utc) + (expires_delta if expires_delta else timedelta(minutes=15))
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 def verify_token(token: str) -> str:
-    """Сувора перевірка: кидає 401. Використовується там, де доступ обов'язковий."""
+    """Strict check: raises 401. Used where access is mandatory."""
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.ExpiredSignatureError:
@@ -120,12 +124,12 @@ def verify_token(token: str) -> str:
 
 def verify_token_safe(token: str | None) -> str | None:
     """
-    М'яка перевірка: повертає None замість винятку.
+    Soft check: returns None instead of raising.
 
-    Потрібна там, де протермінований або підроблений cookie не повинен блокувати
-    користувача назавжди: викликач має змогу стерти cookie й показати форму входу.
-    Раніше verify_token кидав виняток у таких місцях, через що гілка очищення
-    cookie ставала недосяжною і форма реєстрації більше ніколи не з'являлася.
+    Needed where an expired or forged cookie must not lock a user out forever: the
+    caller gets the chance to clear the cookie and show the login form.
+    verify_token used to raise in those places, which made the cookie-clearing
+    branch unreachable and meant the registration form never appeared again.
     """
     if not token:
         return None
@@ -140,12 +144,12 @@ async def get_current_user(
         db: AsyncSession = Depends(get_db)
 ) -> Worker:
     """
-    Єдиний спосіб визначити користувача — підписана cookie.
+    The only way to identify a user is the signed cookie.
 
-    Раніше приймався ще й заголовок `admin-code` із сирим табельним номером.
-    Номери видаються послідовно (001, 002, ...), тобто `curl -H 'admin-code: 001'`
-    давав повні права super_admin без жодного пароля, в обхід JWT, PIN
-    і Telegram-2FA. Цей шлях прибрано повністю.
+    An `admin-code` header carrying a raw payroll number used to be accepted too.
+    Numbers are handed out sequentially (001, 002, ...), so `curl -H 'admin-code: 001'`
+    granted full super_admin rights with no password at all, bypassing JWT, the PIN
+    and Telegram 2FA. That path is gone entirely.
     """
     if not worker_code:
         raise HTTPException(status_code=401, detail="Потрібна авторизація")

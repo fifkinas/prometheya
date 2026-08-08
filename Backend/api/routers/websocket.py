@@ -3,13 +3,42 @@ import json
 import secrets
 import asyncio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy.future import select
+
 from database.config import AsyncSessionLocal
+from database.models import Worker
 from core.crud import create_print_log
+from core.security import Permission, ROLE_PERMISSIONS, verify_token_safe
 from services.ws_manager import manager
 from core.schemas import PrintRequest
 from pydantic import ValidationError
 
 router = APIRouter()
+
+
+async def _may_watch_dashboard(websocket: WebSocket) -> bool:
+    """
+    Whether this socket's owner is allowed to see dashboard updates.
+
+    The signal itself carries no data, but even the fact that "the timesheet just
+    changed" is not for outside eyes, so we check the same cookie and the same
+    permission as the HTTP routes the client re-fetches afterwards.
+
+    Depends() does not work here: a WebSocket has no standard FastAPI dependency
+    chain for cookie authentication, so the check is done by hand.
+    """
+    worker_code = verify_token_safe(websocket.cookies.get("worker_code"))
+    if not worker_code:
+        return False
+
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
+        worker = res.scalar_one_or_none()
+
+    if not worker:
+        return False
+
+    return Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS.get(worker.system_role, [])
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
@@ -39,13 +68,22 @@ async def websocket_endpoint(websocket: WebSocket):
             if action == "pong":
                 continue
             elif action == "get_qr":
-                # Раніше тут стояло uuid4()[:8] — 8 шістнадцяткових символів.
-                # Ідентифікатор QR-сесії тепер єдине, що стоїть між чужою
-                # людиною і розблокованим планшетом, тому він має бути
-                # криптографічно випадковим, а не обрізаним UUID.
+                # This used to be uuid4()[:8] -- 8 hexadecimal characters.
+                # The QR session id is now the only thing standing between a
+                # stranger and an unlocked tablet, so it has to be
+                # cryptographically random, not a truncated UUID.
                 new_session_id = secrets.token_urlsafe(12)
                 manager.assign_session(new_session_id, websocket)
                 await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
+            elif action == "subscribe_dashboard":
+                if not await _may_watch_dashboard(websocket):
+                    await websocket.send_json({
+                        "type": "subscribe_error",
+                        "message": "Потрібен вхід керівника.",
+                    })
+                    continue
+                manager.subscribe_dashboard(websocket)
+                await websocket.send_json({"type": "subscribed", "topic": "dashboard"})
             elif action == "print":
                 try:
                     print_req = PrintRequest(**payload)
@@ -53,7 +91,17 @@ async def websocket_endpoint(websocket: WebSocket):
                     await websocket.send_json({"type": "print_error", "message": "Помилка даних."})
                     continue
 
-                # 🔥 ПОВНІСТЮ АСИНХРОННИЙ БЛОК БЕЗ THREADPOOL
+                # Printing is allowed only to whoever just scanned the QR.
+                # There was no check at all: anyone on the plant network could
+                # open /ws and queue a thousand labels under someone else's name.
+                if not manager.use_print_grant(print_req.print_token, print_req.worker_id):
+                    await websocket.send_json({
+                        "type": "print_error",
+                        "message": "Сесію втрачено. Відскануйте QR-код ще раз.",
+                    })
+                    continue
+
+                # 🔥 Fully asynchronous, no thread pool
                 async with AsyncSessionLocal() as db:
                     worker, new_log = await create_print_log(db, print_req.worker_id, print_req.role, print_req.amount)
 

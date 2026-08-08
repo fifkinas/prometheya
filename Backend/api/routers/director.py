@@ -13,7 +13,8 @@ from core.security import RequirePermission, Permission
 from database.models import Worker
 from core.timeutils import content_disposition
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
-from services import director_service  # 🔥 НАШ НОВИЙ СЕРВІС
+from services.ws_manager import manager
+from services import director_service  # 🔥 The new service
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -35,12 +36,12 @@ class BatteryConfigPayload(BaseModel):
     is_active: bool = True
 
 # ==========================================
-# ДАШБОРД ТА АНАЛІТИКА
+# DASHBOARD AND ANALYTICS
 # ==========================================
 
 @router.get("/shifts/live")
 async def get_live_shifts_status(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
-    # 🔥 Роутер просто викликає сервіс
+    # 🔥 The router just calls the service
     data = await director_service.get_live_shifts_status(db)
     return {"status": "success", "data": data}
 
@@ -57,7 +58,7 @@ async def get_live_attendance_board(
             raise HTTPException(status_code=422, detail="Невірний формат дати. Очікується РРРР-ММ-ДД")
     else:
         target_date = datetime.now(KYIV_TZ).date()
-    # 🔥 Роутер просто викликає сервіс
+    # 🔥 The router just calls the service
     is_empty, data = await director_service.get_live_attendance_board(db, target_date)
     return {"status": "success", "is_empty": is_empty, "data": data}
 
@@ -83,10 +84,10 @@ async def export_salary_report(
         rate_high: float = Query(180, gt=0), rate_low: float = Query(150, gt=0),
         db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
-    # Тип date, а не str: FastAPI сам віддає 422 на кривій даті. Раніше рядок
-    # їхав до strptime усередині сервісу, звідки ValueError перетворювався на
-    # 404 з текстом винятку — і невірний формат, і відсутність даних виглядали
-    # для клієнта однаково.
+    # Typed as date, not str: FastAPI returns 422 on a malformed date by itself. The raw
+    # string used to travel into strptime inside the service, where a ValueError turned
+    # into a 404 carrying the exception text -- so a bad format and missing data looked
+    # identical to the client.
     if start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 
@@ -95,11 +96,11 @@ async def export_salary_report(
         headers = content_disposition(f"Зарплата_{start_date}_{end_date}.xlsx")
         return StreamingResponse(output, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
     except ValueError as e:
-        # Сюди долітає лише «немає закритих змін за період» — свій текст.
+        # Only "no closed shifts in this period" reaches here, with its own message.
         raise HTTPException(status_code=404, detail=str(e))
 
 # ==========================================
-# ПЕРЕЗАПИС ТАБЕЛЯ
+# TIMESHEET OVERRIDE
 # ==========================================
 
 @router.put("/attendance/{att_id}/override")
@@ -110,10 +111,12 @@ async def override_attendance(
         current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
 ):
     await director_service.override_attendance(db, att_id, data, current_user)
+    # The dashboard is open to more people than whoever just edited the timesheet.
+    await manager.notify_dashboard("attendance_override")
     return {"status": "success", "message": "Табель перезаписано"}
 
 # ==========================================
-# ОПОВІЩЕННЯ В ЦЕХ
+# SHOP-FLOOR ANNOUNCEMENTS
 # ==========================================
 
 @router.post("/broadcast")
@@ -126,7 +129,7 @@ async def broadcast(
         await send_telegram_broadcast(current_user.full_name, payload.text, db)
         return {"status": "success", "message": "Повідомлення надіслано в Telegram"}
 
-    # Озвучка блокує потік (mpg123 + gTTS), тому виносимо її в окремий тред.
+    # Speech synthesis blocks the loop (mpg123 + gTTS), so it goes to its own thread.
     try:
         await asyncio.to_thread(play_factory_announcement, payload.text)
     except Exception as e:
@@ -134,7 +137,7 @@ async def broadcast(
     return {"status": "success", "message": "Оголошення відтворено в цеху"}
 
 # ==========================================
-# ДОВІДНИК БАТАРЕЙ
+# BATTERY CATALOGUE
 # ==========================================
 
 @router.get("/batteries")
@@ -165,7 +168,7 @@ async def update_battery(
     return {"status": "success"}
 
 # ==========================================
-# ЖУРНАЛ ДІЙ
+# ACTION LOG
 # ==========================================
 
 @router.get("/action-logs")

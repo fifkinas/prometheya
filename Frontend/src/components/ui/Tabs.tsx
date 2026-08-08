@@ -14,12 +14,12 @@ export interface TabsProps {
 }
 
 /**
- * Вкладки з клавіатурною навігацією.
+ * Tabs with keyboard navigation.
  *
- * Стрілки ліворуч/праворуч перемикають, Home/End стрибають на край —
- * саме так поводяться вкладки за специфікацією WAI-ARIA. Раніше вкладки
- * на кожному екрані були просто рядком <div> з onClick: ні фокуса,
- * ні клавіатури, ні озвучення.
+ * Left/right arrows switch, Home/End jump to either end -- exactly how tabs
+ * behave under the WAI-ARIA specification. Tabs on every screen used to be
+ * just a row of <div>s with onClick: no focus, no keyboard, nothing announced.
+ * 
  */
 export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = '' }) => {
     const refs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -42,6 +42,10 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
     };
 
     return (
+        // The tablist itself does not take focus -- and must not, under the ARIA APG
+        // pattern: focus lives on the active tab (roving tabindex below), and keydown
+        // bubbles up here from it. The rule does not know about this case.
+        // eslint-disable-next-line jsx-a11y/interactive-supports-focus
         <div
             role="tablist"
             onKeyDown={handleKeyDown}
@@ -60,7 +64,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
                         id={`tab-${tab.id}`}
                         aria-selected={selected}
                         aria-controls={`panel-${tab.id}`}
-                        // Лише активна вкладка бере фокус Tab-ом; далі — стрілками.
+                        // Only the active tab is reachable by Tab; the rest by arrow keys.
                         tabIndex={selected ? 0 : -1}
                         onClick={() => onChange(tab.id)}
                         className={[

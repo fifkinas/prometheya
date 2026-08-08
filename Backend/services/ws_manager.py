@@ -1,28 +1,40 @@
 import os
+import secrets
 import time
 
 from starlette.websockets import WebSocket
 
 from core.logger import logger
 
-# Скільки живе щойно показаний QR-код, поки його ніхто не відсканував.
-# Планшет оновлює код частіше за цей строк (див. useTabletCore), тому на
-# екрані завжди висить дійсний QR.
+# How long a freshly displayed QR code lives while nobody has scanned it.
+# The tablet refreshes the code more often than this (see useTabletCore), so the
+# screen always shows a valid QR.
 QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 120))
 
-# Скільки часу дається на заповнення форми ПІСЛЯ сканування. Реєстрація
-# вимагає ввести ПІБ, телефон і пошту — у 120 секунд це не вкладається,
-# тому перший дотик з телефона продовжує строк життя сесії.
+# How long there is to fill in the form AFTER scanning. Registration asks for a
+# full name, a phone number and an email -- that does not fit in 120 seconds, so
+# the first touch from the phone extends the session's lifetime.
 QR_CLAIM_TTL = int(os.getenv("QR_CLAIM_TTL", 600))
 
-# Обмеження на кількість одночасних QR-сесій одного планшета. Раніше кожен
-# `get_qr` створював новий запис і не прибирав попередній — відкритий /ws
-# дозволяв вичерпати пам'ять сервера простим циклом запитів.
+# A cap on how many QR sessions one tablet may hold at once. Every `get_qr` used
+# to create a new record without clearing the previous one -- an open /ws let
+# anyone exhaust the server's memory with a simple loop of requests.
 MAX_SESSIONS_PER_SOCKET = 5
+
+# How long the tablet may keep printing after a successful QR scan, and how
+# many jobs that one scan is worth. Without this the /ws print action took any
+# payroll number from anyone on the shop network: a single frame could send
+# 1000 labels through the physical printer under someone else's name.
+#
+# The grant is a token rather than the socket itself on purpose — the tablet
+# reconnects on every network hiccup, and binding to the socket would have
+# thrown the worker back to the QR screen mid-print.
+PRINT_GRANT_TTL = int(os.getenv("PRINT_GRANT_TTL", 900))
+PRINT_GRANT_MAX_USES = int(os.getenv("PRINT_GRANT_MAX_USES", 5))
 
 
 class QrSession:
-    """Одноразовий QR-код планшета."""
+    """The tablet's single-use QR code."""
 
     __slots__ = ("session_id", "websocket", "expires_at", "claimed")
 
@@ -37,21 +49,44 @@ class QrSession:
         return time.monotonic() > self.expires_at
 
 
+class PrintGrant:
+    """The print grant issued after a successful QR scan."""
+
+    __slots__ = ("worker_code", "expires_at", "uses_left")
+
+    def __init__(self, worker_code: str):
+        self.worker_code = worker_code
+        self.expires_at = time.monotonic() + PRINT_GRANT_TTL
+        self.uses_left = PRINT_GRANT_MAX_USES
+
+    @property
+    def is_expired(self) -> bool:
+        return time.monotonic() > self.expires_at
+
+
 class ConnectionManager:
     def __init__(self):
-        # Активні сокети планшетів (для broadcast).
+        # Active tablet sockets (for broadcast).
         self.active_connections: set[WebSocket] = set()
+
+        # Management screens subscribed to dashboard updates.
+        # A subset of active_connections: a subscription is state on an already-open
+        # socket, not a separate connection.
+        self.dashboard_subscribers: set[WebSocket] = set()
 
         # session_id -> QrSession
         self.sessions: dict[str, QrSession] = {}
 
-        # Зворотне відображення. Саме МНОЖИНА, а не один session_id:
-        # планшет перевипускає QR постійно, а старий disconnect чистив лише
-        # останній — усі попередні сесії лишалися в пам'яті назавжди разом
-        # із посиланням на вже мертвий сокет.
+        # The reverse mapping. Deliberately a SET rather than one session_id:
+        # the tablet reissues its QR constantly, and the old disconnect cleared only
+        # the last one -- every earlier session stayed in memory forever, holding a
+        # reference to an already-dead socket.
         self.ws_to_sessions: dict[WebSocket, set[str]] = {}
 
-    # --- З'єднання ---
+        # print_token -> PrintGrant
+        self.print_grants: dict[str, PrintGrant] = {}
+
+    # --- Connections ---
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -61,13 +96,14 @@ class ConnectionManager:
 
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
+        self.dashboard_subscribers.discard(websocket)
 
         for session_id in self.ws_to_sessions.pop(websocket, set()):
             self.sessions.pop(session_id, None)
 
         logger.info("[WS] Планшет відключено. Всього: %s", len(self.active_connections))
 
-    # --- QR-сесії ---
+    # --- QR sessions ---
 
     def _prune_expired(self):
         expired = [sid for sid, s in self.sessions.items() if s.is_expired]
@@ -81,8 +117,8 @@ class ConnectionManager:
 
         owned = self.ws_to_sessions.setdefault(websocket, set())
 
-        # Найстаріші сесії цього ж планшета прибираємо примусово: попередній
-        # QR на екрані вже не показується, тримати його дійсним немає сенсу.
+        # The oldest sessions belonging to the same tablet are evicted deliberately: the
+        # previous QR is no longer on screen, so keeping it valid serves nothing.
         while len(owned) >= MAX_SESSIONS_PER_SOCKET:
             oldest = min(owned, key=lambda sid: self.sessions[sid].expires_at
                          if sid in self.sessions else 0)
@@ -95,7 +131,7 @@ class ConnectionManager:
         return session
 
     def get_valid_session(self, session_id: str | None) -> QrSession | None:
-        """Дійсна сесія — існує, не протермінована і її планшет ще на зв'язку."""
+        """A valid session exists, has not expired, and its tablet is still connected."""
         if not session_id:
             return None
 
@@ -112,10 +148,10 @@ class ConnectionManager:
 
     def claim_session(self, session_id: str) -> bool:
         """
-        Перший дотик з телефона: код відсканували, форма відкрилася.
+        First touch from the phone: the code was scanned and the form opened.
 
-        Продовжує строк життя, щоб працівник встиг заповнити реєстрацію,
-        але сам факт входу ще не зараховує — сесія лишається невикористаною.
+        Extends the lifetime so the worker has time to fill in the registration form,
+        but does not yet count as a login -- the session stays unused.
         """
         session = self.get_valid_session(session_id)
         if not session:
@@ -127,7 +163,7 @@ class ConnectionManager:
         return True
 
     def consume_session(self, session_id: str) -> QrSession | None:
-        """Забирає сесію назавжди — повторно тим самим QR увійти не можна."""
+        """Takes the session away for good -- the same QR cannot be used to log in twice."""
         session = self.get_valid_session(session_id)
         if not session:
             return None
@@ -136,7 +172,44 @@ class ConnectionManager:
         self.ws_to_sessions.get(session.websocket, set()).discard(session_id)
         return session
 
-    # --- Повідомлення ---
+    # --- Print grants ---
+
+    def _prune_grants(self):
+        for token in [t for t, g in self.print_grants.items() if g.is_expired]:
+            self.print_grants.pop(token, None)
+
+    def issue_print_grant(self, worker_code: str) -> str:
+        """Grants the tablet the right to print under this specific payroll number."""
+        self._prune_grants()
+        token = secrets.token_urlsafe(24)
+        self.print_grants[token] = PrintGrant(worker_code)
+        return token
+
+    def use_print_grant(self, token: str | None, worker_code: str | None) -> bool:
+        """
+        Consumes one use of the grant.
+
+        Returns False if the token is missing, expired, exhausted or was issued for a
+        different worker -- which is exactly what used to allow printing labels under
+        somebody else's name.
+        """
+        if not token or not worker_code:
+            return False
+
+        grant = self.print_grants.get(token)
+        if not grant:
+            return False
+
+        if grant.is_expired or grant.worker_code != worker_code:
+            self.print_grants.pop(token, None)
+            return False
+
+        grant.uses_left -= 1
+        if grant.uses_left <= 0:
+            self.print_grants.pop(token, None)
+        return True
+
+    # --- Messaging ---
 
     async def send_auth_success(
         self,
@@ -146,15 +219,19 @@ class ConnectionManager:
         today_prints: dict | None = None,
     ) -> bool:
         """
-        Розблоковує планшет і гасить QR-сесію.
+        Unlocks the tablet and burns the QR session.
 
-        Повертає False, якщо сесії вже немає (протермінована, використана
-        або планшет відвалився) — викликач вирішує, чи це помилка.
+        Returns False if the session is already gone (expired, used, or the tablet
+        dropped) -- the caller decides whether that is an error.
         """
         session = self.consume_session(session_id)
         if not session:
             logger.warning("[WS] Сесію %s не знайдено або вона вже використана.", session_id)
             return False
+
+        # The print grant is issued together with the unlock: the QR session itself is
+        # burnt at that moment, so binding the print to it would not be possible.
+        print_token = self.issue_print_grant(worker_id)
 
         try:
             await session.websocket.send_json({
@@ -162,12 +239,44 @@ class ConnectionManager:
                 "worker_id": worker_id,
                 "worker_full_name": worker_full_name,
                 "today_prints": today_prints or {},
+                "print_token": print_token,
             })
             return True
         except Exception as e:
             logger.error("[WS] Помилка відправки auth_success: %s. Відключаю сокет.", e)
             self.disconnect(session.websocket)
             return False
+
+    # --- Management dashboard updates ---
+
+    def subscribe_dashboard(self, websocket: WebSocket) -> None:
+        self.dashboard_subscribers.add(websocket)
+        logger.info("[WS] Дашборд підписано. Всього підписників: %s", len(self.dashboard_subscribers))
+
+    async def notify_dashboard(self, reason: str) -> None:
+        """
+        Tells open management panels that the data has changed.
+
+        Deliberately sends ONLY a signal, never the data itself. The dashboard is
+        assembled from seven different queries with different access rights; pushing
+        those through the socket would mean duplicating the whole authorisation layer
+        in the messaging channel. Instead the client re-fetches what it is entitled to
+        -- and only when something has actually happened.
+
+        The panel used to poll in a loop: seven parallel requests every 15 seconds on
+        every open screen, for a whole shift, mostly to receive exactly the same data
+        back again.
+        """
+        if not self.dashboard_subscribers:
+            return
+
+        message = {"type": "dashboard_update", "reason": reason}
+        for connection in list(self.dashboard_subscribers):
+            try:
+                await connection.send_json(message)
+            except Exception as e:
+                logger.error("[WS] Помилка розсилки дашборда, відключаю сокет: %s", e)
+                self.disconnect(connection)
 
     async def broadcast(self, message: dict):
         for connection in list(self.active_connections):

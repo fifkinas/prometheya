@@ -22,25 +22,25 @@ export class ErrorBoundary extends Component<Props, State> {
 
     public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
         console.error('Uncaught error:', error, errorInfo);
-        // Тут в майбутньому ми підключимо Sentry для відправки логів у Telegram
+        // Sentry will be wired in here later to forward logs to Telegram
     }
 
     public render() {
         if (this.state.hasError) {
             return (
-                <div className="flex h-screen w-full flex-col items-center justify-center bg-gray-900 p-6 text-center text-white">
-                    <div className="rounded-3xl border border-red-500/30 bg-gray-800 p-8 shadow-2xl">
+                <div className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink">
+                    <div className="rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
                         <div className="mb-4 text-6xl">🔥</div>
-                        <h1 className="mb-2 text-2xl font-black uppercase text-red-500">Системний збій</h1>
-                        <p className="mb-6 text-gray-400">Щось пішло не так. Ми вже зафіксували помилку.</p>
+                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">Системний збій</h1>
+                        <p className="mb-6 text-ink-muted">Щось пішло не так. Ми вже зафіксували помилку.</p>
 
-                        <div className="mb-6 max-w-md rounded-xl bg-gray-900 p-4 text-left text-sm text-red-400 overflow-auto">
+                        <div className="mb-6 max-w-md rounded-xl bg-canvas p-4 text-left text-sm text-danger overflow-auto">
                             <code>{this.state.error?.message}</code>
                         </div>
 
                         <button
                             onClick={() => window.location.reload()}
-                            className="rounded-xl bg-yellow-500 px-8 py-4 font-black uppercase text-black transition-transform active:scale-95"
+                            className="rounded-xl bg-accent px-8 py-4 font-black uppercase text-on-accent transition-transform active:scale-95"
                         >
                             Перезавантажити систему
                         </button>

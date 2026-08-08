@@ -7,7 +7,7 @@ export interface ToastItem {
     id: number;
     kind: ToastKind;
     message: string;
-    /** 0 — не ховати самостійно (для помилок, які треба прочитати). */
+    /** 0 -- do not auto-hide (for errors that have to be read). */
     duration: number;
 }
 
@@ -30,12 +30,12 @@ const STYLES: Record<ToastKind, { bar: string; icon: string; label: string }> = 
 };
 
 /**
- * Сповіщення замість нативного alert().
+ * Notifications instead of the native alert().
  *
- * У проєкті було 30 викликів alert()/confirm(). На планшеті в цеху
- * системне вікно блокує ВЕСЬ інтерфейс до натискання «ОК» — а поки воно
- * висить, планшет не приймає ні друк, ні відмітки. Ба більше, alert()
- * подекуди виконував роль валідації форми.
+ * The project had 30 calls to alert()/confirm(). On a tablet in the shop a system
+ * dialog blocks the ENTIRE interface until "OK" is pressed -- and while it is up
+ * the tablet accepts neither prints nor attendance marks. Worse, alert() was in
+ * places doing the job of form validation.
  */
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [items, setItems] = useState<ToastItem[]>([]);
@@ -55,7 +55,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         (message: string, kind: ToastKind = 'info', duration = 4000) => {
             const id = nextId.current++;
             setItems((prev) => {
-                // Більше п'яти на екрані — марно: нижні все одно не встигнуть прочитати.
+                // More than five on screen is pointless: nobody will read the bottom ones in time.
                 const next = [...prev, { id, kind, message, duration }];
                 return next.slice(-5);
             });
@@ -73,7 +73,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const api = useMemo<ToastApi>(
         () => ({
             show,
-            // Помилку не ховаємо автоматично: її треба встигнути прочитати.
+            // An error is not auto-hidden: there has to be time to read it.
             error: (m, d = 0) => show(m, 'error', d),
             success: (m, d = 3000) => show(m, 'success', d),
             info: (m, d = 4000) => show(m, 'info', d),
@@ -89,8 +89,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             {typeof document !== 'undefined' &&
                 createPortal(
                     <div
-                        // polite, а не assertive: сповіщення не має перебивати
-                        // те, що читалка озвучує просто зараз.
+                        // polite rather than assertive: a notification must not interrupt
+                        // whatever the screen reader is announcing right now.
                         aria-live="polite"
                         aria-relevant="additions"
                         className="pointer-events-none fixed bottom-4 right-4 z-[1000000] flex w-[min(92vw,26rem)] flex-col gap-3"
@@ -133,6 +133,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 };
 
+// ToastProvider and its hook deliberately share one file: splitting the provider
+// from the hook means two files per primitive purely for fast refresh
+// in development.
+// eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastApi {
     const ctx = useContext(ToastContext);
     if (!ctx) {

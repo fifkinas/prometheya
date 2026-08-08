@@ -1,12 +1,12 @@
 """
-Обмеження частоти запитів за IP для маршрутів автентифікації.
+Per-IP rate limiting for the authentication routes.
 
-Раніше ліміти існували лише всередині process_auth_request і рахувалися
-за обліковим записом (`rate:{foreman_id}`). Це зупиняє підбір PIN до однієї
-людини, але не заважає перебирати самі облікові записи, номери телефонів
-у /auth/login чи безкінечно смикати /confirm-auth. Тут — другий, ортогональний
-рубіж: скільки спроб дозволено з однієї адреси незалежно від того, до кого
-саме вони адресовані.
+Limits used to exist only inside process_auth_request and were counted per
+account (`rate:{foreman_id}`). That stops a PIN being brute-forced against one
+person, but does nothing against enumerating the accounts themselves, phone
+numbers in /auth/login, or hammering /confirm-auth forever. This is the second,
+orthogonal line: how many attempts one address is allowed regardless of who
+the attempts are aimed at.
 """
 
 import ipaddress
@@ -17,12 +17,12 @@ from fastapi import HTTPException, Request
 from core.logger import logger
 from core.redis_client import redis_client
 
-# Довіряти заголовкам X-Forwarded-For / X-Real-IP можна лише тоді, коли
-# безпосередній клієнт — наш власний реверс-проксі. Інакше будь-хто просто
-# підставляє чужу адресу в заголовок і обходить ліміт.
+# X-Forwarded-For / X-Real-IP can only be trusted when the immediate client is
+# our own reverse proxy. Otherwise anyone simply puts someone else's address in
+# the header and walks around the limit.
 #
-# У цьому розгортанні nginx звертається до бекенда з мережі compose (172.16/12),
-# а планшети й телефони цеху — з 192.168.0.0/24 через той самий nginx.
+# In this deployment nginx reaches the backend from the compose network (172.16/12),
+# and the plant's tablets and phones come from 192.168.0.0/24 through that same nginx.
 _DEFAULT_TRUSTED_PROXIES = "127.0.0.0/8,::1/128,172.16.0.0/12"
 
 
@@ -52,12 +52,12 @@ def _is_trusted_proxy(host: str) -> bool:
 
 def client_ip(request: Request) -> str:
     """
-    Реальна адреса клієнта з урахуванням nginx попереду.
+    The client's real address, accounting for nginx in front.
 
-    X-Forwarded-For береться ЗПРАВА наліво: nginx налаштований з
-    `proxy_add_x_forwarded_for`, тобто дописує адресу, яку побачив сам, у кінець.
-    Усе ліворуч від неї надіслав клієнт і підробити може будь-що; останній
-    елемент — єдиний, за який ручається наш проксі.
+    X-Forwarded-For is read RIGHT to left: nginx is configured with
+    `proxy_add_x_forwarded_for`, so it appends the address it saw itself at the end.
+    Everything to the left of that was sent by the client and can be anything; the
+    last element is the only one our proxy vouches for.
     """
     peer = request.client.host if request.client else "unknown"
 
@@ -75,18 +75,18 @@ def client_ip(request: Request) -> str:
 
 class RateLimit:
     """
-    Залежність FastAPI: не більше `limit` запитів з однієї адреси за `window` секунд.
+    FastAPI dependency: at most `limit` requests from one address per `window` seconds.
 
-    Використання: Depends(RateLimit("auth_login", limit=20, window=600))
+    Usage: Depends(RateLimit("auth_login", limit=20, window=600))
 
-    При недоступному Redis свідомо пропускаємо запит далі (fail-open):
-    завод не має ставати колом через збій допоміжного сервісу, а основні
-    перевірки — пароль, 2FA, блокування облікового запису — лишаються на місці.
+    When Redis is unreachable we deliberately let the request through (fail-open):
+    the plant must not stop because a supporting service broke, and the primary
+    checks -- password, 2FA, account lockout -- are all still in place.
     """
 
     def __init__(self, bucket: str, limit: int, window: int):
         self.bucket = bucket
-        # Ліміти можна підкрутити без релізу: RATE_LIMIT_AUTH_LOGIN=50 тощо.
+        # Limits can be tuned without a release: RATE_LIMIT_AUTH_LOGIN=50 and so on.
         env_key = f"RATE_LIMIT_{bucket.upper()}"
         self.limit = int(os.getenv(env_key, limit))
         self.window = int(os.getenv(f"{env_key}_WINDOW", window))
@@ -104,7 +104,7 @@ class RateLimit:
             pipe.ttl(key)
             hits, ttl = await pipe.execute()
 
-            # TTL -1 означає ключ без строку життя (перший INCR або збитий ключ).
+            # A TTL of -1 means a key with no expiry (the first INCR, or a key that lost it).
             if ttl is None or ttl < 0:
                 await redis_client.expire(key, self.window)
                 ttl = self.window

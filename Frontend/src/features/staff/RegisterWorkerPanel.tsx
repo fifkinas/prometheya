@@ -1,0 +1,183 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { Badge, Button, Card, Input, Select, useToast } from '@/components/ui';
+import { staffApi, type CreatedWorker } from '@/api/staff.api';
+import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
+
+/**
+ * Add a person to the staff list without the tablet QR flow.
+ *
+ * The QR path needs the new hire's own phone, a free tablet and a two-minute
+ * window — three things a foreman rarely has at once, and two foremen working
+ * the same tablet knocked each other's sessions out. This panel just posts the
+ * name and the post, and shows back the payroll number that was assigned.
+ */
+export default function RegisterWorkerPanel() {
+    const toast = useToast();
+    const queryClient = useQueryClient();
+
+    const [fullName, setFullName] = useState('');
+    const [specialization, setSpecialization] = useState('');
+    const [phone, setPhone] = useState('');
+    const [email, setEmail] = useState('');
+    const [showContacts, setShowContacts] = useState(false);
+
+    // Errors are per-field so the message sits under the input it belongs to.
+    // A single shared string put "Оберіть посаду" under the name field.
+    const [nameError, setNameError] = useState<string | null>(null);
+    const [specError, setSpecError] = useState<string | null>(null);
+
+    // Everyone added in this sitting. A foreman onboarding a new crew needs to
+    // write these numbers down, and a toast disappears too fast for that.
+    const [justAdded, setJustAdded] = useState<CreatedWorker[]>([]);
+
+    const { data: specs = [], isLoading: specsLoading } = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        staleTime: 1000 * 60 * 60,
+    });
+
+    const createMut = useMutation({
+        mutationFn: staffApi.createWorker,
+        onSuccess: (worker) => {
+            setJustAdded((prev) => [worker, ...prev]);
+            setFullName('');
+            setPhone('');
+            setEmail('');
+            setShowContacts(false);
+            setNameError(null);
+            setSpecError(null);
+            toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
+            // A new hire shows up in three places: the foreman's crew list
+            // (so the attendance tab picks them up without a reload), the
+            // shared roster, and every director screen.
+            queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        },
+        onError: (err: Error) => {
+            // The server carries the useful half of the message — which
+            // existing person the name clashes with, and their number.
+            setNameError(err.message);
+            toast.error(err.message, 6000);
+        },
+    });
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const name = fullName.trim();
+
+        const nameProblem = name.split(/\s+/).filter(Boolean).length < 2
+            ? 'Вкажіть прізвище та ім’я'
+            : null;
+        const specProblem = specialization ? null : 'Оберіть посаду';
+
+        setNameError(nameProblem);
+        setSpecError(specProblem);
+        if (nameProblem || specProblem) return;
+
+        createMut.mutate({ full_name: name, specialization, phone, email });
+    };
+
+    return (
+        <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
+            <Card padding="lg">
+                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Новий працівник</h2>
+                <p className="mb-5 text-sm text-ink-muted">
+                    Табельний номер система призначить сама. QR-код не потрібен.
+                </p>
+
+                {/* A real <form>: without it Enter did nothing on this screen,
+                    and the tablet keyboard showed no «Готово» key. */}
+                <form onSubmit={submit} className="flex flex-col gap-4">
+                    <Input
+                        label="Прізвище та ім’я"
+                        placeholder="Петренко Іван"
+                        value={fullName}
+                        onChange={(e) => {
+                            setFullName(e.target.value);
+                            setNameError(null);
+                        }}
+                        error={nameError || undefined}
+                        autoComplete="off"
+                        autoFocus
+                    />
+
+                    <Select
+                        label="Посада"
+                        placeholder={specsLoading ? 'Завантаження…' : 'Оберіть посаду'}
+                        value={specialization}
+                        onChange={(e) => {
+                            setSpecialization(e.target.value);
+                            setSpecError(null);
+                        }}
+                        options={specs.map((s) => ({ value: s.value, label: s.label }))}
+                        error={specError || undefined}
+                        disabled={specsLoading}
+                    />
+
+                    {showContacts ? (
+                        <div className="flex flex-col gap-4">
+                            <Input
+                                label="Телефон"
+                                type="tel"
+                                inputMode="tel"
+                                placeholder="+380…"
+                                value={phone}
+                                onChange={(e) => setPhone(e.target.value)}
+                                autoComplete="off"
+                            />
+                            <Input
+                                label="Пошта"
+                                type="email"
+                                placeholder="ivan@example.com"
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                autoComplete="off"
+                            />
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => setShowContacts(true)}
+                            className="self-start rounded-lg px-2 py-1 text-sm font-semibold text-accent-text hover:underline"
+                        >
+                            + Додати телефон і пошту
+                        </button>
+                    )}
+
+                    <Button type="submit" size="lg" isLoading={createMut.isPending}>
+                        Додати до штату
+                    </Button>
+                </form>
+
+                <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
+                    Контакти потрібні лише для входу з власного телефона — їх можна
+                    заповнити пізніше.
+                </p>
+            </Card>
+
+            {justAdded.length > 0 && (
+                <Card padding="md" surface="raised">
+                    <h3 className="mb-3 text-xs font-black uppercase tracking-wider text-ink-muted">
+                        Додані щойно
+                    </h3>
+                    <ul className="flex flex-col gap-2">
+                        {justAdded.map((w) => (
+                            <li
+                                key={w.id}
+                                className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3"
+                            >
+                                <span className="min-w-0 truncate text-sm font-semibold text-ink">
+                                    {w.full_name}
+                                </span>
+                                <Badge tone="success">№ {w.unique_code}</Badge>
+                            </li>
+                        ))}
+                    </ul>
+                </Card>
+            )}
+        </div>
+    );
+}

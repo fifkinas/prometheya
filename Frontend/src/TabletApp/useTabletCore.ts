@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import * as Sentry from '@sentry/react';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import type { ServerMessage, AppStep, Role } from '../types';
+import { ApiError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
+import type { ServerMessage, AppStep, Role, SyncShiftPayload } from '../types';
 import { get, set } from 'idb-keyval';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -8,11 +12,14 @@ const WS_URL = `${wsProtocol}//${location.host}/ws`;
 
 export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard';
 
-// Оновлюємо QR помітно раніше, ніж він протермінується на сервері
-// (QR_SESSION_TTL = 120 с), із запасом на мережу й перепідключення.
+// Refresh the QR noticeably before it expires on the server
+// (QR_SESSION_TTL = 120 s), leaving room for the network and reconnects.
 const QR_REFRESH_MS = 90_000;
 
-// 🔥 ГЕЙМІФІКАЦІЯ: Функція вібрації для тактильного відгуку планшета
+const currentMonth = () => String(new Date().getMonth() + 1).padStart(2, '0');
+const currentYear = () => String(new Date().getFullYear());
+
+// 🔥 GAMIFICATION: vibration for haptic feedback on the tablet
 export const vibrate = (pattern: number | number[] = 50) => {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate(pattern);
@@ -20,62 +27,84 @@ export const vibrate = (pattern: number | number[] = 50) => {
 };
 
 export function useTabletCore() {
-    // Базові стани екранів
+    // Basic screen state
     const [viewMode, setViewMode] = usePersistentState<ViewMode>('tablet_viewMode', 'main');
-    const [currentStep, setCurrentStep] = usePersistentState<AppStep>('tablet_currentStep', 'QR_SCAN');
+    // PRINTING and RESULT belong to a print job that did not survive the reload.
+    // Restoring them left the wall tablet frozen on a progress screen that would
+    // never finish, and the only way out was rebooting it.
+    const [currentStep, setCurrentStep] = usePersistentState<AppStep>(
+        'tablet_currentStep',
+        'QR_SCAN',
+        (saved) => (saved === 'PRINTING' || saved === 'RESULT' ? 'QR_SCAN' : saved),
+    );
 
-    // Стани робітника (Друк людей)
+    // Worker state (printing for people)
     const [workerId, setWorkerId] = usePersistentState<string>('tablet_workerId', '');
     const [workerFullName, setWorkerFullName] = usePersistentState<string>('tablet_workerFullName', '');
+    // The print grant issued by the server together with the screen unlock. Stored
+    // next to workerId so that reloading the page midway through choosing a quantity
+    // does not throw the worker back to the QR code.
+    const [printToken, setPrintToken] = usePersistentState<string>('tablet_printToken', '');
     const [role, setRole] = usePersistentState<Role>('tablet_role', null);
     const [amount, setAmount] = usePersistentState<string>('tablet_amount', '1');
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
 
-    // Стани друку батарей
+    // Battery printing state
     const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>('tablet_batteryType', '6s3p');
-    const [selectedMonth, setSelectedMonth] = usePersistentState<string>('tablet_selectedMonth', '');
-    const [selectedYear, setSelectedYear] = usePersistentState<string>('tablet_selectedYear', '');
+    // Default to the current month/year, including when localStorage holds the
+    // empty string an older build wrote there.
+    const [selectedMonth, setSelectedMonth] = usePersistentState<string>(
+        'tablet_selectedMonth',
+        currentMonth(),
+        (saved) => saved || currentMonth(),
+    );
+    const [selectedYear, setSelectedYear] = usePersistentState<string>(
+        'tablet_selectedYear',
+        currentYear(),
+        (saved) => saved || currentYear(),
+    );
     const [batteryAmount, setBatteryAmount] = usePersistentState<string>('tablet_batteryAmount', '1');
 
-    // Стани Бригадира
+    // Foreman state
     const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
 
-    // Системні стани (не зберігаються в LocalStorage)
+    // System state (not persisted to localStorage)
     const [isConnected, setIsConnected] = useState<boolean>(false);
     const [wsSessionId, setWsSessionId] = useState<string>('loading');
     const [statusMessage, setStatusMessage] = useState<string>('');
-    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 СТАТИСТИКА ЗА СЬОГОДНІ
+    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 TODAY'S STATISTICS
 
-    // Рефи для таймерів та сокета
+    // Refs for the timers and the socket
     const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
 
-    useEffect(() => {
-        if (currentStep === 'PRINTING' || currentStep === 'RESULT') {
-            setCurrentStep('QR_SCAN');
-        }
-    }, []);
-
     const resetToStart = useCallback(() => {
         setViewMode('main');
         setCurrentStep('QR_SCAN');
         setWorkerId('');
+        setPrintToken('');
         setRole(null);
         setAmount('1');
         setStartFrom('1');
-        setTodayPrints({}); // Очищаємо статистику при скиданні
+        setTodayPrints({}); // Clear the statistics on reset
         setStatusMessage('');
         setBatteryAmount('1');
         setForemanCode('');
-    }, []);
+        // Every dependency here is a useState setter, so listing them costs
+        // nothing: their identity is stable and resetToStart keeps the identity
+        // the WebSocket effect below depends on.
+    }, [
+        setViewMode, setCurrentStep, setWorkerId, setPrintToken, setRole,
+        setAmount, setStartFrom, setBatteryAmount, setForemanCode,
+    ]);
 
-    // Налаштування Viewport — ТІЛЬКИ для кіоску.
-    // Заборона зуму тут свідома й локальна: настінний планшет спільний,
-    // і випадковий «щипок» лишав би його масштабованим для наступного
-    // працівника без очевидного способу повернути як було. На телефоні
-    // й комп'ютері (index.html) зум дозволений, як і має бути.
+    // Viewport setup -- FOR THE KIOSK ONLY.
+    // Disabling zoom here is deliberate and local: the wall tablet is shared, and an
+    // accidental pinch would leave it zoomed for the next worker with no obvious way
+    // back. On a phone and on a computer (index.html) zoom is allowed, as it
+    // should be.
     useEffect(() => {
         const viewportMeta = document.querySelector('meta[name="viewport"]');
         const previousViewport = viewportMeta?.getAttribute('content') ?? null;
@@ -92,29 +121,20 @@ export function useTabletCore() {
         document.head.appendChild(appleStatus);
 
         return () => {
-            // Повертаємо рівно те, що було в index.html, а не власну версію:
-            // інакше після виходу з кіоску зум лишався б вимкненим і на
-            // решті екранів.
+            // Restore exactly what index.html had rather than our own version:
+            // otherwise, after leaving the kiosk, zoom would stay disabled on
+            // every other screen too.
             if (viewportMeta && previousViewport) viewportMeta.setAttribute('content', previousViewport);
             document.head.removeChild(appleCapable);
             document.head.removeChild(appleStatus);
         };
     }, []);
 
-    // Дефолтні дати для батарей
-    useEffect(() => {
-        if (!selectedMonth || !selectedYear) {
-            const now = new Date();
-            setSelectedMonth(String(now.getMonth() + 1).padStart(2, '0'));
-            setSelectedYear(String(now.getFullYear()));
-        }
-    }, []);
-
-    // Офлайн синхронізація
+    // Offline synchronisation
     useEffect(() => {
         const syncPendingShifts = async () => {
             try {
-                const queue: any[] = (await get('pending_shifts')) || [];
+                const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
                 console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
@@ -122,19 +142,26 @@ export function useTabletCore() {
 
                 for (const payload of queue) {
                     try {
-                        const res = await fetch('/api/v1/foreman/sync-shift', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(payload)
-                        });
-
-                        if (!res.ok) {
-                            remainingQueue.push(payload);
-                        } else {
-                            console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
-                        }
-                    } catch {
+                        await foremanApi.syncShift(payload);
+                        console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
+                    } catch (error) {
+                        // Anything that fails goes back in the queue, including
+                        // a 403 or a 409 that will fail again on every retry.
+                        // A jammed queue is bad; silently discarding a whole
+                        // shift of attendance and output — which is what feeds
+                        // payroll — is worse. So the report is kept and the
+                        // reason is reported instead of swallowed, which is
+                        // what the bare `catch` used to do.
                         remainingQueue.push(payload);
+
+                        const reason = error instanceof ApiError
+                            ? `${error.status}: ${error.message}`
+                            : String(error);
+                        console.error('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Звіт не прийнято, лишається в черзі:', reason);
+
+                        if (error instanceof ApiError && error.status !== 401) {
+                            Sentry.captureException(error, { extra: { queueLength: queue.length } });
+                        }
                     }
                 }
 
@@ -154,7 +181,7 @@ export function useTabletCore() {
         };
     }, []);
 
-    // Таймер неактивності
+    // Inactivity timer
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
@@ -169,7 +196,7 @@ export function useTabletCore() {
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
 
-    // WebSocket Підключення
+    // WebSocket connection
     useEffect(() => {
         isUnmounted.current = false;
 
@@ -196,7 +223,8 @@ export function useTabletCore() {
                         vibrate([100, 50, 100]);
                         setWorkerId(data.worker_id);
                         setWorkerFullName(data.worker_full_name);
-                        setTodayPrints(data.today_prints || {}); // 🔥 Зберігаємо статистику з бекенду
+                        setPrintToken(data.print_token || '');
+                        setTodayPrints(data.today_prints || {}); // 🔥 Store the statistics from the backend
                         setCurrentStep('ROLE_SELECT');
                         break;
                     case 'print_processing':
@@ -239,13 +267,13 @@ export function useTabletCore() {
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             wsRef.current?.close();
         };
-    }, [resetToStart]);
+    }, [resetToStart, setCurrentStep, setPrintToken, setWorkerFullName, setWorkerId]);
 
-    // Перевипуск QR-коду за таймером.
-    // На сервері сесія одноразова й живе QR_SESSION_TTL (120 с за замовчуванням),
-    // тому код на екрані треба оновлювати ЗАВЧАСНО. Інакше планшет годинами
-    // показував би вже недійсний QR, і працівник отримував би відмову
-    // замість входу.
+    // Reissuing the QR code on a timer.
+    // On the server the session is single-use and lives for QR_SESSION_TTL (120 s by
+    // default), so the code on screen has to be refreshed EARLY. Otherwise the tablet
+    // would display an already-invalid QR for hours, and a worker would be turned
+    // away instead of signed in.
     useEffect(() => {
         if (currentStep !== 'QR_SCAN') return;
 
@@ -261,7 +289,7 @@ export function useTabletCore() {
         return () => clearInterval(intervalId);
     }, [currentStep, isConnected]);
 
-    // Екшени
+    // Actions
     const handlePrint = () => {
         vibrate(50);
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !workerId || !role) return;
@@ -270,7 +298,8 @@ export function useTabletCore() {
             worker_id: workerId,
             role: role,
             amount: parseInt(amount, 10) || 1,
-            start_from: parseInt(startFrom, 10) || 1
+            start_from: parseInt(startFrom, 10) || 1,
+            print_token: printToken
         }));
     };
 
@@ -279,28 +308,29 @@ export function useTabletCore() {
         setCurrentStep('PRINTING');
         setStatusMessage('Відправка на принтер батарей...');
         try {
-            const res = await fetch('/api/v1/print/battery', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    battery_type: batteryType,
-                    date_str: `${selectedMonth}.${selectedYear}`,
-                    amount: parseInt(batteryAmount, 10) || 1
-                })
-            });
-            const data = await res.json();
-            if (res.ok) {
-                setCurrentStep('RESULT');
-                setStatusMessage('Готово!');
-                setTimeout(resetToStart, 3000);
-            } else {
-                setCurrentStep('RESULT');
-                setStatusMessage(`Помилка: ${data.detail || 'Помилка'}`);
-                setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('battery'); }, 3000);
-            }
-        } catch {
+            // Battery printing requires a management session -- the cookie travels with
+            // the request through the shared client. The route used to be open, and
+            // anyone on the plant network could start a queue of a thousand labels.
+            await staffApi.printBatteryLabels(
+                batteryType,
+                `${selectedMonth}.${selectedYear}`,
+                parseInt(batteryAmount, 10) || 1,
+            );
             setCurrentStep('RESULT');
-            setStatusMessage('Помилка сервера');
+            setStatusMessage('Готово!');
+            setTimeout(resetToStart, 3000);
+        } catch (error) {
+            setCurrentStep('RESULT');
+
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+                // The commonest reason for a refusal is simply that nobody is signed in on
+                // the tablet. Lead the person to the login rather than a bare "Error 401".
+                setStatusMessage('Потрібен вхід бригадира');
+                setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('foreman_login'); }, 2500);
+                return;
+            }
+
+            setStatusMessage(`Помилка: ${error instanceof Error ? error.message : 'Помилка сервера'}`);
             setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('battery'); }, 3000);
         }
     };
@@ -322,7 +352,7 @@ export function useTabletCore() {
             setViewMode: (mode: ViewMode) => { vibrate(30); setViewMode(mode); },
             setCurrentStep: (step: AppStep) => { vibrate(30); setCurrentStep(step); },
 
-            // 🔥 РОЗУМНИЙ ДРУК: Встановлює роль та автоматично підраховує наступний номер
+            // 🔥 SMART PRINTING: sets the role and works out the next number automatically
             setRole: (r: Role) => {
                 vibrate(30);
                 setRole(r);

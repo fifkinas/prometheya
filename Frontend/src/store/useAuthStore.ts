@@ -25,7 +25,7 @@ export const useAuthStore = create<AuthState>()(
             }
         }),
         {
-            name: 'auth-storage', // Ключ, под которым данные будут лежать в браузере
+            name: 'auth-storage', // The key the data is stored under in the browser
         }
     )
 );

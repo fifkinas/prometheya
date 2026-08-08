@@ -1,28 +1,21 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
-const STATS_API_BASE = '/api/v1/stats';
+import { statsApi, type WorkerStats } from '@/api/stats.api';
+import { statsKeys } from '@/api/queryKeys';
 
+/**
+ * The counters on a worker's own phone.
+ *
+ * Was a hand-rolled fetch inside useEffect with its own loading flag and a
+ * `fetchStats` callback the print modal had to remember to call. React Query
+ * already tracks that: printing invalidates the key and the number updates.
+ */
 export function useStats(workerNumber: string) {
-    const [stats, setStats] = useState<any>(null);
+    const { data: stats = null, refetch } = useQuery<WorkerStats>({
+        queryKey: statsKeys.worker(workerNumber),
+        queryFn: () => statsApi.getWorkerStats(workerNumber),
+        enabled: Boolean(workerNumber),
+    });
 
-    // Обернули в useCallback, чтобы её можно было вызывать извне
-    const fetchStats = useCallback(() => {
-        if (workerNumber) {
-            // Авторизація йде виключно через httpOnly-cookie.
-            // Заголовок admin-code із сирим табельним номером прибрано:
-            // на сервері він давав повний доступ без жодного пароля.
-            fetch(`${STATS_API_BASE}/${workerNumber}`, { credentials: 'include' })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.status === 'success') setStats(data.data);
-                })
-                .catch(err => console.error("Ошибка загрузки статистики:", err));
-        }
-    }, [workerNumber]);
-
-    useEffect(() => {
-        fetchStats();
-    }, [fetchStats]);
-
-    return { stats, fetchStats }; // Теперь мы отдаем функцию fetchStats наружу!
+    return { stats, fetchStats: refetch };
 }

@@ -1,13 +1,13 @@
 import { useState, useCallback } from 'react';
 
-const PRINT_API_BASE = '/api/v1/print';
+import { staffApi, type PrintRole } from '@/api/staff.api';
 
 export type PrintStep = 'ROLE' | 'AMOUNT' | 'PRINTING' | 'RESULT';
 
 export function useMobilePrint(onSuccess: () => void) {
     const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
     const [printStep, setPrintStep] = useState<PrintStep>('ROLE');
-    const [printRole, setPrintRole] = useState<'welder' | 'solderer' | null>(null);
+    const [printRole, setPrintRole] = useState<PrintRole | null>(null);
     const [printAmount, setPrintAmount] = useState<string>('1');
     const [printStartFrom, setPrintStartFrom] = useState<string>('1');
     const [printResultMsg, setPrintResultMsg] = useState('');
@@ -22,40 +22,26 @@ export function useMobilePrint(onSuccess: () => void) {
     }, []);
 
     const executePrint = async () => {
+        if (!printRole) return;
+
         setPrintStep('PRINTING');
         try {
-            const response = await fetch(`${PRINT_API_BASE}/mobile`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                credentials: 'include',
-                body: JSON.stringify({
-                    role: printRole,
-                    amount: parseInt(printAmount, 10) || 1,
-                    start_from: parseInt(printStartFrom, 10) || 1,
-                    target_worker_code: targetWorkerCode,
-                })
-            });
+            const data = await staffApi.printWorkerLabels(
+                targetWorkerCode,
+                printRole,
+                parseInt(printAmount, 10) || 1,
+                parseInt(printStartFrom, 10) || 1,
+            );
 
-            const data = await response.json();
-
-            if (response.ok) {
-                setPrintResultMsg(data.message || 'Надруковано!');
-                setPrintStep('RESULT');
-
-                onSuccess();
-
-                setTimeout(() => {
-                    resetAndClose();
-                }, 3000);
-            } else {
-                setPrintResultMsg(data.detail || 'Помилка доступу');
-                setPrintStep('RESULT');
-                setTimeout(() => setPrintStep('ROLE'), 3000);
-            }
+            setPrintResultMsg(data.message || 'Надруковано!');
+            setPrintStep('RESULT');
+            onSuccess();
+            setTimeout(resetAndClose, 3000);
         } catch (err) {
-            setPrintResultMsg("Помилка з'єднання");
+            // ApiError already carries the backend's Ukrainian `detail`; a
+            // network failure carries the connection message. Either way the
+            // worker sees a sentence, not a status code.
+            setPrintResultMsg(err instanceof Error ? err.message : 'Помилка друку');
             setPrintStep('RESULT');
             setTimeout(() => setPrintStep('ROLE'), 3000);
         }

@@ -1,0 +1,6 @@
+# Залежності лише для тестів. У прод-образ не потрапляють:
+# Dockerfile ставить тільки requirements.txt.
+-r requirements.txt
+
+pytest>=8.0.0
+pytest-asyncio>=0.24.0

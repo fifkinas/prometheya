@@ -1,4 +1,4 @@
-/* Єдина точка імпорту примітивів:
+/* A single import point for the primitives:
    import { Button, Modal, useToast } from '@/components/ui'; */
 
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
@@ -13,3 +13,4 @@ export { Switch, type SwitchProps } from './Switch';
 export { TabPanel, Tabs, type TabItem, type TabsProps } from './Tabs';
 export { ThemeToggle, ThemeToggleButton } from './ThemeToggle';
 export { ToastProvider, useToast, type ToastKind } from './Toast';
+export { UpdateBanner } from './UpdateBanner';

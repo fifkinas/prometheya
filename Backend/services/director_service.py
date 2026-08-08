@@ -17,9 +17,9 @@ from core.schemas import ROLE_TRANSLATIONS
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Межа сортування для змін, які ще не здані: aware-значення, щоб не змішувати
-# наївний datetime.min з timestamptz із бази (інакше sorted() падає з TypeError,
-# щойно хоча б в однієї зміни submitted_at порожній).
+# Sort floor for shifts not yet submitted: an aware value, so a naive
+# datetime.min is never mixed with a timestamptz from the database (otherwise
+# sorted() crashes with a TypeError the moment one shift has no submitted_at).
 _EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
 ROLE_PRIORITY = {
@@ -37,11 +37,11 @@ def _to_kyiv_time(dt: datetime) -> datetime:
 async def get_live_shifts_status(db: AsyncSession):
     target_date = datetime.now(KYIV_TZ).date()
 
-    # shift_supervisor трапляється і як system_role, і як specialization —
-    # перевіряємо обидва поля, інакше керівник зміни зникає зі зведення.
-    # is_hidden.isnot(True) замість == False: у SQL `NULL = false` дає NULL,
-    # тому рядки з незаповненим is_hidden (колонки немає в жодній міграції,
-    # у старих записів вона порожня) мовчки випадали зі списку бригадирів.
+    # shift_supervisor appears both as a system_role and as a specialization --
+    # check both fields, or the shift supervisor disappears from the summary.
+    # is_hidden.isnot(True) rather than == False: in SQL `NULL = false` yields NULL,
+    # so rows with is_hidden unset (the column is in no migration, and old rows leave
+    # it empty) silently dropped out of the foreman list.
     res_admins = await db.execute(
         select(Worker).where(
             or_(
@@ -162,19 +162,19 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
     return False, sorted_data
 
 # ==========================================
-# АНАЛІТИКА ДРУКУ
+# PRINT ANALYTICS
 # ==========================================
 
 async def get_print_analytics(db: AsyncSession) -> dict:
     """
-    Зведення для дашборда директора:
-      - global_trends — скільки етикеток надруковано сьогодні / за 3 / за 7 днів;
-      - worker_totals — скільки надруковано на кожного працівника (з розбивкою по ролях);
-      - print_matrix  — хто саме натискав кнопку і для кого друкував.
+    Summary for the director's dashboard:
+      - global_trends -- how many labels were printed today / over 3 / over 7 days;
+      - worker_totals -- how many were printed for each worker (broken down by role);
+      - print_matrix  -- who actually pressed the button and who they printed for.
     """
     now = datetime.now(KYIV_TZ)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    d3_start = today_start - timedelta(days=2)   # сьогодні + 2 попередні дні
+    d3_start = today_start - timedelta(days=2)   # today plus the two preceding days
     d7_start = today_start - timedelta(days=6)
 
     res_trends = await db.execute(
@@ -186,7 +186,7 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     )
     today_sum, d3_sum, d7_sum = res_trends.one()
 
-    # Дві окремі ролі таблиці workers: для кого друкували і хто друкував.
+    # Two separate roles for the workers table: who was printed for, and who printed.
     Target = aliased(Worker)
     Author = aliased(Worker)
 
@@ -204,7 +204,7 @@ async def get_print_analytics(db: AsyncSession) -> dict:
         amount = amount or 0
         role = role or "—"
         target_name = target_name or "Невідомий"
-        # Друк із планшета не має автора — показуємо як самостійний друк.
+        # A print from the tablet has no author -- show it as a self-service print.
         author_name = author_name or target_name
 
         entry = worker_totals.setdefault(target_name, {"total": 0, "roles": {}})
@@ -240,7 +240,7 @@ async def get_print_analytics(db: AsyncSession) -> dict:
 
 
 async def get_phases_analytics(db: AsyncSession) -> list[dict]:
-    """Скільки одиниць виробітку зроблено сьогодні в розрізі фаз (Пайка/Сварка/Збірка)."""
+    """How many units of output were made today, broken down by phase ("Пайка"/"Сварка"/"Збірка")."""
     target_date = datetime.now(KYIV_TZ).date()
 
     res = await db.execute(
@@ -260,7 +260,7 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
 
 
 # ==========================================
-# ПЕРЕЗАПИС ТАБЕЛЯ ДИРЕКТОРОМ (з аудитом)
+# TIMESHEET OVERRIDE BY THE DIRECTOR (audited)
 # ==========================================
 
 async def override_attendance(db: AsyncSession, att_id: int, data, director: Worker) -> None:
@@ -273,7 +273,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     new_minutes = data.minutes if data.is_present else 0
     new_reason = None if data.is_present else (data.absence_reason or "truancy")
 
-    # Спершу фіксуємо, що саме змінюється — інакше старі значення буде втрачено.
+    # Record what is changing first -- otherwise the old values are lost.
     db.add(AttendanceAudit(
         attendance_id=att.id,
         director_id=director.id,
@@ -305,7 +305,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
 
 
 # ==========================================
-# ДОВІДНИК БАТАРЕЙ
+# BATTERY CATALOGUE
 # ==========================================
 
 async def list_battery_configs(db: AsyncSession) -> list[dict]:
@@ -367,7 +367,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
 
 
 # ==========================================
-# ЖУРНАЛ ДІЙ АДМІНІСТРАЦІЇ
+# ADMINISTRATIVE ACTION LOG
 # ==========================================
 
 async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
@@ -377,6 +377,10 @@ async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
     logs = res.scalars().all()
     return [
         {
+            # Included so the audit list has a stable React key — it used to be
+            # keyed by array index, and the list is ordered newest-first, so
+            # every new entry shifted every key.
+            "id": log.id,
             "admin": log.admin_name,
             "action": log.action_type,
             "desc": log.description,
@@ -426,7 +430,7 @@ def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, tot
     return output
 
 async def generate_salary_report(db: AsyncSession, start_date: date, end_date: date, rate_high: float, rate_low: float) -> io.BytesIO:
-    # Дати приходять уже розібраними: перевірку формату робить FastAPI на вході.
+    # The dates arrive already parsed: FastAPI validates the format at the boundary.
     s_date, e_date = start_date, end_date
 
     res_shifts = await db.execute(
@@ -450,7 +454,7 @@ async def generate_salary_report(db: AsyncSession, start_date: date, end_date: d
     worker_hours = {}
     worker_specs = {}
     worker_names = {}
-    # Пошук зміни за id через словник, а не лінійним перебором у циклі.
+    # Look a shift up by id through a dict rather than scanning linearly in a loop.
     shift_by_id = {s.id: s for s in shifts}
     shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
     daily_records = {}

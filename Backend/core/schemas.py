@@ -25,7 +25,7 @@ class WorkerRole(str, Enum):
 class WorkerRegistration(BaseModel):
     session_id: str
     full_name: str
-    email: str  # 🔥 ФІКС: Змінено з EmailStr на str. Запобігає крашу без email-validator.
+    email: str  # 🔥 FIX: changed from EmailStr to str. Prevents a crash when email-validator is absent.
     phone: str
     role: str
 
@@ -34,6 +34,10 @@ class PrintRequest(BaseModel):
     role: WorkerRole
     amount: int = Field(default=1, gt=0, le=1000)
     start_from: int = Field(default=1, gt=0)
+    # Issued by the tablet's QR unlock (ws_manager.issue_print_grant). Optional
+    # in the schema so a missing token fails as "session lost" rather than a
+    # generic validation error the kiosk cannot explain to the worker.
+    print_token: Optional[str] = None
 
 class AttendanceUpdate(BaseModel):
     is_present: bool
@@ -48,8 +52,8 @@ class WorkLogCreate(BaseModel):
     worker_id: int
     battery_name: str = "Невідомо"
     order_id: Optional[int] = None
-    # Валідуємо енумом на вході: невідома фаза тепер дає 422, а не
-    # необроблений ValueError -> 500 усередині роутера.
+    # Validated with an enum at the boundary: an unknown phase now yields 422 rather
+    # than an unhandled ValueError -> 500 inside the router.
     task_type: TaskType
     amount: int = Field(gt=0)
     time_period: str = "MORNING"

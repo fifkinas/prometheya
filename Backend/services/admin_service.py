@@ -5,10 +5,14 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, delete
+from sqlalchemy import func, delete, or_
+from sqlalchemy.exc import IntegrityError
 
 from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
 from core.schemas import ROLE_TRANSLATIONS
+# Shared with the QR registration path: the same Postgres advisory lock, so two
+# people being registered at the same time can never get the same number.
+from services.auth_service import get_next_worker_code_async
 from core.timeutils import start_of_day_kyiv, as_aware, EPOCH, today_kyiv
 from core.logger import logger
 
@@ -16,10 +20,10 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     """
-    Урізаний рейтинг для екрана в цеху (маршрут /api/v1/public/leaderboard).
+    A reduced leaderboard for the shop-floor screen (route /api/v1/public/leaderboard).
 
-    Телевізор висить у загальнодоступному місці, тому віддаємо тільки ім'я
-    та лічильник за сьогодні — без табельних номерів і ставок зарплати.
+    The TV hangs in a public place, so we return only the name and today's counter --
+    no payroll numbers and no hourly rates.
     """
     today_start = start_of_day_kyiv()
 
@@ -38,8 +42,8 @@ async def get_leaderboard_data(db: AsyncSession):
     try:
         w_res = await db.execute(select(Worker))
         workers = w_res.scalars().all()
-        # Aware-опівніч за Києвом: наївне значення порівнювалося з timestamptz
-        # як UTC, і вікно рейтингу зсувалося на 2-3 години.
+        # Aware midnight in Kyiv: a naive value was compared against timestamptz as if it
+        # were UTC, which shifted the leaderboard window by 2-3 hours.
         today_start = start_of_day_kyiv()
 
         logs_res = await db.execute(
@@ -62,22 +66,22 @@ async def get_leaderboard_data(db: AsyncSession):
         leaderboard.sort(key=lambda x: x["full_name"])
         return leaderboard
     except Exception as e:
-        # detail=str(e) віддавав клієнту сирі повідомлення SQLAlchemy/драйвера
-        # (імена таблиць, фрагменти запитів) в обхід глобального обробника в main.py.
+        # detail=str(e) handed the client raw SQLAlchemy/driver messages (table names,
+        # fragments of queries), bypassing the global handler in main.py.
         logger.error(f"[РЕЙТИНГ] Помилка формування лідерборда: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")
 
-# Рівні ролей: редагувати можна лише того, хто СТРОГО нижчий за тебе.
+# Role levels: you may only edit someone STRICTLY below you.
 ROLE_RANK = {"worker": 0, "hr": 1, "sub_admin": 2, "shift_supervisor": 3, "director": 4, "super_admin": 5}
 
 
 def _assert_can_manage(actor: Worker, target: Worker) -> None:
     """
-    Забороняє редагувати рівних і вищих за посадою.
+    Forbids editing peers and superiors.
 
-    Без цієї перевірки бригадир (sub_admin) міг переписати спеціалізацію
-    будь-кому, зокрема директору. А оскільки specialization == 'shift_supervisor'
-    трактується як керівна роль, це був прямий шлях підвищити собі права.
+    Without this check a foreman (sub_admin) could rewrite anyone's specialization,
+    including the director's. And since specialization == 'shift_supervisor' is
+    treated as a management role, that was a direct route to self-promotion.
     """
     if actor.id == target.id:
         return
@@ -86,6 +90,102 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
             status_code=403,
             detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
         )
+
+
+# Specializations a manager may hand out from the dashboard. Management roles
+# are absent on purpose: creating a director from the foreman panel would be a
+# privilege ladder, since specialization == 'shift_supervisor' is treated as
+# management elsewhere (director_service).
+ASSIGNABLE_SPECIALIZATIONS = (
+    "solderer", "welder", "assembler", "packer", "preparator", "feeder",
+    "handyman", "trainee", "student", "senior_solderer", "senior_welder",
+    "group_leader", "industrial_engineer", "product_engineer",
+)
+
+
+async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
+    """
+    Register a person straight from the foreman/director dashboard.
+
+    The QR flow (services/auth_service.process_registration) needs the new
+    hire's own phone in hand: the tablet shows a code, the phone opens the
+    form, and the session dies in two minutes. That is unusable when a foreman
+    is simply adding someone to today's crew, so this path skips the QR
+    entirely and is gated by REGISTER_WORKERS instead.
+
+    The worker gets no password and no contact details are required — those are
+    filled in later if the person ever signs in from their own phone.
+    """
+    # Collapse inner whitespace too: "Іван  Петренко" and "Іван Петренко" must not
+    # the same person, and the duplicate check below compares exact strings.
+    full_name = " ".join((data.full_name or "").split())
+    if len(full_name) < 3:
+        raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
+
+    if data.specialization not in ASSIGNABLE_SPECIALIZATIONS:
+        raise HTTPException(status_code=422, detail="Невідома посада")
+
+    phone = (data.phone or "").strip() or None
+    email = (data.email or "").strip().lower() or None
+
+    # Duplicate name is not an error the user can do anything about unless we
+    # say WHICH person it clashes with — the whole point of the panel is that
+    # the foreman can then just use the existing number.
+    dup = await db.execute(select(Worker).where(func.lower(Worker.full_name) == full_name.lower()))
+    existing = dup.scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
+        )
+
+    contact_filters = []
+    if phone:
+        contact_filters.append(Worker.phone == phone)
+    if email:
+        contact_filters.append(Worker.email == email)
+    if contact_filters:
+        conflict_res = await db.execute(select(Worker).where(or_(*contact_filters)))
+        if conflict_res.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="Такий телефон або пошта вже зайняті")
+
+    # Same advisory lock as the QR path — two foremen registering at once must
+    # receive different payroll numbers.
+    new_code = await get_next_worker_code_async(db)
+
+    worker = Worker(
+        full_name=full_name,
+        unique_code=new_code,
+        phone=phone,
+        email=email,
+        specialization=data.specialization,
+        system_role="worker",
+        pin_code=None,
+        password_hash=None,
+        is_hidden=False,
+    )
+    db.add(worker)
+    db.add(AdminActionLog(
+        admin_name=current_user.full_name,
+        action_type="Реєстрація",
+        description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
+                    f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}",
+    ))
+
+    try:
+        await db.commit()
+        await db.refresh(worker)
+    except IntegrityError:
+        # The advisory lock covers the code, but phone/email can still collide
+        # with a row inserted between our check and this commit.
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Такий працівник уже існує")
+    except Exception:
+        await db.rollback()
+        raise
+
+    logger.info("[ШТАТ] %s додав працівника %s (№%s)", current_user.full_name, full_name, new_code)
+    return worker
 
 
 async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):
@@ -148,22 +248,22 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
         await db.rollback()
         raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
 
-# Скільки рядків журналу віддаємо за раз. print_logs — найшвидше зростаюча
-# таблиця (рядок на кожну надруковану етикетку), і раніше вона читалася
-# ЦІЛКОМ, без фільтра за датою й без обмеження, одразу в pandas.
-# На заводі це рано чи пізно закінчилося б OOM під час звичайного експорту.
+# How many log rows are returned at once. print_logs is the fastest-growing table
+# (a row per printed label), and it used to be read IN FULL, with no date filter
+# and no limit, straight into pandas.
+# At the plant that would sooner or later have ended in an OOM during a routine export.
 MAX_EXPORT_ROWS = 200_000
 
-# Скільки днів беремо, якщо період не вказано явно.
+# How many days are taken when no period is given explicitly.
 DEFAULT_EXPORT_DAYS = 90
 
 
 async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -> pd.DataFrame:
     """
-    Журнал операцій друку за період.
+    Print operation log over a period.
 
-    Період обов'язковий по суті: якщо його не передали, беремо останні
-    DEFAULT_EXPORT_DAYS днів, а не всю історію.
+    The period is effectively mandatory: if none is passed we take the last
+    DEFAULT_EXPORT_DAYS days rather than all history.
     """
     if end_date is None:
         end_date = today_kyiv()
@@ -218,18 +318,18 @@ async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
 
 async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     """
-    Підсумок друку по людях і ролях.
+    Print totals by person and role.
 
-    Агрегуємо в SQL, а не в pandas. Раніше сюди читався ВЕСЬ print_logs —
-    рядок на кожну етикетку за всю історію заводу, — і лише потім робився
-    groupby. Тепер база повертає стільки рядків, скільки є пар
-    «працівник + роль», незалежно від обсягу журналу.
+    Aggregated in SQL, not in pandas. This used to read ALL of print_logs --
+    a row per label for the plant's entire history -- and only then run a
+    groupby. Now the database returns as many rows as there are
+    worker+role pairs, regardless of how big the log is.
     """
-    # Групуємо саме по колонці, а не по coalesce(...): Postgres звіряє вираз
-    # у GROUP BY із виразом у SELECT посимвольно, а SQLAlchemy підставляє
-    # для двох однакових coalesce РІЗНІ параметри — і база відмовляється
-    # з GroupingError. NULL-и групуються разом і без coalesce, тож підпис
-    # для видалених працівників ставимо вже на боці Python.
+    # Grouping by the column itself rather than by coalesce(...): Postgres matches the
+    # GROUP BY expression against the SELECT expression character by character, and
+    # SQLAlchemy substitutes DIFFERENT parameters for two identical coalesce calls --
+    # so the database refuses with a GroupingError. NULLs group together without
+    # coalesce anyway, so the label for deleted workers is applied on the Python side.
     res = await db.execute(
         select(
             Worker.full_name,
@@ -261,8 +361,8 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
     attendances = a_res.all()
-    # as_aware/EPOCH замість datetime.min: наївна межа поруч з timestamptz
-    # валила sorted() з TypeError, щойно в однієї зі змін не було submitted_at.
+    # as_aware/EPOCH instead of datetime.min: a naive bound next to a timestamptz
+    # crashed sorted() with a TypeError as soon as one shift had no submitted_at.
     shift_time_map = {s.id: as_aware(s.submitted_at) for s in shifts}
 
     worker_attendances = {}
@@ -285,13 +385,13 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
         else:
             consolidated_att[wid] = {**w_data, "is_present": False, "hours": 0, "minutes": 0, "absence_reason": latest["absence_reason"]}
 
-    # Обидва з'єднання — зовнішні.
-    # ProductionOrder: order_id здебільшого порожній (бригадирська панель його
-    # не заповнює), тому внутрішнє з'єднання відкидало ВЕСЬ виробіток — лист
-    # «Виробіток» виходив порожнім. За відсутності замовлення підписуємо рядок
-    # назвою батареї, яку бригадир фактично обрав.
-    # Worker: працівника видаляють назавжди, а його виробіток лишається —
-    # внутрішнє з'єднання прибирало ці рядки зі звіту без жодної помилки.
+    # Both joins are outer joins.
+    # ProductionOrder: order_id is mostly empty (the foreman panel never fills it in),
+    # so an inner join discarded ALL output -- the "Виробіток" sheet came out empty.
+    # With no order attached, the row is labelled with the battery the foreman
+    # actually selected.
+    # Worker: a worker is deleted permanently while their output remains -- an inner
+    # join removed those rows from the report without so much as an error.
     w_res = await db.execute(
         select(WorkLog, Worker, ProductionOrder)
         .outerjoin(Worker, WorkLog.worker_id == Worker.id)

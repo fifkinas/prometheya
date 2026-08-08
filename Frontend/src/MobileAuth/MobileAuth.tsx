@@ -6,6 +6,7 @@ import { AuthForms } from '@/features/auth/components/AuthForms.tsx';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
+import { Button, EmptyState, FullScreenLoader, ThemeToggleButton } from '@/components/ui';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
@@ -14,32 +15,88 @@ export default function MobileAuth() {
 
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
-    // 🔥 Обновили вызов
+    // 🔥 Call updated
     const printLogic = useMobilePrint(fetchStats);
 
-    if (status === 'checking') return <div className="full-screen-loader"><div className="loader-spinner">⏳</div></div>;
-    if (status === 'error') return <div className="error-screen"><div className="error-card-alert"><div className="error-icon">❌</div><h2 className="error-title">Помилка</h2><div className="error-description">{message}</div></div></div>;
+    if (status === 'checking') return <FullScreenLoader label="Перевіряємо сесію" />;
+
+    if (status === 'error') {
+        // This used to draw an empty red card with no action at all:
+        // the classes error-card-alert / error-icon / error-title existed
+        // in no stylesheet, and the only way out of that state was clearing
+        // the cookie by hand in the browser.
+        return (
+            <div className="flex min-h-screen w-full flex-col items-center justify-center gap-6 bg-canvas p-6">
+                <EmptyState
+                    icon="⚠️"
+                    title="Не вдалося увійти"
+                    description={message || 'QR-код застарів або зв’язок із сервером обірвано.'}
+                />
+                <Button onClick={() => window.location.assign('/')}>Спробувати ще раз</Button>
+                <p className="max-w-[320px] text-center text-sm text-ink-subtle">
+                    Якщо не допомогло — відскануйте свіжий QR-код на планшеті.
+                </p>
+            </div>
+        );
+    }
 
     if (status === 'success') {
         if (role === 'super_admin') return <Navigate to="/director" replace />;
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
 
         return (
-            <div className="mobile-container dashboard-view flex-col-gap-15">
-                {printLogic.isPrintModalOpen && <PrintModal printStep={printLogic.printStep} setPrintStep={printLogic.setPrintStep} setPrintRole={printLogic.setPrintRole} printAmount={printLogic.printAmount} setPrintAmount={printLogic.setPrintAmount} printStartFrom={printLogic.printStartFrom} setPrintStartFrom={printLogic.setPrintStartFrom} printResultMsg={printLogic.printResultMsg} onPrint={printLogic.executePrint} onClose={printLogic.resetAndClose} />}
-                {role === 'sub_admin' && <button className="btn-open-foreman fade-in-up" onClick={() => navigate('/foreman-dashboard')}><span className="text-2xl">📋</span> ВІДКРИТИ ПАНЕЛЬ БРИГАДИРА</button>}
+            <div className="min-h-screen w-full bg-canvas">
+                {printLogic.isPrintModalOpen && (
+                    <PrintModal
+                        printStep={printLogic.printStep}
+                        setPrintStep={printLogic.setPrintStep}
+                        setPrintRole={printLogic.setPrintRole}
+                        printAmount={printLogic.printAmount}
+                        setPrintAmount={printLogic.setPrintAmount}
+                        printStartFrom={printLogic.printStartFrom}
+                        setPrintStartFrom={printLogic.setPrintStartFrom}
+                        printResultMsg={printLogic.printResultMsg}
+                        onPrint={printLogic.executePrint}
+                        onClose={printLogic.resetAndClose}
+                    />
+                )}
+
                 {role === 'sub_admin' ? (
-                    <AdminDashboard workerName={workerName} workerNumber={workerNumber} role={role} onPrintClick={(tc) => { printLogic.setTargetWorkerCode(tc || null); printLogic.setIsPrintModalOpen(true); }} />
+                    <div className="flex flex-col gap-4 p-5">
+                        <Button size="lg" variant="secondary" onClick={() => navigate('/foreman-dashboard')}>
+                            📋 Відкрити панель бригадира
+                        </Button>
+                        <AdminDashboard
+                            workerName={workerName}
+                            workerNumber={workerNumber}
+                            role={role}
+                            onPrintClick={(tc) => {
+                                printLogic.setTargetWorkerCode(tc || null);
+                                printLogic.setIsPrintModalOpen(true);
+                            }}
+                        />
+                    </div>
                 ) : (
-                    <Dashboard workerName={workerName} workerNumber={workerNumber} stats={stats} onPrintClick={() => { printLogic.setTargetWorkerCode(null); printLogic.setIsPrintModalOpen(true); }} />
+                    <Dashboard
+                        workerName={workerName}
+                        workerNumber={workerNumber}
+                        stats={stats}
+                        onPrintClick={() => {
+                            printLogic.setTargetWorkerCode(null);
+                            printLogic.setIsPrintModalOpen(true);
+                        }}
+                    />
                 )}
             </div>
         );
     }
 
     return (
-        <div className="flex flex-col min-h-screen w-full bg-[#09090b] p-6">
-            <div className="w-full max-w-[380px] m-auto">
+        <div className="flex min-h-screen w-full flex-col bg-canvas p-6">
+            <div className="flex justify-end">
+                <ThemeToggleButton />
+            </div>
+            <div className="m-auto w-full max-w-[380px]">
                 <AuthForms isSubmitting={isSubmitting} onLogin={login} onRegister={register} />
             </div>
         </div>

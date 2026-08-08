@@ -1,5 +1,6 @@
 import React from 'react';
-import { createPortal } from 'react-dom';
+
+import { Button, Input, Modal, Spinner } from '@/components/ui';
 import type { PrintStep } from '@/MobileAuth/hooks/useMobilePrint';
 
 interface PrintModalProps {
@@ -15,83 +16,154 @@ interface PrintModalProps {
     onClose: () => void;
 }
 
-export function PrintModal({
-                               printStep, setPrintStep, setPrintRole,
-                               printAmount, setPrintAmount,
-                               printStartFrom, setPrintStartFrom,
-                               printResultMsg, onPrint, onClose
-                           }: PrintModalProps) {
+/**
+ * Label printing from a phone.
+ *
+ * This used to be a hand-rolled portal with an inline-styled backdrop and a
+ * body full of classes that existed nowhere (role-btn, circle-btn,
+ * amount-input-mobile, print-confirm-btn) — so the dialog appeared as plain
+ * unstyled text over a dark sheet, with no way to close it from the keyboard.
+ * Now it is the shared Modal: focus trap, Escape, focus restore included.
+ */
 
-    const handleNumberInput = (value: string, setter: React.Dispatch<React.SetStateAction<string>>) => {
-        const onlyDigits = value.replace(/\D/g, '');
-        if (onlyDigits === '') setter('');
-        else {
-            const num = parseInt(onlyDigits, 10);
-            setter(num > 1000 ? '1000' : String(num));
-        }
+const clamp = (raw: string): string => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return '';
+    return String(Math.min(1000, Math.max(1, parseInt(digits, 10))));
+};
+
+export function PrintModal({
+    printStep,
+    setPrintStep,
+    setPrintRole,
+    printAmount,
+    setPrintAmount,
+    printStartFrom,
+    setPrintStartFrom,
+    printResultMsg,
+    onPrint,
+    onClose,
+}: PrintModalProps) {
+    const busy = printStep === 'PRINTING';
+
+    const titles: Record<PrintStep, string> = {
+        ROLE: 'Хто ви сьогодні?',
+        AMOUNT: 'Параметри друку',
+        PRINTING: 'Друк',
+        RESULT: 'Готово',
     };
 
-    // 🔥 СТВОРЮЄМО КОНТЕНТ МОДАЛКИ (Ідеально фіксований)
-    const modalContent = (
-        <div style={{
-            position: 'fixed',
-            top: 0, left: 0, right: 0, bottom: 0,
-            width: '100vw', height: '100vh',
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            display: 'flex', justifyContent: 'center', alignItems: 'center',
-            zIndex: 999999, margin: 0, padding: 0
-        }}>
-            <div className="print-modal-content">
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            title={titles[printStep]}
+            size="sm"
+            // While the printer is running, closing the dialog would leave the
+            // worker with no idea whether the labels came out.
+            dismissible={!busy}
+        >
+            {printStep === 'ROLE' && (
+                <div className="flex flex-col gap-3">
+                    <Button
+                        size="xl"
+                        onClick={() => {
+                            setPrintRole('solderer');
+                            setPrintStep('AMOUNT');
+                        }}
+                    >
+                        Пайщик
+                    </Button>
+                    <Button
+                        size="xl"
+                        variant="secondary"
+                        onClick={() => {
+                            setPrintRole('welder');
+                            setPrintStep('AMOUNT');
+                        }}
+                    >
+                        Зварщик
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={onClose}>
+                        Скасувати
+                    </Button>
+                </div>
+            )}
 
-                {printStep === 'ROLE' && (
-                    <>
-                        <h2 className="modal-title">Хто ви сьогодні?</h2>
-                        <div className="role-grid-mobile">
-                            <button className="role-btn solderer" onClick={() => { setPrintRole('solderer'); setPrintStep('AMOUNT'); }}>Пайщик</button>
-                            <button className="role-btn welder" onClick={() => { setPrintRole('welder'); setPrintStep('AMOUNT'); }}>Зварщик</button>
-                        </div>
-                        <button className="cancel-btn" onClick={onClose}>Скасувати</button>
-                    </>
-                )}
-
-                {printStep === 'AMOUNT' && (
-                    <>
-                        <h2 className="modal-title">Кількість наліпок:</h2>
-                        <div className="amount-wrapper-mobile">
-                            <button className="circle-btn" onClick={() => setPrintAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}>-</button>
-                            <input
-                                type="tel" inputMode="numeric" value={printAmount}
-                                onChange={(e) => handleNumberInput(e.target.value, setPrintAmount)}
-                                onBlur={() => { if (printAmount === '' || parseInt(printAmount) < 1) setPrintAmount('1'); }}
-                                className="amount-input-mobile"
-                            />
-                            <button className="circle-btn" onClick={() => setPrintAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}>+</button>
-                        </div>
-
-                        <h2 className="modal-title" style={{ marginTop: '20px' }}>Почати з номера:</h2>
-                        <input
-                            type="tel" inputMode="numeric" value={printStartFrom}
-                            onChange={(e) => handleNumberInput(e.target.value, setPrintStartFrom)}
-                            onBlur={() => { if (printStartFrom === '' || parseInt(printStartFrom) < 1) setPrintStartFrom('1'); }}
-                            className="amount-input-mobile start-from-mobile"
+            {printStep === 'AMOUNT' && (
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        onPrint();
+                    }}
+                    className="flex flex-col gap-4"
+                >
+                    <div className="flex items-end gap-3">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="icon"
+                            aria-label="Зменшити кількість"
+                            onClick={() => setPrintAmount((a) => clamp(String((parseInt(a) || 1) - 1)) || '1')}
+                        >
+                            −
+                        </Button>
+                        <Input
+                            label="Кількість наліпок"
+                            type="tel"
+                            inputMode="numeric"
+                            inputSize="lg"
+                            className="text-center"
+                            value={printAmount}
+                            onChange={(e) => setPrintAmount(e.target.value.replace(/\D/g, ''))}
+                            onBlur={() => setPrintAmount(clamp(printAmount) || '1')}
+                            autoFocus
                         />
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="icon"
+                            aria-label="Збільшити кількість"
+                            onClick={() => setPrintAmount((a) => clamp(String((parseInt(a) || 0) + 1)) || '1')}
+                        >
+                            +
+                        </Button>
+                    </div>
 
-                        <button className="print-confirm-btn" onClick={onPrint}>НАДРУКУВАТИ</button>
-                        <button className="cancel-btn" onClick={() => setPrintStep('ROLE')}>Назад</button>
-                    </>
-                )}
+                    <Input
+                        label="Почати з номера"
+                        type="tel"
+                        inputMode="numeric"
+                        value={printStartFrom}
+                        onChange={(e) => setPrintStartFrom(e.target.value.replace(/\D/g, ''))}
+                        onBlur={() => setPrintStartFrom(clamp(printStartFrom) || '1')}
+                        hint="Наскрізна нумерація етикеток"
+                    />
 
-                {printStep === 'PRINTING' && (
-                    <div className="modal-status loading">Відправка на принтер...</div>
-                )}
+                    <Button type="submit" size="lg">
+                        Надрукувати
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setPrintStep('ROLE')}>
+                        Назад
+                    </Button>
+                </form>
+            )}
 
-                {printStep === 'RESULT' && (
-                    <div className="modal-status success">{printResultMsg}</div>
-                )}
-            </div>
-        </div>
+            {busy && (
+                <div className="flex flex-col items-center gap-4 py-6">
+                    <Spinner size="lg" label="Друк" />
+                    <p className="text-base font-semibold text-ink-muted">Відправка на принтер…</p>
+                </div>
+            )}
+
+            {printStep === 'RESULT' && (
+                <div className="flex flex-col items-center gap-4 py-6 text-center">
+                    <p className="text-lg font-bold text-ink">{printResultMsg}</p>
+                    <Button variant="ghost" size="sm" onClick={onClose}>
+                        Закрити
+                    </Button>
+                </div>
+            )}
+        </Modal>
     );
-
-    // 🔥 РЕАКТ ПОРТАЛ: Малює модалку поверх усього сайту, вирішуючи проблему скролу
-    return createPortal(modalContent, document.body);
 }

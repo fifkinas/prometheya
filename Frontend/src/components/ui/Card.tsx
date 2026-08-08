@@ -1,10 +1,10 @@
 import React from 'react';
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
-    /** raised — трохи світліша поверхня для вкладених карток. */
+    /** raised -- a slightly lighter surface for nested cards. */
     surface?: 'base' | 'raised';
     padding?: 'none' | 'sm' | 'md' | 'lg';
-    /** Підсвічувати рамку при наведенні (для клікабельних карток). */
+    /** Highlight the border on hover (for clickable cards). */
     interactive?: boolean;
 }
 

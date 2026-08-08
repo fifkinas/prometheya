@@ -15,18 +15,18 @@ from services.scheduler_service import start_scheduler, scheduler
 from core.logger import logger
 from core.observability import init_sentry
 
-# Ініціалізуємо до створення застосунку, щоб уловити й помилки старту.
+# Initialised before the application is created, so startup errors are caught too.
 init_sentry()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("[СИСТЕМА] Запуск фонових задач...")
 
-    # Схему готує prestart.sh (alembic upgrade head) ще до старту застосунку.
-    # Раніше тут стояв Base.metadata.create_all(): він створює лише нові
-    # таблиці й не вміє додавати колонки до наявних, тому зміни моделей
-    # мовчки не доїжджали до продакшена, а помилка тільки логувалася —
-    # сервер піднімався з несумісною схемою.
+    # The schema is prepared by prestart.sh (alembic upgrade head) before the app starts.
+    # This used to be Base.metadata.create_all(): it only creates new tables and
+    # cannot add columns to existing ones, so model changes silently never reached
+    # production while the error was merely logged -- and the server came up with an
+    # incompatible schema.
 
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
@@ -52,9 +52,9 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"detail": "Внутрішня помилка сервера. Команда вже сповіщена."},
     )
 
-# Список дозволених origin береться з оточення (CORS_ORIGINS, через кому).
-# Значення за замовчуванням покривають локальну розробку (Vite віддає 5173,
-# зібраний фронтенд у Docker — 3000) та бойовий сервер заводу.
+# The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
+# The defaults cover local development (Vite serves 5173, the built frontend in
+# Docker serves 3000) and the plant's production server.
 DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",

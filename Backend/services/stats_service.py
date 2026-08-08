@@ -17,9 +17,9 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
     if not target_worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    # Aware-межа за київським часом: раніше наївне значення порівнювалося з
-    # timestamptz як UTC, а дата логу бралася в UTC і зіставлялася з локальним
-    # «сьогодні» — статистика збивалася на межі доби.
+    # An aware bound in Kyiv time: a naive value used to be compared against
+    # timestamptz as if it were UTC, while the log's date was taken in UTC and
+    # matched against local "today" -- the statistics drifted at the day boundary.
     seven_days_ago = days_ago_start(7)
     today_date = today_kyiv()
 

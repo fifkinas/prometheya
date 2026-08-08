@@ -32,7 +32,7 @@ class BatteryPrintRequest(BaseModel):
 @router.post("/mobile")
 async def create_mobile_print_job(
         request: PrintRequest,
-        # get_db віддає AsyncSession — анотація Session тут просто вводила в оману.
+        # get_db returns an AsyncSession -- the Session annotation here was simply misleading.
         db: AsyncSession = Depends(get_db),
         current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS))
 ):
@@ -44,7 +44,7 @@ async def create_battery_print_job(
         request: BatteryPrintRequest,
         current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS))
 ):
-    # Раніше маршрут був відкритий: будь-хто в цеховій мережі міг
-    # надіслати на фізичний принтер чергу до 1000 етикеток.
+    # This route used to be open: anyone on the plant network could send a queue of
+    # up to 1000 labels to the physical printer.
     await printer_service.submit_battery_print_job(request)
     return {"status": "success", "message": f"Черга батарей {request.battery_type} запущена!"}

@@ -6,12 +6,12 @@ export type ResolvedTheme = 'dark' | 'light';
 const STORAGE_KEY = 'prometheya-theme';
 
 /**
- * Тема застосунку.
+ * The application's theme.
  *
- * Зберігається поза React (у localStorage + атрибут на <html>), бо її треба
- * застосувати ще ДО першого малювання — інакше на кожному завантаженні
- * блимне темний екран перед світлим. Тому підписка йде через
- * useSyncExternalStore, а не через звичайний стан.
+ * Held outside React (in localStorage plus an attribute on <html>) because it
+ * has to be applied BEFORE the first paint -- otherwise every load flashes a
+ * dark screen before the light one. That is why the subscription goes through
+ * useSyncExternalStore rather than ordinary state.
  */
 
 const listeners = new Set<() => void>();
@@ -25,7 +25,7 @@ export function readStoredChoice(): ThemeChoice {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw === 'dark' || raw === 'light' || raw === 'system') return raw;
     } catch {
-        // Приватний режим або заборонене сховище — не привід падати.
+        // Private mode or blocked storage is no reason to crash.
     }
     return 'system';
 }
@@ -40,16 +40,16 @@ export function resolveTheme(choice: ThemeChoice): ResolvedTheme {
 }
 
 /**
- * Проставляє тему на <html>. Викликається і з React, і зі скрипта,
- * що виконується до гідрації (див. applyThemeEarly).
+ * Sets the theme on <html>. Called both from React and from the script that
+ * runs before hydration (see applyThemeEarly).
  */
 export function applyTheme(choice: ThemeChoice, animate = false) {
     const resolved = resolveTheme(choice);
     const root = document.documentElement;
 
     if (animate) {
-        // Плавний перехід вмикаємо лише на час самої зміни, інакше
-        // клас висів би завжди й гальмував решту анімацій.
+        // The smooth transition is enabled only for the duration of the change itself;
+        // otherwise the class would sit there permanently and slow every other animation.
         root.classList.add('theme-transition');
         window.setTimeout(() => root.classList.remove('theme-transition'), 250);
     }
@@ -62,13 +62,13 @@ export function setThemeChoice(choice: ThemeChoice) {
     try {
         localStorage.setItem(STORAGE_KEY, choice);
     } catch {
-        // Не змогли зберегти — тема все одно застосується на цю сесію.
+        // Saving failed -- the theme still applies for this session.
     }
     applyTheme(choice, true);
     notify();
 }
 
-/** Викликається один раз при старті, до рендеру React. */
+/** Called once at startup, before React renders. */
 export function applyThemeEarly() {
     applyTheme(readStoredChoice(), false);
 }
@@ -76,7 +76,7 @@ export function applyThemeEarly() {
 function subscribe(listener: () => void) {
     listeners.add(listener);
 
-    // Якщо вибрано «як у системі» — стежимо за системним перемикачем.
+    // If "match the system" is selected, watch the system switch.
     const mq = window.matchMedia?.('(prefers-color-scheme: light)');
     const onSystemChange = () => {
         if (readStoredChoice() === 'system') {
@@ -86,7 +86,7 @@ function subscribe(listener: () => void) {
     };
     mq?.addEventListener('change', onSystemChange);
 
-    // Тема, змінена в іншій вкладці, має під'їхати й сюди.
+    // A theme changed in another tab has to arrive here too.
     const onStorage = (e: StorageEvent) => {
         if (e.key === STORAGE_KEY) {
             applyTheme(readStoredChoice(), true);
@@ -110,7 +110,7 @@ export function useTheme() {
     const choice = useSyncExternalStore(subscribe, getSnapshot, () => 'dark' as ThemeChoice);
     const resolved = resolveTheme(choice);
 
-    // Підстраховка: якщо атрибут загубився (наприклад, після HMR).
+    // A safety net: if the attribute went missing (after an HMR reload, say).
     useEffect(() => {
         if (document.documentElement.getAttribute('data-theme') !== resolved) {
             applyTheme(choice, false);

@@ -9,10 +9,10 @@ const OPTIONS: { value: ThemeChoice; label: string; icon: string }[] = [
 ];
 
 /**
- * Перемикач теми на три положення — для екрана налаштувань.
+ * A three-position theme switch, for the settings screen.
  *
- * Реалізований як radiogroup, а не набір кнопок: читалка одразу озвучує
- * і поточний вибір, і кількість варіантів, а стрілками можна перемикатися.
+ * Implemented as a radiogroup rather than a set of buttons: a screen reader
+ * announces both the current choice and the number of options, and arrows switch.
  */
 export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }) => {
     const { choice, setTheme } = useTheme();
@@ -48,7 +48,7 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
     );
 };
 
-/** Компактний варіант — одна кнопка, для шапки планшета. */
+/** The compact variant -- a single button, for the tablet's header. */
 export const ThemeToggleButton: React.FC<{ className?: string }> = ({ className = '' }) => {
     const { resolved, toggle } = useTheme();
     const goingTo = resolved === 'dark' ? 'світлу' : 'темну';

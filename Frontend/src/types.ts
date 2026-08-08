@@ -1,21 +1,23 @@
 export type ServerMessage =
     | { type: 'ping' }
     | { type: 'new_qr'; session_id: string }
-    | { type: 'auth_success'; worker_id: string; worker_full_name: string; today_prints?: Record<string, number> }
+    // print_token: the print grant issued by this QR scan. Without it the server
+    // refuses to print -- /ws used to accept any payroll number from anyone.
+    | { type: 'auth_success'; worker_id: string; worker_full_name: string; today_prints?: Record<string, number>; print_token?: string }
     | { type: 'print_processing'; message: string }
     | { type: 'print_success'; message: string }
     | { type: 'print_error'; message: string };
 
-// 🔥 Оновлено кроки додатку (використовується AMOUNT_INPUT замість AMOUNT_SELECT)
+// 🔥 Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
 export type AppStep = 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 'RESULT';
 
-// 🔥 Додано 'assembler' (Збірка) для повної сумісності
+// 🔥 Added 'assembler' ('Збірка') for full compatibility
 export type Role = 'solderer' | 'welder' | 'assembler' | null;
 
-// СОВРЕМЕННЫЙ ПАТТЕРН: Создаем массив реальных значений (останется в JS)
+// MODERN PATTERN: build an array of the real values (this survives into JS)
 export const TASK_TYPES = ['Пайка', 'Сварка', 'Збірка'] as const;
 
-// Автоматически вытягиваем из массива тип: 'Пайка' | 'Сварка' | 'Збірка' (сотрется при сборке)
+// Derive the type from the array: 'Пайка' | 'Сварка' | 'Збірка' (erased at build time)
 export type TaskType = typeof TASK_TYPES[number];
 
 export interface WorkerInfo {
@@ -33,18 +35,74 @@ export interface OrderInfo {
     description?: string | null;
 }
 
+export type TimePeriod = 'MORNING' | 'AFTERNOON' | 'EVENING';
+
 export interface WorkLogItem {
-    id?: number; // Може бути відсутнім до синхронізації
+    id?: number; // May be absent until synchronisation
     worker_id: number;
 
-    // 🔥 Замінили order_id на battery_name для розумного вводу
+    // 🔥 order_id replaced with battery_name for smart entry
     battery_name: string;
-    order_id?: number; // Залишено опціональним для зворотної сумісності старих записів
+    order_id?: number; // Left optional for backwards compatibility with older records
 
     task_type: TaskType;
     amount: number;
 
-    // 🔥 Інтервальний виробіток та Брак
-    time_period: 'MORNING' | 'AFTERNOON' | 'EVENING';
+    // 🔥 Interval output and defects
+    time_period: TimePeriod;
     is_defect?: boolean;
+}
+
+/**
+ * Attendance exactly as the server returns it (snake_case), unlike AttendanceRecord,
+ * which is the shape the foreman panel keeps it in.
+ */
+export interface ServerAttendance {
+    id?: number;
+    worker_id: number;
+    is_present: boolean;
+    hours: number | string;
+    minutes?: number;
+    absence_reason?: string | null;
+}
+
+/**
+ * The response of GET /foreman/shift/current.
+ *
+ * There are two different status fields here and they must not be confused:
+ * `status` means "the request succeeded", while `shift_status` is the state of
+ * the shift itself. The foreman panel read shift_status and the output tab read
+ * status; while everything was `any`, nothing warned about it.
+ */
+export interface CurrentShift {
+    status: string;
+    shift_id: number | null;
+    shift_status: 'draft' | 'closed' | 'exported';
+    attendances?: ServerAttendance[];
+    work_logs?: WorkLogItem[];
+}
+
+/**
+ * The body of POST /foreman/sync-shift -- and also what sits in the IndexedDB
+ * queue when the tablet is working without a network.
+ */
+export interface SyncShiftPayload {
+    shift_date: string;
+    foreman_code: string;
+    attendances: {
+        worker_id: number;
+        is_present: boolean;
+        hours: number;
+        minutes: number;
+        absence_reason: string | null;
+    }[];
+    work_logs: WorkLogItem[];
+}
+
+/** A battery from the catalogue, in a shape suitable for a dropdown. */
+export interface BatteryOption {
+    id: string;
+    name: string;
+    norm: number;
+    weight?: string | null;
 }

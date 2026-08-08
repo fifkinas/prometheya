@@ -1,14 +1,14 @@
 """
-Підключення Sentry на бекенді.
+Sentry wiring for the backend.
 
-Вмикається лише за наявності SENTRY_DSN. Без змінної модуль нічого не робить
-і нічого не тягне по мережі — так на заводі можна працювати взагалі без
-зовнішнього сервісу, а ввімкнути його потім однією змінною в GitHub Variables.
+Enabled only when SENTRY_DSN is present. Without that variable the module does
+nothing and reaches for nothing over the network -- so the plant can run with no
+external service at all, and turn it on later with one GitHub Variable.
 
-Навіщо: нічні задачі (експорт о 17:40, бекап о 04:00, очищення о 03:00)
-виконуються без жодного глядача. Досі єдиним слідом аварії був рядок
-у файлі логів усередині контейнера — тобто про поламану ніч дізнавалися
-через дні, коли не сходився звіт.
+Why: the nightly jobs (export at 17:40, backup at 04:00, cleanup at 03:00) run
+with nobody watching. Until now the only trace of a failure was a line in a log
+file inside the container -- meaning a broken night was discovered days later,
+when a report did not add up.
 """
 
 import os
@@ -17,18 +17,18 @@ from core.logger import logger
 
 SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 
-# Частка трасувань продуктивності. За замовчуванням 0: заводу потрібні помилки,
-# а не профілювання, і зайвий трафік тут ні до чого.
+# Share of performance traces. Zero by default: the plant needs errors, not
+# profiling, and the extra traffic serves nothing here.
 SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0"))
 SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production")
 
 
 def _scrub(event, _hint):
     """
-    Прибирає з події все, що не має залишати завод.
+    Strips everything out of an event that must not leave the plant.
 
-    Sentry за замовчуванням прикладає заголовки й cookie — а там наша
-    сесійна cookie worker_code, тобто дійсний токен доступу.
+    Sentry attaches headers and cookies by default -- and those include our
+    worker_code session cookie, i.e. a valid access token.
     """
     request = event.get("request") or {}
 
@@ -62,7 +62,7 @@ def init_sentry() -> bool:
         dsn=SENTRY_DSN,
         environment=SENTRY_ENVIRONMENT,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
-        # PII не надсилаємо: у запитах ПІБ, телефони й табельні номери людей.
+        # No PII is sent: the requests carry people's names, phone numbers and payroll numbers.
         send_default_pii=False,
         before_send=_scrub,
         integrations=[StarletteIntegration(), FastApiIntegration()],
@@ -73,11 +73,11 @@ def init_sentry() -> bool:
 
 def report(exc: BaseException, **context) -> None:
     """
-    Надіслати аварію фонової задачі.
+    Report a background job failure.
 
-    Викликається з планувальника: там немає ні запиту, ні користувача,
-    тому контекст додаємо руками. Якщо Sentry вимкнено — просто нічого
-    не робимо, лог уже написаний на місці виклику.
+    Called from the scheduler, where there is neither a request nor a user,
+    so the context is added by hand. If Sentry is off we simply do nothing --
+    the log line was already written at the call site.
     """
     if not SENTRY_DSN:
         return

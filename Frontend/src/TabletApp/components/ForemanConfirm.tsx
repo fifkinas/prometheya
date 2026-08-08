@@ -1,170 +1,126 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+
+import { foremanApi } from '@/api/foreman.api';
+import { Button, Card, Spinner } from '@/components/ui';
+
+/**
+ * The second factor: the page the Telegram link opens.
+ *
+ * Rebuilt for Phase 5. This was the only screen in the project styled entirely
+ * with inline `style` objects — including inline hover handlers and a
+ * duplicated <style> block re-declaring keyframes that already live in
+ * index.css. None of it could follow the theme, and the whole card was invisible
+ * to a keyboard.
+ */
+/** The confirmation token from the link sent over Telegram. */
+const readSessionFromUrl = () => new URLSearchParams(window.location.search).get('session');
 
 export default function ForemanConfirm() {
-    const [sessionId, setSessionId] = useState<string | null>(null);
-    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>('prompt');
-    const [errorMessage, setErrorMessage] = useState<string>('');
-
-    // При завантаженні сторінки дістаємо session_id з URL
-    useEffect(() => {
-        const params = new URLSearchParams(window.location.search);
-        const session = params.get('session');
-
-        if (session) {
-            setSessionId(session);
-        } else {
-            setStatus('error');
-            setErrorMessage('Невірне посилання. Сесію не знайдено.');
-        }
-    }, []);
+    // The page URL is known on the first render, so it is read lazily rather than
+    // in an effect: the screen used to show a "Підтвердити" button before it
+    // turned out that the link carried no token at all.
+    const [sessionId] = useState<string | null>(readSessionFromUrl);
+    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>(
+        () => (readSessionFromUrl() ? 'prompt' : 'error'),
+    );
+    const [errorMessage, setErrorMessage] = useState<string>(
+        () => (readSessionFromUrl() ? '' : 'Невірне посилання. Сесію не знайдено.'),
+    );
 
     const handleConfirm = async () => {
         if (!sessionId) return;
 
         setStatus('loading');
         try {
-            const res = await fetch(`/api/v1/foreman/confirm-auth/${sessionId}`, {
-                method: 'POST'
-            });
-
-            if (res.ok) {
-                setStatus('success');
-            } else {
-                const data = await res.json();
-                setStatus('error');
-                setErrorMessage(data.detail || 'Помилка підтвердження. Можливо, час сесії минув.');
-            }
+            await foremanApi.confirmAuth(sessionId);
+            setStatus('success');
         } catch (err) {
             setStatus('error');
-            setErrorMessage('Помилка з\'єднання з сервером.');
+            setErrorMessage(
+                err instanceof Error && err.message
+                    ? err.message
+                    : 'Помилка підтвердження. Можливо, час сесії минув.',
+            );
         }
     };
 
-    // Динамічний колір для рамки та тіні залежно від статусу
-    const getThemeColors = () => {
-        switch (status) {
-            case 'success': return { border: '#10b981', shadow: 'rgba(16, 185, 129, 0.25)' };
-            case 'error': return { border: '#ef4444', shadow: 'rgba(239, 68, 68, 0.25)' };
-            case 'loading': return { border: '#f97316', shadow: 'rgba(249, 115, 22, 0.25)' };
-            default: return { border: '#f97316', shadow: 'rgba(0, 0, 0, 0.5)' };
-        }
-    };
-
-    const theme = getThemeColors();
+    const borderTone = {
+        prompt: 'border-accent',
+        loading: 'border-accent',
+        success: 'border-success',
+        error: 'border-danger',
+    }[status];
 
     return (
-        <div style={{
-            minHeight: '100vh',
-            backgroundColor: '#09090b',
-            color: '#fff',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            alignItems: 'center',
-            padding: '20px',
-            fontFamily: 'system-ui, -apple-system, sans-serif'
-        }}>
-            {/* Анімований контейнер */}
-            <div style={{
-                backgroundColor: '#18181b',
-                padding: '40px 25px',
-                borderRadius: '24px',
-                border: `2px solid ${theme.border}`,
-                boxShadow: `0 20px 50px ${theme.shadow}`,
-                width: '100%',
-                maxWidth: '420px',
-                textAlign: 'center',
-                transition: 'all 0.3s ease-in-out',
-                animation: 'fadeUp 0.5s ease-out forwards'
-            }}>
-
+        <div className="flex min-h-screen w-full flex-col items-center justify-center bg-canvas p-5">
+            <Card padding="lg" className={`w-full max-w-[420px] animate-rise border-2 text-center ${borderTone}`}>
                 {status === 'prompt' && (
                     <>
-                        <div style={{ fontSize: '4.5rem', marginBottom: '15px' }}>🔐</div>
-                        <h1 style={{ fontSize: '2rem', fontWeight: '900', marginBottom: '15px', textTransform: 'uppercase', letterSpacing: '1px' }}>
+                        <div aria-hidden="true" className="mb-4 text-7xl">🔐</div>
+                        <h1 className="mb-4 text-3xl font-black uppercase tracking-wide text-ink">
                             Запит на вхід
                         </h1>
-                        <p style={{ color: '#a1a1aa', fontSize: '1.2rem', marginBottom: '35px', lineHeight: '1.5' }}>
-                            Хтось намагається увійти в <span style={{ color: '#f97316', fontWeight: 'bold' }}>Панель Бригадира</span> з планшета на виробництві. Це ви?
+                        <p className="mb-8 text-lg leading-relaxed text-ink-muted">
+                            Хтось намагається увійти в{' '}
+                            <span className="font-bold text-accent-text">панель бригадира</span> з планшета
+                            на виробництві. Це ви?
                         </p>
 
-                        <button
-                            onClick={handleConfirm}
-                            style={{
-                                width: '100%', padding: '18px', borderRadius: '16px', border: 'none',
-                                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
-                                color: '#fff', fontSize: '1.2rem', fontWeight: '900', marginBottom: '15px',
-                                cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px',
-                                boxShadow: '0 10px 20px rgba(16, 185, 129, 0.3)'
-                            }}
-                        >
-                            Так, це я (Дозволити)
-                        </button>
-
-                        <button
-                            onClick={() => { setStatus('error'); setErrorMessage('Вхід заблоковано користувачем.'); }}
-                            style={{
-                                width: '100%', padding: '18px', borderRadius: '16px', border: 'none',
-                                background: '#27272a', color: '#ef4444', fontSize: '1.1rem', fontWeight: '800',
-                                cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '1px',
-                                transition: 'background 0.2s'
-                            }}
-                            onMouseOver={(e) => e.currentTarget.style.background = '#3f3f46'}
-                            onMouseOut={(e) => e.currentTarget.style.background = '#27272a'}
-                        >
-                            Ні, заблокувати
-                        </button>
+                        <div className="flex flex-col gap-3">
+                            <Button variant="success" size="lg" onClick={handleConfirm}>
+                                Так, це я — дозволити
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="lg"
+                                className="text-danger"
+                                onClick={() => {
+                                    setStatus('error');
+                                    setErrorMessage('Вхід заблоковано користувачем.');
+                                }}
+                            >
+                                Ні, заблокувати
+                            </Button>
+                        </div>
                     </>
                 )}
 
                 {status === 'loading' && (
-                    <>
-                        <div style={{
-                            fontSize: '4.5rem', marginBottom: '20px', display: 'inline-block',
-                            animation: 'spin 1.5s linear infinite'
-                        }}>⏳</div>
-                        <h2 style={{ color: '#f97316', fontSize: '1.8rem', fontWeight: '900', textTransform: 'uppercase', letterSpacing: '2px' }}>
-                            Підтвердження...
+                    <div className="flex flex-col items-center gap-5 py-8">
+                        <Spinner size="lg" label="Підтверджуємо вхід" />
+                        <h2 className="text-2xl font-black uppercase tracking-widest text-accent-text">
+                            Підтвердження…
                         </h2>
-                    </>
+                    </div>
                 )}
 
                 {status === 'success' && (
-                    <>
-                        <div style={{ fontSize: '5rem', marginBottom: '15px' }}>✅</div>
-                        <h1 style={{ color: '#10b981', fontSize: '2.2rem', fontWeight: '900', marginBottom: '15px', textTransform: 'uppercase', letterSpacing: '2px' }}>
-                            Успішно!
+                    <div aria-live="polite">
+                        <div aria-hidden="true" className="mb-4 text-7xl">✅</div>
+                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-success">
+                            Успішно
                         </h1>
-                        <p style={{ color: '#a1a1aa', fontSize: '1.2rem', lineHeight: '1.5' }}>
-                            Вхід дозволено. Планшет вже розблоковано. <br/><br/>
-                            <span style={{ color: '#fff', fontWeight: 'bold' }}>Можете закрити цю сторінку.</span>
+                        <p className="text-lg leading-relaxed text-ink-muted">
+                            Вхід дозволено, планшет уже розблоковано.
+                            <br />
+                            <br />
+                            <span className="font-bold text-ink">Можете закрити цю сторінку.</span>
                         </p>
-                    </>
+                    </div>
                 )}
 
                 {status === 'error' && (
-                    <>
-                        <div style={{ fontSize: '5rem', marginBottom: '15px' }}>❌</div>
-                        <h1 style={{ color: '#ef4444', fontSize: '2.2rem', fontWeight: '900', marginBottom: '15px', textTransform: 'uppercase', letterSpacing: '2px' }}>
+                    <div aria-live="assertive">
+                        <div aria-hidden="true" className="mb-4 text-7xl">❌</div>
+                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-danger">
                             Відмовлено
                         </h1>
-                        <p style={{ color: '#a1a1aa', fontSize: '1.2rem', lineHeight: '1.5', background: '#09090b', padding: '15px', borderRadius: '12px', border: '1px dashed #ef4444' }}>
+                        <p className="rounded-xl border border-dashed border-danger bg-canvas p-4 text-lg leading-relaxed text-ink-muted">
                             {errorMessage}
                         </p>
-                    </>
+                    </div>
                 )}
-            </div>
-
-            {/* Стиль для анімацій */}
-            <style>
-                {`
-                    @keyframes spin { 100% { transform: rotate(360deg); } }
-                    @keyframes fadeUp { 
-                        0% { opacity: 0; transform: translateY(30px); } 
-                        100% { opacity: 1; transform: translateY(0); } 
-                    }
-                `}
-            </style>
+            </Card>
         </div>
     );
 }
