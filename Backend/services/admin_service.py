@@ -14,6 +14,7 @@ from core.schemas import ROLE_TRANSLATIONS
 # people being registered at the same time can never get the same number.
 from services.auth_service import get_next_worker_code_async
 from core.timeutils import start_of_day_kyiv, as_aware, EPOCH, today_kyiv
+from core.timesheet import consolidate_attendance
 from core.logger import logger
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -374,16 +375,14 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
             "absence_reason": getattr(att, "absence_reason", None), "submitted_at": shift_time_map.get(att.shift_id, EPOCH)
         })
 
+    # core.timesheet, not a local copy: this export and the automated 17:40 one are
+    # the same day's payroll figures in two documents, and they each used to
+    # implement the rule themselves.
     consolidated_att = {}
     for wid, w_data in worker_attendances.items():
-        records = sorted(w_data["records"], key=lambda x: x["submitted_at"], reverse=True)
-        latest = records[0]
-        if latest["is_present"]:
-            present_records = [r for r in records if r["is_present"]]
-            min_r = min(present_records, key=lambda x: (x["hours"], x["minutes"])) if present_records else latest
-            consolidated_att[wid] = {**w_data, "is_present": True, "hours": min_r["hours"], "minutes": min_r["minutes"], "absence_reason": latest["absence_reason"]}
-        else:
-            consolidated_att[wid] = {**w_data, "is_present": False, "hours": 0, "minutes": 0, "absence_reason": latest["absence_reason"]}
+        paid = consolidate_attendance(w_data["records"])
+        if paid:
+            consolidated_att[wid] = {**w_data, **paid}
 
     # Both joins are outer joins.
     # ProductionOrder: order_id is mostly empty (the foreman panel never fills it in),
