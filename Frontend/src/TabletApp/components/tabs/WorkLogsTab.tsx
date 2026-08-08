@@ -42,7 +42,12 @@ export default function WorkLogsTab() {
     const deleteWorkLogMut = useDeleteWorkLogMutation();
 
     const currentShiftId = shiftData?.status === 'success' ? shiftData.shift_id : null;
-    const workLogs = shiftData?.status === 'success' ? shiftData.work_logs || [] : [];
+    // Memoised because the `|| []` branch produced a fresh array on every render,
+    // which re-ran the aggregation below on every keystroke in the amount field.
+    const workLogs = useMemo(
+        () => (shiftData?.status === 'success' ? shiftData.work_logs || [] : []),
+        [shiftData],
+    );
     const safeWorkers = useMemo(() => Array.isArray(workersList) ? workersList : [], [workersList]);
 
     // ЛОКАЛЬНИЙ СТЕЙТ UI

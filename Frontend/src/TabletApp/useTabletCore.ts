@@ -16,6 +16,9 @@ export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard
 // (QR_SESSION_TTL = 120 с), із запасом на мережу й перепідключення.
 const QR_REFRESH_MS = 90_000;
 
+const currentMonth = () => String(new Date().getMonth() + 1).padStart(2, '0');
+const currentYear = () => String(new Date().getFullYear());
+
 // 🔥 ГЕЙМІФІКАЦІЯ: Функція вібрації для тактильного відгуку планшета
 export const vibrate = (pattern: number | number[] = 50) => {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
@@ -26,7 +29,14 @@ export const vibrate = (pattern: number | number[] = 50) => {
 export function useTabletCore() {
     // Базові стани екранів
     const [viewMode, setViewMode] = usePersistentState<ViewMode>('tablet_viewMode', 'main');
-    const [currentStep, setCurrentStep] = usePersistentState<AppStep>('tablet_currentStep', 'QR_SCAN');
+    // PRINTING and RESULT belong to a print job that did not survive the reload.
+    // Restoring them left the wall tablet frozen on a progress screen that would
+    // never finish, and the only way out was rebooting it.
+    const [currentStep, setCurrentStep] = usePersistentState<AppStep>(
+        'tablet_currentStep',
+        'QR_SCAN',
+        (saved) => (saved === 'PRINTING' || saved === 'RESULT' ? 'QR_SCAN' : saved),
+    );
 
     // Стани робітника (Друк людей)
     const [workerId, setWorkerId] = usePersistentState<string>('tablet_workerId', '');
@@ -41,8 +51,18 @@ export function useTabletCore() {
 
     // Стани друку батарей
     const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>('tablet_batteryType', '6s3p');
-    const [selectedMonth, setSelectedMonth] = usePersistentState<string>('tablet_selectedMonth', '');
-    const [selectedYear, setSelectedYear] = usePersistentState<string>('tablet_selectedYear', '');
+    // Default to the current month/year, including when localStorage holds the
+    // empty string an older build wrote there.
+    const [selectedMonth, setSelectedMonth] = usePersistentState<string>(
+        'tablet_selectedMonth',
+        currentMonth(),
+        (saved) => saved || currentMonth(),
+    );
+    const [selectedYear, setSelectedYear] = usePersistentState<string>(
+        'tablet_selectedYear',
+        currentYear(),
+        (saved) => saved || currentYear(),
+    );
     const [batteryAmount, setBatteryAmount] = usePersistentState<string>('tablet_batteryAmount', '1');
 
     // Стани Бригадира
@@ -60,12 +80,6 @@ export function useTabletCore() {
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
 
-    useEffect(() => {
-        if (currentStep === 'PRINTING' || currentStep === 'RESULT') {
-            setCurrentStep('QR_SCAN');
-        }
-    }, []);
-
     const resetToStart = useCallback(() => {
         setViewMode('main');
         setCurrentStep('QR_SCAN');
@@ -78,7 +92,13 @@ export function useTabletCore() {
         setStatusMessage('');
         setBatteryAmount('1');
         setForemanCode('');
-    }, []);
+        // Every dependency here is a useState setter, so listing them costs
+        // nothing: their identity is stable and resetToStart keeps the identity
+        // the WebSocket effect below depends on.
+    }, [
+        setViewMode, setCurrentStep, setWorkerId, setPrintToken, setRole,
+        setAmount, setStartFrom, setBatteryAmount, setForemanCode,
+    ]);
 
     // Налаштування Viewport — ТІЛЬКИ для кіоску.
     // Заборона зуму тут свідома й локальна: настінний планшет спільний,
@@ -108,15 +128,6 @@ export function useTabletCore() {
             document.head.removeChild(appleCapable);
             document.head.removeChild(appleStatus);
         };
-    }, []);
-
-    // Дефолтні дати для батарей
-    useEffect(() => {
-        if (!selectedMonth || !selectedYear) {
-            const now = new Date();
-            setSelectedMonth(String(now.getMonth() + 1).padStart(2, '0'));
-            setSelectedYear(String(now.getFullYear()));
-        }
     }, []);
 
     // Офлайн синхронізація
@@ -256,7 +267,7 @@ export function useTabletCore() {
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
             wsRef.current?.close();
         };
-    }, [resetToStart]);
+    }, [resetToStart, setCurrentStep, setPrintToken, setWorkerFullName, setWorkerId]);
 
     // Перевипуск QR-коду за таймером.
     // На сервері сесія одноразова й живе QR_SESSION_TTL (120 с за замовчуванням),
