@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 🔥 НОВИЙ ЕТАП: Контроль якості (Перевіряємо типи перед деплоєм)
+  # Quality gate. `deploy` needs it, so a failure here stops the release.
   quality-control:
     name: 🛡️ Code Quality Check
     runs-on: ubuntu-latest
@@ -42,53 +42,53 @@ jobs:
         working-directory: ./Frontend
         run: npm ci
 
-      # Саме `tsc -b`, а не `tsc --noEmit`.
+      # `tsc -b`, not `tsc --noEmit`.
       #
-      # Тут майже рік стояло `npx tsc --noEmit`, і воно НІЧОГО не перевіряло:
-      # Frontend/tsconfig.json — це файл-посилання (`"files": []` плюс
-      # `references`), тому команда компілювала нуль файлів і завжди
-      # завершувалася кодом 0. Деплой не міг зупинитися ніколи, хоча
-      # `needs: quality-control` створював враження, що може.
+      # This step ran `npx tsc --noEmit` for close to a year and checked NOTHING:
+      # Frontend/tsconfig.json is a solution file (`"files": []` plus
+      # `references`), so the command compiled zero files and always exited 0.
+      # The deploy could never be stopped, while `needs: quality-control` gave
+      # every impression that it could.
       #
-      #   tsc --noEmit            -> 0 файлів
-      #   tsc -b                  -> 83 файли (обидва проєкти з references)
+      #   tsc --noEmit            -> 0 files
+      #   tsc -b                  -> 83 files (both referenced projects)
       #
-      # `--force` вимикає інкрементальний кеш: на CI його однаково немає,
-      # а з ним помилку можна проґавити після часткової збірки.
+      # `--force` disables the incremental cache: CI has none anyway, and with it
+      # an error can be missed after a partial build.
       - name: 🔎 TypeScript Type Check (Strict)
         working-directory: ./Frontend
         run: npx tsc -b --force
 
-      # Нуль, а не 5. Тут стояв ліміт у 5 попереджень навколо навмисних
-      # ефектів «лише на монтуванні» — але вони були навмисними лише тому,
-      # що санітизацію збереженого стану робили ефектом замість ініціалізатора.
-      # Після переносу в usePersistentState попереджень не лишилося зовсім,
-      # тож будь-яке нове тепер зупиняє деплой, а не вміщується в допуск.
+      # Zero, not five. There used to be an allowance of five warnings around
+      # deliberate mount-only effects -- deliberate only because sanitising
+      # persisted state was done in an effect instead of an initialiser. Moving
+      # it into usePersistentState left no warnings at all, so a new one now
+      # stops the deploy rather than fitting inside the allowance.
       - name: 🧹 ESLint
         working-directory: ./Frontend
         run: npm run lint -- --max-warnings=0
 
-      # Збірка ловить те, чого не бачить tsc: Tailwind/PostCSS, маніфест
-      # PWA, розбиття на чанки. Тут же перевіряється, що прод-бандл узагалі
-      # збирається — раніше це з'ясовувалося вже на сервері.
-      # Коментарі англійською — це не стиль, а вимога з першого розділу
-      # CLAUDE.md. Поки правило жило лише в документі, воно розповзлося
-      # на 878 рядків у 98 файлах. Українська в лапках дозволена: так
-      # коментар називає рядок, який працівник справді бачить на екрані.
-      - name: 🗣️ Мова коментарів
+      # Comments in English are not a style preference but the first section of
+      # CLAUDE.md. While the rule lived only in a document it drifted to 878
+      # lines across 98 files. Ukrainian in quotes is allowed -- that is how a
+      # comment names a string a worker actually sees on screen.
+      - name: 🗣️ Comment language
         run: python3 scripts/check_comment_language.py
 
       - name: 🧪 Vitest
         working-directory: ./Frontend
         run: npm test
 
+      # The build catches what tsc cannot: Tailwind/PostCSS, the PWA manifest,
+      # the chunk split. It also proves the production bundle assembles at all --
+      # which used to be discovered on the server.
       - name: 🏗️ Production build
         working-directory: ./Frontend
         run: npm run build
 
-  # Тести бекенда ганяються проти справжнього Postgres, а не заглушок:
-  # половина перевірок — саме про поведінку схеми (ondelete, відсутність
-  # таблиці-двійника attendance, зовнішні з'єднання у звіті).
+  # The backend tests run against a real Postgres rather than stubs: half of
+  # them are about schema behaviour (ondelete, the absence of the twin
+  # `attendance` table, the outer joins in the report).
   backend-tests:
     name: 🧪 Backend Tests
     runs-on: ubuntu-latest
@@ -121,7 +121,7 @@ jobs:
     env:
       DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/prometheya_test
       REDIS_URL: redis://localhost:6379/0
-      # Ключ лише для тестів: справжній живе в GitHub Secrets і сюди не їде.
+      # A test-only key. The real one lives in GitHub Secrets and never comes here.
       JWT_SECRET_KEY: ci-test-key-0000000000000000000000000000
       TZ: Europe/Kyiv
 
@@ -140,9 +140,9 @@ jobs:
         working-directory: ./Backend
         run: pip install -r requirements-dev.txt
 
-      # Схему накочують міграції — рівно так, як на бойовому сервері.
-      # Якщо baseline розійдеться з моделями, тести схеми впадуть тут,
-      # а не о шостій ранку в цеху.
+      # Migrations apply the schema, exactly as on the production server. If the
+      # baseline drifts from the models, the schema tests fail here instead of at
+      # six in the morning on the shop floor.
       - name: 🗃️ Apply migrations
         working-directory: ./Backend
         run: alembic upgrade head
@@ -151,7 +151,7 @@ jobs:
         working-directory: ./Backend
         run: python -m pytest -q
 
-  # Деплой запускається ТІЛЬКИ якщо обидві перевірки пройшли успішно.
+  # The deploy runs ONLY if both checks passed.
   deploy:
     name: 🏭 Build & Deploy
     needs: [quality-control, backend-tests]
@@ -177,42 +177,43 @@ jobs:
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
 
-          # Ключ підпису сесій. Без нього бекенд навмисно не стартує.
+          # The session signing key. Without it the backend deliberately refuses
+          # to start.
           echo "JWT_SECRET_KEY=${{ secrets.JWT_SECRET_KEY }}" >> ./Backend/.env
 
-          # Раніше цієї змінної на сервері не було, тому звіт виробітку
-          # ніколи не потрапляв на Google Drive.
+          # This variable was missing on the server, so the output report never
+          # reached Google Drive.
           echo "GDRIVE_WORKLOG_FOLDER_ID=${{ secrets.GDRIVE_WORKLOG_FOLDER_ID }}" >> ./Backend/.env
 
-          # Окрема тека для дампів бази. Якщо не задано — бекап ляже поруч
-          # зі звітами, як було раніше (щоб не зникнути зовсім), але це
-          # означає, що повний дамп бачить кожен, з ким поділилися звітами.
+          # A separate folder for the database dumps. If unset, the backup lands
+          # beside the reports as it used to -- better than vanishing -- but then
+          # everyone the reports were shared with can see the full dump.
           echo "GDRIVE_BACKUP_FOLDER_ID=${{ secrets.GDRIVE_BACKUP_FOLDER_ID }}" >> ./Backend/.env
 
-          # Пароль шифрування нічного дампа. Обов'язковий: без нього бекап
-          # свідомо не виконується, бо повний дамп (ПІБ, телефони, хеші PIN,
-          # ставки) інакше лежав би на Google Drive у відкритому вигляді.
-          # Перевіряється нижче разом з рештою обов'язкових секретів, щоб
-          # деплой упав тут, а не тихо о четвертій ранку.
+          # The passphrase for the nightly dump. Required: without it the backup
+          # deliberately does not run, because the full dump -- names, phones,
+          # PIN hashes, hourly rates -- would otherwise sit on Google Drive in
+          # the clear. Checked below with the rest of the required secrets, so a
+          # missing one fails the deploy here rather than quietly at 04:00.
           echo "BACKUP_ENCRYPTION_KEY=${{ secrets.BACKUP_ENCRYPTION_KEY }}" >> ./Backend/.env
 
-          # Ці значення не є секретами, тому їм місце у вкладці Variables.
-          # Але читаємо з обох вкладок: якщо їх завели як Secrets, вони все
-          # одно підхопляться. Інакше в .env поїхав би порожній рядок, і,
-          # наприклад, CORS_ORIGINS мовчки відкотився б до списку за
-          # замовчуванням, у якому є ще й localhost для розробки.
+          # These are not secrets, so they belong in the Variables tab. Both tabs
+          # are read anyway: entered as Secrets, they are still picked up.
+          # Otherwise an empty string would go into .env and, for example,
+          # CORS_ORIGINS would silently fall back to its default list -- which
+          # includes localhost for development.
           echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS || secrets.CORS_ORIGINS }}" >> ./Backend/.env
           echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || secrets.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
 
-          # Тривалість сесії у хвилинах. Не секрет; якщо не задано —
-          # у коді діє значення за замовчуванням (720 = 12 годин).
+          # Session lifetime in minutes. Not a secret; if unset, the code's own
+          # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env
 
           echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
           echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
 
-          # Моніторинг помилок. Змінних може не бути — тоді Sentry просто
-          # вимкнений, і застосунок працює як раніше.
+          # Error monitoring. These variables may be absent -- then Sentry is
+          # simply off and the application runs exactly as before.
           echo "SENTRY_DSN=${{ secrets.SENTRY_DSN }}" >> ./Backend/.env
           echo "SENTRY_ENVIRONMENT=${{ vars.SENTRY_ENVIRONMENT || 'production' }}" >> ./Backend/.env
 
@@ -220,7 +221,7 @@ jobs:
 
       - name: ✅ Verify required secrets are present
         run: |
-          # Помилку краще побачити тут, ніж у впалому контейнері о 6 ранку.
+          # Better to see the mistake here than in a dead container at 6 a.m.
           missing=""
           for var in JWT_SECRET_KEY DATABASE_URL AUTH_BOT_TOKEN POSTGRES_PASSWORD BACKUP_ENCRYPTION_KEY; do
             grep -q "^${var}=." ./Backend/.env || missing="$missing $var"
@@ -237,11 +238,12 @@ jobs:
           echo "Відновлюємо ключі доступу до Google Диску..."
           echo "================================================="
 
-          # Кладемо саме в Backend/secrets: ця тека монтується в контейнер
-          # томом лише на читання й виключена з образу (.dockerignore).
-          # Раніше ключі писалися в корінь Backend і разом із `COPY . .`
-          # запікалися в шар образу — тобто безстроковий refresh_token на
-          # весь Google Drive діставався кожному, хто мав доступ до Docker.
+          # Into Backend/secrets specifically: that folder is bind-mounted into
+          # the container read-only and excluded from the image
+          # (.dockerignore). The keys used to be written to the Backend root and
+          # baked into an image layer by `COPY . .` -- so a non-expiring
+          # refresh_token for the whole of Google Drive reached everyone with
+          # access to Docker.
           mkdir -p ./Backend/secrets
 
           cat << 'EOF' > ./Backend/secrets/token.json
@@ -254,7 +256,7 @@ jobs:
           EOF
           chmod 600 ./Backend/secrets/credentials.json
 
-          # Прибираємо копії зі старих деплоїв, які лежали в корені Backend.
+          # Remove the copies older deploys left in the Backend root.
           rm -f ./Backend/token.json ./Backend/credentials.json
 
 
@@ -270,10 +272,11 @@ jobs:
 
       - name: 🔍 Verify no secrets baked into the image
         run: |
-          # Якщо .dockerignore колись зіпсують, деплой має впасти тут,
-          # а не тихо роздавати ключі всім, хто має доступ до Docker.
-          # Перевіряємо сам ОБРАЗ, а не контейнер: .env і secrets/ приїжджають
-          # у контейнер через env_file та том, і в ньому вони бути зобов'язані.
+          # If .dockerignore is ever broken, the deploy must fail here rather
+          # than quietly hand the keys to everyone with access to Docker.
+          # The IMAGE is what gets checked, not the container: .env and secrets/
+          # arrive in the container through env_file and a volume, and there
+          # they are supposed to be.
           image=$(docker compose images -q backend | head -1)
           leaked=""
           for f in /app/.env /app/token.json /app/credentials.json; do
@@ -288,10 +291,10 @@ jobs:
           fi
           echo "✅ Секретів в образі немає"
 
-      - name: 🩺 Health Check (Перевірка здоров'я)
+      - name: 🩺 Health Check
         run: |
-          # Перевіряємо, що бекенд саме ВІДПОВІДАЄ, а не просто «контейнер живий»:
-          # при помилці імпорту контейнер може крутитися, а API лежати.
+          # Check that the backend ANSWERS, not merely that the container is up:
+          # on an import error the container keeps running while the API is dead.
           echo "Чекаємо, поки бекенд почне відповідати..."
           ok=false
           for i in $(seq 1 30); do
@@ -310,7 +313,7 @@ jobs:
             exit 1
           fi
 
-          # Контрольна точка: маршрути реально зареєстровані.
+          # Checkpoint: the routes really are registered.
           routes=$(curl -fsS --max-time 5 http://localhost:8000/openapi.json | grep -o '"/api/v1/[^"]*"' | wc -l)
           echo "ℹ️  Зареєстровано маршрутів API: $routes"
           if [ "$routes" -lt 20 ]; then

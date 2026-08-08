@@ -53,18 +53,24 @@ EXTS = {".py", ".ts", ".tsx"}
 # Not listed, on purpose: Frontend/index.html and public/manifest.json (the app
 # name and page title, which a worker sees, so Ukrainian), and the .md documents
 # (prose, where the quoting convention already covers naming a UI string).
-# deploy.sh's `echo` lines also stay Ukrainian -- they are progress output read by
-# whoever is standing at the terminal deploying the factory, not log output.
+# The `echo` lines in deploy.sh and deploy.yml also stay Ukrainian -- they are
+# progress output for whoever is deploying the factory and watching it happen,
+# not log output. Only the `#` comments in those files are checked.
 INFRA_FILES = [
     ".gitattributes",
+    ".gitignore",
     "docker-compose.yml",
     "deploy.sh",
+    ".github/workflows/deploy.yml",
+    "Backend/.gitignore",
+    "Frontend/.gitignore",
     "Backend/.dockerignore",
     "Backend/Dockerfile",
     "Backend/prestart.sh",
     "Backend/pytest.ini",
     "Frontend/Dockerfile",
     "Frontend/nginx.conf",
+    "Frontend/.npmrc",
     "Frontend/tsconfig.json",
     "Frontend/tsconfig.app.json",
     "Frontend/tsconfig.node.json",

@@ -39,9 +39,9 @@ Log messages are for developers, so English — but keep them greppable against 
 
 - **comments and docstrings** in `Backend/` and `Frontend/src` (`.py`, `.ts`, `.tsx`);
 - **test names** — the description passed to `describe`/`it`/`test` in a `*.test.ts(x)` file. Those are string literals, so the comment rule cannot see them, and 76 of them were Ukrainian while the check reported everything clean;
-- **comments in the infrastructure files** — `docker-compose.yml`, both Dockerfiles, `prestart.sh`, `nginx.conf`, `.dockerignore`, the tsconfigs, listed explicitly in `INFRA_FILES`. The first sweep covered only source files, which left the ones somebody reads at three in the morning when a deploy has failed — and four of those were in *Russian*.
+- **comments in the infrastructure files** — `docker-compose.yml`, both Dockerfiles, `prestart.sh`, `nginx.conf`, `.dockerignore`, `.npmrc`, the tsconfigs, `.gitattributes`, the three `.gitignore` files and `.github/workflows/deploy.yml`, listed explicitly in `INFRA_FILES`. The first sweep covered only source files, which left the ones somebody reads at three in the morning when a deploy has failed — and several of those were in *Russian*.
 
-Deliberately **not** checked, and Ukrainian on purpose: `Frontend/index.html` and `public/manifest.json` (page title and app name, which a worker sees), the `.md` documents, and `deploy.sh`'s `echo` lines — progress output read by whoever is standing at the terminal deploying the factory.
+Deliberately **not** checked, and Ukrainian on purpose: `Frontend/index.html` and `public/manifest.json` (page title and app name, which a worker sees), the `.md` documents, and the `echo` lines in `deploy.sh` and `deploy.yml` — progress output for whoever is deploying the factory and watching it happen. Only the `#` comments in those two are checked.
 
 Ukrainian **in quotes** is allowed and encouraged: naming the string a worker actually sees is the clearest way to describe it. Text inside `'…'`, `"…"`, `` `…` `` or `«…»` is exempt, so both of these pass:
 

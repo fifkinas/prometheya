@@ -4,7 +4,7 @@
 *.swp
 *.sublime-project
 # ==========================================
-# Кэш Python и скомпилированные файлы
+# Python bytecode and caches
 # ==========================================
 __pycache__/
 *.py[cod]
@@ -17,55 +17,54 @@ ENV/
 .env
 
 # ==========================================
-# Виртуальные окружения (Зависимости)
+# Virtual environments (dependencies)
 # ==========================================
 venv_linux/
 venv_windows/
 Pipfile.lock
 
 # ==========================================
-# Фронтенд (Node.js)
+# Frontend (Node.js)
 # ==========================================
 frontend/node_modules/
 frontend/dist/
 
 # ==========================================
-# Переменные окружения (Секреты и пароли)
+# Environment variables (secrets and passwords)
 # ==========================================
 .env.*
 *.env
 
-# Шаблон без значень — він якраз має бути в репозиторії.
+# The template carries no values -- that one belongs in the repository.
 !.env.example
 
 # ==========================================
-# Ключі Google Drive
+# Google Drive keys
 # ==========================================
-# Обидва файли відновлюються на сервері з GitHub Secrets
-# (GDRIVE_CREDENTIALS_JSON / GDRIVE_TOKEN_JSON) у .github/workflows/deploy.yml.
-# У репозиторії їм не місце: credentials.json містить client_secret,
-# а token.json — безстроковий refresh_token на весь Google Drive.
+# Both files are restored on the server from GitHub Secrets
+# (GDRIVE_CREDENTIALS_JSON / GDRIVE_TOKEN_JSON) in .github/workflows/deploy.yml.
+# They have no place in the repository: credentials.json holds the client_secret
+# and token.json a non-expiring refresh_token for the whole of Google Drive.
 credentials.json
 token.json
 
 # ==========================================
-# База данных
+# Database
 # ==========================================
-# Мы не отправляем локальную БД в GitHub.
-# У каждого разработчика и у сервера должна быть своя пустая база,
-# которая создается при первом запуске через миграции Alembic.
+# The local database does not go to GitHub. Every developer and the server start
+# from their own empty database, created on first run by the Alembic migrations.
 *.db
 *.sqlite3
 factory.db
 
 # ==========================================
-# Логи
+# Logs
 # ==========================================
 *.log
 logs/
 
 # ==========================================
-# Кэш тестов и линтеров (pytest, mypy, ruff)
+# Test and linter caches (pytest, mypy, ruff)
 # ==========================================
 .pytest_cache/
 .mypy_cache/
@@ -75,7 +74,7 @@ htmlcov/
 .tox/
 
 # ==========================================
-# Системные файлы ОС и редакторы кода
+# OS files, editors and IDEs
 # ==========================================
 .DS_Store
 Thumbs.db
