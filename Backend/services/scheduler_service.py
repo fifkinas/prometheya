@@ -37,6 +37,12 @@ GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_
 # Скільки днів тримаємо нічні копії й скільки лишаємо завжди.
 BACKUP_KEEP_DAYS = int(os.getenv("BACKUP_KEEP_DAYS", 30))
 BACKUP_KEEP_MINIMUM = int(os.getenv("BACKUP_KEEP_MINIMUM", 7))
+
+# Passphrase for the nightly dump. Deliberately has no default: without it the
+# backup job refuses to run rather than shipping the personnel file in the
+# clear. Removing the public 'anyone' share left the Drive folder ACL as the
+# only protection, and an ACL is one mis-click wide.
+BACKUP_ENCRYPTION_KEY = os.getenv("BACKUP_ENCRYPTION_KEY")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
@@ -465,9 +471,20 @@ async def auto_backup_database():
             logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
             return
 
+        # Checked before pg_dump runs, not after: there is no point spending
+        # minutes dumping a database we have already decided not to upload.
+        if not BACKUP_ENCRYPTION_KEY:
+            raise RuntimeError(
+                "BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп "
+                "з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive "
+                "у відкритому вигляді."
+            )
+
         date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
-        file_name = f"prometheya_db_backup_{date_str}.sql"
-        dump_path = f"/tmp/{file_name}"
+        base_name = f"prometheya_db_backup_{date_str}.sql"
+        file_name = f"{base_name}.enc"
+        dump_path = f"/tmp/{base_name}"
+        enc_path = f"/tmp/{file_name}"
 
         # pg_dump не розуміє схему SQLAlchemy (postgresql+psycopg://) — саме через
         # це нічний бекап падав щоночі, а помилка лише писалася в лог.
@@ -502,14 +519,35 @@ async def auto_backup_database():
         if dump_size < 1024:
             raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним.")
 
-        with open(dump_path, 'rb') as f:
-            file_buffer = io.BytesIO(f.read())
-
+        from core.backup_crypto import encrypt_file
         from services.gdrive_service import upload_backup_to_drive, prune_old_backups
-        link = await asyncio.to_thread(upload_backup_to_drive, file_buffer, file_name, GDRIVE_BACKUP_FOLDER_ID)
 
-        if os.path.exists(dump_path):
+        try:
+            # AES-256-GCM, key derived from the passphrase with scrypt. Runs in a
+            # worker thread: it is CPU-bound file I/O, and blocking the event loop
+            # here would stall every request for the length of the backup.
+            enc_size = await asyncio.to_thread(
+                encrypt_file, dump_path, enc_path, BACKUP_ENCRYPTION_KEY
+            )
+            logger.info(
+                f"[BACKUP] Дамп зашифровано: {dump_size} Б -> {enc_size} Б ({file_name})"
+            )
+
+            # The plaintext dump dies here, before anything leaves the process --
+            # not in a cleanup step that an upload failure could skip.
             os.remove(dump_path)
+
+            # Streamed straight from disk instead of io.BytesIO(f.read()): the
+            # dump only grows, and there is no reason to hold a second copy of it
+            # in the container's memory while Google is uploading the first.
+            with open(enc_path, 'rb') as f:
+                link = await asyncio.to_thread(
+                    upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
+                )
+        finally:
+            for path in (dump_path, enc_path):
+                if os.path.exists(path):
+                    os.remove(path)
 
         if not link:
             raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
@@ -527,8 +565,8 @@ async def auto_backup_database():
             size_mb = dump_size / (1024 * 1024)
             msg = (
                 f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
-                f"База даних збережена ({size_mb:.1f} МБ).\n"
-                f"🔗 <a href='{link}'>Завантажити дамп (.sql)</a>"
+                f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
+                f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
             )
             if removed:
                 msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
