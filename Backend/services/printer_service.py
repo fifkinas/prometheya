@@ -2,6 +2,7 @@
 import asyncio
 import os
 import time
+from pathlib import Path
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,13 +25,12 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
     if default_mock == "MOCK":
         return "MOCK"
     for i in range(10):
-        sys_path = f"/sys/class/usbmisc/lp{i}/device/serial"
+        sys_path = Path(f"/sys/class/usbmisc/lp{i}/device/serial")
         lp_path = f"/dev/usb/lp{i}"
-        if os.path.exists(sys_path) and os.path.exists(lp_path):
+        if sys_path.exists() and Path(lp_path).exists():
             try:
-                with open(sys_path) as f:
-                    if f.read().strip() == target_serial:
-                        return lp_path
+                if sys_path.read_text().strip() == target_serial:
+                    return lp_path
             except Exception:
                 continue
     return default_mock
@@ -88,9 +88,9 @@ def send_to_hardware(device_path: str, data: bytes):
         logger.info(f"[ПРИНТЕР] Відправлено {len(data)} байт. Емуляція...")
         time.sleep(1.5)
         return
-    if not os.path.exists(device_path):
+    if not Path(device_path).exists():
         raise FileNotFoundError(f"USB-принтер не знайдено: {device_path}")
-    with open(device_path, "wb") as f:
+    with Path(device_path).open("wb") as f:
         chunk_size = 512
         for i in range(0, len(data), chunk_size):
             f.write(data[i : i + chunk_size])

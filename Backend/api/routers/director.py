@@ -62,7 +62,7 @@ async def get_live_attendance_board(
 ):
     if target_date_str:
         try:
-            target_date = datetime.strptime(target_date_str, "%Y-%m-%d").date()
+            target_date = date.fromisoformat(target_date_str)
         except ValueError:
             raise HTTPException(
                 status_code=422, detail="Невірний формат дати. Очікується РРРР-ММ-ДД"

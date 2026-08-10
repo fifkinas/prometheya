@@ -349,7 +349,7 @@ async def get_active_batteries(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     res = await db.execute(
-        select(BatteryConfig).where(BatteryConfig.is_active == True).order_by(BatteryConfig.name)
+        select(BatteryConfig).where(BatteryConfig.is_active.is_(True)).order_by(BatteryConfig.name)
     )
     bats = res.scalars().all()
     return [{"id": str(b.id), "name": b.name, "norm": b.norm, "weight": b.weight} for b in bats]

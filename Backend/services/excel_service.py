@@ -45,7 +45,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     date_str = target_date.strftime("%d.%m.%Y")
 
-    ROLE_PRIORITY = {
+    role_priority = {
         "Директор": 1,
         "Керівник": 2,
         "Керівник зміни": 3,
@@ -68,7 +68,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     # Attendance sorting
     att_data.sort(
-        key=lambda x: (ROLE_PRIORITY.get(x.get("Спеціалізація", ""), 99), x.get("Працівник", ""))
+        key=lambda x: (role_priority.get(x.get("Спеціалізація", ""), 99), x.get("Працівник", ""))
     )
 
     df_att = pd.DataFrame(att_data)
@@ -252,7 +252,7 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
                     spec_counts[sp] = spec_counts.get(sp, 0) + 1
 
             sorted_spec_counts = sorted(
-                spec_counts.items(), key=lambda item: ROLE_PRIORITY.get(item[0], 99)
+                spec_counts.items(), key=lambda item: role_priority.get(item[0], 99)
             )
 
             current_row = last_row_idx + 2
@@ -320,15 +320,15 @@ def generate_corporate_worklog_buffer(
     worksheet = workbook.add_worksheet("Виробництво")
 
     # --- APPLE/TESLA COLOUR SCHEME ---
-    COLOR_HEAD_BG = "#1E293B"
-    COLOR_HEAD_FG = "#FFFFFF"
-    COLOR_ZEBRA_1 = "#F8FAFC"
-    COLOR_ZEBRA_2 = "#FFFFFF"
-    COLOR_NORM_BG = "#DCFCE7"
-    COLOR_NORM_FG = "#166534"
-    COLOR_DEF_BG = "#FEE2E2"
-    COLOR_DEF_FG = "#991B1B"
-    COLOR_BORDER = "#E2E8F0"
+    color_head_bg = "#1E293B"
+    color_head_fg = "#FFFFFF"
+    color_zebra_1 = "#F8FAFC"
+    color_zebra_2 = "#FFFFFF"
+    color_norm_bg = "#DCFCE7"
+    color_norm_fg = "#166534"
+    color_def_bg = "#FEE2E2"
+    color_def_fg = "#991B1B"
+    color_border = "#E2E8F0"
 
     # --- FORMATS ---
     head_format = workbook.add_format(
@@ -336,10 +336,10 @@ def generate_corporate_worklog_buffer(
             "bold": True,
             "align": "center",
             "valign": "vcenter",
-            "fg_color": COLOR_HEAD_BG,
-            "font_color": COLOR_HEAD_FG,
+            "fg_color": color_head_bg,
+            "font_color": color_head_fg,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
             "font_size": 11,
         }
     )
@@ -357,18 +357,18 @@ def generate_corporate_worklog_buffer(
         {
             "align": "center",
             "valign": "vcenter",
-            "bg_color": COLOR_ZEBRA_1,
+            "bg_color": color_zebra_1,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
     z_center_2 = workbook.add_format(
         {
             "align": "center",
             "valign": "vcenter",
-            "bg_color": COLOR_ZEBRA_2,
+            "bg_color": color_zebra_2,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
 
@@ -376,18 +376,18 @@ def generate_corporate_worklog_buffer(
         {
             "align": "left",
             "valign": "vcenter",
-            "bg_color": COLOR_ZEBRA_1,
+            "bg_color": color_zebra_1,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
     z_left_2 = workbook.add_format(
         {
             "align": "left",
             "valign": "vcenter",
-            "bg_color": COLOR_ZEBRA_2,
+            "bg_color": color_zebra_2,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
 
@@ -396,10 +396,10 @@ def generate_corporate_worklog_buffer(
             "bold": True,
             "align": "center",
             "valign": "vcenter",
-            "bg_color": COLOR_NORM_BG,
-            "font_color": COLOR_NORM_FG,
+            "bg_color": color_norm_bg,
+            "font_color": color_norm_fg,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
     def_format = workbook.add_format(
@@ -407,10 +407,10 @@ def generate_corporate_worklog_buffer(
             "bold": True,
             "align": "center",
             "valign": "vcenter",
-            "bg_color": COLOR_DEF_BG,
-            "font_color": COLOR_DEF_FG,
+            "bg_color": color_def_bg,
+            "font_color": color_def_fg,
             "border": 1,
-            "border_color": COLOR_BORDER,
+            "border_color": color_border,
         }
     )
 

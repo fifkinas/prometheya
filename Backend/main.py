@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import os
 from contextlib import asynccontextmanager
 
@@ -48,10 +49,8 @@ async def lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.shutdown(wait=False)
     printer_task.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await printer_task
-    except asyncio.CancelledError:
-        pass
 
 
 app = FastAPI(title="Prometheya API", lifespan=lifespan)

@@ -19,6 +19,7 @@ class PrintRequest(BaseModel):
     target_worker_code: str | None = None
 
     @field_validator("target_worker_code")
+    @classmethod
     def clean_target_code(cls, v):
         if v is not None:
             v = v.strip()

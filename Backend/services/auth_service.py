@@ -144,7 +144,9 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
         raise HTTPException(status_code=400, detail="Помилка БД: порушення унікальності")
 
 
-async def process_login(contact_info: str, db: AsyncSession, session_id: str = None) -> Worker:
+async def process_login(
+    contact_info: str, db: AsyncSession, session_id: str | None = None
+) -> Worker:
     stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
     result = await db.execute(stmt)
     worker = result.scalar_one_or_none()

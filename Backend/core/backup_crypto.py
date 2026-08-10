@@ -30,6 +30,7 @@ from __future__ import annotations
 import os
 import struct
 import sys
+from pathlib import Path
 from typing import BinaryIO
 
 from cryptography.exceptions import InvalidTag
@@ -161,12 +162,12 @@ def decrypt_stream(src: BinaryIO, dst: BinaryIO, passphrase: str) -> int:
 
 
 def encrypt_file(src_path: str, dst_path: str, passphrase: str) -> int:
-    with open(src_path, "rb") as src, open(dst_path, "wb") as dst:
+    with Path(src_path).open("rb") as src, Path(dst_path).open("wb") as dst:
         return encrypt_stream(src, dst, passphrase)
 
 
 def decrypt_file(src_path: str, dst_path: str, passphrase: str) -> int:
-    with open(src_path, "rb") as src, open(dst_path, "wb") as dst:
+    with Path(src_path).open("rb") as src, Path(dst_path).open("wb") as dst:
         return decrypt_stream(src, dst, passphrase)
 
 

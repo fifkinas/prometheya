@@ -1,13 +1,14 @@
 import os
 import sys
 from logging.config import fileConfig
+from pathlib import Path
 
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 
 # 1. Bulletproof path to the project root
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 # Import the MODULE as a whole rather than individual models. This used to list
 # 6 models out of 11, so --autogenerate could not see the rest and tried to DROP them.

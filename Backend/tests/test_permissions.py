@@ -76,12 +76,12 @@ def test_admin_code_header_is_gone_from_the_codebase():
     # Sentry events. That is the opposite of a vulnerability, and the mention must
     # stay: if someone ever sends such a header again, at least it will not travel
     # to an external service.
-    ALLOWED = {root / "core" / "observability.py"}
+    allowed = {root / "core" / "observability.py"}
 
     sources = [
         p
         for p in list((root / "api").rglob("*.py")) + list((root / "core").rglob("*.py"))
-        if p not in ALLOWED
+        if p not in allowed
     ]
 
     for path in sources:

@@ -1,5 +1,6 @@
 import html
 import os
+from pathlib import Path
 
 import httpx
 from gtts import gTTS
@@ -16,11 +17,11 @@ def play_factory_announcement(text: str):
         # 1. Duck the background music (amixer only works on Linux)
         os.system("amixer -D pulse sset Master 20% > /dev/null 2>&1")
 
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
 
         # 2. Play the attention chime
-        ding_dong_path = os.path.join(base_dir, "public", "sounds", "ding_dong.mp3")
-        if os.path.exists(ding_dong_path):
+        ding_dong_path = sounds_dir / "ding_dong.mp3"
+        if ding_dong_path.exists():
             res = os.system(f'mpg123 -q "{ding_dong_path}"')
             if res != 0:
                 raise RuntimeError("Утиліта mpg123 не встановлена або сталася апаратна помилка.")
@@ -29,9 +30,9 @@ def play_factory_announcement(text: str):
 
         # 3. Synthesise the voice
         tts = gTTS(text=text, lang="uk")
-        speech_path = os.path.join(base_dir, "public", "sounds", "announcement.mp3")
-        os.makedirs(os.path.dirname(speech_path), exist_ok=True)
-        tts.save(speech_path)
+        speech_path = sounds_dir / "announcement.mp3"
+        speech_path.parent.mkdir(parents=True, exist_ok=True)
+        tts.save(str(speech_path))
 
         # 4. Play the synthesised voice
         res = os.system(f'mpg123 -q "{speech_path}"')
@@ -39,8 +40,7 @@ def play_factory_announcement(text: str):
             raise RuntimeError("Не вдалося озвучити текст. Перевірте аудіосистему сервера.")
 
         # Delete the temporary file
-        if os.path.exists(speech_path):
-            os.remove(speech_path)
+        speech_path.unlink(missing_ok=True)
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
@@ -51,8 +51,8 @@ def play_factory_announcement(text: str):
 
 # 🔥 TELEGRAM BROADCAST
 async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession):
-    BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
-    if not BOT_TOKEN:
+    bot_token = os.getenv("AUTH_BOT_TOKEN")
+    if not bot_token:
         return
 
     res = await db.execute(
@@ -69,7 +69,7 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
         f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\n"
         f"Відправник: <b>{html.escape(sender_name)}</b>\n\n💬 <i>{html.escape(text)}</i>"
     )
-    tg_api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    tg_api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         for foreman in foremen:

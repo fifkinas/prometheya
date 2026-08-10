@@ -73,7 +73,7 @@ def test_header_is_self_describing():
 
 def test_wrong_passphrase_is_rejected():
     blob = seal(b"payroll")
-    with pytest.raises(BackupCryptoError, match="passphrase|authentication"):
+    with pytest.raises(BackupCryptoError, match=r"passphrase|authentication"):
         open_(blob, OTHER_KEY)
 
 

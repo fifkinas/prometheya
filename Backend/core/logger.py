@@ -1,12 +1,11 @@
 import logging
-import os
 import sys
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 # Create the log directory inside Backend if it does not exist
-LOGS_DIR = "logs"
-if not os.path.exists(LOGS_DIR):
-    os.makedirs(LOGS_DIR)
+LOGS_DIR = Path("logs")
+LOGS_DIR.mkdir(exist_ok=True)
 
 # Configure the logger
 logger = logging.getLogger("prometheya")
@@ -19,7 +18,7 @@ formatter = logging.Formatter(
 
 # 1. File handler (at most 5 files of 5 MB each)
 file_handler = RotatingFileHandler(
-    os.path.join(LOGS_DIR, "app.log"), maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
+    LOGS_DIR / "app.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
 )
 file_handler.setFormatter(formatter)
 

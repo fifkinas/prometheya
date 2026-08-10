@@ -196,9 +196,7 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
         if len(unique_marks) > 1:
             w_info["has_conflict"] = True
 
-    sorted_data = sorted(
-        list(worker_data.values()), key=lambda x: (x["_priority"], x["worker_name"])
-    )
+    sorted_data = sorted(worker_data.values(), key=lambda x: (x["_priority"], x["worker_name"]))
     for item in sorted_data:
         del item["_priority"]
 
@@ -236,8 +234,8 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     today_sum, d3_sum, d7_sum = res_trends.one()
 
     # Two separate roles for the workers table: who was printed for, and who printed.
-    Target = aliased(Worker)
-    Author = aliased(Worker)
+    Target = aliased(Worker)  # noqa: N806 — a mapper alias is a class, PascalCase is the convention
+    Author = aliased(Worker)  # noqa: N806
 
     res_logs = await db.execute(
         select(PrintLog.role, PrintLog.amount, Target.full_name, Author.full_name)
@@ -563,7 +561,7 @@ async def generate_salary_report(
     res_att = await db.execute(
         select(Attendance, Worker)
         .join(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present == True)
+        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
     )
     attendances = res_att.all()
 
@@ -597,7 +595,7 @@ async def generate_salary_report(
             }
         )
 
-    for key, records in daily_records.items():
+    for records in daily_records.values():
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
         wid = records[0]["worker_id"]
         min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))

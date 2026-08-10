@@ -1,7 +1,7 @@
 import io
-import os
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -16,13 +16,13 @@ BACKUP_NAME_PREFIX = "prometheya_db_backup_"
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 # 🔥 SECURITY: look for the tokens in the secrets folder (Docker) or in the root (local)
-SECRETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "secrets"))
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+SECRETS_DIR = _ROOT_DIR / "secrets"
 
-if os.path.exists(os.path.join(SECRETS_DIR, "token.json")):
-    TOKEN_FILE = os.path.join(SECRETS_DIR, "token.json")
+if (SECRETS_DIR / "token.json").exists():
+    TOKEN_FILE = SECRETS_DIR / "token.json"
 else:
-    TOKEN_FILE = os.path.join(ROOT_DIR, "token.json")
+    TOKEN_FILE = _ROOT_DIR / "token.json"
 
 
 def upload_excel_to_drive(
@@ -33,11 +33,11 @@ def upload_excel_to_drive(
         logger.error("[GDRIVE] Не вказано ID папки!")
         return None
 
-    if not os.path.exists(TOKEN_FILE):
+    if not TOKEN_FILE.exists():
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
 
-    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
     service = build("drive", "v3", credentials=creds)
 
     file_metadata = {"name": file_name, "parents": [folder_id]}
@@ -97,11 +97,11 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
 
     Returns the number of files deleted.
     """
-    if not folder_id or not os.path.exists(TOKEN_FILE):
+    if not folder_id or not TOKEN_FILE.exists():
         return 0
 
     try:
-        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
         service = build("drive", "v3", credentials=creds)
 
         response = (
@@ -154,11 +154,11 @@ def upload_backup_to_drive(
         logger.error("[GDRIVE] Не вказано ID папки для бекапу!")
         return None
 
-    if not os.path.exists(TOKEN_FILE):
+    if not TOKEN_FILE.exists():
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
 
-    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
+    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
     service = build("drive", "v3", credentials=creds)
 
     file_metadata = {"name": file_name, "parents": [folder_id]}

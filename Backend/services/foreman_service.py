@@ -306,16 +306,18 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         ],
         "work_logs": [
             {
-                "id": l.id,
-                "worker_id": l.worker_id,
-                "order_id": l.order_id,
-                "battery_name": getattr(l, "battery_name", "Невідомо"),
-                "task_type": l.task_type.value if hasattr(l.task_type, "value") else l.task_type,
-                "amount": l.amount,
-                "time_period": getattr(l, "time_period", "MORNING"),
-                "is_defect": getattr(l, "is_defect", False),
+                "id": log.id,
+                "worker_id": log.worker_id,
+                "order_id": log.order_id,
+                "battery_name": getattr(log, "battery_name", "Невідомо"),
+                "task_type": log.task_type.value
+                if hasattr(log.task_type, "value")
+                else log.task_type,
+                "amount": log.amount,
+                "time_period": getattr(log, "time_period", "MORNING"),
+                "is_defect": getattr(log, "is_defect", False),
             }
-            for l in work_logs
+            for log in work_logs
         ],
     }
 

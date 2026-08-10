@@ -522,7 +522,7 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
         "personal": "Відгул",
         "truancy": "Прогул",
     }
-    for wid, data in consolidated_att.items():
+    for data in consolidated_att.values():
         att_data.append(
             {
                 "Працівник": data["Працівник"],

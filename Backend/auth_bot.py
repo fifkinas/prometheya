@@ -3,6 +3,7 @@ import asyncio
 import html
 import os
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy.future import select
@@ -10,7 +11,7 @@ from telebot.async_telebot import AsyncTeleBot
 from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
 
 # Add the project root to the import path
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
@@ -33,6 +34,17 @@ bot = AsyncTeleBot(BOT_TOKEN)
 
 # User state (in-memory store)
 user_states = {}
+
+# Fire-and-forget tasks must be referenced until done: asyncio keeps only a weak
+# reference, so an unreferenced task can be garbage-collected mid-flight and its
+# exception silently lost.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_background(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 # ==========================================
@@ -69,7 +81,7 @@ async def handle_shout(message):
     )
 
     # 🔥 Run speech synthesis on its own thread so the async bot does not stall
-    asyncio.create_task(asyncio.to_thread(play_factory_announcement, text_to_shout))
+    _spawn_background(asyncio.to_thread(play_factory_announcement, text_to_shout))
 
 
 # ==========================================

@@ -6,6 +6,7 @@ import io
 import os
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
@@ -163,7 +164,7 @@ async def check_and_spam_conflicts():
             conflict_messages = []
             involved_foreman_ids = set()
 
-            for wid, data in worker_records.items():
+            for data in worker_records.values():
                 marks = list(data["marks"].values())
                 unique_marks = set()
                 for mark in marks:
@@ -334,7 +335,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 "personal": "Відгул / За свій рахунок",
                 "truancy": "Прогул",
             }
-            for wid, data in consolidated_att.items():
+            for data in consolidated_att.values():
                 time_str = f"{data['hours']} год"
                 if data["minutes"] > 0:
                     time_str += f" {data['minutes']} хв"
@@ -369,7 +370,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
 
             if not is_catchup:
                 try:
-                    WINDOWS_AGENT_URL = "http://192.168.0.208:8001/print_excel"
+                    windows_agent_url = "http://192.168.0.208:8001/print_excel"
                     output_buffer.seek(0)
                     async with httpx.AsyncClient() as client:
                         files = {
@@ -379,7 +380,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                             )
                         }
-                        await client.post(WINDOWS_AGENT_URL, files=files, timeout=20.0)
+                        await client.post(windows_agent_url, files=files, timeout=20.0)
                     logger.info(
                         "[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.208)!"
                     )
@@ -811,8 +812,7 @@ async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
         return f"✅ Копію перевірено відновленням: {len(after)} таблиць, {total} рядків."
     finally:
         await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
-        if os.path.exists(plain_path):
-            os.remove(plain_path)
+        Path(plain_path).unlink(missing_ok=True)
 
 
 async def auto_backup_database():
@@ -857,7 +857,8 @@ async def auto_backup_database():
 
         # An empty or suspiciously small dump is worse than none:
         # it looks like a backup but will restore nothing.
-        dump_size = os.path.getsize(dump_path) if os.path.exists(dump_path) else 0
+        dump_path_p = Path(dump_path)
+        dump_size = dump_path_p.stat().st_size if dump_path_p.exists() else 0
         if dump_size < 1024:
             raise RuntimeError(
                 f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним."
@@ -877,12 +878,12 @@ async def auto_backup_database():
 
             # The plaintext dump dies here, before anything leaves the process --
             # not in a cleanup step that an upload failure could skip.
-            os.remove(dump_path)
+            Path(dump_path).unlink()
 
             # Streamed straight from disk instead of io.BytesIO(f.read()): the
             # dump only grows, and there is no reason to hold a second copy of it
             # in the container's memory while Google is uploading the first.
-            with open(enc_path, "rb") as f:
+            with Path(enc_path).open("rb") as f:
                 link = await asyncio.to_thread(
                     upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
                 )
@@ -902,8 +903,7 @@ async def auto_backup_database():
                 )
         finally:
             for path in (dump_path, enc_path):
-                if os.path.exists(path):
-                    os.remove(path)
+                Path(path).unlink(missing_ok=True)
 
         if not link:
             raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
