@@ -282,6 +282,13 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     shift = res.scalar_one_or_none()
     if not shift: raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
+    # An exported shift is already part of a report on Drive. Only supervisor
+    # roles get past assert_can_edit_shift with one, and "closing" it again
+    # demoted the status -- after which the boot-time catch-up re-exported the
+    # date as a second, partial file under the same Drive filename.
+    if shift.status == "exported":
+        raise HTTPException(status_code=409, detail="Зміну вже вивантажено у звіт — повторне закриття неможливе")
+
     now = datetime.now(KYIV_TZ)
     if shift.status in ["closed", "exported"] and shift.submitted_at:
         local_sub = shift.submitted_at.astimezone(KYIV_TZ) if shift.submitted_at.tzinfo else shift.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
@@ -565,8 +572,14 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
 
         await _charge_shift_for_output(db, shift, payload.work_logs, foreman.full_name)
 
-    shift.status = "closed"
-    shift.submitted_at = datetime.now(KYIV_TZ)
+    # The status must not regress from "exported": the tablet's queue replays a
+    # report whenever the response was lost, and a replay landing after the
+    # 17:40 export used to demote the shift -- so the next catch-up exported the
+    # date a second time. The data updates above still apply (the replay may
+    # carry a correction, and the material charge is idempotent either way).
+    if shift.status != "exported":
+        shift.status = "closed"
+        shift.submitted_at = datetime.now(KYIV_TZ)
     await db.commit()
 
     res_a = await db.execute(select(Worker).where(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.id != foreman.id, Worker.tg_chat_id.isnot(None)))
