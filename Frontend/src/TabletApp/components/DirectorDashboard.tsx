@@ -26,6 +26,7 @@ import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 import { directorKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
 
 type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
@@ -80,7 +81,7 @@ export default function DirectorDashboard() {
     const confirm = useConfirm();
 
     const [activeTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
-    const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [attDate, setAttDate] = useState<string>(todayLocalISO());
 
     const {
         data: dashboardData,

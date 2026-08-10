@@ -4,6 +4,7 @@ import { useDirectorData } from '@/TabletApp/components/director/useDirectorData
 import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import { Button, FullScreenLoader } from '@/components/ui';
+import { todayLocalISO } from '@/lib/date';
 
 export default function HRDashboardDirect() {
     // 1. All the protection in one line: pass the roles allowed in here.
@@ -12,7 +13,7 @@ export default function HRDashboardDirect() {
     // 2. Take the new sign-out function from the store
     const { clearAuth } = useAuthStore();
 
-    const [attDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [attDate] = useState<string>(todayLocalISO());
     const {
         data: dashboardData,
         isLoading: isDataLoading,

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } from '@/types';
 import { get, set as setIDB } from 'idb-keyval';
+import { todayLocalISO } from '@/lib/date';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
     useUpdateAttendanceMutation,
@@ -288,7 +289,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         }));
 
         const payload: SyncShiftPayload = {
-            shift_date: new Date().toISOString().split('T')[0],
+            shift_date: todayLocalISO(),
             foreman_code: foremanCode,
             attendances: attPayload,
             work_logs: [],

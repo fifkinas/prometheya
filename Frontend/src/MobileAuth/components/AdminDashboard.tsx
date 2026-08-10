@@ -8,6 +8,7 @@ import { adminApi, type StaffMember } from '@/api/admin.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
 
 interface AdminDashboardProps {
     workerName: string;
@@ -63,7 +64,7 @@ export function AdminDashboard({
     const isSuperAdmin = role === 'super_admin';
 
     const [search, setSearch] = useState('');
-    const [reportDate, setReportDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [reportDate, setReportDate] = useState<string>(todayLocalISO());
     const [drafts, setDrafts] = useState<Record<number, Draft>>({});
 
     const { data: staff = [], isLoading } = useStaffQuery();
