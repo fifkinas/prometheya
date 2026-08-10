@@ -819,8 +819,11 @@ async def weekly_defect_report():
             res_stats = await db.execute(
                 select(
                     Worker.full_name,
-                    func.sum(case((WorkLog.is_defect == False, WorkLog.amount), else_=0)).label('good'),
-                    func.sum(case((WorkLog.is_defect == True, WorkLog.amount), else_=0)).label('bad')
+                    # isnot(True), not == False: is_defect is nullable, and in SQL
+                    # `NULL = false` is NULL — a row never marked either way fell
+                    # out of BOTH buckets, understating the totals silently.
+                    func.sum(case((WorkLog.is_defect.isnot(True), WorkLog.amount), else_=0)).label('good'),
+                    func.sum(case((WorkLog.is_defect.is_(True), WorkLog.amount), else_=0)).label('bad')
                 ).join(
                     WorkLog, Worker.id == WorkLog.worker_id
                 ).join(
