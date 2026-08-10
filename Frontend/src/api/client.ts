@@ -1,7 +1,10 @@
 // 🔥 STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-export type FetchOptions = RequestInit & {
+// `headers` is narrowed to a plain record: HeadersInit also admits arrays,
+// and spreading an array into an object yields numeric indices, not headers.
+export type FetchOptions = Omit<RequestInit, 'headers'> & {
+    headers?: Record<string, string>;
     params?: Record<string, string | number | boolean>;
 };
 
@@ -64,7 +67,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
             return {} as T;
         }
 
-        const data = await response.json().catch(() => ({}));
+        const data: unknown = await response.json().catch(() => ({}));
 
         if (!response.ok) {
             throw new ApiError(response.status, data);
@@ -115,7 +118,7 @@ async function downloadFile(endpoint: string, filename: string, options: FetchOp
     if (!response.ok) {
         // A failed download still answers in JSON — that is where FastAPI puts
         // the Ukrainian `detail` explaining why there is no report.
-        const data = await response.json().catch(() => ({}));
+        const data: unknown = await response.json().catch(() => ({}));
         throw new ApiError(response.status, data);
     }
 

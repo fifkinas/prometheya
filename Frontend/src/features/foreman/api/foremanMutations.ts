@@ -24,7 +24,7 @@ export const useAddWorkLogMutation = () => {
             isDefect?: boolean;
         }) => foremanApi.addWorkLog(params),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -34,7 +34,7 @@ export const useDeleteWorkLogMutation = () => {
     return useMutation({
         mutationFn: (logId: number) => foremanApi.deleteWorkLog(logId),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -46,7 +46,7 @@ export const useSyncShiftMutation = () => {
         mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
             // On a successful close, refresh the shift status in the UI automatically
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
         }
     });
 };
@@ -58,7 +58,7 @@ export const useDeleteWorkerMutation = () => {
         mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId),
         onSuccess: () => {
             // Refresh the worker list automatically
-            queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
         }
     });
 };

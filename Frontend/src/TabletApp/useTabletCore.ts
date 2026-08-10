@@ -150,13 +150,16 @@ export function useTabletCore() {
             }
         };
 
-        const intervalId = setInterval(syncPendingShifts, 30000);
-        window.addEventListener('online', syncPendingShifts);
-        syncPendingShifts();
+        const runSync = () => {
+            void syncPendingShifts();
+        };
+        const intervalId = setInterval(runSync, 30000);
+        window.addEventListener('online', runSync);
+        runSync();
 
         return () => {
             clearInterval(intervalId);
-            window.removeEventListener('online', syncPendingShifts);
+            window.removeEventListener('online', runSync);
         };
     }, []);
 
@@ -190,7 +193,7 @@ export function useTabletCore() {
             };
 
             ws.onmessage = (event) => {
-                const data: ServerMessage = JSON.parse(event.data);
+                const data = JSON.parse(event.data as string) as ServerMessage;
                 switch (data.type) {
                     case 'ping':
                         ws.send(JSON.stringify({ action: 'pong' }));
@@ -258,7 +261,7 @@ export function useTabletCore() {
 
         const requestQr = () => {
             const ws = wsRef.current;
-            if (ws && ws.readyState === WebSocket.OPEN) {
+            if (ws?.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ action: 'get_qr' }));
             }
         };
@@ -271,7 +274,7 @@ export function useTabletCore() {
     // Actions
     const handlePrint = () => {
         vibrate(50);
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !workerId || !role) return;
+        if (wsRef.current?.readyState !== WebSocket.OPEN || !workerId || !role) return;
         wsRef.current.send(JSON.stringify({
             action: 'print',
             worker_id: workerId,

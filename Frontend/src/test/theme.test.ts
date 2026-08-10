@@ -50,8 +50,8 @@ describe('the token layer', () => {
         const missingInLight = [...dark].filter((t) => !light.has(t));
         const missingInDark = [...light].filter((t) => !dark.has(t));
 
-        expect(missingInLight, `немає у світлій темі: ${missingInLight}`).toEqual([]);
-        expect(missingInDark, `немає у темній темі: ${missingInDark}`).toEqual([]);
+        expect(missingInLight, `missing in the light theme: ${missingInLight.join(', ')}`).toEqual([]);
+        expect(missingInDark, `missing in the dark theme: ${missingInDark.join(', ')}`).toEqual([]);
     });
 
     it('no token was left with the same value in both themes by mistake', () => {
@@ -89,6 +89,6 @@ describe('the token layer', () => {
 });
 
 function valueOf(theme: 'dark' | 'light', token: string): string {
-    const match = bodyOf(theme).match(new RegExp(`${token}\\s*:\\s*([^;]+);`));
+    const match = new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(bodyOf(theme));
     return match ? match[1].trim() : '';
 }

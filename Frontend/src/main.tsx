@@ -54,7 +54,9 @@ const updateSW = registerSW({
         // This used to be a native confirm() -- a browser dialog that blocks the page
         // and can surface in the middle of a print job on the tablet.
         // It is now an ordinary in-app panel (see UpdateBanner).
-        useAppUpdate.getState().announce(() => updateSW(true))
+        useAppUpdate.getState().announce(() => {
+            void updateSW(true)
+        })
     },
     onOfflineReady() {
         console.log('Система готова до роботи в ОФЛАЙН-режимі!')

@@ -67,8 +67,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         const safeSearch = search.trim().toLowerCase();
         if (!safeSearch) return staff;
         return staff.filter((w) => {
-            const safeName = String(w.full_name || '').toLowerCase();
-            const safeCode = String(w.unique_code || '').toLowerCase();
+            const safeName = (w.full_name || '').toLowerCase();
+            const safeCode = (w.unique_code || '').toLowerCase();
             return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
         });
     }, [staff, search]);
@@ -126,10 +126,11 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             // is what makes a failed save visible instead of silently lost.
             setDrafts((prev) => {
                 const next = { ...prev };
+                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- dropping one draft from a local copy keyed by worker id
                 delete next[worker.id];
                 return next;
             });
-            queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
         },
         onError: (error: Error) => {
             // Was `console.error` — the rate looked saved and was not.

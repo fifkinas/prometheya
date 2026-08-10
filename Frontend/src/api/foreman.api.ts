@@ -62,7 +62,7 @@ export const foremanApi = {
         api.put(`/api/v1/foreman/shift/${shiftId}/attendance/${workerId}`, {
             is_present: isPresent,
             hours: Number(hours),
-            minutes: Number(minutes),
+            minutes,
             absence_reason: absenceReason || null
         }),
 

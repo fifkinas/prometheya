@@ -28,7 +28,7 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
 };
 
 export const getWorkerSpec = (w: Partial<WorkerInfo>): string => {
-    if (!w || !w.specialization) return 'Різноробочий';
+    if (!w?.specialization) return 'Різноробочий';
     return ROLE_TRANSLATIONS[w.specialization] || 'Різноробочий';
 };
 
@@ -198,7 +198,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         }
     }, [attendance, foremanCode, setModalConfig, showStatus, syncShiftMut, queryClient]);
 
-    const deleteWorker = async (workerId: number, confirmed: boolean = false) => {
+    const deleteWorker = async (workerId: number, confirmed = false) => {
         if (!confirmed) return;
         try {
             await deleteWorkerMut.mutateAsync(workerId);
@@ -226,7 +226,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             if (!w || w.is_hidden) return false;
             if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase())) return false;
             const spec = w.specialization || '';
-            if (activeFilters[spec] === false) return false;
+            if (!activeFilters[spec]) return false;
             const att = attendance[w.id] || { isPresent: true };
             if (!att.isPresent && !showAbsent) return false;
             if (att.isPresent && !showPresent) return false;

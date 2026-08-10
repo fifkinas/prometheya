@@ -127,7 +127,7 @@ export default function WorkLogsTab() {
         // orders, and battery_name is the only identity a work log carries into
         // the reports. The list can refetch between the tap and the submit, so
         // a vanished battery is refused rather than silently sent as "Невідомо".
-        const battery = dbBatteries.find((b) => String(b.id) === batteryId);
+        const battery = dbBatteries.find((b) => b.id === batteryId);
         if (!battery) {
             toast.warning('Оберіть батарею ще раз');
             setBatteryId('');
@@ -135,13 +135,13 @@ export default function WorkLogsTab() {
         }
         addWorkLogMut.mutate({
             shiftId: currentShiftId,
-            workerId: Number(workerId),
+            workerId,
             // null, not 0: the panel works by battery name, orders are not
             // chosen here. Zero is a reference to an order that does not exist,
             // which only corrupts reports and breaks the foreign key.
             orderId: null,
             batteryName: battery.name,
-            taskType: taskType as TaskType,
+            taskType: taskType,
             amount: Number(amount),
             timePeriod: activePeriod
         });
@@ -240,7 +240,7 @@ export default function WorkLogsTab() {
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
                         {filteredBatteries.map((b) => (
-                            <Button key={b.id} variant={String(batteryId) === String(b.id) ? 'primary' : 'secondary'} onClick={() => setBatteryId(String(b.id))} className="h-auto py-3 text-[13px] leading-tight">
+                            <Button key={b.id} variant={batteryId === b.id ? 'primary' : 'secondary'} onClick={() => setBatteryId(b.id)} className="h-auto py-3 text-[13px] leading-tight">
                                 {b.name}
                             </Button>
                         ))}

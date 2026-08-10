@@ -40,9 +40,9 @@ export default function BatteriesTab() {
         },
         onSuccess: () => {
             setModalOpen(false);
-            queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
+            void queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
             // Foremen pick from this list, so their cached copy is stale now too.
-            queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
         },
         // The old handler awaited the response and ignored it entirely: a
         // duplicate name closed the modal and looked like a success.

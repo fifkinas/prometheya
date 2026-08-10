@@ -32,8 +32,8 @@ if (typeof window !== 'undefined') {
     window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
         cb(0);
         return 0;
-    }) as typeof window.requestAnimationFrame;
-    window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame;
+    });
+    window.cancelAnimationFrame = (() => {});
 
     // This jsdom build exposes no localStorage at all. Without it three things
     // the app leans on could not be tested: usePersistentState (every kiosk
@@ -49,7 +49,7 @@ if (typeof window !== 'undefined') {
                 },
                 key: (i: number) => [...map.keys()][i] ?? null,
                 getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
-                setItem: (k: string, v: string) => void map.set(k, String(v)),
+                setItem: (k: string, v: string) => void map.set(k, v),
                 removeItem: (k: string) => void map.delete(k),
                 clear: () => map.clear(),
             };

@@ -44,21 +44,21 @@ const formatTime = (h: number, m: number) => {
 
 export default function ReadOnlyShift() {
     const toast = useToast();
-    const { shiftId } = useParams();
+    const { shiftId = '' } = useParams();
     const navigate = useNavigate();
 
     const [showComplaint, setShowComplaint] = useState(false);
     const [complaintText, setComplaintText] = useState('');
 
     const { data, isLoading: loading } = useQuery({
-        queryKey: foremanKeys.readonlyShift(shiftId!),
-        queryFn: () => foremanApi.getReadonlyShift(shiftId!),
-        enabled: Boolean(shiftId),
+        queryKey: foremanKeys.readonlyShift(shiftId),
+        queryFn: () => foremanApi.getReadonlyShift(shiftId),
+        enabled: shiftId !== '',
         retry: false,
     });
 
     const complainMutation = useMutation({
-        mutationFn: () => foremanApi.complain(shiftId!, complaintText),
+        mutationFn: () => foremanApi.complain(shiftId, complaintText),
         onSuccess: () => {
             toast.success('Скаргу надіслано автору в Telegram');
             setShowComplaint(false);
@@ -76,10 +76,10 @@ export default function ReadOnlyShift() {
 
     const handleClose = () => {
         if (window.history.length > 2) {
-            navigate(-1);
+            void navigate(-1);
         } else {
             window.close();
-            navigate('/');
+            void navigate('/');
         }
     };
 

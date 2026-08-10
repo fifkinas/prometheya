@@ -46,7 +46,7 @@ export const useForemanStore = create<ForemanUIState>()(
             setShowPresent: (show) => set({ showPresent: show }),
             setShowAbsent: (show) => set({ showAbsent: show }),
             toggleFilter: (spec) => set((state) => ({
-                activeFilters: { ...state.activeFilters, [spec]: state.activeFilters[spec] !== false ? false : true }
+                activeFilters: { ...state.activeFilters, [spec]: state.activeFilters[spec] ? false : true }
             })),
             setFiltersBatch: (updates) => set((state) => ({
                 activeFilters: { ...state.activeFilters, ...updates }

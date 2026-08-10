@@ -39,15 +39,22 @@ export default function WarehouseApp() {
     };
 
     const transactionMutation = useMutation({
-        mutationFn: () => directorApi.addTransaction(
-            selectedMaterialId!,
-            Number(amount),
-            transactionType!,
-            comment || (transactionType === 'IN' ? 'Ручне поповнення' : 'Видача в цех'),
-            targetForemanId ? Number(targetForemanId) : undefined
-        ),
+        mutationFn: () => {
+            // The modal only opens with both set; if state was torn down between
+            // tap and submit, refuse loudly rather than posting a broken row.
+            if (selectedMaterialId === null || transactionType === null) {
+                throw new Error('Матеріал не обрано');
+            }
+            return directorApi.addTransaction(
+                selectedMaterialId,
+                Number(amount),
+                transactionType,
+                comment || (transactionType === 'IN' ? 'Ручне поповнення' : 'Видача в цех'),
+                targetForemanId ? Number(targetForemanId) : undefined,
+            );
+        },
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
+            void queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
             handleCloseModal();
         }
     });

@@ -25,7 +25,7 @@ export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, 
         >
             <div className="scrollbar-hide flex max-h-[50vh] flex-wrap gap-2.5 overflow-y-auto pr-2">
                 {availableSpecs.map((spec: string) => {
-                    const isActive = activeFilters[spec] !== false;
+                    const isActive = activeFilters[spec];
                     const translatedSpec = getWorkerSpec({ specialization: spec });
                     return (
                         <button

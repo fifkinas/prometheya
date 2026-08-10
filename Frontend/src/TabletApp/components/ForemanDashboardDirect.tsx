@@ -34,7 +34,7 @@ export default function ForemanDashboardDirect() {
         if (isError) {
             handledRef.current = true;
             toast.error("Помилка зв'язку з сервером", 6000);
-            navigate('/');
+            void navigate('/');
             return;
         }
 
@@ -62,7 +62,7 @@ export default function ForemanDashboardDirect() {
                 // rather than a generic "no access".
                 toast.error(data.detail || 'Недостатньо прав', 6000);
             }
-            navigate('/');
+            void navigate('/');
         };
 
         void reject();

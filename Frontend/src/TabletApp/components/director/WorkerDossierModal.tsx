@@ -113,15 +113,15 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
     };
 
     const handleOverrideSubmit = async () => {
-        if (!overrideData || !overrideData.att_id) return setModalError("❌ Критична помилка: Немає att_id");
+        if (!overrideData?.att_id) return setModalError("❌ Критична помилка: Немає att_id");
         setIsOverriding(true);
         setModalError(null);
 
         try {
             await directorApi.overrideAttendance(overrideData.att_id, {
                 is_present: overrideData.is_present,
-                hours: overrideData.is_present ? (Number(overrideData.hours) || 0) : 0,
-                minutes: overrideData.is_present ? (Number(overrideData.minutes) || 0) : 0,
+                hours: overrideData.is_present ? overrideData.hours || 0 : 0,
+                minutes: overrideData.is_present ? overrideData.minutes || 0 : 0,
                 absence_reason: overrideData.is_present ? null : (overrideData.absence_reason || 'sick')
             });
             toast.success('Табель перезаписано');
@@ -239,10 +239,10 @@ export default function WorkerDossierModal({ worker, onClose, loadData, liveAtte
                             <div className="mt-2">
                                 <small className="text-xs text-ink-muted font-bold block mb-1">Причина відсутності:</small>
                                 <select className="w-full bg-canvas text-ink border border-line-strong rounded-xl px-4 py-3 font-bold outline-none focus:border-accent" value={overrideData.absence_reason || 'sick'} onChange={e => setOverrideData({ ...overrideData, absence_reason: e.target.value })}>
-                                    <option value="sick">{REASON_LABELS['sick']}</option>
-                                    <option value="vacation">{REASON_LABELS['vacation']}</option>
-                                    <option value="personal">{REASON_LABELS['personal']}</option>
-                                    <option value="truancy">{REASON_LABELS['truancy']}</option>
+                                    <option value="sick">{REASON_LABELS.sick}</option>
+                                    <option value="vacation">{REASON_LABELS.vacation}</option>
+                                    <option value="personal">{REASON_LABELS.personal}</option>
+                                    <option value="truancy">{REASON_LABELS.truancy}</option>
                                 </select>
                             </div>
                         )}

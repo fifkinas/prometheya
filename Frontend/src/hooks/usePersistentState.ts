@@ -21,7 +21,7 @@ export function usePersistentState<T>(
 
             let parsed: T;
             try {
-                parsed = JSON.parse(item);
+                parsed = JSON.parse(item) as T;
             } catch {
                 // Older builds wrote raw strings rather than JSON. Those entries
                 // are still in browsers on the shop floor, so a parse failure

@@ -43,7 +43,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                         <form
                             onSubmit={(e) => {
                                 e.preventDefault();
-                                if (canSubmit) actions.requestAuth();
+                                if (canSubmit) void actions.requestAuth();
                             }}
                             className="flex flex-col gap-5"
                         >

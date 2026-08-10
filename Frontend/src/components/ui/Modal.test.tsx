@@ -122,7 +122,7 @@ describe('Modal', () => {
         await userEvent.setup().click(dialog);
         expect(onClose).not.toHaveBeenCalled();
 
-        await userEvent.setup().click(dialog.parentElement as HTMLElement);
+        await userEvent.setup().click(dialog.parentElement!);
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 

@@ -60,7 +60,7 @@ export function useDashboardChannel(queryKey: readonly unknown[], enabled: boole
             socket.onmessage = (event) => {
                 let message: { type?: string } = {};
                 try {
-                    message = JSON.parse(event.data);
+                    message = JSON.parse(event.data as string) as { type?: string };
                 } catch {
                     return;
                 }
@@ -79,7 +79,7 @@ export function useDashboardChannel(queryKey: readonly unknown[], enabled: boole
                         setIsLive(false);
                         break;
                     case 'dashboard_update':
-                        queryClient.invalidateQueries({ queryKey: queryKeyRef.current });
+                        void queryClient.invalidateQueries({ queryKey: queryKeyRef.current });
                         break;
                 }
             };

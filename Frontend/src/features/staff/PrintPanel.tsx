@@ -73,7 +73,7 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
-    const submitWorker = (e: React.FormEvent) => {
+    const submitWorker = (e: React.SyntheticEvent) => {
         e.preventDefault();
         if (!targetCode) {
             setTargetError('Оберіть працівника');
@@ -83,7 +83,7 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
         workerPrintMut.mutate();
     };
 
-    const submitBattery = (e: React.FormEvent) => {
+    const submitBattery = (e: React.SyntheticEvent) => {
         e.preventDefault();
         batteryPrintMut.mutate();
     };

@@ -81,7 +81,7 @@ export default function MainTab({ data, loadData, attDate, setAttDate, rateHigh,
         let res = [...list];
         if (searchQuery) {
             const q = searchQuery.toLowerCase();
-            res = res.filter((w) => w.full_name.toLowerCase().includes(q) || String(w.unique_code).includes(searchQuery));
+            res = res.filter((w) => w.full_name.toLowerCase().includes(q) || w.unique_code.includes(searchQuery));
         }
         if (selectedSpec) res = res.filter((w) => normalizeRoleKey(w.specialization) === selectedSpec);
 

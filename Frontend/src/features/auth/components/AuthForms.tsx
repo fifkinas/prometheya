@@ -39,12 +39,12 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
         return val.slice(0, 13);
     };
 
-    const handleLoginSubmit = (e: React.FormEvent) => {
+    const handleLoginSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         onLogin(contactInput.replace(/\s+/g, ''));
     };
 
-    const handleRegisterSubmit = (e: React.FormEvent) => {
+    const handleRegisterSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         onRegister(formData.full_name, formData.email.trim(), formData.phone.replace(/\s+/g, ''), 'handyman');
     };

@@ -16,7 +16,9 @@ export default function MobileAuth() {
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
     // 🔥 Call updated
-    const printLogic = useMobilePrint(fetchStats);
+    const printLogic = useMobilePrint(() => {
+        void fetchStats();
+    });
 
     if (status === 'checking') return <FullScreenLoader label="Перевіряємо сесію" />;
 

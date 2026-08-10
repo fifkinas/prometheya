@@ -82,7 +82,7 @@ export default function AttendanceTab({
     const isCategoryActive = (catKey: string) => {
         const specs = categorySpecs[catKey];
         if (!specs || specs.length === 0) return false;
-        return specs.some(s => activeFilters[s] !== false);
+        return specs.some(s => activeFilters[s]);
     };
 
     const toggleCategory = (catKey: string) => {
@@ -174,7 +174,7 @@ export default function AttendanceTab({
                     )}
 
                     {filteredWorkers.map((w: WorkerInfo) => {
-                        if (!w || !w.id) return null;
+                        if (!w?.id) return null;
                         const att = attendance[w.id] || { isPresent: true, hours: 9, minutes: 0, absence_reason: null };
                         const specLabel = getWorkerSpec(w);
 

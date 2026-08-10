@@ -52,9 +52,9 @@ export default function RegisterWorkerPanel() {
             // A new hire shows up in three places: the foreman's crew list
             // (so the attendance tab picks them up without a reload), the
             // shared roster, and every director screen.
-            queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
         },
         onError: (err: Error) => {
             // The server carries the useful half of the message — which
@@ -64,7 +64,7 @@ export default function RegisterWorkerPanel() {
         },
     });
 
-    const submit = (e: React.FormEvent) => {
+    const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         const name = fullName.trim();
 
