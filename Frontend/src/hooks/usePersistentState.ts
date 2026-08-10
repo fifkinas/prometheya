@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 
+import { log } from '@/lib/log';
+
 /**
  * `useState` mirrored into localStorage.
  *
@@ -31,7 +33,7 @@ export function usePersistentState<T>(
             }
             return sanitize ? sanitize(parsed) : parsed;
         } catch (error) {
-            console.error(`Failed to read localStorage key ${key}:`, error);
+            log.error(`Failed to read localStorage key ${key}`, error);
             return defaultValue;
         }
     });
@@ -42,7 +44,7 @@ export function usePersistentState<T>(
                 window.localStorage.setItem(key, JSON.stringify(state));
             }
         } catch (error) {
-            console.error(`Failed to write localStorage key ${key}:`, error);
+            log.error(`Failed to write localStorage key ${key}`, error);
         }
     }, [key, state]);
 

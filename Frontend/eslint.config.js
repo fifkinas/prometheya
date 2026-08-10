@@ -62,6 +62,10 @@ export default defineConfig([
             // and render exactly as intended.
             '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
 
+            // Everything goes through src/lib/log.ts (dev-gated, errors to
+            // Sentry); a stray console.* on a wall kiosk reaches nobody.
+            'no-console': 'error',
+
             // Async event handlers (`onClick={handleLogout}`) are idiomatic React —
             // React ignores the returned promise by design. Other positions
             // (arguments, return values) remain checked.
@@ -78,6 +82,7 @@ export default defineConfig([
         // three rules.
         files: ['**/*.test.{ts,tsx}', 'src/test/**'],
         rules: {
+            'no-console': 'off',
             '@typescript-eslint/no-non-null-assertion': 'off',
             '@typescript-eslint/no-empty-function': 'off',
             '@typescript-eslint/no-unsafe-assignment': 'off',

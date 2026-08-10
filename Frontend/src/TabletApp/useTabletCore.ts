@@ -3,6 +3,7 @@ import * as Sentry from '@sentry/react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
+import { log } from '@/lib/log';
 import { staffApi } from '@/api/staff.api';
 import type { ServerMessage, AppStep, Role, SyncShiftPayload } from '../types';
 import { get, set } from 'idb-keyval';
@@ -132,17 +133,13 @@ export function useTabletCore() {
                 const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
-                console.log(
-                    `[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`,
-                );
+                log.info(`[offline-sync] found ${queue.length} stored report(s), sending...`);
                 const remainingQueue = [];
 
                 for (const payload of queue) {
                     try {
                         await foremanApi.syncShift(payload);
-                        console.log(
-                            '[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!',
-                        );
+                        log.info('[offline-sync] report delivered');
                     } catch (error) {
                         // Anything that fails goes back in the queue, including
                         // a 403 or a 409 that will fail again on every retry.
@@ -157,10 +154,7 @@ export function useTabletCore() {
                             error instanceof ApiError
                                 ? `${error.status}: ${error.message}`
                                 : String(error);
-                        console.error(
-                            '[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Звіт не прийнято, лишається в черзі:',
-                            reason,
-                        );
+                        log.warn('[offline-sync] report refused, kept in the queue:', reason);
 
                         if (error instanceof ApiError && error.status !== 401) {
                             Sentry.captureException(error, {
@@ -172,7 +166,7 @@ export function useTabletCore() {
 
                 await set('pending_shifts', remainingQueue);
             } catch (error) {
-                console.error('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Помилка роботи з IndexedDB:', error);
+                log.error('[offline-sync] IndexedDB failure', error);
             }
         };
 

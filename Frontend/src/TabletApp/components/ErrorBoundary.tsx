@@ -2,6 +2,8 @@ import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import * as Sentry from '@sentry/react';
 
+import { log } from '@/lib/log';
+
 interface Props {
     children: ReactNode;
 }
@@ -41,7 +43,7 @@ export class ErrorBoundary extends Component<Props, State> {
     }
 
     public override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-        console.error('Uncaught error:', error, errorInfo);
+        log.warn('Uncaught error:', error, errorInfo);
 
         // Sentry is a no-op without VITE_SENTRY_DSN (see main.tsx), and
         // captureException still returns an id in that case. It is only ever

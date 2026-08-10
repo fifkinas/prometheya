@@ -13,7 +13,7 @@ const Worker = z.object({
 });
 
 beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 describe('validate', () => {
@@ -41,7 +41,7 @@ describe('validate', () => {
     it('logs the field path, not just that something is wrong', () => {
         validate(Worker, { id: 'нi', full_name: 'Іван' }, 'worker');
 
-        const [, issues] = vi.mocked(console.error).mock.calls[0]!;
+        const [, issues] = vi.mocked(console.warn).mock.calls[0]!;
         expect(String(issues)).toContain('id');
     });
 

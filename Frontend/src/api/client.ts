@@ -1,3 +1,5 @@
+import { log } from '@/lib/log';
+
 // 🔥 STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -78,7 +80,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     } catch (error) {
         if (error instanceof ApiError) throw error;
 
-        console.error('[Network Error]:', error);
+        log.warn('[network] request failed:', error);
         throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
     }
 }
@@ -120,7 +122,7 @@ async function downloadFile(
             ...customOptions,
         });
     } catch (error) {
-        console.error('[Network Error]:', error);
+        log.warn('[network] download failed:', error);
         throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
     }
 

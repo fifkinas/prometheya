@@ -1,6 +1,8 @@
 import * as Sentry from '@sentry/react';
 import { z } from 'zod';
 
+import { log } from '@/lib/log';
+
 /**
  * Runtime shape checking for API responses — in report-only mode.
  *
@@ -33,7 +35,7 @@ export function validate<S extends z.ZodType>(schema: S, data: unknown, label: s
         .slice(0, 8)
         .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
 
-    console.error(`[API contract] ${label} does not match the expected shape:`, issues, data);
+    log.warn(`[API contract] ${label} does not match the expected shape:`, issues, data);
     Sentry.captureMessage(`API contract mismatch: ${label}`, {
         level: 'warning',
         extra: { issues },
@@ -60,7 +62,7 @@ export function validateList<S extends z.ZodType>(
     label: string,
 ): z.infer<S>[] {
     if (!Array.isArray(data)) {
-        console.error(`[API contract] ${label} expected a list, got:`, data);
+        log.warn(`[API contract] ${label} expected a list, got:`, data);
         Sentry.captureMessage(`API contract mismatch: ${label} is not a list`, {
             level: 'warning',
         });

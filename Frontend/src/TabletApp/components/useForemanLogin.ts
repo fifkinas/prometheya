@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
+import { log } from '@/lib/log';
 
 interface UseForemanLoginProps {
     onLogin: (code: string) => void;
@@ -46,7 +47,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                     return;
                 }
                 // The network may have blinked -- that is no reason to abandon the wait.
-                console.error('Помилка перевірки статусу:', error);
+                log.warn('[auth] status poll failed:', error);
             }
         }, 2000);
 

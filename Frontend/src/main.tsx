@@ -7,6 +7,7 @@ import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
 import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { applyThemeEarly } from '@/theme/useTheme';
+import { log } from '@/lib/log';
 
 import '@/index.css';
 import App from '@/App/App.tsx';
@@ -59,7 +60,7 @@ const updateSW = registerSW({
         });
     },
     onOfflineReady() {
-        console.log('Система готова до роботи в ОФЛАЙН-режимі!');
+        log.info('[pwa] offline mode ready');
     },
 });
 
