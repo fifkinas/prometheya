@@ -23,6 +23,7 @@ from api.routers import (
     print as print_router,
 )
 from core import http
+from core.errors import DomainError
 from core.logger import logger
 from core.observability import init_sentry
 from services.printer_service import print_worker
@@ -97,6 +98,13 @@ CONSTRAINT_MESSAGES = {
     "ck_shifts_status": "Невідомий статус зміни",
     "ck_workers_system_role": "Невідома роль користувача",
 }
+
+
+@app.exception_handler(DomainError)
+async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+    # Services state what went wrong in domain terms (core/errors.py); this is
+    # the one place that decides how that reads over HTTP.
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.exception_handler(IntegrityError)

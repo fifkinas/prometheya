@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.errors import InsufficientStockError, NotFoundError, ValidationError
 from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
 from database.models import BatterySpec, Material, MaterialTransaction, Worker
 from services.telegram_service import send_warehouse_confirmation
@@ -57,10 +58,10 @@ async def process_transaction(
     res = await db.execute(select(Material).where(Material.id == data.material_id))
     mat = res.scalar_one_or_none()
     if not mat:
-        raise HTTPException(status_code=404, detail="Матеріал не знайдено")
+        raise NotFoundError("Матеріал не знайдено")
 
     if data.amount == 0:
-        raise HTTPException(status_code=422, detail="Кількість не може дорівнювати нулю")
+        raise ValidationError("Кількість не може дорівнювати нулю")
 
     # The sign is decided by the server from the operation type, not by the client.
     # The amount used to be added as-is, so an "issue" with a positive amount INCREASED the stock.
@@ -89,9 +90,8 @@ async def process_transaction(
         current = (
             await db.execute(select(Material.current_stock).where(Material.id == data.material_id))
         ).scalar_one_or_none() or Decimal(0)
-        raise HTTPException(
-            status_code=409,
-            detail=f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}",
+        raise InsufficientStockError(
+            f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}"
         )
 
     tx = MaterialTransaction(

@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.errors import ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
@@ -64,7 +65,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
         raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
 
     if shift.status in ("closed", "exported"):
-        raise HTTPException(status_code=409, detail="Зміну вже здано — зміни неможливі")
+        raise ShiftStateError("Зміну вже здано — зміни неможливі")
 
     return shift
 
@@ -333,9 +334,7 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     # demoted the status -- after which the boot-time catch-up re-exported the
     # date as a second, partial file under the same Drive filename.
     if shift.status == "exported":
-        raise HTTPException(
-            status_code=409, detail="Зміну вже вивантажено у звіт — повторне закриття неможливе"
-        )
+        raise ShiftStateError("Зміну вже вивантажено у звіт — повторне закриття неможливе")
 
     now = datetime.now(KYIV_TZ)
     if shift.status in ["closed", "exported"] and shift.submitted_at:

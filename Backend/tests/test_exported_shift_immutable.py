@@ -11,8 +11,9 @@ second time — as a partial file under the same Drive filename as the full one.
 from datetime import timedelta
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 
+from core.errors import ShiftStateError
 from core.schemas import AttendanceItem, SyncShiftRequest
 from core.timeutils import now_kyiv
 from services.foreman_service import close_shift_and_notify, process_offline_sync
@@ -48,7 +49,7 @@ async def test_reclosing_an_exported_shift_is_refused(db, make_worker, make_shif
     shift.submitted_at = now_kyiv() - timedelta(hours=2)
     await db.flush()
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ShiftStateError) as exc:
         await close_shift_and_notify(shift.id, db, BackgroundTasks())
 
     assert exc.value.status_code == 409

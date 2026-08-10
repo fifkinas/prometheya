@@ -28,10 +28,11 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from core.errors import InsufficientStockError
 from core.schemas import MaterialTxCreate
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
@@ -332,7 +333,7 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
         BackgroundTasks(),
     )
 
-    with pytest.raises(HTTPException) as refused:
+    with pytest.raises(InsufficientStockError) as refused:
         await racer
     assert refused.value.status_code == 409
 
