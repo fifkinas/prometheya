@@ -1,0 +1,143 @@
+name: 🔍 PR checks
+
+# The same gates deploy.yml runs on main, applied to every pull request —
+# plus the backend lint/format/type gates that only exist since Phase B.
+# A PR that is red here would have been red on main; better to know before merge.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: 🛡️ Frontend gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      # Node version comes from .nvmrc — the single place that states it
+      # (see deploy.yml for the undici/Node-20 war story).
+      - name: 📦 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: './Frontend/.nvmrc'
+          cache: 'npm'
+          cache-dependency-path: './Frontend/package-lock.json'
+
+      - name: 🔨 Install dependencies
+        working-directory: ./Frontend
+        run: npm ci
+
+      # tsc -b, never bare tsc --noEmit: the solution-style tsconfig compiles
+      # zero files under --noEmit and exits 0 (invariant 1).
+      - name: 🔎 TypeScript
+        working-directory: ./Frontend
+        run: npx tsc -b --force
+
+      - name: 🧹 ESLint (0 warnings)
+        working-directory: ./Frontend
+        run: npm run lint -- --max-warnings=0
+
+      - name: 🎨 Prettier
+        working-directory: ./Frontend
+        run: npm run format:check
+
+      - name: 🧪 Vitest
+        working-directory: ./Frontend
+        run: npm test
+
+      - name: 🏗️ Production build
+        working-directory: ./Frontend
+        run: npm run build
+
+  backend:
+    name: 🧪 Backend gate
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: prometheya_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/prometheya_test
+      REDIS_URL: redis://localhost:6379/0
+      # A test-only key. The real one lives in GitHub Secrets and never comes here.
+      JWT_SECRET_KEY: ci-test-key-0000000000000000000000000000
+      TZ: Europe/Kyiv
+
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: './Backend/requirements-dev.txt'
+
+      - name: 📦 Install dependencies
+        working-directory: ./Backend
+        run: pip install -r requirements-dev.txt
+
+      - name: 🧹 ruff check
+        working-directory: ./Backend
+        run: ruff check .
+
+      - name: 🎨 ruff format --check
+        working-directory: ./Backend
+        run: ruff format --check .
+
+      - name: 🔎 mypy
+        working-directory: ./Backend
+        run: python -m mypy .
+
+      # Migrations apply the schema exactly as on the production server.
+      - name: 🗃️ Apply migrations
+        working-directory: ./Backend
+        run: alembic upgrade head
+
+      - name: 🧪 pytest
+        working-directory: ./Backend
+        run: python -m pytest -q
+
+      # An empty database satisfies every constraint ever written — this one
+      # damages a previous-revision database and migrates that (invariant 10).
+      - name: 🗃️ Migrations survive a damaged database
+        run: python scripts/check_migration_repairs.py
+
+  language:
+    name: 🗣️ Comment language
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 🗣️ Comments English, UI Ukrainian
+        run: python3 scripts/check_comment_language.py
