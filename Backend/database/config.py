@@ -1,4 +1,5 @@
 import os
+from collections.abc import AsyncIterator
 
 from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -30,7 +31,7 @@ AsyncSessionLocal = async_sessionmaker(
 Base = declarative_base()
 
 
-async def get_db():
+async def get_db() -> AsyncIterator[AsyncSession]:
     """
     One session per request.
 

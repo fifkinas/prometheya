@@ -15,6 +15,7 @@ Verified on this image: bcrypt 5.0.0 + passlib 1.7.4 -> exception.
 import hashlib
 import hmac
 import logging
+from typing import Any
 
 import bcrypt
 
@@ -51,7 +52,7 @@ def verify_secret(plain: str, hashed: str | None) -> bool:
 
 
 def looks_like_bcrypt(stored: str | None) -> bool:
-    return bool(stored) and stored.startswith(("$2a$", "$2b$", "$2y$"))
+    return stored is not None and stored.startswith(("$2a$", "$2b$", "$2y$"))
 
 
 def legacy_secret_matches(plain: str, stored: str | None) -> bool:
@@ -78,7 +79,7 @@ def legacy_secret_matches(plain: str, stored: str | None) -> bool:
     return hmac.compare_digest(plain, stored)
 
 
-async def verify_and_upgrade_secret(db, worker, plain: str) -> bool:
+async def verify_and_upgrade_secret(db: Any, worker: Any, plain: str) -> bool:
     """
     The single point where a management password is verified.
 

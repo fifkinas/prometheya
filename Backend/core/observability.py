@@ -12,8 +12,12 @@ when a report did not add up.
 """
 
 import os
+from typing import TYPE_CHECKING
 
 from core.logger import logger
+
+if TYPE_CHECKING:
+    from sentry_sdk.types import Event, Hint
 
 SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 
@@ -23,7 +27,7 @@ SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0"))
 SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production")
 
 
-def _scrub(event, _hint):
+def _scrub(event: "Event", _hint: "Hint") -> "Event | None":
     """
     Strips everything out of an event that must not leave the plant.
 
@@ -71,7 +75,7 @@ def init_sentry() -> bool:
     return True
 
 
-def report(exc: BaseException, **context) -> None:
+def report(exc: BaseException, **context: object) -> None:
     """
     Report a background job failure.
 

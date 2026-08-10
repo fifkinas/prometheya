@@ -2,6 +2,7 @@ import io
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import BinaryIO
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
@@ -27,7 +28,7 @@ else:
 
 def upload_excel_to_drive(
     file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3
-):
+) -> str | None:
     """Uploads a file straight from memory into a specific Google Drive folder (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки!")
@@ -64,7 +65,7 @@ def upload_excel_to_drive(
                 .execute()
             )
 
-            link = file.get("webViewLink")
+            link: str | None = file.get("webViewLink")
             logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
 
             # Public access ('anyone') has been removed: the reports carry attendance by name,
@@ -78,7 +79,8 @@ def upload_excel_to_drive(
             )
             if attempt == max_retries - 1:
                 return None
-            time.sleep(3)  # Wait 3 seconds before the next attempt (in case the connection blinked)
+            time.sleep(3)
+    return None
 
 
 def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:
@@ -147,8 +149,8 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
 
 
 def upload_backup_to_drive(
-    file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3
-):
+    file_buffer: BinaryIO, file_name: str, folder_id: str, max_retries: int = 3
+) -> str | None:
     """Uploads a database dump to Google Drive (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки для бекапу!")
@@ -183,7 +185,7 @@ def upload_backup_to_drive(
                 .execute()
             )
 
-            link = file.get("webViewLink")
+            link: str | None = file.get("webViewLink")
             logger.info(
                 f"[GDRIVE] Бекап {file_name} успішно завантажено (доступ лише власнику теки)."
             )
@@ -202,3 +204,4 @@ def upload_backup_to_drive(
             if attempt == max_retries - 1:
                 return None
             time.sleep(3)
+    return None

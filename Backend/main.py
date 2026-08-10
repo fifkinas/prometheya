@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -31,7 +32,7 @@ init_sentry()
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("[СИСТЕМА] Запуск фонових задач...")
 
     # The schema is prepared by prestart.sh (alembic upgrade head) before the app starts.
@@ -57,7 +58,7 @@ app = FastAPI(title="Prometheya API", lifespan=lifespan)
 
 
 @app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error(f"Необроблена помилка сервера: {exc}", exc_info=True)
     return JSONResponse(
         status_code=500,
@@ -96,7 +97,7 @@ CONSTRAINT_MESSAGES = {
 
 
 @app.exception_handler(IntegrityError)
-async def integrity_error_handler(request: Request, exc: IntegrityError):
+async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSONResponse:
     # psycopg reports which constraint failed; SQLAlchemy wraps the driver error
     # in .orig. Anything else (a driver without diagnostics, a wrapped error we
     # do not recognise) falls through to the generic message.
@@ -142,5 +143,5 @@ app.include_router(warehouse.router, prefix="/api/v1/director")
 
 
 @app.get("/")
-def health_check():
+def health_check() -> dict[str, str]:
     return {"status": "online"}

@@ -148,7 +148,7 @@ def verify_token(token: str) -> str:
         raise HTTPException(status_code=401, detail="Недійсний токен")
 
     sub = payload.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         raise HTTPException(status_code=401, detail="Недійсний токен")
     return sub
 
@@ -206,8 +206,8 @@ class RequirePermission:
     def __init__(self, required_permission: Permission):
         self.required_permission = required_permission
 
-    async def __call__(self, user: Worker = Depends(get_current_user)):
-        user_permissions = ROLE_PERMISSIONS.get(user.system_role, [])
+    async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
+        user_permissions = ROLE_PERMISSIONS.get(str(user.system_role), [])
         if self.required_permission not in user_permissions:
             raise HTTPException(
                 status_code=403,
