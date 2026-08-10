@@ -100,7 +100,10 @@ async def draft_reminder_to_foremen():
             await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка у draft_reminder: {e}")
+            # Re-raised (invariant 22): a swallowed exception here defeats
+            # job_guard, and a silently dead reminder looks like a quiet day.
+            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка у draft_reminder: {e}", exc_info=True)
+            raise
 
 async def check_and_spam_conflicts():
     """Discrepancy detector. Runs strictly between 17:00 and 18:00."""
@@ -189,7 +192,11 @@ async def check_and_spam_conflicts():
                     await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка детектора конфліктів: {e}")
+            # Re-raised (invariant 22). This job is the last warning foremen get
+            # before 18:00 conflicts are auto-resolved against them; if it dies,
+            # somebody must hear about it, not find out at payroll.
+            logger.error(f"[ПЛАНУВАЛЬНИК] Помилка детектора конфліктів: {e}", exc_info=True)
+            raise
 
 async def execute_export_for_date(target_date: date, is_catchup: bool = False):
     async with AsyncSessionLocal() as db:
@@ -846,7 +853,10 @@ async def weekly_defect_report():
                 await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}")
+            # Re-raised (invariant 22): a silent failure of the defect report is
+            # indistinguishable from a week with no defects.
+            logger.error(f"[АНАЛІТИКА CRITICAL] Помилка аналізу браку: {e}", exc_info=True)
+            raise
 
 async def _alert_admins_job_failed(job_name: str, error: Exception):
     """Tell management that a nightly job did not run."""
