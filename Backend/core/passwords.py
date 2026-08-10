@@ -76,7 +76,10 @@ def legacy_secret_matches(plain: str, stored: str | None) -> bool:
 
     # Constant-time comparison even for plaintext: otherwise the difference in
     # response time reveals how many leading characters were guessed correctly.
-    return hmac.compare_digest(plain, stored)
+    # Compared as UTF-8 bytes: compare_digest on `str` accepts ASCII only and
+    # raises TypeError otherwise, so a Cyrillic password attempt against a
+    # legacy plaintext pin answered 500 instead of False.
+    return hmac.compare_digest(plain.encode("utf-8"), stored.encode("utf-8"))
 
 
 async def verify_and_upgrade_secret(db: Any, worker: Any, plain: str) -> bool:

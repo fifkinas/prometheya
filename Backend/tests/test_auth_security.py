@@ -102,3 +102,19 @@ async def test_management_without_telegram_is_locked_out(client, make_worker, au
     boss = await make_worker(role="super_admin", tg_chat_id=None)
     resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(boss))
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Legacy password comparison must answer False, never crash
+
+
+def test_legacy_plaintext_match_accepts_non_ascii_without_crashing():
+    # hmac.compare_digest on `str` accepts ASCII only; a Cyrillic password
+    # attempt against a legacy plaintext pin used to raise TypeError and turn
+    # a login into a 500 (ledger A-20).
+    from core.passwords import legacy_secret_matches
+
+    assert legacy_secret_matches("пароль", "1234") is False
+    assert legacy_secret_matches("пароль", "пароль") is True
+    assert legacy_secret_matches("1234", "1234") is True
+    assert legacy_secret_matches("", "1234") is False
