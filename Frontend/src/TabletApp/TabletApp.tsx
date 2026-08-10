@@ -41,19 +41,17 @@ export default function TabletApp() {
     return (
         <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
 
-            {/* Corner navigation */}
+            {/* Corner navigation. The foreman-panel button is gone by owner
+                request: the kiosk main screen shows the QR code; foremen use
+                /foreman-dashboard. ForemanLogin below stays reachable through
+                the battery-print 401 recovery path only. */}
             {state.viewMode === 'main' && state.currentStep === 'QR_SCAN' && state.isConnected && (
-                <>
-                    <button
-                        className={`${NAV_BUTTON} right-6 border-accent bg-accent text-on-accent hover:bg-accent-hover hover:text-on-accent`}
-                        onClick={() => actions.setViewMode('battery')}
-                    >
-                        Батареї →
-                    </button>
-                    <button className={`${NAV_BUTTON} left-6`} onClick={() => actions.setViewMode('foreman_login')}>
-                        Панель бригадира
-                    </button>
-                </>
+                <button
+                    className={`${NAV_BUTTON} right-6 border-accent bg-accent text-on-accent hover:bg-accent-hover hover:text-on-accent`}
+                    onClick={() => actions.setViewMode('battery')}
+                >
+                    Батареї →
+                </button>
             )}
 
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
