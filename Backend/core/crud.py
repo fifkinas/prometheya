@@ -2,37 +2,19 @@
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import or_, func
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 
 from database.models import Worker, PrintLog
 
 logger = logging.getLogger("db_crud")
 
-async def get_next_worker_code(db: AsyncSession) -> str:
-    try:
-        res = await db.execute(select(Worker.unique_code))
-        existing_codes = res.scalars().all()
+# get_next_worker_code lived here and is gone. It read every unique_code in the
+# table into Python on each registration, and it took no lock, so two people
+# registering at the same moment were handed the same payroll number. The live
+# implementation is auth_service.get_next_worker_code_async, which holds a
+# pg_advisory_xact_lock for the read and the write. Nothing called this copy.
 
-        numeric_codes = []
-        for code_str in existing_codes:
-            if code_str and code_str.isdigit():
-                numeric_codes.append(int(code_str))
-
-        numeric_codes.sort()
-
-        next_code = 1
-        for code in numeric_codes:
-            if code == next_code:
-                next_code += 1
-            elif code > next_code:
-                break
-
-        return f"{next_code:03d}"
-
-    except SQLAlchemyError as e:
-        logger.error(f"[БАЗА ДАНИХ] Помилка генерації нового коду співробітника: {e}")
-        raise
 
 async def create_print_log(
     db: AsyncSession,

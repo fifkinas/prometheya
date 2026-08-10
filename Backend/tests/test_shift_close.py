@@ -7,6 +7,8 @@ it is also the endpoint the tablet's offline queue replays. Both facts matter:
 the payload it sends carries attendance and an *empty* `work_logs` list, and it
 can arrive more than once for the same shift.
 """
+from decimal import Decimal
+
 import pytest
 
 from sqlalchemy import select
@@ -152,12 +154,12 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     shift = await make_shift(foreman, status="draft")
     headers = auth_cookie(foreman)
 
-    material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=1000.0)
+    material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=Decimal("1000"))
     db.add(material)
     await db.flush()
     db.add(
         BatterySpec(
-            battery_name="6СТ-190", material_id=material.id, quantity_per_unit=2.0
+            battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2")
         )
     )
     await db.flush()
@@ -177,7 +179,11 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
         assert response.status_code == 200, response.text
 
     await db.refresh(material)
-    assert material.current_stock == pytest.approx(980.0), (
+    # Exactly, not approximately. This assertion used to need pytest.approx
+    # because the column was double precision and the write-off compared two
+    # roundings of the same number; that is also why the code needed
+    # STOCK_EPSILON. Both are gone.
+    assert material.current_stock == Decimal("980"), (
         "10 batteries × 2 kg is 20 kg of lead, however many times the report arrives"
     )
 
@@ -188,7 +194,60 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
             )
         )
     ).scalars().all()
-    assert sum(t.amount for t in spends) == pytest.approx(-20.0)
+    assert sum(t.amount for t in spends) == Decimal("-20")
+
+
+async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """
+    Payroll must not be lost over a warehouse record.
+
+    Stock cannot go below zero -- the column says so now, not just the service.
+    But the write-off runs inside the request that closes the shift, and that
+    request is also carrying the shift's attendance. An IntegrityError from the
+    constraint would abort the whole transaction, so a shop that had produced
+    more than its recorded stock allows would lose the day's timesheet.
+
+    So the write-off skips the material it cannot cover, loudly in the log, and
+    leaves the shift under-charged. The next sync of the same report tries again,
+    which is the right outcome once the shelf has been restocked.
+    """
+    from database.models import BatterySpec
+
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman, status="draft")
+
+    material = Material(name=f"Свинець дефіцит {shift.id}", unit="кг", current_stock=Decimal("5"))
+    db.add(material)
+    await db.flush()
+    db.add(BatterySpec(
+        battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2")
+    ))
+    await db.flush()
+
+    response = await _close_via_sync(client, auth_cookie(foreman), shift, worker, work_logs=[{
+        "worker_id": worker.id, "battery_name": "6СТ-190",
+        "task_type": "Збірка", "amount": 10, "time_period": "MORNING",
+    }])
+    assert response.status_code == 200, response.text
+
+    await db.refresh(shift)
+    assert shift.status == "closed", "the shift did not close"
+
+    attendance = (await db.execute(
+        select(Attendance).where(Attendance.shift_id == shift.id)
+    )).scalars().all()
+    assert len(attendance) == 1 and attendance[0].hours == 8, "the timesheet was lost"
+
+    await db.refresh(material)
+    assert material.current_stock == Decimal("5"), "stock moved when it could not cover the output"
+
+    spends = (await db.execute(
+        select(MaterialTransaction).where(MaterialTransaction.material_id == material.id)
+    )).scalars().all()
+    assert spends == [], "a write-off was recorded that never happened"
 
 
 async def test_a_foreman_cannot_close_another_foremans_shift(

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
     auth, admin, websocket, print as print_router,
@@ -51,6 +52,49 @@ async def global_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": "Внутрішня помилка сервера. Команда вже сповіщена."},
     )
+
+
+# What the database refuses, said in Ukrainian.
+#
+# The schema gained unique and CHECK constraints so that the rules hold against
+# anything that writes to it, not only against the one code path that happens to
+# check them. Without this handler, hitting one produces the generic 500 above --
+# a person is told "internal error" for something they could have corrected
+# themselves, and the actual reason is only in the log.
+#
+# The keys are constraint names, so a constraint added without a message here
+# still gets the sensible fallback rather than a 500.
+CONSTRAINT_MESSAGES = {
+    "uq_shifts_foreman_date": "Зміна цього бригадира на цю дату вже існує",
+    "uq_attendances_shift_worker": "Цей працівник уже є в табелі цієї зміни",
+    "uq_battery_specs_name_material": "Цей матеріал уже є у специфікації цієї батареї",
+    "ix_materials_name": "Матеріал з такою назвою вже існує",
+    "ix_workers_unique_code": "Працівник з таким номером уже існує",
+    "workers_phone_key": "Цей номер телефону вже зареєстровано",
+    "workers_email_key": "Ця пошта вже зареєстрована",
+    "ck_materials_stock_non_negative": "Недостатньо матеріалу на складі",
+    "ck_attendances_hours": "Годин має бути від 0 до 24",
+    "ck_attendances_minutes": "Хвилин має бути від 0 до 59",
+    "ck_work_logs_amount": "Кількість виробітку не може бути від'ємною",
+    "ck_print_logs_amount": "Кількість етикеток не може бути від'ємною",
+    "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",
+    "ck_material_transactions_tx_type": "Невідомий тип складської операції",
+    "ck_shifts_status": "Невідомий статус зміни",
+    "ck_workers_system_role": "Невідома роль користувача",
+}
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    # psycopg reports which constraint failed; SQLAlchemy wraps the driver error
+    # in .orig. Anything else (a driver without diagnostics, a wrapped error we
+    # do not recognise) falls through to the generic message.
+    name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None) or ""
+    detail = CONSTRAINT_MESSAGES.get(name, "Дані не відповідають правилам системи")
+    # 422 for "this value is wrong", 409 for "this already exists".
+    status = 422 if name.startswith("ck_") else 409
+    logger.warning(f"[БД] Порушення обмеження {name or '?'}: {exc.orig}")
+    return JSONResponse(status_code=status, content={"detail": detail})
 
 # The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
 # The defaults cover local development (Vite serves 5173, the built frontend in

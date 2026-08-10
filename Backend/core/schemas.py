@@ -1,6 +1,7 @@
 # core/schemas.py
+from decimal import Decimal
 from enum import Enum
-from typing import List, Optional
+from typing import List, Literal, Optional
 from datetime import date
 from pydantic import BaseModel, Field
 
@@ -72,19 +73,33 @@ class BroadcastRequest(BaseModel):
     text: str
     target: str
 
+# Warehouse quantities are Decimal all the way in, not float.
+#
+# Pydantic parses a JSON number into Decimal through its text form, so 0.1 on the
+# wire is Decimal("0.1") here and stays exact through the ledger. Responses are
+# unaffected: FastAPI's encoder writes a Decimal back out as a JSON number, so
+# the frontend contract does not change. (A `response_model` carrying a Decimal
+# field would serialise it as a *string* -- none of the warehouse routes declare
+# one, and none should start.)
 class MaterialCreate(BaseModel):
     name: str
     unit: str
-    initial_stock: float = 0.0
+    initial_stock: Decimal = Field(default=Decimal(0), ge=0)
 
 class MaterialTxCreate(BaseModel):
     material_id: int
-    amount: float
-    tx_type: str
+    amount: Decimal
+    # Was a free string checked inside the service. As a Literal it is rejected
+    # at the boundary with the field named, and the set cannot drift away from
+    # the CHECK constraint on the column without this line changing too.
+    tx_type: Literal["IN", "OUT", "AUTO_SPEND"]
     comment: Optional[str] = None
     target_foreman_id: Optional[int] = None
 
 class BatterySpecCreate(BaseModel):
     battery_name: str
     material_id: int
-    quantity_per_unit: float
+    # gt=0, not ge=0: a bill of materials line saying a battery consumes nothing
+    # is a slip of the finger, and it silently stops that material being charged
+    # against production at all.
+    quantity_per_unit: Decimal = Field(gt=0)

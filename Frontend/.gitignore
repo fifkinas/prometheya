@@ -1,5 +1,5 @@
 # ==========================================
-# Зависимости и сборка (Vite / React / Frontend)
+# Dependencies and build output (Vite / React)
 # ==========================================
 node_modules/
 dist/
@@ -7,14 +7,14 @@ dist-ssr/
 build/
 *.local
 
-# Frontend-специфичные папки
+# Frontend-specific folders
 frontend/node_modules/
 frontend/dist/
 frontend/build/
 frontend/.npm/
 
 # ==========================================
-# Кэш и логи
+# Caches and logs
 # ==========================================
 logs
 *.log
@@ -27,7 +27,7 @@ lerna-debug.log*
 *.tsbuildinfo
 
 # ==========================================
-# Переменные окружения (Секреты и конфиги)
+# Environment variables (secrets and config)
 # ==========================================
 .env
 *.env
@@ -38,7 +38,7 @@ lerna-debug.log*
 .env.sentry-build-plugin
 
 # ==========================================
-# Системные файлы ОС
+# OS files
 # ==========================================
 .DS_Store
 .AppleDouble
@@ -59,7 +59,7 @@ ehthumbs_vista.db
 [Dd]esktop.ini
 
 # ==========================================
-# Редакторы кода и IDE (VS Code, WebStorm)
+# Editors and IDEs (VS Code, WebStorm)
 # ==========================================
 .vscode/*
 !.vscode/extensions.json

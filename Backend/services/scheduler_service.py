@@ -8,6 +8,7 @@ import httpx
 from typing import Optional
 from urllib.parse import urlparse, unquote
 from datetime import datetime, timedelta, date
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -39,6 +40,13 @@ GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_
 # How many days the nightly copies are kept, and how many always survive.
 BACKUP_KEEP_DAYS = int(os.getenv("BACKUP_KEEP_DAYS", 30))
 BACKUP_KEEP_MINIMUM = int(os.getenv("BACKUP_KEEP_MINIMUM", 7))
+
+# How long a shift stays in the database. Only ever applied to shifts that have
+# been exported -- see cleanup_old_shifts. Note that this outlives
+# BACKUP_KEEP_DAYS by design: the day a shift is deleted here, the newest backup
+# still holding it is long gone, so whatever is deleted must already exist
+# somewhere else.
+SHIFT_RETENTION_DAYS = int(os.getenv("SHIFT_RETENTION_DAYS", 60))
 
 # Passphrase for the nightly dump. Deliberately has no default: without it the
 # backup job refuses to run rather than shipping the personnel file in the
@@ -370,29 +378,80 @@ async def catch_up_missed_exports():
 
 async def cleanup_old_shifts():
     """
-    Removes shifts older than 60 days.
+    Deletes shifts older than SHIFT_RETENTION_DAYS -- but only ones that have
+    been exported.
 
-    Child rows are deleted by hand first: WorkLog.shift_id has no ondelete, so
-    deleting a Shift directly died with a ForeignKeyViolation every night, and the
-    error only reached the log.
+    This used to delete by date alone, and a shift carries the day's attendance
+    (which is payroll) and its output (which is piece rate), plus an
+    attendance_audit trail that cascades away with it. For an *exported* shift
+    there is at least an Excel report on Drive. For a shift still in `draft`
+    there is nothing: the 17:40 export takes `status == 'closed'` only, and so
+    does catch_up_missed_exports. So a shift a foreman never closed -- tablet
+    died, or the close 500'd, which Phase 12 found a live cause of -- was never
+    exported, dropped out of the backup rotation at BACKUP_KEEP_DAYS (30), and
+    was deleted here at day 60. After that it existed nowhere.
+
+    A shift old enough to delete but not exported is a signal, not garbage, so
+    it is reported to the admins instead of being shredded.
     """
     async with AsyncSessionLocal() as db:
         try:
-            cutoff_date = datetime.now(KYIV_TZ).date() - timedelta(days=60)
+            cutoff_date = today_kyiv() - timedelta(days=SHIFT_RETENTION_DAYS)
 
-            res = await db.execute(select(Shift.id).where(Shift.date <= cutoff_date))
-            old_ids = [row for row in res.scalars().all()]
-            if not old_ids:
-                return
+            # Anything old and unexported: reported, never deleted.
+            res_stuck = await db.execute(
+                select(Shift.date, Shift.status)
+                .where(Shift.date <= cutoff_date, Shift.status != "exported")
+                .order_by(Shift.date)
+            )
+            stuck = res_stuck.all()
 
-            await db.execute(delete(WorkLog).where(WorkLog.shift_id.in_(old_ids)))
-            await db.execute(delete(Attendance).where(Attendance.shift_id.in_(old_ids)))
-            await db.execute(delete(Shift).where(Shift.id.in_(old_ids)))
-            await db.commit()
-            logger.info(f"[ОЧИЩЕННЯ] Видалено застарілих змін: {len(old_ids)} (до {cutoff_date})")
-        except Exception as e:
+            res = await db.execute(
+                select(Shift.id).where(Shift.date <= cutoff_date, Shift.status == "exported")
+            )
+            old_ids = list(res.scalars().all())
+
+            if old_ids:
+                # Deleted explicitly rather than left to ON DELETE CASCADE, so
+                # what goes is what this job intends to go, whatever the FKs say
+                # today. material_transactions.shift_id is ON DELETE SET NULL:
+                # the warehouse ledger keeps its rows and loses only the link.
+                await db.execute(delete(WorkLog).where(WorkLog.shift_id.in_(old_ids)))
+                await db.execute(delete(Attendance).where(Attendance.shift_id.in_(old_ids)))
+                await db.execute(delete(Shift).where(Shift.id.in_(old_ids)))
+                await db.commit()
+                logger.info(
+                    f"[ОЧИЩЕННЯ] Deleted {len(old_ids)} exported shift(s) older than {cutoff_date}"
+                )
+
+            if stuck:
+                dates = ", ".join(sorted({str(d) for d, _ in stuck})[:5])
+                more = "" if len(stuck) <= 5 else f" (та інші, всього {len(stuck)})"
+                logger.warning(
+                    f"[ОЧИЩЕННЯ] Kept {len(stuck)} shift(s) older than {SHIFT_RETENTION_DAYS} "
+                    f"days that were never exported: {dates}"
+                )
+                res_adm = await db.execute(
+                    select(Worker).where(
+                        Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
+                    )
+                )
+                chat_ids = {a.tg_chat_id for a in res_adm.scalars().all()}
+                await _notify_foremen(
+                    chat_ids,
+                    f"🗄 <b>СТАРІ ЗМІНИ БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
+                    f"Знайдено змін, старших за {SHIFT_RETENTION_DAYS} дн., які так і не "
+                    f"потрапили у звіт: <b>{len(stuck)}</b>{more}.\nДати: {dates}\n\n"
+                    f"<i>Їх не видалено — у них зберігаються явка та виробіток. "
+                    f"Закрийте зміну, щоб вона потрапила у звіт.</i>",
+                )
+        except Exception:
             await db.rollback()
-            logger.error(f"[ОЧИЩЕННЯ] Помилка видалення старих змін: {e}")
+            # Re-raised: job_guard reports it to Telegram and Sentry. A cleanup
+            # that swallowed its own exception failed silently every night, and
+            # silence is what a working cleanup looks like too.
+            logger.error("[ОЧИЩЕННЯ] Retention pass failed", exc_info=True)
+            raise
 
 async def analyze_stock_and_predict():
     """🤖 AI analytics: works out how many days the materials will last and warns the director."""
@@ -425,7 +484,9 @@ async def analyze_stock_and_predict():
             usage_by_material = {mid: abs(total or 0) for mid, total in res_usage.all()}
 
             for mat in materials:
-                avg_daily_usage = usage_by_material.get(mat.id, 0) / 7.0
+                # Decimal(7), not 7.0: the quantities are Numeric now, and
+                # Decimal / float is a TypeError rather than a rounding question.
+                avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
 
                 if avg_daily_usage > 0:
                     days_left = mat.current_stock / avg_daily_usage
@@ -449,7 +510,176 @@ async def analyze_stock_and_predict():
                 await _notify_foremen(chat_ids, msg)
 
         except Exception as e:
-            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}")
+            # Re-raised, like the export and the backup. job_guard turns an
+            # escaping exception into a Sentry event and a Telegram message to
+            # the director; a job that swallows its own defeats that, and a
+            # silent failure of the stock forecast is indistinguishable from
+            # "nothing is running low".
+            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}", exc_info=True)
+            raise
+
+# Every one of these was proven necessary by restoring a dump into an empty
+# database, which is the only target a real recovery ever has:
+#
+#   --clean --if-exists  `--clean` alone emits bare `DROP TABLE public.work_logs;`.
+#                        On a database that was just created nothing exists yet,
+#                        so the first DROP is an error: a restore run properly
+#                        (ON_ERROR_STOP=1) stopped on line 21 with nothing
+#                        restored, and one run without it printed 103 errors and
+#                        exited 0 -- which is worse, because the operator cannot
+#                        tell the expected noise from the failure that matters.
+#   --no-owner           the dump otherwise carries `ALTER TABLE ... OWNER TO admin`
+#   --no-privileges      and the matching GRANTs. Restoring anywhere that role
+#                        does not exist -- a rented box, a colleague's laptop, a
+#                        fresh compose stack -- then fails on every object.
+#
+# tests/test_backup_restore.py fails if any of them is dropped again.
+PG_DUMP_FLAGS = ("--clean", "--if-exists", "--no-owner", "--no-privileges")
+
+# Throwaway database used to prove the backup restores. Created and dropped by
+# the job; never the live one (see the guard in _verify_backup_restores).
+RESTORE_CHECK_DB = "prometheya_restore_check"
+
+# Verification restores the whole dump, so it costs roughly what the dump cost.
+# It can be turned off, loudly, for an installation where that is too much.
+BACKUP_VERIFY = os.getenv("BACKUP_VERIFY", "1").lower() not in ("0", "false", "no")
+
+
+def _pg_conn_args(parsed) -> list:
+    """Host/port/user for the postgres client tools, from the SQLAlchemy URL."""
+    return [
+        "-h", parsed.hostname or "db",
+        "-p", str(parsed.port or 5432),
+        "-U", unquote(parsed.username or "postgres"),
+    ]
+
+
+def _pg_dbname(parsed) -> str:
+    return (parsed.path or "/postgres").lstrip("/")
+
+
+def build_pg_dump_command(parsed, dump_path: str) -> list:
+    """The exact pg_dump invocation the backup uses. Separate so a test can read it."""
+    return [
+        "pg_dump", *_pg_conn_args(parsed),
+        "-d", _pg_dbname(parsed),
+        *PG_DUMP_FLAGS,
+        "-f", dump_path,
+    ]
+
+
+async def _run(args: list, env: dict) -> tuple:
+    """Runs a postgres client tool and returns (returncode, stderr)."""
+    proc = await asyncio.create_subprocess_exec(
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    stdout, stderr = await proc.communicate()
+    return proc.returncode, stdout.decode(errors="replace"), stderr.decode(errors="replace")
+
+
+async def _table_counts(parsed, env: dict, dbname: str) -> dict:
+    """Row count per public table, read with psql so it works on any database."""
+    names_sql = (
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_schema='public' AND table_type='BASE TABLE' ORDER BY table_name"
+    )
+    code, out, err = await _run(
+        ["psql", *_pg_conn_args(parsed), "-d", dbname, "-tAc", names_sql], env
+    )
+    if code != 0:
+        raise RuntimeError(f"psql не зміг прочитати список таблиць у {dbname}: {err[:200]}")
+
+    tables = [t.strip() for t in out.splitlines() if t.strip()]
+    if not tables:
+        return {}
+
+    union = " UNION ALL ".join(
+        f"SELECT '{t}' AS t, count(*) FROM \"{t}\"" for t in tables
+    )
+    code, out, err = await _run(
+        ["psql", *_pg_conn_args(parsed), "-d", dbname, "-tAF", "|", "-c", union], env
+    )
+    if code != 0:
+        raise RuntimeError(f"psql не зміг порахувати рядки у {dbname}: {err[:200]}")
+
+    counts = {}
+    for line in out.splitlines():
+        if "|" in line:
+            name, _, value = line.partition("|")
+            counts[name.strip()] = int(value.strip())
+    return counts
+
+
+async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
+    """
+    Restores the file that is about to be (or has just been) uploaded, into a
+    throwaway database, and checks the factory comes back out of it.
+
+    This exists because the two things that made the backup unrestorable were
+    both invisible to any amount of looking at the file: it was the right size,
+    it decrypted to the right bytes, and it restored nothing. A backup is not a
+    backup until it has been restored, so the job restores it -- from the
+    ciphertext, so what gets proven is the whole chain the disaster will use:
+    decrypt, then psql with ON_ERROR_STOP=1, the way a careful person does it.
+
+    Returns a one-line Ukrainian summary for the success message. Raises if the
+    dump does not restore, which reaches the director through job_guard.
+    """
+    from core.backup_crypto import decrypt_file
+
+    source_db = _pg_dbname(parsed)
+    if RESTORE_CHECK_DB == source_db:
+        raise RuntimeError(
+            f"Перевірочна база не може збігатися з робочою ({source_db}). Перевірку скасовано."
+        )
+
+    plain_path = f"/tmp/{RESTORE_CHECK_DB}.sql"
+    try:
+        await asyncio.to_thread(decrypt_file, enc_path, plain_path, BACKUP_ENCRYPTION_KEY)
+
+        await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
+        code, _, err = await _run(["createdb", *_pg_conn_args(parsed), RESTORE_CHECK_DB], env)
+        if code != 0:
+            raise RuntimeError(f"Не вдалося створити перевірочну базу: {err[:200]}")
+
+        # ON_ERROR_STOP is the whole point. Without it psql walks past a fatal
+        # error and exits 0, leaving a half-restored database that looks fine.
+        code, _, err = await _run(
+            ["psql", *_pg_conn_args(parsed), "-d", RESTORE_CHECK_DB,
+             "-q", "-v", "ON_ERROR_STOP=1", "-f", plain_path],
+            env,
+        )
+        if code != 0:
+            last = err.strip().splitlines()[-1] if err.strip() else "?"
+            raise RuntimeError(f"Дамп не відновлюється: {last[:300]}")
+
+        before = await _table_counts(parsed, env, source_db)
+        after = await _table_counts(parsed, env, RESTORE_CHECK_DB)
+
+        missing = sorted(set(before) - set(after))
+        if missing:
+            raise RuntimeError(f"Після відновлення бракує таблиць: {', '.join(missing)}")
+
+        # The live database keeps working while the dump is restored, so a row
+        # added in between is expected. Fewer rows than the dump held is not.
+        short = {t: (before[t], after[t]) for t in before if after[t] < before[t]}
+        if short:
+            detail = ", ".join(f"{t}: {b}->{a}" for t, (b, a) in sorted(short.items()))
+            raise RuntimeError(f"Після відновлення бракує рядків ({detail})")
+
+        total = sum(after.values())
+        logger.info(
+            f"[BACKUP] Restore check passed: {len(after)} tables, {total} rows."
+        )
+        return f"✅ Копію перевірено відновленням: {len(after)} таблиць, {total} рядків."
+    finally:
+        await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
+        if os.path.exists(plain_path):
+            os.remove(plain_path)
+
 
 async def auto_backup_database():
     """Automatic PostgreSQL backup at 04:00"""
@@ -484,23 +714,12 @@ async def auto_backup_database():
         if parsed.password:
             dump_env["PGPASSWORD"] = unquote(parsed.password)
 
-        process = await asyncio.create_subprocess_exec(
-            "pg_dump",
-            "-h", parsed.hostname or "db",
-            "-p", str(parsed.port or 5432),
-            "-U", unquote(parsed.username or "postgres"),
-            "-d", (parsed.path or "/postgres").lstrip("/"),
-            "-c", "-f", dump_path,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=dump_env,
-        )
-        _, stderr = await process.communicate()
+        code, _, stderr = await _run(build_pg_dump_command(parsed, dump_path), dump_env)
 
-        if process.returncode != 0:
+        if code != 0:
             # There used to be a quiet return here: the backup failed and management received
             # nothing. Silence became indistinguishable from success.
-            raise RuntimeError(f"pg_dump завершився з кодом {process.returncode}: {stderr.decode()[:400]}")
+            raise RuntimeError(f"pg_dump завершився з кодом {code}: {stderr[:400]}")
 
         # An empty or suspiciously small dump is worse than none:
         # it looks like a backup but will restore nothing.
@@ -533,6 +752,20 @@ async def auto_backup_database():
                 link = await asyncio.to_thread(
                     upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
                 )
+
+            # Verified after the upload, deliberately. If the copy turns out not
+            # to restore we want it on Drive anyway -- an unverified copy still
+            # beats no copy -- and the job to fail loudly rather than the file to
+            # be withheld. What must not happen is the message saying the backup
+            # succeeded when nobody has established that it can be restored.
+            if BACKUP_VERIFY:
+                verify_note = await _verify_backup_restores(parsed, dump_env, enc_path)
+            else:
+                verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
+                logger.warning(
+                    "[BACKUP] BACKUP_VERIFY is off: this copy has not been restored, "
+                    "so nothing here establishes that it can be."
+                )
         finally:
             for path in (dump_path, enc_path):
                 if os.path.exists(path):
@@ -555,6 +788,7 @@ async def auto_backup_database():
             msg = (
                 f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
                 f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
+                f"{verify_note}\n"
                 f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
             )
             if removed:

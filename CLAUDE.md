@@ -39,9 +39,9 @@ Log messages are for developers, so English — but keep them greppable against 
 
 - **comments and docstrings** in `Backend/` and `Frontend/src` (`.py`, `.ts`, `.tsx`);
 - **test names** — the description passed to `describe`/`it`/`test` in a `*.test.ts(x)` file. Those are string literals, so the comment rule cannot see them, and 76 of them were Ukrainian while the check reported everything clean;
-- **comments in the infrastructure files** — `docker-compose.yml`, both Dockerfiles, `prestart.sh`, `nginx.conf`, `.dockerignore`, the tsconfigs, listed explicitly in `INFRA_FILES`. The first sweep covered only source files, which left the ones somebody reads at three in the morning when a deploy has failed — and four of those were in *Russian*.
+- **comments in the infrastructure files** — `docker-compose.yml`, both Dockerfiles, `prestart.sh`, `nginx.conf`, `.dockerignore`, `.npmrc`, the tsconfigs, `.gitattributes`, the three `.gitignore` files, both `requirements` files and `.github/workflows/deploy.yml`, listed explicitly in `INFRA_FILES`. The first sweep covered only source files, which left the ones somebody reads at three in the morning when a deploy has failed — and several of those were in *Russian*.
 
-Deliberately **not** checked, and Ukrainian on purpose: `Frontend/index.html` and `public/manifest.json` (page title and app name, which a worker sees), the `.md` documents, and `deploy.sh`'s `echo` lines — progress output read by whoever is standing at the terminal deploying the factory.
+Deliberately **not** checked, and Ukrainian on purpose: `Frontend/index.html` and `public/manifest.json` (page title and app name, which a worker sees), the `.md` documents, and the `echo` lines in `deploy.sh` and `deploy.yml` — progress output for whoever is deploying the factory and watching it happen. Only the `#` comments in those two are checked.
 
 Ukrainian **in quotes** is allowed and encouraged: naming the string a worker actually sees is the clearest way to describe it. Text inside `'…'`, `"…"`, `` `…` `` or `«…»` is exempt, so both of these pass:
 
@@ -84,10 +84,26 @@ python -m pytest tests/test_daily_export.py -q
 python -m pytest -k "ownership"        # by name
 
 # `docker compose exec backend pytest` does NOT work on its own: .dockerignore
-# keeps tests/ and pytest.ini out of the image deliberately. Copy them in first.
+# keeps tests/, pytest.ini and requirements-dev.txt out of the image
+# deliberately, so pytest itself is not installed either. Copy them in first.
 docker compose cp Backend/tests backend:/app/
 docker compose cp Backend/pytest.ini backend:/app/
+docker compose cp Backend/requirements-dev.txt backend:/app/
+docker compose exec -T backend pip install -q -r /app/requirements-dev.txt
 docker compose exec -T backend python -m pytest -q
+
+# The backend image bakes the code in, so after editing anything under Backend/
+# rebuild before running tests against it:
+docker compose up -d --build backend
+
+# Does a migration survive a database that is already broken? (See "Migrations".)
+docker compose cp scripts/check_migration_repairs.py backend:/app/
+docker compose exec -T -w /app backend python check_migration_repairs.py
+
+# Does the nightly backup restore? (See "Database backups are encrypted".)
+# Must run in the backend container: it is the client version there that matters.
+docker compose cp scripts/check_backup_restore.py backend:/app/
+docker compose exec -T -w /app backend python check_backup_restore.py
 
 # Migrations (from Backend/, DATABASE_URL must be set)
 alembic revision --autogenerate -m "message"
@@ -106,12 +122,88 @@ that `deploy` depended on could never fail. There are three referenced projects 
 ### CI
 
 `.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
-`quality-control` (tsc -b, eslint with `--max-warnings=5`, vitest, production
-build) and `backend-tests` (postgres + redis service containers, `alembic upgrade
-head` from empty, pytest). The warning ceiling is deliberate: five known
-`exhaustive-deps` warnings on mount-only effects are pinned so a sixth fails.
+`quality-control` (`tsc -b --force`, eslint at `--max-warnings=0`, the comment
+language guard, vitest, production build) and `backend-tests` (postgres + redis
+service containers, `alembic upgrade head` from empty, pytest, and
+`scripts/check_migration_repairs.py` — migrating a deliberately damaged
+database, and `scripts/check_backup_restore.py` — restoring the nightly backup,
+which needs a Postgres client whose major matches the service container's).
+
+**Node version: `Frontend/.nvmrc` is the one place that says it, and
+`Frontend/.npmrc` sets `engine-strict=true` so a wrong one fails at install.**
+CI reads `.nvmrc` through `node-version-file`, and `Frontend/Dockerfile` pins the
+same major. The workflow used to hardcode `20` while `package.json` requires
+Node 22+: `npm ci` installed jsdom 30 and undici 8 anyway — an engine mismatch is
+only a warning by default — and the run then died eight times over with
+
+    TypeError: webidl.util.markAsUncloneable is not a function
+
+which names neither Node nor the version. undici reads that symbol from
+`node:worker_threads`, where it does not exist before Node 22. Nothing about it
+was reproducible locally, because local was Node 26.
+
+So: **"green on my machine" says nothing about CI unless the Node major matches.**
+To check a change against the version CI actually runs, without installing it:
+
+```bash
+docker run --rm -v "$PWD/Frontend:/src:ro" -w /work node:24 bash -c \
+  'cd /src && tar cf - --exclude=./node_modules --exclude=./dist . | (cd /work && tar xf -); \
+   cd /work && npm ci && npx tsc -b --force && npm run lint -- --max-warnings=0 && npm test && npm run build'
+```
+
+### The database enforces the rules, not only the code
+
+Until migration `d3f1a70c9e42` this schema had two unique constraints — both
+incidental, from `unique=True` on a column — and **no CHECK constraints at all**.
+One shift per foreman per day, one timesheet row per worker, stock is not
+negative, hours are hours: every one of those lived only in Python, on one code
+path, and none of them held when two requests raced.
+
+So: **a rule about what the data may be belongs in the schema.** The service
+layer still checks it — that is what produces a Ukrainian 422 a person can act
+on — but the constraint is what makes it true.
+
+- **Natural keys**: `shifts(foreman_id, date)`, `attendances(shift_id, worker_id)`,
+  `battery_specs(battery_name, material_id)`. Insert against these with
+  `INSERT … ON CONFLICT` (`pg_insert` from `sqlalchemy.dialects.postgresql`),
+  never select-then-insert. Two shifts for one foreman did not merely duplicate:
+  both call sites read the shift with `scalar_one_or_none()`, so from that moment
+  the panel answered **500 to every open and every close** of that day.
+- **Anything that violates a constraint reaches the user through
+  `CONSTRAINT_MESSAGES` in `main.py`** as a Ukrainian sentence and a 409/422, not
+  the generic 500. `tests/test_schema_contract.py` fails if a constraint is added
+  without a message.
+- Value CHECKs cover `shifts.status`, `workers.system_role` and
+  `material_transactions.tx_type` — closed sets, every writer of which is in this
+  repository. **`work_logs.task_type` is deliberately not constrained**: today's
+  code always writes a `TaskType` value, but the column has years of history
+  written by code that did not, and a repair step would have to guess at content
+  nobody here can see.
+- `default=` in a model is **client-side** — SQLAlchemy fills it in as the ORM
+  builds the INSERT, and it does not exist in the database. Columns that matter
+  carry `server_default` as well.
+
+### Migrations
 
 Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
+
+**A migration that fails is the factory not starting.** `prestart.sh` is the
+ENTRYPOINT, so `alembic upgrade head` runs before uvicorn does — at six in the
+morning, on a shift day, against data nobody here can inspect. Two rules follow:
+
+1. **Repair, then constrain, in the same migration.** Backfill the NULLs, clamp
+   the out-of-range values, map the unknown enum values, merge the duplicates —
+   and only then add the constraint. Never delete a row that carries
+   information: `d3f1a70c9e42` merges duplicate shifts by moving their output and
+   timesheets onto the survivor, and re-parents the audit trail before dropping a
+   duplicate timesheet row. Every repair prints how many rows it touched.
+2. **Prove it on a broken database.** `alembic upgrade head` from empty proves
+   nothing — an empty database satisfies every constraint ever written.
+   `scripts/check_migration_repairs.py` builds a scratch database at the previous
+   revision, damages it every way the constraints would reject (duplicate shifts
+   with output on both, a NULL presence flag, a 99-hour day, `NaN` stock, an
+   `AUTO_SPENT` typo), migrates it, and checks the repairs preserved the data. It
+   runs in CI.
 
 ## Architecture
 
@@ -203,15 +295,64 @@ Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unl
 The 04:00 job uploads `prometheya_db_backup_<date>.sql.enc`, not `.sql`. The dump is the entire personnel file — names, phones, emails, PIN hashes, `tg_chat_id`, hourly rates — so `core/backup_crypto.py` seals it with AES-256-GCM (key from `BACKUP_ENCRYPTION_KEY` via scrypt) before a byte leaves the process, and the plaintext `/tmp` dump is deleted immediately after, not in a cleanup step an upload failure could skip.
 
 - **`BACKUP_ENCRYPTION_KEY` has no default and the job refuses to run without it.** That is deliberate: the alternative is silently shipping the file in the clear. `deploy.yml` checks it alongside `JWT_SECRET_KEY`, so a missing secret fails the deploy instead of the 04:00 job.
-- **Restore:** `python -m core.backup_crypto decrypt backup.sql.enc backup.sql`, with `BACKUP_ENCRYPTION_KEY` set. Verified against a real `pg_dump`: byte-identical round trip, 52 bytes of overhead.
 - **Store the passphrase somewhere other than the Drive account holding the backups.** Losing it loses every copy — there is no recovery path, by design.
 - The format is chunked and each chunk authenticates its own index plus an end-of-file flag, so a truncated or reordered file fails to open rather than restoring as a plausible partial database. `tests/test_backup_crypto.py` proves that.
+
+**Restore:**
+
+```bash
+python -m core.backup_crypto decrypt backup.sql.enc backup.sql   # BACKUP_ENCRYPTION_KEY set
+createdb -h db -U admin factory_db
+psql -h db -U admin -d factory_db -v ON_ERROR_STOP=1 -f backup.sql
+```
+
+`ON_ERROR_STOP=1` is not optional. Without it psql walks past a fatal error, exits **0**, and leaves a half-restored database that looks fine — which is how both of the faults below stayed invisible.
+
+**A backup is not a backup until it has been restored, so the job restores it.** After uploading, `_verify_backup_restores` decrypts the *ciphertext*, restores it into `prometheya_restore_check` with `ON_ERROR_STOP=1`, compares the row counts table by table against the live database, and drops it. If that fails the job raises, `job_guard` Telegrams the director, and no message claims success. Verification runs after the upload deliberately: an unverified copy still beats no copy, so the file is never withheld. `BACKUP_VERIFY=0` turns it off and says so in the success message.
+
+This exists because the backup had been running for phases, reporting «БЕКАП СИСТЕМИ УСПІШНИЙ» nightly, and **did not restore** — for two independent reasons, neither visible from anything short of restoring the file:
+
+- **The Postgres client major must equal the server major.** `Backend/Dockerfile` installed an unpinned `postgresql-client`, which resolved to 17 from the base image's Debian; the server is `postgres:15-alpine`. pg_dump 17 writes `SET transaction_timeout = 0;` into every dump, and that parameter does not exist before 17, so the restore died on line 13 with **zero tables**. A newer client dumps an older server perfectly well — only the restore fails, and the restore is the half nobody runs. The Dockerfile now pins `ARG PG_MAJOR=15` from PGDG; if you change the `db` image, change that too, and CI's `check_backup_restore.py` will tell you if you forget.
+- **`pg_dump --clean` needs `--if-exists`.** Bare `DROP TABLE public.work_logs;` is an error on the freshly created database every real recovery starts from: stopped on line 21, nothing restored. `--no-owner --no-privileges` for the same class of reason — the dump otherwise demands the `admin` role exist on whatever machine you are restoring to. `PG_DUMP_FLAGS` holds all four and `tests/test_backup_restore.py` fails if one is dropped.
+
+`scripts/check_backup_restore.py` runs the whole chain in CI — dump, encrypt, decrypt, restore, compare — by calling the backup job's own functions, so what CI proves is the shipping path and not a copy that could drift from it. It also proves it can fail, by feeding itself a truncated ciphertext.
+
+### What the cleanup may delete
+
+`cleanup_old_shifts` (03:00) deletes shifts older than `SHIFT_RETENTION_DAYS` (60) **only when `status == 'exported'`**. A Shift carries the day's attendance, which is payroll, its output, which is piece rate, and an `attendance_audit` trail that cascades away with it.
+
+It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
 
 ### Warehouse
 
 `BatterySpec` maps a battery name to material quantities. Stock is auto-deducted **only** in `foreman_service.process_offline_sync` (`POST /api/v1/foreman/sync-shift`), and only when that payload actually carries `work_logs`. Closing a shift via `POST /shift/{id}/close` does not touch stock — this asymmetry is easy to trip over. Note that no current client sends output through sync-shift (`WorkLogsTab` posts each row to `/shift/{id}/log` as it happens), so in practice the automatic deduction does not fire; whether recording output should move stock is a business decision nobody has made.
 
 `material_transactions.shift_id` is what makes the sync safe to repeat. The deduction is expressed as a **target, not an increment**: after a sync, the material charged to that shift equals what its output implies, so the same report arriving twice moves nothing the second time and a corrected report moves only the difference. The tablet retries a queued report every 30 s until the server answers, and a lost *response* is indistinguishable from a lost request — so a report that committed perfectly well comes back. Do not rewrite this as `current_stock -= amount`.
+
+**Quantities are `Numeric(18, 4)` and `Decimal`, never float.** The ledger has to
+agree with the sum of its own movements for as long as the plant runs, and the
+evidence that `double precision` could not do that is the code it forced:
+`STOCK_EPSILON = 1e-9`, needed because "already charged" and "should be charged"
+were the same number computed two ways and did not compare equal. Both are gone.
+The wire format is unchanged — FastAPI's encoder writes a `Decimal` as a JSON
+number — but **a route declaring a `response_model` with a Decimal field would
+serialise it as a string** and break the frontend's zod schema mid-shift; no
+warehouse route has one, and `tests/test_schema_contract.py` fails if that
+changes.
+
+**Stock arithmetic happens in SQL**, `SET current_stock = current_stock ± :delta`
+with the balance test in the same `WHERE`, never read-modify-write in Python.
+Two movements committing together used to lose one of them, and the "is there
+enough" check tested a value already stale by the time it committed, so both of
+two issues could pass it. PostgreSQL re-evaluates that `WHERE` against the
+committed row after waiting for the other writer, so exactly one wins. Pass
+`synchronize_session=False`: the new value comes from `RETURNING`, and leaving
+the ORM to synchronise makes it evaluate the expression in Python instead.
+
+The automatic write-off skips a material it cannot deduct rather than failing —
+`tests/test_concurrency.py` covers the rest. Losing the shift's attendance, which
+is payroll, over a warehouse record is the wrong trade, and an `IntegrityError`
+from the CHECK constraint would abort the whole transaction.
 
 The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`.
 
@@ -263,11 +404,11 @@ The socket carries a **signal, not data** — the dashboard is assembled from se
 
 Every test corresponds to a defect that actually shipped — the suite is a record of what went wrong, not a coverage exercise. When fixing a bug here, add the test that would have caught it and say in a comment what the symptom was; the symptom is the part nobody can reconstruct later. The single most valuable file is `tests/test_daily_export.py`: an inner join on a column the foreman panel never fills made the «Виробіток» sheet ship empty for months, with no error anywhere.
 
-Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
+Backend fixtures (`tests/conftest.py`) run each test inside a transaction that is rolled back, with `get_db` overridden to the same session, so tests leave nothing behind even when they fail mid-way. **`tests/test_concurrency.py` is the exception and has to be**: one transaction on one connection cannot exhibit a race, so those tests open real sessions, commit, and clean up after themselves. They force the interleaving rather than hoping for it — one session takes the row lock, the racer is started and asserted to be *blocked*, and only then does the first commit. `asyncio.gather` would usually interleave the same way and occasionally would not, which is the one thing a regression test may not do. `make_worker` sets `tg_chat_id` for management roles on purpose — without it `get_current_user` returns 403 (Telegram is the second factor) and every management test would fail for the wrong reason.
 
 **Nothing leaves the machine during a test run.** An autouse fixture stubs `telegram_service.send_message`, the single point every outbound message goes through. `AUTH_BOT_TOKEN` in the container is the factory's *live* bot, and closing a shift, syncing one and requesting a login all notify admins in the background — the suite was posting to api.telegram.org on every run, and a fixture that happened to carry a real `tg_chat_id` would have messaged the plant's management. Tests marked `own_transport` are exempt because they replace httpx itself; `tests/test_notifications.py` is the only one.
 
-Five checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine); neither export service may grow its own copy of the payroll rule; and `scheduler_service` must not contain a Telegram URL, which would mean it had gone back to sending notifications without retries.
+Seven checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type: query-key literals may appear only in `queryKeys.ts`; the two themes must declare the same tokens; the `admin-code` header must not be read anywhere (checked over the AST, so comments and docstrings recording the history are fine); neither export service may grow its own copy of the payroll rule; `scheduler_service` must not contain a Telegram URL, which would mean it had gone back to sending notifications without retries; every named constraint must have a Ukrainian message; and warehouse quantities must arrive on the wire as JSON numbers.
 
 ## Known broken/rough spots
 

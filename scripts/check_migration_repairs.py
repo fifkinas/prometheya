@@ -1,0 +1,269 @@
+"""Proves the integrity migration survives a database that is already broken.
+
+`Backend/prestart.sh` runs `alembic upgrade head` as the backend's ENTRYPOINT.
+A migration that fails on the plant's data is not an inconvenience -- it is the
+whole system refusing to start, at six in the morning, on a shift day. And the
+plant's data is exactly what cannot be inspected from a development machine.
+
+So this builds a scratch database at the revision *before* the constraints,
+fills it with every kind of damage the constraints would reject, migrates it,
+and checks both that the migration succeeded and that it repaired rather than
+destroyed. Running `alembic upgrade head` on an empty database proves nothing
+about this: an empty database satisfies every constraint ever written.
+
+    DATABASE_URL=postgresql+psycopg://... python scripts/check_migration_repairs.py
+
+Run from the repo root. Needs CREATE DATABASE rights; the scratch database is
+dropped at the end whether or not the check passes.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import psycopg
+
+def _alembic_dir() -> Path:
+    """
+    Where alembic.ini lives.
+
+    From a checkout that is Backend/; inside the backend container the same
+    files sit at /app, because the image copies Backend/ to the root. The script
+    has to work in both, since running it against the container's database is
+    the quickest way to try it.
+    """
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent / "Backend", here.parent, Path("/app")):
+        if (candidate / "alembic.ini").is_file():
+            return candidate
+    sys.exit("alembic.ini not found -- run this from the repo root or the backend container")
+
+
+SCRATCH_DB = "migration_repair_check"
+
+# The revision that introduced the constraints, and the one before it.
+BEFORE = "b41d9e2c7a58"
+
+failures: list[str] = []
+
+
+def check(condition: bool, description: str) -> None:
+    print(f"  {'ok  ' if condition else 'FAIL'}  {description}")
+    if not condition:
+        failures.append(description)
+
+
+def swap_database(url: str, name: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=f"/{name}"))
+
+
+def psycopg_url(url: str) -> str:
+    """SQLAlchemy's driver prefix is not something psycopg understands."""
+    return url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+
+# --------------------------------------------------------------------------
+# The damage. One statement per fault so a failure names the fault.
+# --------------------------------------------------------------------------
+SEED = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
+    (9001, 'Бригадир Дубль', 'D001', 'sub_admin', false),
+    (9002, 'Робітник Один',  'D002', 'worker',    false),
+    (9003, 'Робітник Два',   'D003', NULL,        false),
+    (9004, 'Роль З Майбутнього', 'D004', 'overlord', false);
+
+-- Two shifts for one foreman on one day: the fault that made the panel answer
+-- 500 to every open and every close. Both carry data, and the *later* one is
+-- the one that was closed.
+INSERT INTO shifts (id, date, foreman_id, status, submitted_at) VALUES
+    (9101, DATE '2026-03-02', 9001, 'draft',  NULL),
+    (9102, DATE '2026-03-02', 9001, 'closed', TIMESTAMPTZ '2026-03-02 17:05+02'),
+    (9103, DATE '2026-03-03', 9001, NULL,     NULL),
+    (9104, DATE '2026-03-04', 9001, 'sent-to-accounting', NULL);
+
+-- One worker on both halves of the duplicated shift, disagreeing, plus a
+-- straightforwardly duplicated row on the survivor.
+INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes) VALUES
+    (9201, 9101, 9002, true,  9,    0),
+    (9202, 9102, 9002, true,  4,   30),
+    (9203, 9101, 9003, NULL,  NULL, NULL),
+    (9204, 9103, 9002, true,  99,  -5),
+    (9205, 9103, 9003, true,  8,   61);
+
+-- The audit trail hangs off the row that is about to lose the merge.
+INSERT INTO attendance_audit (id, attendance_id, director_id, old_hours, new_hours) VALUES
+    (9301, 9201, 9001, 9, 8);
+
+INSERT INTO work_logs (id, shift_id, worker_id, battery_name, task_type, amount) VALUES
+    (9401, 9101, 9002, '6СТ-190', 'Пайка',  10),
+    (9402, 9102, 9002, NULL,      'Сварка',  5),
+    (9403, 9103, 9002, '6СТ-190', 'Збірка', -7);
+
+INSERT INTO print_logs (id, worker_id, role, amount) VALUES
+    (9501, 9002, 'welder', NULL),
+    (9502, 9002, 'welder', -3);
+
+INSERT INTO materials (id, name, unit, current_stock) VALUES
+    (9601, 'Свинець',  'кг', -12.5),
+    (9602, 'Нікель',   'м',  NULL),
+    (9603, 'Пластик',  'кг', 'NaN'::float8),
+    (9604, 'Електроліт','л', 1e20),
+    (9605, 'Корпус',   'шт', 40.0);
+
+INSERT INTO material_transactions (id, material_id, amount, tx_type) VALUES
+    (9701, 9605,  10.0, 'AUTO_SPENT'),
+    (9702, 9605, -10.0, 'auto_spend'),
+    (9703, 9605,   5.0, 'IN');
+
+-- Two bill-of-material lines for the same pair: this one silently doubled the
+-- material charged against every shift building that battery.
+INSERT INTO battery_specs (id, battery_name, material_id, quantity_per_unit) VALUES
+    (9801, '6СТ-190', 9605,  2.0),
+    (9802, '6СТ-190', 9605,  3.0),
+    (9803, '6СТ-100', 9605, -1.5);
+"""
+
+
+def main() -> int:
+    base_url = os.getenv("DATABASE_URL")
+    if not base_url:
+        sys.exit("DATABASE_URL is not set")
+
+    backend = _alembic_dir()
+    admin_url = psycopg_url(swap_database(base_url, "postgres"))
+    scratch_sa_url = swap_database(base_url, SCRATCH_DB)
+    scratch_url = psycopg_url(scratch_sa_url)
+
+    with psycopg.connect(admin_url, autocommit=True) as conn:
+        conn.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
+        conn.execute(f'CREATE DATABASE "{SCRATCH_DB}"')
+
+    try:
+        env = {**os.environ, "DATABASE_URL": scratch_sa_url}
+
+        print(f"[1/4] schema at {BEFORE}")
+        subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+
+        print("[2/4] seeding a thoroughly broken database")
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(SEED)
+
+        print("[3/4] alembic upgrade head")
+        result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
+                                capture_output=True, text=True)
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the migration could not be applied to a damaged database.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+
+        print("[4/4] checking what it did")
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify(conn)
+
+    finally:
+        with psycopg.connect(admin_url, autocommit=True) as conn:
+            conn.execute(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"')
+
+    if failures:
+        print(f"\n{len(failures)} check(s) failed:")
+        for item in failures:
+            print(f"  - {item}")
+        return 1
+    print("\nOK: a broken database migrates, and the repairs preserved the data.")
+    return 0
+
+
+def verify(conn: psycopg.Connection) -> None:
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n duplicates merged rather than dropped")
+    check(one("SELECT count(*) FROM shifts WHERE date = DATE '2026-03-02'") == 1,
+          "one shift remains for the duplicated foreman/date")
+    check(one("SELECT status FROM shifts WHERE date = DATE '2026-03-02'") == "closed",
+          "the survivor kept the furthest-advanced status of the two")
+    check(one("SELECT submitted_at IS NOT NULL FROM shifts WHERE date = DATE '2026-03-02'"),
+          "the survivor kept the submitted_at that existed")
+    check(one("SELECT count(*) FROM work_logs WHERE id IN (9401, 9402)") == 2,
+          "output from both halves of the duplicate survived")
+    check(one("SELECT count(DISTINCT shift_id) FROM work_logs WHERE id IN (9401, 9402)") == 1,
+          "and now hangs off the one surviving shift")
+
+    print("\n timesheet rows deduplicated by the payroll rule")
+    check(one("SELECT count(*) FROM attendances a JOIN shifts s ON s.id = a.shift_id "
+              "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002") == 1,
+          "one timesheet row per worker per shift")
+    check(one("SELECT hours FROM attendances a JOIN shifts s ON s.id = a.shift_id "
+              "WHERE s.date = DATE '2026-03-02' AND a.worker_id = 9002") == 4,
+          "the surviving row is the minimum hours among those marked present")
+    check(one("SELECT count(*) FROM attendance_audit WHERE id = 9301") == 1,
+          "the audit trail was moved, not cascaded away with the duplicate")
+    check(one("SELECT a.shift_id IS NOT NULL FROM attendance_audit au "
+              "JOIN attendances a ON a.id = au.attendance_id WHERE au.id = 9301"),
+          "and it points at a timesheet row that still exists")
+
+    print("\n out-of-range values clamped")
+    check(one("SELECT hours FROM attendances WHERE id = 9204") == 24, "99 hours -> 24")
+    check(one("SELECT minutes FROM attendances WHERE id = 9204") == 0, "-5 minutes -> 0")
+    check(one("SELECT minutes FROM attendances WHERE id = 9205") == 59, "61 minutes -> 59")
+    check(one("SELECT is_present FROM attendances WHERE id = 9203") is False,
+          "a NULL presence flag -> absent, which is what payroll already read")
+    check(one("SELECT amount FROM work_logs WHERE id = 9403") == 0, "negative output -> 0")
+    check(one("SELECT battery_name FROM work_logs WHERE id = 9402") == "Невідомо",
+          "output with no battery name")
+    check(one("SELECT amount FROM print_logs WHERE id = 9501") == 0, "NULL print amount -> 0")
+    check(one("SELECT amount FROM print_logs WHERE id = 9502") == 0, "negative print amount -> 0")
+
+    print("\n unknown enum values mapped")
+    check(one("SELECT status FROM shifts WHERE id = 9103") == "draft", "NULL shift status")
+    check(one("SELECT status FROM shifts WHERE id = 9104") == "draft", "unknown shift status")
+    check(one("SELECT system_role FROM workers WHERE id = 9003") == "worker", "NULL role")
+    check(one("SELECT system_role FROM workers WHERE id = 9004") == "worker",
+          "unknown role -> least privilege, never more")
+    check(one("SELECT tx_type FROM material_transactions WHERE id = 9701") == "IN",
+          "unknown movement type with a positive amount -> IN")
+    check(one("SELECT tx_type FROM material_transactions WHERE id = 9702") == "OUT",
+          "unknown movement type with a negative amount -> OUT")
+
+    print("\n the warehouse")
+    check(one("SELECT current_stock FROM materials WHERE id = 9601") == 0, "negative stock -> 0")
+    check(one("SELECT current_stock FROM materials WHERE id = 9602") == 0, "NULL stock -> 0")
+    check(one("SELECT current_stock FROM materials WHERE id = 9603") == 0, "NaN stock -> 0")
+    check(one("SELECT current_stock FROM materials WHERE id = 9604") == 0,
+          "a stock figure that would overflow numeric -> 0, instead of failing the migration")
+    check(one("SELECT current_stock FROM materials WHERE id = 9605") == 40,
+          "a stock figure that was fine was left alone")
+    check(one("SELECT count(*) FROM battery_specs WHERE battery_name = '6СТ-190'") == 1,
+          "one bill-of-material line per battery and material")
+    check(one("SELECT quantity_per_unit FROM battery_specs WHERE battery_name = '6СТ-190'") == 3,
+          "the surviving line is the one last written")
+    check(one("SELECT quantity_per_unit FROM battery_specs WHERE id = 9803") == Decimal("1.5"),
+          "a negative consumption norm -> its absolute value")
+
+    print("\n types and constraints")
+    check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
+              "AND column_name = 'current_stock'") == "numeric",
+          "the ledger is numeric, not double precision")
+    expected = {
+        "uq_shifts_foreman_date", "uq_attendances_shift_worker",
+        "uq_battery_specs_name_material", "ck_workers_system_role", "ck_shifts_status",
+        "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
+        "ck_print_logs_amount", "ck_materials_stock_non_negative",
+        "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
+    }
+    present = {row[0] for row in conn.execute(
+        "SELECT conname FROM pg_constraint WHERE contype IN ('u', 'c')"
+    ).fetchall()}
+    missing = expected - present
+    check(not missing, f"every constraint is in place{'' if not missing else f' (missing {missing})'}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

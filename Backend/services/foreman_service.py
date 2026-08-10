@@ -3,12 +3,14 @@ import json
 import secrets
 import traceback
 from datetime import datetime, timedelta, date
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from fastapi import HTTPException
 from typing import List, Optional
-from sqlalchemy import or_
+from sqlalchemy import or_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from services.telegram_service import send_tg_alert, send_tg_confirmation, notify_admins_about_shift, send_complaint_to_tg
 from core.logger import logger
@@ -187,6 +189,34 @@ async def confirm_session(confirm_token: str):
     await redis_client.setex(f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session))
     return True
 
+async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:
+    """
+    This foreman's shift for this day, creating it if it does not exist yet.
+
+    Both callers used to do select-then-insert, and there was no unique key
+    behind them. The tablet retries a queued report every 30 seconds and the
+    panel is opened from more than one place, so two of these overlapping
+    inserted two shifts for one foreman on one day.
+
+    The second row did not merely duplicate. Both callers then read the shift
+    with scalar_one_or_none(), which raises MultipleResultsFound on two rows --
+    so from that moment the panel answered 500 to every open and every close,
+    for that foreman, for that day, and nothing in the UI could clear it.
+
+    INSERT ... ON CONFLICT DO NOTHING makes the race a no-op instead: whichever
+    request arrives second finds the row rather than creating it.
+    """
+    await db.execute(
+        pg_insert(Shift)
+        .values(date=day, foreman_id=foreman_id, status="draft")
+        .on_conflict_do_nothing(constraint="uq_shifts_foreman_date")
+    )
+    res = await db.execute(
+        select(Shift).where(Shift.date == day, Shift.foreman_id == foreman_id)
+    )
+    return res.scalar_one()
+
+
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     foreman = res.scalar_one_or_none()
@@ -196,26 +226,24 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     allowed_workers = await get_allowed_workers(db, foreman)
 
     try:
-        res_shift = await db.execute(select(Shift).where(Shift.date == today, Shift.foreman_id == foreman.id))
-        shift = res_shift.scalar_one_or_none()
+        shift = await _get_or_insert_shift(db, foreman.id, today)
 
-        if not shift:
-            shift = Shift(date=today, foreman_id=foreman.id, status="draft")
-            db.add(shift)
-            await db.flush()
-
-        res_atts = await db.execute(select(Attendance.worker_id).where(Attendance.shift_id == shift.id))
-        existing_ids = {row for row in res_atts.scalars().all()}
-
-        new_attendances = []
-        for w in allowed_workers:
-            if w.id not in existing_ids:
-                new_attendances.append(Attendance(
-                    shift_id=shift.id, worker_id=w.id, is_present=True, hours=9, minutes=0
-                ))
-
-        if new_attendances:
-            db.add_all(new_attendances)
+        if allowed_workers:
+            # Insert the rows that are missing, in one statement, and let the
+            # database decide what "missing" means. Reading the existing worker
+            # ids and inserting the difference is a decision made from a
+            # snapshot: two panels opening at once both saw the same gap and
+            # both filled it, leaving one worker on the timesheet twice -- which
+            # the payroll merge reads as two foremen disagreeing about them.
+            await db.execute(
+                pg_insert(Attendance)
+                .values([
+                    {"shift_id": shift.id, "worker_id": w.id,
+                     "is_present": True, "hours": 9, "minutes": 0}
+                    for w in allowed_workers
+                ])
+                .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
+            )
         await db.commit()
 
     except Exception as e:
@@ -347,10 +375,6 @@ async def process_complaint(shift_id: int, worker_code: str, text: str, db: Asyn
 
 UNKNOWN_BATTERY = "Невідомо"
 
-# Below this, a stock delta is rounding noise from Float arithmetic rather than a
-# real movement, and writing a ledger row for it would be dishonest.
-STOCK_EPSILON = 1e-9
-
 
 async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     """
@@ -381,8 +405,10 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
 
     consumption: dict = {}
     for spec in specs:
+        # Decimal * int stays Decimal, so this is the same number the ledger
+        # holds rather than one that happens to be within 1e-9 of it.
         quantity = spec.quantity_per_unit * per_battery[spec.battery_name]
-        consumption[spec.material_id] = consumption.get(spec.material_id, 0.0) + quantity
+        consumption[spec.material_id] = consumption.get(spec.material_id, Decimal(0)) + quantity
     return consumption
 
 
@@ -401,6 +427,12 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     perfectly well comes back again. Charging the full amount per arrival drifted
     stock downwards with no matching production, and wrote a second AUTO_SPEND
     row, so the ledger corroborated the wrong figure.
+
+    Both quantities are Decimal, which is what makes "already charged" and
+    "should be charged" comparable at all. In binary floating point they were the
+    same number computed two ways and did not compare equal, so an exact replay
+    wrote a row for the difference -- and the code needed an epsilon to decide
+    which differences were real.
     """
     already_charged: dict = {}
     rows = (await db.execute(
@@ -411,7 +443,7 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     )).scalars().all()
     for row in rows:
         # Stored negative (a write-off); compared as a positive quantity.
-        already_charged[row.material_id] = already_charged.get(row.material_id, 0.0) - row.amount
+        already_charged[row.material_id] = already_charged.get(row.material_id, Decimal(0)) - row.amount
 
     should_be_charged = await _consumption_for_output(db, logs)
 
@@ -419,34 +451,43 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     if not material_ids:
         return
 
-    materials = {
-        m.id: m for m in (await db.execute(
-            select(Material).where(Material.id.in_(material_ids))
-        )).scalars().all()
-    }
-
-    for material_id in material_ids:
-        delta = should_be_charged.get(material_id, 0.0) - already_charged.get(material_id, 0.0)
-        if abs(delta) < STOCK_EPSILON:
+    for material_id in sorted(material_ids):
+        delta = should_be_charged.get(material_id, Decimal(0)) - already_charged.get(material_id, Decimal(0))
+        if delta == 0:
             continue
-        material = materials.get(material_id)
-        if not material:
-            # The bill of materials names a material that has been deleted. Skip
-            # rather than fail: refusing the whole report would cost the shift's
-            # attendance -- payroll -- over a warehouse record.
+
+        # The deduction happens in the database. Read-modify-write in Python
+        # loses one of two movements that commit at the same time, and the
+        # warehouse panel writes to the same rows while shifts are closing.
+        #
+        # The balance condition is here rather than left to the CHECK constraint
+        # for a reason: an IntegrityError would abort the whole transaction, and
+        # this transaction is carrying the shift's attendance. Payroll must not
+        # be lost over a warehouse record -- the same call the material-deleted
+        # branch below makes. A skipped write-off leaves the shift under-charged,
+        # so the next sync of the same report tries again, which is the correct
+        # outcome once the shelf has been restocked.
+        updated = await db.execute(
+            update(Material)
+            .where(Material.id == material_id, Material.current_stock - delta >= 0)
+            .values(current_stock=Material.current_stock - delta)
+            .returning(Material.id)
+            .execution_options(synchronize_session=False)
+        )
+        if updated.scalar_one_or_none() is None:
             logger.warning(
-                "[СКЛАД] Зміна %s: матеріал %s не знайдено, списання пропущено",
-                shift.id, material_id,
+                "[СКЛАД] Зміна %s: матеріал %s не списано (%s) — "
+                "матеріал відсутній або залишку не вистачає",
+                shift.id, material_id, delta,
             )
             continue
 
-        material.current_stock -= delta
         # A negative delta is a give-back: a corrected report claiming less output
         # than the previous one. Recorded as its own row rather than by editing the
         # original, because the ledger is an append-only financial record.
         note = "Авто-списання" if delta > 0 else "Коригування авто-списання"
         db.add(MaterialTransaction(
-            material_id=material.id,
+            material_id=material_id,
             amount=-delta,
             tx_type="AUTO_SPEND",
             shift_id=shift.id,
@@ -460,29 +501,37 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
     # in IndexedDB on the tablets, but no longer affects anything.
     foreman = current_user
 
-    res_s = await db.execute(select(Shift).where(Shift.date == payload.shift_date, Shift.foreman_id == foreman.id))
-    shift = res_s.scalar_one_or_none()
-    if not shift:
-        shift = Shift(date=payload.shift_date, foreman_id=foreman.id, status="draft")
-        db.add(shift)
-        await db.flush()
+    shift = await _get_or_insert_shift(db, foreman.id, payload.shift_date)
 
-    res_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
-    att_map = {a.worker_id: a for a in res_atts.scalars().all()}
-
-    for a in payload.attendances:
-        if a.worker_id in att_map:
-            att = att_map[a.worker_id]
-            att.is_present = a.is_present
-            att.hours = a.hours if a.is_present else 0
-            att.minutes = getattr(a, "minutes", 0) if a.is_present else 0
-            att.absence_reason = None if a.is_present else getattr(a, "absence_reason", None)
-        else:
-            db.add(Attendance(
-                shift_id=shift.id, worker_id=a.worker_id, is_present=a.is_present,
-                hours=a.hours if a.is_present else 0, minutes=getattr(a, "minutes", 0) if a.is_present else 0,
-                absence_reason=None if a.is_present else getattr(a, "absence_reason", None)
-            ))
+    if payload.attendances:
+        # Last entry wins if the payload names a worker twice. A queue replayed
+        # from IndexedDB can carry the same worker more than once, and
+        # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
+        # it would fail the whole sync, which is the shift's payroll.
+        by_worker = {a.worker_id: a for a in payload.attendances}
+        rows = [
+            {
+                "shift_id": shift.id,
+                "worker_id": a.worker_id,
+                "is_present": a.is_present,
+                "hours": a.hours if a.is_present else 0,
+                "minutes": getattr(a, "minutes", 0) if a.is_present else 0,
+                "absence_reason": None if a.is_present else getattr(a, "absence_reason", None),
+            }
+            for a in by_worker.values()
+        ]
+        stmt = pg_insert(Attendance).values(rows)
+        await db.execute(
+            stmt.on_conflict_do_update(
+                constraint="uq_attendances_shift_worker",
+                set_={
+                    "is_present": stmt.excluded.is_present,
+                    "hours": stmt.excluded.hours,
+                    "minutes": stmt.excluded.minutes,
+                    "absence_reason": stmt.excluded.absence_reason,
+                },
+            )
+        )
 
     # Output is replaced only by a payload that actually carries some.
     #

@@ -1,5 +1,5 @@
-# Залежності лише для тестів. У прод-образ не потрапляють:
-# Dockerfile ставить тільки requirements.txt.
+# Test-only dependencies. They do not reach the production image: the Dockerfile
+# installs requirements.txt and nothing else.
 -r requirements.txt
 
 pytest>=8.0.0

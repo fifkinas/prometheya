@@ -1,1 +1,6 @@
 .idea/
+
+# Python bytecode. Backend/ and Frontend/ have their own .gitignore; scripts/
+# had none, so a compiled copy of the language guard was committed.
+__pycache__/
+*.py[cod]

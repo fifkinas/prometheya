@@ -1,9 +1,29 @@
 import enum
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Date, Enum as SqlEnum, DateTime, Index
+from sqlalchemy import (
+    Column, Integer, String, Boolean, ForeignKey, Date, DateTime,
+    Index, UniqueConstraint, CheckConstraint,
+)
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from database.config import Base
-from sqlalchemy.types import Float
+from sqlalchemy.types import Numeric
+
+# --- On constraints ---
+# Until migration `d3f1a70c9e42` this schema had two unique constraints, both of
+# them incidental, and *no* CHECK constraints at all. Every rule the plant runs
+# on -- one shift per foreman per day, one timesheet row per worker, stock is not
+# negative, hours are hours -- lived only in Python, on one code path. Where two
+# requests raced, or where anything wrote to this database that was not this
+# application, the rule simply did not hold.
+#
+# Note that `default=` below is a *client-side* default: SQLAlchemy fills it in
+# when the ORM builds the INSERT, and it does not exist in the database. That is
+# why the columns that matter also carry `server_default`. A `psql` session, a
+# migration or a future service omitting the column used to write NULL into
+# columns the code then reads as numbers.
+#
+# The value CHECKs are deliberately CHECK constraints and not PostgreSQL ENUM
+# types: a CHECK is one statement to change in 2031, an enum type is not.
 
 # --- On indexes ---
 # Until this point the database had no indexes beyond primary keys and a few
@@ -40,7 +60,10 @@ class Worker(Base):
     # they only ever sign in through the tablet's QR code.
     password_hash = Column(String, nullable=True)
 
-    system_role = Column(String, default="worker")
+    # NOT NULL with a server default. A NULL here reaches
+    # ROLE_PERMISSIONS.get(role, []) as an empty permission list, so the account
+    # is silently locked out of everything and the reason is invisible.
+    system_role = Column(String, default="worker", server_default="worker", nullable=False)
     specialization = Column(String, nullable=True)
 
     hourly_rate = Column(Integer, default=0)
@@ -60,6 +83,15 @@ class Worker(Base):
         Index("ix_workers_spec_hidden", "specialization", "is_hidden"),
         # Finding Telegram notification recipients.
         Index("ix_workers_tg_chat_id", "tg_chat_id"),
+        # The closed set from ROLE_PERMISSIONS. Constrained -- unlike
+        # specialization, which is free text describing the job -- because this
+        # column decides authorization, and a value the map does not know grants
+        # nothing while looking like a role.
+        CheckConstraint(
+            "system_role IN ('worker', 'sub_admin', 'super_admin', "
+            "'shift_supervisor', 'director', 'hr')",
+            name="ck_workers_system_role",
+        ),
     )
 
 
@@ -77,8 +109,14 @@ class Shift(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     date = Column(Date, nullable=False)
+    # Left nullable on purpose. A shift with no foreman is still read by the
+    # evening export, so its timesheet still reaches payroll -- which means the
+    # migration could neither delete such rows nor invent an owner for them, and
+    # a constraint a migration cannot satisfy is a backend that will not start.
     foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="RESTRICT"))
-    status = Column(String, default="draft")
+    # A NULL status is skipped by `WHERE status = 'closed'`, so the shift is
+    # never exported and never reported missing either.
+    status = Column(String, default="draft", server_default="draft", nullable=False)
     submitted_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
@@ -87,6 +125,20 @@ class Shift(Base):
         # get_or_create_shift -- the hottest query in the foreman panel:
         # WHERE date = ? AND foreman_id = ?
         Index("ix_shifts_foreman_date", "foreman_id", "date"),
+        # One shift per foreman per day.
+        #
+        # get_or_create_shift and process_offline_sync both did select-then-insert
+        # with nothing behind it, and the tablet retries a queued report every
+        # 30 s. The second row did not merely duplicate: both call sites read the
+        # shift with scalar_one_or_none(), which raises MultipleResultsFound on
+        # two rows -- so from that moment the panel answered 500 to every open
+        # and every close, for that foreman, for that day, with no way out from
+        # the UI.
+        UniqueConstraint("foreman_id", "date", name="uq_shifts_foreman_date"),
+        CheckConstraint(
+            "status IN ('draft', 'closed', 'exported')",
+            name="ck_shifts_status",
+        ),
     )
 
 
@@ -96,9 +148,14 @@ class Attendance(Base):
     id = Column(Integer, primary_key=True, index=True)
     shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
-    is_present = Column(Boolean, default=True)
-    hours = Column(Integer, default=9)
-    minutes = Column(Integer, default=0)
+    # The defaults say "present for a full day", which is what the panel assumes
+    # when it opens a shift. The migration backfilled existing NULLs to 0/false
+    # instead -- not the same question: that is what consolidate_attendance
+    # already reads a NULL as (`r["hours"] or 0`), so the backfill changed no
+    # payroll figure.
+    is_present = Column(Boolean, default=True, server_default="true", nullable=False)
+    hours = Column(Integer, default=9, server_default="9", nullable=False)
+    minutes = Column(Integer, default=0, server_default="0", nullable=False)
 
     # 🔥 Reason for absence (sick leave, unpaid leave and so on)
     absence_reason = Column(String, nullable=True)
@@ -109,6 +166,19 @@ class Attendance(Base):
         Index("ix_attendances_shift_worker", "shift_id", "worker_id"),
         # One person's attendance history (worker profile, payroll).
         Index("ix_attendances_worker_id", "worker_id"),
+        # One timesheet row per worker per shift.
+        #
+        # get_or_create_shift reads the worker ids already present and inserts the
+        # rest; update_attendance looks for a row and inserts one if it finds
+        # none. Two of either, concurrently, produced two rows for one worker --
+        # and the payroll merge reads that as two foremen disagreeing about the
+        # same person, which is a different day's pay.
+        UniqueConstraint("shift_id", "worker_id", name="uq_attendances_shift_worker"),
+        # Hours are hours. Nothing stopped a slip of the finger putting 99 into
+        # payroll; the HTTP boundary checks this, and everything that is not an
+        # HTTP request did not.
+        CheckConstraint("hours >= 0 AND hours <= 24", name="ck_attendances_hours"),
+        CheckConstraint("minutes >= 0 AND minutes <= 59", name="ck_attendances_minutes"),
     )
 
 # 🔥 NEW TABLE: audit log (tracking what directors do)
@@ -150,8 +220,19 @@ class WorkLog(Base):
     # The foreman panel sent 0 here -- a reference to an order that does not exist.
     order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="SET NULL"), nullable=True)
 
-    battery_name = Column(String, default="Невідомо") # 🔥 NEW FIELD
+    battery_name = Column(
+        String, default="Невідомо", server_default="Невідомо", nullable=False
+    )
+    # No value CHECK here, unlike shifts.status and tx_type. Today every writer
+    # passes TaskType.value, but this column has years of history written by code
+    # that did not, and I cannot see the plant's data. A constraint whose repair
+    # step would have to guess at production content is worse than no constraint:
+    # the guess is silent and the migration failing is the factory not starting.
+    # An unrecognised phase shows up in a report as its own column heading, which
+    # is visible and harmless.
     task_type = Column(String, nullable=False)
+    # A negative amount would subtract from the shop's output and from the
+    # material charged against it.
     amount = Column(Integer, nullable=False)
     time_period = Column(String, default="MORNING")
     is_defect = Column(Boolean, default=False)
@@ -160,6 +241,7 @@ class WorkLog(Base):
         # A shift's output: WHERE shift_id IN (...) -- in every report.
         Index("ix_work_logs_shift_id", "shift_id"),
         Index("ix_work_logs_worker_id", "worker_id"),
+        CheckConstraint("amount >= 0", name="ck_work_logs_amount"),
     )
 
 
@@ -170,7 +252,9 @@ class PrintLog(Base):
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
     printed_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True) # 🔥 Who pressed the button
     role = Column(String)
-    amount = Column(Integer)
+    # get_today_prints sums this to work out where the label counter should start,
+    # so a NULL or a negative here mis-numbers the next batch of labels.
+    amount = Column(Integer, server_default="0", nullable=False)
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
@@ -180,9 +264,30 @@ class PrintLog(Base):
         Index("ix_print_logs_worker_ts", "worker_id", "timestamp"),
         # Print analytics over a period, and the shop leaderboard.
         Index("ix_print_logs_timestamp", "timestamp"),
+        CheckConstraint("amount >= 0", name="ck_print_logs_amount"),
     )
 
 # ... the older models ...
+
+# The warehouse is a ledger of physical material, in kilogrammes, metres and
+# pieces, that has to agree with the sum of its own movements for as long as the
+# plant runs. It was `double precision`, and the evidence that this was wrong is
+# in the code Phase 10 had to write:
+#
+#     STOCK_EPSILON = 1e-9  # below this, a delta is rounding noise
+#
+# The idempotent write-off compares what a shift has already been charged against
+# what its output implies -- the same quantity, arrived at two ways -- and in
+# binary floating point those are not equal. The epsilon was not a design
+# decision, it was the workaround for the column type, and it is gone with it.
+#
+# 18 digits with 4 decimal places: a tenth of a gramme, up to ninety-nine
+# trillion units. SQLAlchemy hands these back as Decimal, so the arithmetic
+# downstream is exact too. The wire format is unchanged -- FastAPI encodes a
+# Decimal as a JSON number. (A `response_model` declaring a Decimal field would
+# serialise it as a string instead; none of the warehouse routes has one.)
+QUANTITY = Numeric(18, 4)
+
 
 # 🔥 ENTITY 1: warehouse materials
 class Material(Base):
@@ -190,7 +295,17 @@ class Material(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, unique=True, index=True, nullable=False) # "18650 cells"
     unit = Column(String, nullable=False) # "pcs", "metres", "kg"
-    current_stock = Column(Float, default=0.0) # Current stock
+    # NOT NULL is not cosmetic here: a NULL reached `material.current_stock -= delta`
+    # as `None - Decimal`, a TypeError inside the request that closes a shift.
+    current_stock = Column(QUANTITY, default=0, server_default="0", nullable=False)
+
+    __table_args__ = (
+        # The stock of a physical material cannot be less than nothing. The
+        # service checked this in Python against a value that was already stale
+        # by the time it committed, so two concurrent issues could both pass the
+        # check and still leave the shelf overdrawn.
+        CheckConstraint("current_stock >= 0", name="ck_materials_stock_non_negative"),
+    )
 
 # 🔥 ENTITY 2: movement history (receipts / issues)
 class MaterialTransaction(Base):
@@ -199,7 +314,7 @@ class MaterialTransaction(Base):
     # RESTRICT: warehouse movement history is a financial record. A material with
     # transactions against it must not be deleted quietly.
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="RESTRICT"))
-    amount = Column(Float, nullable=False) # Can be + (receipt) or - (issue/write-off)
+    amount = Column(QUANTITY, nullable=False) # Can be + (receipt) or - (issue/write-off)
     tx_type = Column(String, nullable=False) # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
     comment = Column(String, nullable=True) # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
     # Which shift's output caused this movement. Set on AUTO_SPEND only; manual
@@ -224,6 +339,17 @@ class MaterialTransaction(Base):
         # "What has this shift already been charged?" -- read on the sync path,
         # inside the request that closes a shift.
         Index("ix_material_transactions_shift_id", "shift_id"),
+        # This one is load-bearing. _charge_shift_for_output finds what a shift
+        # has already been charged with `WHERE tx_type = 'AUTO_SPEND'`, so a
+        # single row written as 'AUTO_SPENT' would be invisible to that query,
+        # the shift would look uncharged, and the material would be deducted a
+        # second time -- the Phase 10 bug, reintroduced by a typo that nothing
+        # would have rejected. Unlike task_type, every writer of this column is
+        # code in this repository, so the set is genuinely closed.
+        CheckConstraint(
+            "tx_type IN ('IN', 'OUT', 'AUTO_SPEND')",
+            name="ck_material_transactions_tx_type",
+        ),
     )
 
 # 🔥 ENTITY 3: bills of material (how much goes into one battery)
@@ -233,9 +359,26 @@ class BatterySpec(Base):
     battery_name = Column(String, index=True, nullable=False) # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
     # CASCADE: a bill of material without its material is meaningless.
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"))
-    quantity_per_unit = Column(Float, nullable=False) # How much material one battery of this kind takes
+    quantity_per_unit = Column(QUANTITY, nullable=False) # How much material one battery of this kind takes
 
     material = relationship("Material")
+
+    __table_args__ = (
+        # One line per material in a battery's bill of materials.
+        #
+        # create_or_update_spec looks for the pair and inserts if it is absent,
+        # and _consumption_for_output sums *per spec row* -- so a duplicate here
+        # does not show up as an error anywhere. It silently doubles the material
+        # charged against every shift that builds that battery, for as long as
+        # the duplicate exists.
+        UniqueConstraint(
+            "battery_name", "material_id", name="uq_battery_specs_name_material"
+        ),
+        # A negative quantity would mean building a battery *produces* material.
+        CheckConstraint(
+            "quantity_per_unit >= 0", name="ck_battery_specs_quantity_non_negative"
+        ),
+    )
 
 # 🔥 ENTITY 4: battery configuration (master data)
 class BatteryConfig(Base):

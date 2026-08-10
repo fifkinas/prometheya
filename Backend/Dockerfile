@@ -1,7 +1,28 @@
 # The official slim Python image
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y postgresql-client && rm -rf /var/lib/apt/lists/*
+# The Postgres client major MUST match the server major in docker-compose.yml
+# (postgres:15-alpine). This used to be an unpinned `postgresql-client`, which
+# resolves to whatever the base image's Debian ships -- 17 today. A newer client
+# dumps an older server perfectly well, so nothing ever looked wrong; but
+# pg_dump 17 writes `SET transaction_timeout = 0;` into the prologue, that
+# parameter does not exist before PostgreSQL 17, and the nightly backup was
+# therefore unrestorable into the database it came from. The restore is the half
+# nobody runs, so it went unnoticed until it was tested.
+#
+# Pin to the server, not to the base image: a dump taken by the older client
+# restores into that version AND into any later one, which is the direction a
+# recovery actually needs.
+ARG PG_MAJOR=15
+RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+       | gpg --dearmor -o /usr/share/keyrings/pgdg.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo $VERSION_CODENAME)-pgdg main" \
+       > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends "postgresql-client-${PG_MAJOR}" \
+    && apt-get purge -y gnupg && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # System dependencies (tzdata is what makes ZoneInfo and local time work)
 RUN apt-get update && apt-get install -y tzdata && rm -rf /var/lib/apt/lists/*
