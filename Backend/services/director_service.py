@@ -1,6 +1,7 @@
 import asyncio
 import io
 from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -543,7 +544,7 @@ def _generate_salary_excel(
 
 
 async def generate_salary_report(
-    db: AsyncSession, start_date: date, end_date: date, rate_high: float, rate_low: float
+    db: AsyncSession, start_date: date, end_date: date, rate_high: Decimal, rate_low: Decimal
 ) -> io.BytesIO:
     # The dates arrive already parsed: FastAPI validates the format at the boundary.
     s_date, e_date = start_date, end_date
@@ -595,35 +596,41 @@ async def generate_salary_report(
             }
         )
 
+    # Money math in Decimal end-to-end: float accumulation drifted at the
+    # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
+    # the one report where that difference is a person's pay.
     for records in daily_records.values():
         records.sort(key=lambda x: x["submitted_at"], reverse=True)
         wid = records[0]["worker_id"]
         min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
-        hours_today = min_record["hours"] + (min_record["minutes"] / 60.0)
+        hours_today = Decimal(min_record["hours"]) + Decimal(min_record["minutes"]) / 60
 
-        worker_hours[wid] = worker_hours.get(wid, 0.0) + hours_today
+        worker_hours[wid] = worker_hours.get(wid, Decimal(0)) + hours_today
         worker_specs[wid] = records[0]["spec"]
         worker_names[wid] = records[0]["name"]
 
     data = []
-    total_hours_sum = 0
-    total_salary_sum = 0
+    kop = Decimal("0.01")
+    total_hours_sum = Decimal(0)
+    total_salary_sum = Decimal(0)
 
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
         rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
-        salary = round(total_hours * rate, 2)
+        salary = (total_hours * rate).quantize(kop, rounding=ROUND_HALF_UP)
 
         total_hours_sum += total_hours
         total_salary_sum += salary
 
+        # float() only at the very edge, AFTER Decimal rounding: xlsxwriter
+        # writes numbers, and a float of an already-quantized value is exact.
         data.append(
             {
                 "Працівник": worker_names[w_id],
                 "Спеціалізація": spec,
-                "Всього год": round(total_hours, 2),
-                "Ставка (грн)": rate,
-                "Зароблено (грн)": salary,
+                "Всього год": float(total_hours.quantize(kop, rounding=ROUND_HALF_UP)),
+                "Ставка (грн)": float(rate),
+                "Зароблено (грн)": float(salary),
             }
         )
 
@@ -632,6 +639,13 @@ async def generate_salary_report(
     df = df.sort_values(by=["Пріоритет", "Працівник"]).drop(columns=["Пріоритет"])
 
     output = await asyncio.to_thread(
-        _generate_salary_excel, df, start_date, end_date, total_hours_sum, total_salary_sum
+        _generate_salary_excel,
+        df,
+        start_date,
+        end_date,
+        # Quantized Decimals converted at the edge — the Excel layer writes
+        # plain numbers, the arithmetic above never touched float.
+        float(total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP)),
+        float(total_salary_sum),
     )
     return output

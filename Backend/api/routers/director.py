@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -96,8 +97,10 @@ async def get_phases_analytics(
 async def export_salary_report(
     start_date: date,
     end_date: date,
-    rate_high: float = Query(180, gt=0),
-    rate_low: float = Query(150, gt=0),
+    # Decimal, not float: these rates multiply into wages. Pydantic parses the
+    # query text straight into Decimal, so 150.10 stays exactly 150.10.
+    rate_high: Decimal = Query(Decimal(180), gt=0),
+    rate_low: Decimal = Query(Decimal(150), gt=0),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
