@@ -1,0 +1,112 @@
+# The single configuration home for backend tooling (ruff, mypy).
+# The package itself is not built or published — the Dockerfile copies sources
+# and installs requirements.txt; this file only carries tool settings.
+
+[project]
+name = "prometheya-backend"
+version = "0.0.0"
+requires-python = ">=3.11"
+
+[tool.ruff]
+target-version = "py311"
+# 100, not the default 88: the tree carries long Ukrainian user-facing strings
+# and heavily commented SQL; 88 would force wraps that hurt more than help.
+line-length = 100
+
+[tool.ruff.lint]
+# DTZ mechanically enforces invariant 2 (no naive datetime.now/today);
+# T20 bans stray print() so everything goes through core/logger.
+select = [
+    "E", "F", "W",   # pycodestyle + pyflakes
+    "I",             # import sorting
+    "N",             # pep8-naming
+    "UP",            # pyupgrade
+    "B",             # bugbear
+    "A",             # builtin shadowing
+    "C4",            # comprehensions
+    "DTZ",           # naive-datetime ban (invariant 2)
+    "T20",           # print ban
+    "SIM",           # simplifications
+    "PTH",           # pathlib
+    "RUF",
+]
+ignore = [
+    # Long lines are owned by the formatter; what it cannot wrap is almost
+    # always a Ukrainian user-facing string or a war-story comment, and a noqa
+    # on every one of those would be pure noise.
+    "E501",
+    # `raise ... from` inside except blocks: FastAPI handlers re-raise
+    # HTTPException after rollback as a matter of pattern; chaining adds nothing
+    # a client or a log reader ever sees. Applied tree-wide deliberately.
+    "B904",
+    # Every Ukrainian string trips the confusable-character detector (Cyrillic
+    # е/с/х/і look like Latin). The UI language IS Ukrainian — the rule is
+    # categorically wrong for this codebase.
+    "RUF001", "RUF002", "RUF003",
+    # `Depends(get_db)` in a parameter default is the canonical FastAPI idiom;
+    # flagging it would mean a noqa on every route in the project.
+    "B008",
+    # str+Enum → StrEnum changes what str(member) returns; TaskType/Permission
+    # values flow into the DB and into serialized responses, and the codebase
+    # calls .value explicitly. Not behaviour-preserving — deliberately kept.
+    "UP042",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Migrations report how many rows each repair touched straight into the deploy
+# log (see d3f1a70c9e42's docstring) — print() there is the feature, and the
+# operator watching prestart.sh has no logger.
+"alembic/versions/*" = ["T201"]
+# Alembic's generated env.py imports models for autogenerate side effects.
+"alembic/env.py" = ["E402", "F401"]
+# The restore CLI (`python -m core.backup_crypto`) talks to the operator on
+# stdout/stderr — "an encrypted backup nobody can open is worse than no backup".
+"core/backup_crypto.py" = ["T201"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["."]
+exclude = ["alembic/", "venv/", "logs/"]
+plugins = ["pydantic.mypy"]
+
+# Strict-leaning, not strict: full coverage on new/edited code, with the worst
+# legacy modules carved out below rather than the bar lowered globally.
+disallow_untyped_defs = true
+no_implicit_optional = true
+warn_return_any = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+# Libraries without stubs in the dev environment.
+[[tool.mypy.overrides]]
+module = [
+    "telebot.*",
+    "googleapiclient.*",
+    "google_auth_oauthlib.*",
+    "google.*",
+    "gtts.*",
+    "apscheduler.*",
+    "pandas.*",
+]
+ignore_missing_imports = true
+
+# Legacy modules that predate typing discipline: annotated opportunistically,
+# not required to pass disallow_untyped_defs yet. Shrink this list, never grow it.
+[[tool.mypy.overrides]]
+module = [
+    "auth_bot",
+    "services.scheduler_service",
+    "services.director_service",
+    "services.foreman_service",
+    "services.excel_service",
+    "services.printer_service",
+    "services.gdrive_service",
+    "services.admin_service",
+    "services.auth_service",
+    "services.warehouse_service",
+    "services.ws_manager",
+    "api.routers.*",
+    "tests.*",
+]
+disallow_untyped_defs = false
