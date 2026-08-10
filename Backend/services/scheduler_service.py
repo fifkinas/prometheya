@@ -362,7 +362,8 @@ async def scheduled_daily_export():
     await execute_export_for_date(datetime.now(KYIV_TZ).date(), is_catchup=False)
 
 async def catch_up_missed_exports():
-    await asyncio.sleep(15)
+    # No boot delay here: the first run is deferred by next_run_time in
+    # start_scheduler, which is the scheduler's job, not this function's.
     async with AsyncSessionLocal() as db:
         res = await db.execute(select(Shift.date).where(Shift.status == "closed").distinct())
         unexported_dates = res.all()
@@ -917,7 +918,18 @@ def start_scheduler():
     scheduler.add_job(job_guard("Детектор конфліктів")(check_and_spam_conflicts), CronTrigger(minute="*/10"))
     scheduler.add_job(job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40))
     scheduler.add_job(job_guard("Очищення старих змін")(cleanup_old_shifts), CronTrigger(hour=3, minute=0))
-    scheduler.add_job(job_guard("Надолуження пропущених експортів")(catch_up_missed_exports), trigger='date', run_date=datetime.now(KYIV_TZ) + timedelta(seconds=5))
+    # Hourly, not only at boot. The 17:40 export takes what is closed at 17:40;
+    # a shift closed minutes later used to wait for the next redeploy to reach
+    # the report -- silently, for days. The job itself skips today before 18:00
+    # (so it never front-runs the 17:40 export), ':20' keeps it clear of the
+    # 18:10 backup, and one job registration means APScheduler's max_instances=1
+    # stops a boot run and an hourly run overlapping. The first run stays right
+    # after startup -- the boot recovery this job was born as.
+    scheduler.add_job(
+        job_guard("Надолуження пропущених експортів")(catch_up_missed_exports),
+        CronTrigger(minute=20),
+        next_run_time=datetime.now(KYIV_TZ) + timedelta(seconds=20),
+    )
     scheduler.add_job(job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45))
     scheduler.add_job(job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0))
     # A second copy, taken right after the evening export when the day's data is
