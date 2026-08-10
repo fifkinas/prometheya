@@ -4,6 +4,7 @@ import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
 
 export const useUpdateAttendanceMutation = () => {
+    const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({
             shiftId,
@@ -28,6 +29,14 @@ export const useUpdateAttendanceMutation = () => {
                 minutes,
                 absenceReason,
             ),
+        // The dashboard applies this change optimistically before the server
+        // answers. On success that is exactly right (no refetch churn), but a
+        // rejection — a 409 after the supervisor closed the shift — used to
+        // leave the tablet showing marks the server never accepted, with no
+        // poll to ever correct it. Refetching restores the server's truth.
+        onError: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
     });
 };
 
