@@ -147,3 +147,49 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
         "scheduler_service is talking to Telegram directly again -- send it "
         "through telegram_service.send_message, which retries"
     )
+
+
+async def test_broadcast_goes_through_the_retrying_sender():
+    """Same structural property for the management broadcast (ledger A-19):
+    its own httpx client had one attempt, no raise_for_status — a refused send
+    vanished without a log line — and it bypassed the conftest stub guarding
+    the live bot token."""
+    import inspect
+
+    from services import broadcast_service
+
+    source = inspect.getsource(broadcast_service)
+    assert "api.telegram.org" not in source, (
+        "broadcast_service is talking to Telegram directly again -- send it "
+        "through telegram_service.send_message, which retries"
+    )
+
+
+@pytest.mark.db
+async def test_broadcast_reaches_every_foreman_and_escapes_the_text(db, make_worker, monkeypatch):
+    from services import broadcast_service
+
+    # Distinct chat ids: the dev database may already hold foremen, so the
+    # assertions are membership-based, never absolute counts.
+    foreman = await make_worker("sub_admin", tg_chat_id="chat-visible")
+    await make_worker("shift_supervisor", tg_chat_id="chat-hidden", is_hidden=True)
+    await make_worker("worker")  # no Telegram spam for ordinary workers
+
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((chat_id, text))
+        return True
+
+    monkeypatch.setattr(broadcast_service.telegram_service, "send_message", record)
+
+    delivered = await broadcast_service.send_telegram_broadcast("Директор", "<script> увага", db)
+
+    chats = [chat for chat, _ in sent]
+    assert delivered == len(sent)
+    assert foreman.tg_chat_id in chats
+    assert "chat-hidden" not in chats
+
+    # parse_mode="HTML" + user text means escaping is load-bearing.
+    message = next(text for chat, text in sent if chat == "chat-visible")
+    assert "&lt;script&gt;" in message

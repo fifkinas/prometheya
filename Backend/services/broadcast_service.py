@@ -2,13 +2,13 @@ import html
 import os
 from pathlib import Path
 
-import httpx
 from gtts import gTTS
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
 from database.models import Worker
+from services import telegram_service
 
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
@@ -50,11 +50,17 @@ def play_factory_announcement(text: str):
 
 
 # 🔥 TELEGRAM BROADCAST
-async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession):
-    bot_token = os.getenv("AUTH_BOT_TOKEN")
-    if not bot_token:
-        return
+async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession) -> int:
+    """
+    Sends a management announcement to every foreman's Telegram; returns how
+    many were delivered.
 
+    Goes through telegram_service.send_message on purpose — this used to be its
+    own single-attempt httpx call with no raise_for_status, so a refused send
+    (bot blocked, wrong chat id, 5xx) was silently dropped without even a log
+    line, and the call bypassed the test stub that guards the factory's live
+    bot token (ledger A-19).
+    """
     res = await db.execute(
         select(Worker).where(
             Worker.system_role.in_(["sub_admin", "shift_supervisor", "super_admin"]),
@@ -69,14 +75,9 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
         f"📢 <b>УВАГА! ПОВІДОМЛЕННЯ ВІД КЕРІВНИЦТВА</b>\n"
         f"Відправник: <b>{html.escape(sender_name)}</b>\n\n💬 <i>{html.escape(text)}</i>"
     )
-    tg_api_url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        for foreman in foremen:
-            try:
-                await client.post(
-                    tg_api_url,
-                    json={"chat_id": foreman.tg_chat_id, "text": message, "parse_mode": "HTML"},
-                )
-            except Exception as e:
-                logger.error(f"[TG BROADCAST] Помилка: {e}")
+    delivered = 0
+    for foreman in foremen:
+        if await telegram_service.send_message(foreman.tg_chat_id, message, context="TG BROADCAST"):
+            delivered += 1
+    return delivered
