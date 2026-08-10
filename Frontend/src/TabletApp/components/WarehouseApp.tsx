@@ -6,10 +6,12 @@ import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
+import { useToast } from '@/components/ui';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 
 export default function WarehouseApp() {
     const queryClient = useQueryClient();
+    const toast = useToast();
     const { workerCode } = useAuthStore(); // Kept for `enabled` in useQuery
 
     const {
@@ -60,6 +62,12 @@ export default function WarehouseApp() {
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
             handleCloseModal();
+        },
+        // The backend crafts the useful half of this message — an insufficient-
+        // stock 409 quotes the actual balance. It used to be swallowed: the
+        // modal just sat there and the storekeeper had no idea why.
+        onError: (error: Error) => {
+            toast.error(error.message || 'Не вдалося провести операцію', 6000);
         },
     });
 
