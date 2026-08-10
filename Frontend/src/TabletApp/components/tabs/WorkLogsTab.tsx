@@ -123,6 +123,16 @@ export default function WorkLogsTab() {
             toast.warning('Заповніть усі поля');
             return;
         }
+        // The battery must travel by NAME: the panel works without production
+        // orders, and battery_name is the only identity a work log carries into
+        // the reports. The list can refetch between the tap and the submit, so
+        // a vanished battery is refused rather than silently sent as "Невідомо".
+        const battery = dbBatteries.find((b) => String(b.id) === batteryId);
+        if (!battery) {
+            toast.warning('Оберіть батарею ще раз');
+            setBatteryId('');
+            return;
+        }
         addWorkLogMut.mutate({
             shiftId: currentShiftId,
             workerId: Number(workerId),
@@ -130,11 +140,39 @@ export default function WorkLogsTab() {
             // chosen here. Zero is a reference to an order that does not exist,
             // which only corrupts reports and breaks the foreign key.
             orderId: null,
+            batteryName: battery.name,
             taskType: taskType as TaskType,
             amount: Number(amount),
             timePeriod: activePeriod
         });
         setAmount('');
+    };
+
+    // The defect goes onto the same worker x battery x phase row the modal was
+    // opened from. The modal closes on success: its `history` prop is a snapshot,
+    // so leaving it open would show a list without the defect that was just saved.
+    const handleAddDefect = (amountStr: string) => {
+        const defectAmount = Number(amountStr);
+        if (!selectedAggLog || !currentShiftId || !Number.isFinite(defectAmount) || defectAmount <= 0) return;
+        addWorkLogMut.mutate(
+            {
+                shiftId: currentShiftId,
+                workerId: selectedAggLog.worker_id,
+                orderId: null,
+                batteryName: selectedAggLog.battery_name,
+                taskType: selectedAggLog.task_type,
+                amount: defectAmount,
+                timePeriod: activePeriod,
+                isDefect: true,
+            },
+            {
+                onSuccess: () => {
+                    setSelectedAggLog(null);
+                    toast.success('Брак зафіксовано');
+                },
+                onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти брак', 6000),
+            },
+        );
     };
 
     const handleDelete = async (logId: number) => {
@@ -156,7 +194,7 @@ export default function WorkLogsTab() {
                 aggLog={selectedAggLog}
                 onClose={() => setSelectedAggLog(null)}
                 onDelete={handleDelete}
-                onAddDefect={() => {}}
+                onAddDefect={handleAddDefect}
                 isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
             />
 

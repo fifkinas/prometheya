@@ -66,13 +66,28 @@ export const foremanApi = {
             absence_reason: absenceReason || null
         }),
 
-    addWorkLog: (shiftId: number, workerId: number, orderId: number | null, taskType: TaskType, amount: number, timePeriod: string) =>
-        api.post<{ status: string, log_id: number }>(`/api/v1/foreman/shift/${shiftId}/log`, {
-            worker_id: workerId,
-            order_id: orderId,
-            task_type: taskType,
-            amount: amount,
-            time_period: timePeriod
+    // battery_name and is_defect are part of the payload on purpose: the backend
+    // stores both, and for months the client sent neither — every entry landed as
+    // battery "Невідомо" with is_defect NULL, so reports lost the battery column
+    // and the defect flow saved nothing (ledger A-23/A-24).
+    addWorkLog: (params: {
+        shiftId: number;
+        workerId: number;
+        orderId: number | null;
+        batteryName: string;
+        taskType: TaskType;
+        amount: number;
+        timePeriod: string;
+        isDefect?: boolean;
+    }) =>
+        api.post<{ status: string, log_id: number }>(`/api/v1/foreman/shift/${params.shiftId}/log`, {
+            worker_id: params.workerId,
+            order_id: params.orderId,
+            battery_name: params.batteryName,
+            task_type: params.taskType,
+            amount: params.amount,
+            time_period: params.timePeriod,
+            is_defect: params.isDefect ?? false,
         }),
 
     deleteWorkLog: (logId: number) =>
