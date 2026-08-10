@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
-from core.passwords import verify_and_upgrade_secret
+from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.schemas import SyncShiftRequest
 from core.security import MANAGEMENT_ROLES
@@ -710,3 +710,110 @@ async def process_offline_sync(
         )
 
     return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}
+
+
+# ---------------------------------------------------------------------------
+# Transaction ownership
+#
+# Routers never commit: a service function owns exactly one transaction, so a
+# route reads as authorization + call + notification and a partial commit
+# cannot hide in handler code. (Phase C item 2; docs/database.md.)
+
+
+async def change_own_pin(
+    db: AsyncSession, current_user: Worker, current_pin: str, new_pin: str
+) -> None:
+    """Changes the caller's own management password."""
+    if current_user.system_role not in MANAGEMENT_ROLES:
+        raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
+
+    # The same verification path as login: accepts bcrypt, and a legacy value once,
+    # rehashing it immediately.
+    if not await verify_and_upgrade_secret(db, current_user, current_pin):
+        raise HTTPException(status_code=403, detail="Поточний пароль невірний")
+
+    if new_pin == current_pin:
+        raise HTTPException(status_code=400, detail="Новий пароль має відрізнятися від поточного")
+
+    current_user.password_hash = hash_secret(new_pin)
+    current_user.pin_code = None
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
+    """Writes one worker's mark for one shift, idempotently."""
+    final_hours = data.hours if data.is_present else 0
+    final_minutes = data.minutes if data.is_present else 0
+    final_reason = data.absence_reason if not data.is_present else None
+
+    # One statement, so two foremen marking the same worker at the same moment
+    # cannot both find no row and both insert one. A duplicate here is not a
+    # cosmetic problem: the payroll merge reads two rows for one worker as two
+    # foremen disagreeing, and pays the lower of the two.
+    stmt = pg_insert(Attendance).values(
+        shift_id=shift_id,
+        worker_id=worker_id,
+        is_present=data.is_present,
+        hours=final_hours,
+        minutes=final_minutes,
+        absence_reason=final_reason,
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendances_shift_worker",
+            set_={
+                "is_present": stmt.excluded.is_present,
+                "hours": stmt.excluded.hours,
+                "minutes": stmt.excluded.minutes,
+                "absence_reason": stmt.excluded.absence_reason,
+            },
+        )
+    )
+    await db.commit()
+
+
+async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
+    """Stores one output entry and returns its id."""
+    # .value, not the enum itself: the column is typed String, and without this two
+    # incompatible formats for the same phase ended up in the database.
+    new_log = WorkLog(
+        shift_id=shift_id,
+        worker_id=data.worker_id,
+        battery_name=data.battery_name,
+        order_id=data.order_id,
+        task_type=data.task_type.value,
+        amount=data.amount,
+        time_period=data.time_period,
+        is_defect=data.is_defect,
+    )
+    db.add(new_log)
+    try:
+        await db.commit()
+        await db.refresh(new_log)
+    except Exception:
+        await db.rollback()
+        raise
+    return new_log.id
+
+
+async def remove_work_log(db: AsyncSession, log_id: int, current_user: Worker) -> None:
+    """Deletes one output entry, if the caller may edit the shift it belongs to."""
+    res = await db.execute(select(WorkLog).where(WorkLog.id == log_id))
+    log = res.scalar_one_or_none()
+    if not log:
+        raise HTTPException(status_code=404, detail="Запис виробітку не знайдено")
+
+    # Permission to delete is decided by the owner of the SHIFT the row belongs to:
+    # previously anyone could erase someone else's output by guessing log_id.
+    await assert_can_edit_shift(db, log.shift_id, current_user)
+
+    await db.delete(log)
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise

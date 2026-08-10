@@ -1,12 +1,10 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Response
 from pydantic import BaseModel, Field
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.ratelimit import RateLimit
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
@@ -21,11 +19,9 @@ from core.security import (
 )
 from database.config import get_db
 from database.models import (
-    Attendance,
     BatteryConfig,
     ProductionOrder,
     Worker,
-    WorkLog,
 )
 from services import foreman_service
 from services.ws_manager import manager
@@ -139,25 +135,7 @@ async def change_pin(
     Changing your own password. Until now PINs were edited by hand in the database --
     the system had no supported way to issue or change a password at all.
     """
-    if current_user.system_role not in MANAGEMENT_ROLES:
-        raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
-
-    # The same verification path as login: accepts bcrypt, and a legacy value once,
-    # rehashing it immediately.
-    if not await verify_and_upgrade_secret(db, current_user, payload.current_pin):
-        raise HTTPException(status_code=403, detail="Поточний пароль невірний")
-
-    if payload.new_pin == payload.current_pin:
-        raise HTTPException(status_code=400, detail="Новий пароль має відрізнятися від поточного")
-
-    current_user.password_hash = hash_secret(payload.new_pin)
-    current_user.pin_code = None
-    try:
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
-
+    await foreman_service.change_own_pin(db, current_user, payload.current_pin, payload.new_pin)
     return {"status": "success", "message": "Пароль змінено"}
 
 
@@ -198,35 +176,7 @@ async def update_attendance(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
-
-    final_hours = data.hours if data.is_present else 0
-    final_minutes = data.minutes if data.is_present else 0
-    final_reason = data.absence_reason if not data.is_present else None
-
-    # One statement, so two foremen marking the same worker at the same moment
-    # cannot both find no row and both insert one. A duplicate here is not a
-    # cosmetic problem: the payroll merge reads two rows for one worker as two
-    # foremen disagreeing, and pays the lower of the two.
-    stmt = pg_insert(Attendance).values(
-        shift_id=shift_id,
-        worker_id=worker_id,
-        is_present=data.is_present,
-        hours=final_hours,
-        minutes=final_minutes,
-        absence_reason=final_reason,
-    )
-    await db.execute(
-        stmt.on_conflict_do_update(
-            constraint="uq_attendances_shift_worker",
-            set_={
-                "is_present": stmt.excluded.is_present,
-                "hours": stmt.excluded.hours,
-                "minutes": stmt.excluded.minutes,
-                "absence_reason": stmt.excluded.absence_reason,
-            },
-        )
-    )
-    await db.commit()
+    await foreman_service.upsert_attendance(db, shift_id, worker_id, data)
     # Management panels already open learn about the edit immediately, instead of
     # re-fetching the whole dashboard on a 15-second loop.
     await manager.notify_dashboard("attendance")
@@ -241,28 +191,9 @@ async def add_work_log(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
-
-    # .value, not the enum itself: the column is typed String, and without this two
-    # incompatible formats for the same phase ended up in the database.
-    new_log = WorkLog(
-        shift_id=shift_id,
-        worker_id=data.worker_id,
-        battery_name=data.battery_name,
-        order_id=data.order_id,
-        task_type=data.task_type.value,
-        amount=data.amount,
-        time_period=data.time_period,
-        is_defect=data.is_defect,
-    )
-    db.add(new_log)
-    try:
-        await db.commit()
-        await db.refresh(new_log)
-    except Exception:
-        await db.rollback()
-        raise
+    log_id = await foreman_service.create_work_log(db, shift_id, data)
     await manager.notify_dashboard("work_log")
-    return {"status": "success", "log_id": new_log.id}
+    return {"status": "success", "log_id": log_id}
 
 
 @router.delete("/shift/log/{log_id}")
@@ -271,21 +202,7 @@ async def delete_work_log(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
-    res = await db.execute(select(WorkLog).where(WorkLog.id == log_id))
-    log = res.scalar_one_or_none()
-    if not log:
-        raise HTTPException(status_code=404, detail="Запис виробітку не знайдено")
-
-    # Permission to delete is decided by the owner of the SHIFT the row belongs to:
-    # previously anyone could erase someone else's output by guessing log_id.
-    await foreman_service.assert_can_edit_shift(db, log.shift_id, current_user)
-
-    await db.delete(log)
-    try:
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
+    await foreman_service.remove_work_log(db, log_id, current_user)
     await manager.notify_dashboard("work_log")
     return {"status": "success"}
 
