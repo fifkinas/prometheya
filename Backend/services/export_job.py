@@ -12,6 +12,7 @@ import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import update
 from sqlalchemy.future import select
 
 from core import http
@@ -70,14 +71,25 @@ async def draft_reminder_to_foremen():
 async def execute_export_for_date(target_date: date, is_catchup: bool = False):
     async with AsyncSessionLocal() as db:
         try:
-            res_shifts = await db.execute(
-                select(Shift).where(Shift.date == target_date, Shift.status == "closed")
+            # Claim first, export second. The 17:40 job and the hourly catch-up
+            # could both read status=='closed' before either committed, and each
+            # would upload its own copy of the report (Drive duplicates names).
+            # UPDATE ... RETURNING takes the row locks: a concurrent runner
+            # blocks here until this transaction finishes, then claims zero rows
+            # and leaves. On any failure the session rolls back and the shifts
+            # return to 'closed' for the next catch-up (ledger A-10).
+            claimed = await db.execute(
+                update(Shift)
+                .where(Shift.date == target_date, Shift.status == "closed")
+                .values(status="exported")
+                .returning(Shift.id)
             )
-            closed_shifts = res_shifts.scalars().all()
-            if not closed_shifts:
+            shift_ids = [row[0] for row in claimed.all()]
+            if not shift_ids:
                 return
 
-            shift_ids = [s.id for s in closed_shifts]
+            res_shifts = await db.execute(select(Shift).where(Shift.id.in_(shift_ids)))
+            closed_shifts = res_shifts.scalars().all()
             res_att = await db.execute(
                 select(Attendance, Worker)
                 .join(Worker, Attendance.worker_id == Worker.id)
@@ -269,8 +281,8 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 else ""
             )
 
-            for s in closed_shifts:
-                s.status = "exported"
+            # The status flip already happened in the claim above; this commit
+            # makes it durable together with everything the export produced.
             await db.commit()
 
             if drive_link or worklog_drive_link:

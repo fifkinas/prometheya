@@ -107,3 +107,39 @@ async def test_today_is_caught_up_after_18(
     assert today in exported_dates, (
         "a shift closed after the 17:40 export must reach the report the same evening"
     )
+
+
+async def test_a_second_export_of_the_same_date_finds_nothing(
+    db, monkeypatch, make_worker, make_shift
+):
+    # The claim (UPDATE ... WHERE status='closed' RETURNING) flips the shifts
+    # before any report work happens, so a second runner — the 17:40 job vs the
+    # hourly catch-up — claims zero rows and sends nothing (ledger A-10). Row
+    # locks close the truly-concurrent window; this pins the observable half.
+    from services import export_job
+
+    notifications = []
+
+    async def record(chat_ids, text, document=None):
+        notifications.append(text)
+
+    monkeypatch.setattr(export_job, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(export_job, "notify_chats", record)
+    monkeypatch.setattr(export_job, "GDRIVE_FOLDER_ID", None)
+    monkeypatch.setattr(export_job, "GDRIVE_WORKLOG_FOLDER_ID", None)
+
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=2)
+    shift = await make_shift(foreman, status="closed", date=target)
+
+    await export_job.execute_export_for_date(target, is_catchup=True)
+    first_round = len(notifications)
+    assert first_round >= 1, "the first export must report itself"
+
+    await db.refresh(shift)
+    assert shift.status == "exported"
+
+    await export_job.execute_export_for_date(target, is_catchup=True)
+    assert len(notifications) == first_round, (
+        "a second export of the same date must find nothing to claim"
+    )
