@@ -8,16 +8,26 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
-    auth, admin, websocket, print as print_router,
-    foreman, director, warehouse, stats, public,
+    admin,
+    auth,
+    director,
+    foreman,
+    public,
+    stats,
+    warehouse,
+    websocket,
 )
-from services.printer_service import print_worker
-from services.scheduler_service import start_scheduler, scheduler
+from api.routers import (
+    print as print_router,
+)
 from core.logger import logger
 from core.observability import init_sentry
+from services.printer_service import print_worker
+from services.scheduler_service import scheduler, start_scheduler
 
 # Initialised before the application is created, so startup errors are caught too.
 init_sentry()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -43,7 +53,9 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
+
 app = FastAPI(title="Prometheya API", lifespan=lifespan)
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
@@ -96,6 +108,7 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
     logger.warning(f"[БД] Порушення обмеження {name or '?'}: {exc.orig}")
     return JSONResponse(status_code=status, content={"detail": detail})
 
+
 # The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
 # The defaults cover local development (Vite serves 5173, the built frontend in
 # Docker serves 3000) and the plant's production server.
@@ -127,6 +140,7 @@ app.include_router(director.router)
 app.include_router(stats.router)
 app.include_router(public.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
+
 
 @app.get("/")
 def health_check():

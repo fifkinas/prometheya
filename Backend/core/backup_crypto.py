@@ -74,7 +74,9 @@ def _check_passphrase(passphrase: str | None) -> str:
     return passphrase
 
 
-def encrypt_stream(src: BinaryIO, dst: BinaryIO, passphrase: str, chunk_size: int = DEFAULT_CHUNK) -> int:
+def encrypt_stream(
+    src: BinaryIO, dst: BinaryIO, passphrase: str, chunk_size: int = DEFAULT_CHUNK
+) -> int:
     """Encrypt ``src`` into ``dst``; returns the number of ciphertext bytes written.
 
     Streams in fixed chunks so a multi-gigabyte dump never has to fit in memory.
@@ -119,8 +121,8 @@ def decrypt_stream(src: BinaryIO, dst: BinaryIO, passphrase: str) -> int:
     if len(header) < HEADER_LEN or not header.startswith(MAGIC):
         raise BackupCryptoError("not a Prometheya backup file (bad magic)")
 
-    salt = header[8:8 + SALT_LEN]
-    nonce_prefix = header[8 + SALT_LEN:8 + SALT_LEN + NONCE_PREFIX_LEN]
+    salt = header[8 : 8 + SALT_LEN]
+    nonce_prefix = header[8 + SALT_LEN : 8 + SALT_LEN + NONCE_PREFIX_LEN]
     aes = AESGCM(_derive(passphrase, salt))
 
     counter = 0
@@ -146,8 +148,7 @@ def decrypt_stream(src: BinaryIO, dst: BinaryIO, passphrase: str) -> int:
                 continue
         else:
             raise BackupCryptoError(
-                "wrong passphrase or corrupted backup "
-                f"(chunk {counter} failed authentication)"
+                f"wrong passphrase or corrupted backup (chunk {counter} failed authentication)"
             )
 
         dst.write(plaintext)

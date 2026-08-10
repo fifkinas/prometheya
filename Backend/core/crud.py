@@ -1,11 +1,12 @@
 # core/crud.py
 import logging
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
+
 from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 
-from database.models import Worker, PrintLog
+from database.models import PrintLog, Worker
 
 logger = logging.getLogger("db_crud")
 
@@ -53,12 +54,8 @@ async def create_print_log(
         logger.error(f"[БАЗА ДАНИХ] Помилка при збереженні логу: {e}")
         return None, None
 
+
 async def get_worker_by_contact(db: AsyncSession, contact_info: str) -> Worker | None:
-    stmt = select(Worker).where(
-        or_(
-            Worker.phone == contact_info,
-            Worker.email == contact_info
-        )
-    )
+    stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
     res = await db.execute(stmt)
     return res.scalar_one_or_none()

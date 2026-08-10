@@ -22,47 +22,50 @@ Existing rows keep NULL: their shift is genuinely unknown and inventing one woul
 be worse than admitting it. Manual IN/OUT movements have no shift and stay NULL
 for good.
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
+from alembic import op
 
-revision: str = 'b41d9e2c7a58'
-down_revision: Union[str, None] = 'ac819c646915'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "b41d9e2c7a58"
+down_revision: str | None = "ac819c646915"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
     op.add_column(
-        'material_transactions',
-        sa.Column('shift_id', sa.Integer(), nullable=True),
+        "material_transactions",
+        sa.Column("shift_id", sa.Integer(), nullable=True),
     )
     # SET NULL, not CASCADE: cleanup_old_shifts deletes shifts over 90 days old,
     # and the warehouse ledger is a financial record that must outlive them. The
     # movement stays, it just stops naming a shift that no longer exists.
     op.create_foreign_key(
-        'fk_material_transactions_shift_id',
-        'material_transactions', 'shifts',
-        ['shift_id'], ['id'],
-        ondelete='SET NULL',
+        "fk_material_transactions_shift_id",
+        "material_transactions",
+        "shifts",
+        ["shift_id"],
+        ["id"],
+        ondelete="SET NULL",
     )
     # The lookup on the sync path: "what has this shift already been charged?"
     # It runs inside the request that closes a shift, so it may not be a seq scan
     # over the whole ledger.
     op.create_index(
-        'ix_material_transactions_shift_id',
-        'material_transactions',
-        ['shift_id'],
+        "ix_material_transactions_shift_id",
+        "material_transactions",
+        ["shift_id"],
     )
 
 
 def downgrade() -> None:
-    op.drop_index('ix_material_transactions_shift_id', table_name='material_transactions')
+    op.drop_index("ix_material_transactions_shift_id", table_name="material_transactions")
     op.drop_constraint(
-        'fk_material_transactions_shift_id',
-        'material_transactions',
-        type_='foreignkey',
+        "fk_material_transactions_shift_id",
+        "material_transactions",
+        type_="foreignkey",
     )
-    op.drop_column('material_transactions', 'shift_id')
+    op.drop_column("material_transactions", "shift_id")

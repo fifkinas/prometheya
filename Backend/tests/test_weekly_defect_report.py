@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The weekly defect analytics must count rows whose is_defect was never set.
 
@@ -8,6 +7,7 @@ report's case() used `== False` / `== True` — a NULL row fell out of BOTH the
 good and the bad bucket. With the good output missing, one real defect against
 an invisible pile of normal work read as a 100% defect rate.
 """
+
 import pytest
 from sqlalchemy import insert
 
@@ -36,16 +36,29 @@ async def test_null_is_defect_counts_as_normal_output(db, monkeypatch, make_work
     shift = await make_shift(foreman, status="closed")
 
     # One genuine defect...
-    db.add(WorkLog(shift_id=shift.id, worker_id=worker.id, battery_name="PRO-6S3P",
-                   task_type="Пайка", amount=1, is_defect=True))
+    db.add(
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            battery_name="PRO-6S3P",
+            task_type="Пайка",
+            amount=1,
+            is_defect=True,
+        )
+    )
     await db.flush()
     # ...against 19 units whose is_defect is genuinely NULL. A Core insert, not
     # the ORM: the ORM applies the client-side default to a None attribute, so
     # only this writes the NULL that legacy history actually holds.
     await db.execute(
-        insert(WorkLog).values(shift_id=shift.id, worker_id=worker.id,
-                               battery_name="PRO-6S3P", task_type="Пайка",
-                               amount=19, is_defect=None)
+        insert(WorkLog).values(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            battery_name="PRO-6S3P",
+            task_type="Пайка",
+            amount=19,
+            is_defect=None,
+        )
     )
 
     captured = {}

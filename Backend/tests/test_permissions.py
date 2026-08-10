@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The permission matrix. Pure Python, no database.
 
@@ -6,9 +5,10 @@ These checks look trivial, but each one corresponds to a real hole found during
 the audit -- and this is exactly the kind of mistake that a single "harmless"
 edit to a dictionary brings straight back.
 """
+
 import pytest
 
-from core.security import MANAGEMENT_ROLES, Permission, ROLE_PERMISSIONS
+from core.security import MANAGEMENT_ROLES, ROLE_PERMISSIONS, Permission
 
 
 def test_director_and_hr_have_permissions():
@@ -79,7 +79,8 @@ def test_admin_code_header_is_gone_from_the_codebase():
     ALLOWED = {root / "core" / "observability.py"}
 
     sources = [
-        p for p in list((root / "api").rglob("*.py")) + list((root / "core").rglob("*.py"))
+        p
+        for p in list((root / "api").rglob("*.py")) + list((root / "core").rglob("*.py"))
         if p not in ALLOWED
     ]
 

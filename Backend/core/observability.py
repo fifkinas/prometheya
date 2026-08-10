@@ -83,6 +83,7 @@ def report(exc: BaseException, **context) -> None:
         return
     try:
         import sentry_sdk
+
         with sentry_sdk.push_scope() as scope:
             for key, value in context.items():
                 scope.set_tag(key, str(value))

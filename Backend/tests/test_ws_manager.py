@@ -1,13 +1,13 @@
-# -*- coding: utf-8 -*-
 """
 The WebSocket channel: the memory leak (Phase 3) and the signal dashboard (Phase 6).
 
 No database is needed here -- ConnectionManager is exercised directly.
 """
+
 import pytest
 
 import services.ws_manager as wm
-from core.security import Permission, ROLE_PERMISSIONS
+from core.security import ROLE_PERMISSIONS, Permission
 
 
 class FakeWS:
@@ -40,6 +40,7 @@ def register(manager, *sockets):
 # --------------------------------------------------------------------------
 # Session leak
 # --------------------------------------------------------------------------
+
 
 def test_disconnect_releases_every_session_of_a_socket(manager):
     """
@@ -80,6 +81,7 @@ def test_disconnect_does_not_touch_other_sockets(manager):
 # --------------------------------------------------------------------------
 # Signal dashboard
 # --------------------------------------------------------------------------
+
 
 async def test_subscribers_get_the_signal_and_others_do_not(manager):
     watching, idle = FakeWS(), FakeWS()

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Late-closed shifts reach the report without waiting for a redeploy.
 
@@ -8,6 +7,7 @@ silently — until the next restart, and that day's payroll report was missing a
 crew. The catch-up is now an hourly job; these tests pin its trigger and its
 date-selection rules.
 """
+
 from datetime import datetime, timedelta
 
 import pytest
@@ -63,8 +63,7 @@ async def test_catch_up_is_a_repeating_job_with_an_immediate_first_run(monkeypat
     jobs = [j for j in fresh.get_jobs() if j.func.__name__ == "catch_up_missed_exports"]
     assert len(jobs) == 1, "the catch-up must be registered exactly once"
     assert isinstance(jobs[0].trigger, CronTrigger), (
-        "a 'date' trigger runs once at boot — a shift closed after 17:40 "
-        "then waits for a redeploy"
+        "a 'date' trigger runs once at boot — a shift closed after 17:40 then waits for a redeploy"
     )
     assert jobs[0].next_run_time is not None, "the boot recovery run must survive"
 

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Invariant 22: a scheduler job that fails must let the exception escape.
 
@@ -9,6 +8,7 @@ reminder, the conflict detector (the last warning before 18:00 conflicts are
 auto-resolved), and the weekly defect report. Each failed silently, and silence
 is also what a working job looks like.
 """
+
 from datetime import datetime
 
 import pytest

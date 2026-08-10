@@ -36,7 +36,7 @@ PRINT_GRANT_MAX_USES = int(os.getenv("PRINT_GRANT_MAX_USES", 5))
 class QrSession:
     """The tablet's single-use QR code."""
 
-    __slots__ = ("session_id", "websocket", "expires_at", "claimed")
+    __slots__ = ("claimed", "expires_at", "session_id", "websocket")
 
     def __init__(self, session_id: str, websocket: WebSocket):
         self.session_id = session_id
@@ -52,7 +52,7 @@ class QrSession:
 class PrintGrant:
     """The print grant issued after a successful QR scan."""
 
-    __slots__ = ("worker_code", "expires_at", "uses_left")
+    __slots__ = ("expires_at", "uses_left", "worker_code")
 
     def __init__(self, worker_code: str):
         self.worker_code = worker_code
@@ -120,8 +120,9 @@ class ConnectionManager:
         # The oldest sessions belonging to the same tablet are evicted deliberately: the
         # previous QR is no longer on screen, so keeping it valid serves nothing.
         while len(owned) >= MAX_SESSIONS_PER_SOCKET:
-            oldest = min(owned, key=lambda sid: self.sessions[sid].expires_at
-                         if sid in self.sessions else 0)
+            oldest = min(
+                owned, key=lambda sid: self.sessions[sid].expires_at if sid in self.sessions else 0
+            )
             owned.discard(oldest)
             self.sessions.pop(oldest, None)
 
@@ -234,13 +235,15 @@ class ConnectionManager:
         print_token = self.issue_print_grant(worker_id)
 
         try:
-            await session.websocket.send_json({
-                "type": "auth_success",
-                "worker_id": worker_id,
-                "worker_full_name": worker_full_name,
-                "today_prints": today_prints or {},
-                "print_token": print_token,
-            })
+            await session.websocket.send_json(
+                {
+                    "type": "auth_success",
+                    "worker_id": worker_id,
+                    "worker_full_name": worker_full_name,
+                    "today_prints": today_prints or {},
+                    "print_token": print_token,
+                }
+            )
             return True
         except Exception as e:
             logger.error("[WS] Помилка відправки auth_success: %s. Відключаю сокет.", e)
@@ -251,7 +254,9 @@ class ConnectionManager:
 
     def subscribe_dashboard(self, websocket: WebSocket) -> None:
         self.dashboard_subscribers.add(websocket)
-        logger.info("[WS] Дашборд підписано. Всього підписників: %s", len(self.dashboard_subscribers))
+        logger.info(
+            "[WS] Дашборд підписано. Всього підписників: %s", len(self.dashboard_subscribers)
+        )
 
     async def notify_dashboard(self, reason: str) -> None:
         """

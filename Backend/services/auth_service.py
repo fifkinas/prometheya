@@ -2,14 +2,14 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from fastapi import HTTPException
+from sqlalchemy import func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy import func, or_, text
-from fastapi import HTTPException
 
-from database.models import Worker, PrintLog
 from core.schemas import WorkerRegistration
+from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
 logger = logging.getLogger("auth_service")
@@ -44,28 +44,40 @@ async def get_next_worker_code_async(db: AsyncSession) -> str:
             break
     return f"{next_code:03d}"
 
+
 # 🔥 Counting today's print statistics (asynchronously)
 async def get_today_prints(db: AsyncSession, worker_id: int) -> dict:
-    today_start = datetime.now(ZoneInfo("Europe/Kyiv")).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = datetime.now(ZoneInfo("Europe/Kyiv")).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
 
-    stmt = select(PrintLog.role, func.sum(PrintLog.amount)) \
-        .where(PrintLog.worker_id == worker_id, PrintLog.timestamp >= today_start) \
+    stmt = (
+        select(PrintLog.role, func.sum(PrintLog.amount))
+        .where(PrintLog.worker_id == worker_id, PrintLog.timestamp >= today_start)
         .group_by(PrintLog.role)
+    )
 
     result = await db.execute(stmt)
     # Filter out empty roles (just in case)
     return {role: (amount or 0) for role, amount in result.all() if role}
 
+
 async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Worker:
     # 1. Check whether this phone or email already belongs to a DIFFERENT person
-    stmt_conflict = select(Worker).where(or_(Worker.email == data.email, Worker.phone == data.phone))
+    stmt_conflict = select(Worker).where(
+        or_(Worker.email == data.email, Worker.phone == data.phone)
+    )
     res_conflict = await db.execute(stmt_conflict)
 
     if res_conflict.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Співробітник з такою поштою або телефоном вже існує")
+        raise HTTPException(
+            status_code=400, detail="Співробітник з такою поштою або телефоном вже існує"
+        )
 
     # 2. SMART MERGE: look for an exact case-insensitive match on full name
-    stmt_existing = select(Worker).where(func.lower(Worker.full_name) == data.full_name.strip().lower())
+    stmt_existing = select(Worker).where(
+        func.lower(Worker.full_name) == data.full_name.strip().lower()
+    )
     res_existing = await db.execute(stmt_existing)
     existing_worker = res_existing.scalar_one_or_none()
 
@@ -86,13 +98,22 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
                     today_prints = await get_today_prints(db, existing_worker.id)
                     # The row is already saved, so a delivery failure to the tablet does not
                     # undo the registration -- it only leaves the tablet on the QR screen.
-                    if not await manager.send_auth_success(data.session_id, existing_worker.unique_code, existing_worker.full_name, today_prints):
-                        logger.warning("Планшет не отримав auth_success для %s", existing_worker.unique_code)
+                    if not await manager.send_auth_success(
+                        data.session_id,
+                        existing_worker.unique_code,
+                        existing_worker.full_name,
+                        today_prints,
+                    ):
+                        logger.warning(
+                            "Планшет не отримав auth_success для %s", existing_worker.unique_code
+                        )
 
                 return existing_worker
             else:
                 # Contacts already present -> either a namesake or someone already registered
-                raise HTTPException(status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис.")
+                raise HTTPException(
+                    status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис."
+                )
 
         # 3. No such full name -> CREATE A NEW ONE
         new_code = await get_next_worker_code_async(db)
@@ -103,7 +124,7 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
             unique_code=new_code,
             specialization=data.role,
             system_role="worker",
-            pin_code=None  # No passwords
+            pin_code=None,  # No passwords
         )
         db.add(new_worker)
         await db.commit()
@@ -111,7 +132,9 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
 
         if data.session_id:
             today_prints = await get_today_prints(db, new_worker.id)
-            if not await manager.send_auth_success(data.session_id, new_worker.unique_code, new_worker.full_name, today_prints):
+            if not await manager.send_auth_success(
+                data.session_id, new_worker.unique_code, new_worker.full_name, today_prints
+            ):
                 logger.warning("Планшет не отримав auth_success для %s", new_worker.unique_code)
 
         return new_worker
@@ -119,6 +142,7 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status_code=400, detail="Помилка БД: порушення унікальності")
+
 
 async def process_login(contact_info: str, db: AsyncSession, session_id: str = None) -> Worker:
     stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
@@ -132,10 +156,12 @@ async def process_login(contact_info: str, db: AsyncSession, session_id: str = N
         today_prints = await get_today_prints(db, worker.id)
         # This used to catch any exception and hand the error text to the client in
         # detail -- leaking internal details outward.
-        if not await manager.send_auth_success(session_id, worker.unique_code, worker.full_name, today_prints):
+        if not await manager.send_auth_success(
+            session_id, worker.unique_code, worker.full_name, today_prints
+        ):
             raise HTTPException(
                 status_code=409,
-                detail="Планшет не відповідає або QR-код застарів. Оновіть код на планшеті."
+                detail="Планшет не відповідає або QR-код застарів. Оновіть код на планшеті.",
             )
 
     return worker

@@ -1,26 +1,38 @@
-import os
 import json
+import os
 import secrets
 import traceback
-from datetime import datetime, timedelta, date
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
+
 from fastapi import HTTPException
-from typing import List, Optional
 from sqlalchemy import or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 
-from services.telegram_service import send_tg_alert, send_tg_confirmation, notify_admins_about_shift, send_complaint_to_tg
 from core.logger import logger
-from database.models import Worker, Shift, Attendance, WorkLog, ProductionOrder, TaskType
-from core.schemas import SyncShiftRequest
-from core.timeutils import today_kyiv
 from core.passwords import verify_and_upgrade_secret
-from core.security import MANAGEMENT_ROLES
-from database.models import Material, MaterialTransaction, BatterySpec
 from core.redis_client import redis_client
+from core.schemas import SyncShiftRequest
+from core.security import MANAGEMENT_ROLES
+from core.timeutils import today_kyiv
+from database.models import (
+    Attendance,
+    BatterySpec,
+    Material,
+    MaterialTransaction,
+    Shift,
+    Worker,
+    WorkLog,
+)
+from services.telegram_service import (
+    notify_admins_about_shift,
+    send_complaint_to_tg,
+    send_tg_alert,
+    send_tg_confirmation,
+)
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -38,7 +50,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
 
     Without this check any foreman could rewrite another shift's timesheet: a shift
     id is an ordinary integer, and the merged timesheet feeds payroll directly.
-    
+
     """
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
@@ -57,7 +69,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
     return shift
 
 
-async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]:
+async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]:
     # isnot(True) rather than == False: a NULL in is_hidden otherwise hides the worker entirely.
     stmt = select(Worker).where(Worker.is_hidden.isnot(True))
     management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
@@ -65,7 +77,7 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]
     if foreman.system_role not in ["super_admin", "director"]:
         stmt = stmt.where(
             Worker.system_role.notin_(management_roles),
-            or_(Worker.specialization.notin_(management_roles), Worker.specialization.is_(None))
+            or_(Worker.specialization.notin_(management_roles), Worker.specialization.is_(None)),
         )
 
     spec = foreman.specialization
@@ -77,7 +89,10 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> List[Worker]
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
-async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSession, background_tasks) -> str:
+
+async def process_auth_request(
+    foreman_code: str, pin_code: str, db: AsyncSession, background_tasks
+) -> str:
     """
     First step of a management login: number plus password, then confirmation in Telegram.
 
@@ -103,7 +118,9 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     # 1. Check the Redis lockout
     is_locked = await redis_client.get(f"lockout:{foreman.id}")
     if is_locked:
-        raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!")
+        raise HTTPException(
+            status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!"
+        )
 
     # 2. Rate limits (anti-spam)
     rate_key = f"rate:{foreman.id}"
@@ -129,7 +146,9 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
             background_tasks.add_task(send_tg_alert, foreman.tg_chat_id)
             raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин!")
 
-        raise HTTPException(status_code=403, detail=f"Невірний PIN-код! Залишилось спроб: {3 - fails}")
+        raise HTTPException(
+            status_code=403, detail=f"Невірний PIN-код! Залишилось спроб: {3 - fails}"
+        )
 
     await redis_client.delete(f"fails:{foreman.id}")
 
@@ -141,13 +160,16 @@ async def process_auth_request(foreman_code: str, pin_code: str, db: AsyncSessio
     confirm_token = secrets.token_urlsafe(32)
 
     session_data = {"foreman_id": foreman.id, "status": "pending"}
-    await redis_client.setex(f"auth_session:{poll_token}", AUTH_SESSION_TTL, json.dumps(session_data))
+    await redis_client.setex(
+        f"auth_session:{poll_token}", AUTH_SESSION_TTL, json.dumps(session_data)
+    )
     await redis_client.setex(f"auth_confirm:{confirm_token}", AUTH_SESSION_TTL, poll_token)
 
     background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, confirm_token)
     return poll_token
 
-async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[str, Optional[Worker]]:
+
+async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[str, Worker | None]:
     data = await redis_client.get(f"auth_session:{poll_token}")
     if not data:
         raise HTTPException(status_code=404, detail="Сесія закінчилась")
@@ -168,6 +190,7 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
 
     return "approved", worker
 
+
 async def confirm_session(confirm_token: str):
     """Confirmation from Telegram. Takes the token that exists only in that chat."""
     poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
@@ -186,8 +209,11 @@ async def confirm_session(confirm_token: str):
 
     # The lifetime is not extended: confirmation has to fit in the original window.
     ttl = await redis_client.ttl(f"auth_session:{poll_token}")
-    await redis_client.setex(f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session))
+    await redis_client.setex(
+        f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session)
+    )
     return True
+
 
 async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:
     """
@@ -211,16 +237,15 @@ async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> 
         .values(date=day, foreman_id=foreman_id, status="draft")
         .on_conflict_do_nothing(constraint="uq_shifts_foreman_date")
     )
-    res = await db.execute(
-        select(Shift).where(Shift.date == day, Shift.foreman_id == foreman_id)
-    )
+    res = await db.execute(select(Shift).where(Shift.date == day, Shift.foreman_id == foreman_id))
     return res.scalar_one()
 
 
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     foreman = res.scalar_one_or_none()
-    if not foreman: raise HTTPException(status_code=403, detail="Не авторизовано")
+    if not foreman:
+        raise HTTPException(status_code=403, detail="Не авторизовано")
 
     today = today_kyiv()
     allowed_workers = await get_allowed_workers(db, foreman)
@@ -237,11 +262,18 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
             # the payroll merge reads as two foremen disagreeing about them.
             await db.execute(
                 pg_insert(Attendance)
-                .values([
-                    {"shift_id": shift.id, "worker_id": w.id,
-                     "is_present": True, "hours": 9, "minutes": 0}
-                    for w in allowed_workers
-                ])
+                .values(
+                    [
+                        {
+                            "shift_id": shift.id,
+                            "worker_id": w.id,
+                            "is_present": True,
+                            "hours": 9,
+                            "minutes": 0,
+                        }
+                        for w in allowed_workers
+                    ]
+                )
                 .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
             )
         await db.commit()
@@ -263,35 +295,53 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         "shift_status": shift.status,
         "attendances": [
             {
-                "id": a.id, "worker_id": a.worker_id, "is_present": a.is_present,
-                "hours": a.hours, "minutes": getattr(a, "minutes", 0), "absence_reason": getattr(a, "absence_reason", None)
-            } for a in attendances
+                "id": a.id,
+                "worker_id": a.worker_id,
+                "is_present": a.is_present,
+                "hours": a.hours,
+                "minutes": getattr(a, "minutes", 0),
+                "absence_reason": getattr(a, "absence_reason", None),
+            }
+            for a in attendances
         ],
         "work_logs": [
             {
-                "id": l.id, "worker_id": l.worker_id, "order_id": l.order_id,
+                "id": l.id,
+                "worker_id": l.worker_id,
+                "order_id": l.order_id,
                 "battery_name": getattr(l, "battery_name", "Невідомо"),
                 "task_type": l.task_type.value if hasattr(l.task_type, "value") else l.task_type,
-                "amount": l.amount, "time_period": getattr(l, "time_period", "MORNING"), "is_defect": getattr(l, "is_defect", False)
-            } for l in work_logs
-        ]
+                "amount": l.amount,
+                "time_period": getattr(l, "time_period", "MORNING"),
+                "is_defect": getattr(l, "is_defect", False),
+            }
+            for l in work_logs
+        ],
     }
+
 
 async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tasks):
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
-    if not shift: raise HTTPException(status_code=404, detail="Зміну не знайдено")
+    if not shift:
+        raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
     # An exported shift is already part of a report on Drive. Only supervisor
     # roles get past assert_can_edit_shift with one, and "closing" it again
     # demoted the status -- after which the boot-time catch-up re-exported the
     # date as a second, partial file under the same Drive filename.
     if shift.status == "exported":
-        raise HTTPException(status_code=409, detail="Зміну вже вивантажено у звіт — повторне закриття неможливе")
+        raise HTTPException(
+            status_code=409, detail="Зміну вже вивантажено у звіт — повторне закриття неможливе"
+        )
 
     now = datetime.now(KYIV_TZ)
     if shift.status in ["closed", "exported"] and shift.submitted_at:
-        local_sub = shift.submitted_at.astimezone(KYIV_TZ) if shift.submitted_at.tzinfo else shift.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        local_sub = (
+            shift.submitted_at.astimezone(KYIV_TZ)
+            if shift.submitted_at.tzinfo
+            else shift.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        )
         if (now - local_sub).total_seconds() < 30:
             shift.submitted_at = now
             await db.commit()
@@ -307,23 +357,35 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
     # foreman.id used to be read before the None check (in the if branch below) --
     # if the foreman had been deleted, closing the shift died with an AttributeError.
     if not foreman:
-        logger.warning(f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено")
+        logger.warning(
+            f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено"
+        )
         return
 
-    res_a = await db.execute(select(Worker).where(
-        Worker.system_role.in_(["sub_admin", "super_admin"]),
-        Worker.id != foreman.id,
-        Worker.tg_chat_id.isnot(None)
-    ))
+    res_a = await db.execute(
+        select(Worker).where(
+            Worker.system_role.in_(["sub_admin", "super_admin"]),
+            Worker.id != foreman.id,
+            Worker.tg_chat_id.isnot(None),
+        )
+    )
     other_admins = res_a.scalars().all()
 
     if other_admins:
-        background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, list(other_admins))
+        background_tasks.add_task(
+            notify_admins_about_shift,
+            foreman.full_name,
+            shift.id,
+            shift.submitted_at,
+            list(other_admins),
+        )
+
 
 async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
-    if not shift: raise HTTPException(status_code=404, detail="Зміна не знайдена")
+    if not shift:
+        raise HTTPException(status_code=404, detail="Зміна не знайдена")
 
     res_f = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
     foreman = res_f.scalar_one_or_none()
@@ -337,7 +399,9 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
     worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
     res_w = await db.execute(select(Worker).where(Worker.id.in_(worker_ids)))
     workers = res_w.scalars().all()
-    worker_map = {w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers}
+    worker_map = {
+        w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers
+    }
 
     return {
         "status": "success",
@@ -350,9 +414,13 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
             {
                 "id": a.id,
                 "worker_name": worker_map.get(a.worker_id, {}).get("name", "Невідомо"),
-                "role": worker_map.get(a.worker_id, {}).get("role", ""), "is_present": a.is_present,
-                "hours": a.hours, "minutes": getattr(a, "minutes", 0), "absence_reason": getattr(a, "absence_reason", None)
-            } for a in attendances
+                "role": worker_map.get(a.worker_id, {}).get("role", ""),
+                "is_present": a.is_present,
+                "hours": a.hours,
+                "minutes": getattr(a, "minutes", 0),
+                "absence_reason": getattr(a, "absence_reason", None),
+            }
+            for a in attendances
         ],
         "work_logs": [
             {
@@ -360,25 +428,37 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
                 "worker_name": worker_map.get(wl.worker_id, {}).get("name", "Невідомо"),
                 "battery_name": getattr(wl, "battery_name", "Невідомо"),
                 "task_type": wl.task_type.value if hasattr(wl.task_type, "value") else wl.task_type,
-                "amount": wl.amount, "time_period": getattr(wl, "time_period", "MORNING"), "is_defect": getattr(wl, "is_defect", False)
-            } for wl in work_logs
-        ]
+                "amount": wl.amount,
+                "time_period": getattr(wl, "time_period", "MORNING"),
+                "is_defect": getattr(wl, "is_defect", False),
+            }
+            for wl in work_logs
+        ],
     }
 
-async def process_complaint(shift_id: int, worker_code: str, text: str, db: AsyncSession, background_tasks):
+
+async def process_complaint(
+    shift_id: int, worker_code: str, text: str, db: AsyncSession, background_tasks
+):
     res_c = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     complainer = res_c.scalar_one_or_none()
-    if not complainer: raise HTTPException(status_code=403, detail="Ініціатора не знайдено")
+    if not complainer:
+        raise HTTPException(status_code=403, detail="Ініціатора не знайдено")
 
     res_s = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res_s.scalar_one_or_none()
-    if not shift: raise HTTPException(status_code=404, detail="Зміну не знайдено")
+    if not shift:
+        raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
     res_a = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
     author = res_a.scalar_one_or_none()
-    if not author or not author.tg_chat_id: raise HTTPException(status_code=400, detail="Автор звіту не має прив'язки до Telegram")
+    if not author or not author.tg_chat_id:
+        raise HTTPException(status_code=400, detail="Автор звіту не має прив'язки до Telegram")
 
-    background_tasks.add_task(send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text)
+    background_tasks.add_task(
+        send_complaint_to_tg, author.tg_chat_id, complainer.full_name, shift.id, text
+    )
+
 
 UNKNOWN_BATTERY = "Невідомо"
 
@@ -406,9 +486,15 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     if not per_battery:
         return {}
 
-    specs = (await db.execute(
-        select(BatterySpec).where(BatterySpec.battery_name.in_(per_battery.keys()))
-    )).scalars().all()
+    specs = (
+        (
+            await db.execute(
+                select(BatterySpec).where(BatterySpec.battery_name.in_(per_battery.keys()))
+            )
+        )
+        .scalars()
+        .all()
+    )
 
     consumption: dict = {}
     for spec in specs:
@@ -442,15 +528,23 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     which differences were real.
     """
     already_charged: dict = {}
-    rows = (await db.execute(
-        select(MaterialTransaction).where(
-            MaterialTransaction.shift_id == shift.id,
-            MaterialTransaction.tx_type == "AUTO_SPEND",
+    rows = (
+        (
+            await db.execute(
+                select(MaterialTransaction).where(
+                    MaterialTransaction.shift_id == shift.id,
+                    MaterialTransaction.tx_type == "AUTO_SPEND",
+                )
+            )
         )
-    )).scalars().all()
+        .scalars()
+        .all()
+    )
     for row in rows:
         # Stored negative (a write-off); compared as a positive quantity.
-        already_charged[row.material_id] = already_charged.get(row.material_id, Decimal(0)) - row.amount
+        already_charged[row.material_id] = (
+            already_charged.get(row.material_id, Decimal(0)) - row.amount
+        )
 
     should_be_charged = await _consumption_for_output(db, logs)
 
@@ -459,7 +553,9 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         return
 
     for material_id in sorted(material_ids):
-        delta = should_be_charged.get(material_id, Decimal(0)) - already_charged.get(material_id, Decimal(0))
+        delta = should_be_charged.get(material_id, Decimal(0)) - already_charged.get(
+            material_id, Decimal(0)
+        )
         if delta == 0:
             continue
 
@@ -485,7 +581,9 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
             logger.warning(
                 "[СКЛАД] Зміна %s: матеріал %s не списано (%s) — "
                 "матеріал відсутній або залишку не вистачає",
-                shift.id, material_id, delta,
+                shift.id,
+                material_id,
+                delta,
             )
             continue
 
@@ -493,16 +591,20 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         # than the previous one. Recorded as its own row rather than by editing the
         # original, because the ledger is an append-only financial record.
         note = "Авто-списання" if delta > 0 else "Коригування авто-списання"
-        db.add(MaterialTransaction(
-            material_id=material_id,
-            amount=-delta,
-            tx_type="AUTO_SPEND",
-            shift_id=shift.id,
-            comment=f"{note}. Зміна №{shift.id}, бригадир: {foreman_name}",
-        ))
+        db.add(
+            MaterialTransaction(
+                material_id=material_id,
+                amount=-delta,
+                tx_type="AUTO_SPEND",
+                shift_id=shift.id,
+                comment=f"{note}. Зміна №{shift.id}, бригадир: {foreman_name}",
+            )
+        )
 
 
-async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker):
+async def process_offline_sync(
+    payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker
+):
     # The foreman is whoever is authenticated, not whoever the request body names.
     # payload.foreman_code stays in the schema for compatibility with old drafts
     # in IndexedDB on the tablets, but no longer affects anything.
@@ -559,15 +661,21 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
 
         # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
         # store .value so the column holds the same format as it does in the router.
-        db.add_all([
-            WorkLog(shift_id=shift.id, worker_id=w.worker_id,
+        db.add_all(
+            [
+                WorkLog(
+                    shift_id=shift.id,
+                    worker_id=w.worker_id,
                     battery_name=getattr(w, "battery_name", UNKNOWN_BATTERY),
                     order_id=getattr(w, "order_id", None),
                     task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
-                    amount=w.amount, time_period=getattr(w, "time_period", "MORNING"),
-                    is_defect=getattr(w, "is_defect", False))
-            for w in payload.work_logs
-        ])
+                    amount=w.amount,
+                    time_period=getattr(w, "time_period", "MORNING"),
+                    is_defect=getattr(w, "is_defect", False),
+                )
+                for w in payload.work_logs
+            ]
+        )
         await db.flush()
 
         await _charge_shift_for_output(db, shift, payload.work_logs, foreman.full_name)
@@ -582,8 +690,21 @@ async def process_offline_sync(payload: SyncShiftRequest, db: AsyncSession, back
         shift.submitted_at = datetime.now(KYIV_TZ)
     await db.commit()
 
-    res_a = await db.execute(select(Worker).where(Worker.system_role.in_(["sub_admin", "super_admin"]), Worker.id != foreman.id, Worker.tg_chat_id.isnot(None)))
+    res_a = await db.execute(
+        select(Worker).where(
+            Worker.system_role.in_(["sub_admin", "super_admin"]),
+            Worker.id != foreman.id,
+            Worker.tg_chat_id.isnot(None),
+        )
+    )
     other_admins = res_a.scalars().all()
-    if other_admins: background_tasks.add_task(notify_admins_about_shift, foreman.full_name, shift.id, shift.submitted_at, list(other_admins))
+    if other_admins:
+        background_tasks.add_task(
+            notify_admins_about_shift,
+            foreman.full_name,
+            shift.id,
+            shift.submitted_at,
+            list(other_admins),
+        )
 
     return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}

@@ -1,12 +1,22 @@
 import enum
+
 from sqlalchemy import (
-    Column, Integer, String, Boolean, ForeignKey, Date, DateTime,
-    Index, UniqueConstraint, CheckConstraint,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
-from database.config import Base
 from sqlalchemy.types import Numeric
+
+from database.config import Base
 
 # --- On constraints ---
 # Until migration `d3f1a70c9e42` this schema had two unique constraints, both of
@@ -30,15 +40,17 @@ from sqlalchemy.types import Numeric
 # unique columns. Every report, every opening of the foreman panel and every QR
 # login turned into a sequential scan of tables that grow daily: print_logs gains
 # a row per printed label, work_logs and attendances gain rows every shift.
-# 
+#
 #
 # The composite indexes are shaped around specific hot queries rather than added
 # just in case: their column order matches the order of the conditions in the WHERE.
+
 
 class TaskType(str, enum.Enum):
     SOLDERING = "Пайка"
     WELDING = "Сварка"
     ASSEMBLY = "Збірка"
+
 
 # --- 2. DATA MODELS ---
 class Worker(Base):
@@ -181,13 +193,16 @@ class Attendance(Base):
         CheckConstraint("minutes >= 0 AND minutes <= 59", name="ck_attendances_minutes"),
     )
 
+
 # 🔥 NEW TABLE: audit log (tracking what directors do)
 class AttendanceAudit(Base):
     __tablename__ = "attendance_audit"
 
     id = Column(Integer, primary_key=True, index=True)
     attendance_id = Column(Integer, ForeignKey("attendances.id", ondelete="CASCADE"))
-    director_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL")) # Who made the change
+    director_id = Column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL")
+    )  # Who made the change
 
     old_is_present = Column(Boolean)
     new_is_present = Column(Boolean)
@@ -198,9 +213,7 @@ class AttendanceAudit(Base):
 
     changed_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (
-        Index("ix_attendance_audit_attendance_id", "attendance_id"),
-    )
+    __table_args__ = (Index("ix_attendance_audit_attendance_id", "attendance_id"),)
 
 
 class WorkLog(Base):
@@ -218,11 +231,11 @@ class WorkLog(Base):
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
 
     # The foreman panel sent 0 here -- a reference to an order that does not exist.
-    order_id = Column(Integer, ForeignKey("production_orders.id", ondelete="SET NULL"), nullable=True)
-
-    battery_name = Column(
-        String, default="Невідомо", server_default="Невідомо", nullable=False
+    order_id = Column(
+        Integer, ForeignKey("production_orders.id", ondelete="SET NULL"), nullable=True
     )
+
+    battery_name = Column(String, default="Невідомо", server_default="Невідомо", nullable=False)
     # No value CHECK here, unlike shifts.status and tx_type. Today every writer
     # passes TaskType.value, but this column has years of history written by code
     # that did not, and I cannot see the plant's data. A constraint whose repair
@@ -250,7 +263,9 @@ class PrintLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
-    printed_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True) # 🔥 Who pressed the button
+    printed_by_id = Column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )  # 🔥 Who pressed the button
     role = Column(String)
     # get_today_prints sums this to work out where the label counter should start,
     # so a NULL or a negative here mis-numbers the next batch of labels.
@@ -266,6 +281,7 @@ class PrintLog(Base):
         Index("ix_print_logs_timestamp", "timestamp"),
         CheckConstraint("amount >= 0", name="ck_print_logs_amount"),
     )
+
 
 # ... the older models ...
 
@@ -293,8 +309,8 @@ QUANTITY = Numeric(18, 4)
 class Material(Base):
     __tablename__ = "materials"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False) # "18650 cells"
-    unit = Column(String, nullable=False) # "pcs", "metres", "kg"
+    name = Column(String, unique=True, index=True, nullable=False)  # "18650 cells"
+    unit = Column(String, nullable=False)  # "pcs", "metres", "kg"
     # NOT NULL is not cosmetic here: a NULL reached `material.current_stock -= delta`
     # as `None - Decimal`, a TypeError inside the request that closes a shift.
     current_stock = Column(QUANTITY, default=0, server_default="0", nullable=False)
@@ -307,6 +323,7 @@ class Material(Base):
         CheckConstraint("current_stock >= 0", name="ck_materials_stock_non_negative"),
     )
 
+
 # 🔥 ENTITY 2: movement history (receipts / issues)
 class MaterialTransaction(Base):
     __tablename__ = "material_transactions"
@@ -314,9 +331,13 @@ class MaterialTransaction(Base):
     # RESTRICT: warehouse movement history is a financial record. A material with
     # transactions against it must not be deleted quietly.
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="RESTRICT"))
-    amount = Column(QUANTITY, nullable=False) # Can be + (receipt) or - (issue/write-off)
-    tx_type = Column(String, nullable=False) # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
-    comment = Column(String, nullable=True) # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
+    amount = Column(QUANTITY, nullable=False)  # Can be + (receipt) or - (issue/write-off)
+    tx_type = Column(
+        String, nullable=False
+    )  # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
+    comment = Column(
+        String, nullable=True
+    )  # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
     # Which shift's output caused this movement. Set on AUTO_SPEND only; manual
     # receipts and issues have no shift and stay NULL.
     #
@@ -352,14 +373,19 @@ class MaterialTransaction(Base):
         ),
     )
 
+
 # 🔥 ENTITY 3: bills of material (how much goes into one battery)
 class BatterySpec(Base):
     __tablename__ = "battery_specs"
     id = Column(Integer, primary_key=True, index=True)
-    battery_name = Column(String, index=True, nullable=False) # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
+    battery_name = Column(
+        String, index=True, nullable=False
+    )  # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
     # CASCADE: a bill of material without its material is meaningless.
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"))
-    quantity_per_unit = Column(QUANTITY, nullable=False) # How much material one battery of this kind takes
+    quantity_per_unit = Column(
+        QUANTITY, nullable=False
+    )  # How much material one battery of this kind takes
 
     material = relationship("Material")
 
@@ -371,31 +397,29 @@ class BatterySpec(Base):
         # does not show up as an error anywhere. It silently doubles the material
         # charged against every shift that builds that battery, for as long as
         # the duplicate exists.
-        UniqueConstraint(
-            "battery_name", "material_id", name="uq_battery_specs_name_material"
-        ),
+        UniqueConstraint("battery_name", "material_id", name="uq_battery_specs_name_material"),
         # A negative quantity would mean building a battery *produces* material.
-        CheckConstraint(
-            "quantity_per_unit >= 0", name="ck_battery_specs_quantity_non_negative"
-        ),
+        CheckConstraint("quantity_per_unit >= 0", name="ck_battery_specs_quantity_non_negative"),
     )
+
 
 # 🔥 ENTITY 4: battery configuration (master data)
 class BatteryConfig(Base):
     __tablename__ = "battery_configs"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False) # e.g. PRO-6S3P-21700-EVE50E-01
-    norm = Column(Integer, nullable=False, default=1) # Target per shift
-    weight = Column(String, nullable=True) # Weight, if the labels need it
-    is_active = Column(Boolean, default=True) # If False, foremen do not see it
+    name = Column(String, unique=True, index=True, nullable=False)  # e.g. PRO-6S3P-21700-EVE50E-01
+    norm = Column(Integer, nullable=False, default=1)  # Target per shift
+    weight = Column(String, nullable=True)  # Weight, if the labels need it
+    is_active = Column(Boolean, default=True)  # If False, foremen do not see it
+
 
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):
     __tablename__ = "admin_action_logs"
     id = Column(Integer, primary_key=True, index=True)
-    admin_name = Column(String, nullable=False) # Who made the change
-    action_type = Column(String, nullable=False) # "Edit", "Delete"
-    description = Column(String, nullable=False) # What exactly was changed
+    admin_name = Column(String, nullable=False)  # Who made the change
+    action_type = Column(String, nullable=False)  # "Edit", "Delete"
+    description = Column(String, nullable=False)  # What exactly was changed
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (

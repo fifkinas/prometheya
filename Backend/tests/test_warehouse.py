@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Warehouse: the sign of an operation, and the ban on negative stock.
 
@@ -7,6 +6,7 @@ Warehouse: the sign of an operation, and the ban on negative stock.
 sent a minus sign even once -- so every issue from the warehouse topped it up
 instead. The sign is now decided by the server.
 """
+
 import uuid
 from decimal import Decimal
 

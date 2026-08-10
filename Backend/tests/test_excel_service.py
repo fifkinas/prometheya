@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Structural checks on the Excel generators.
 
@@ -8,12 +7,12 @@ language policy rules out entirely — everything a user sees is Ukrainian.
 The workbook is inspected as a zip (an .xlsx is one), so the test needs no
 reading engine beyond the standard library.
 """
+
 import io
 import re
 import zipfile
 
 import pandas as pd
-import pytest
 
 from services.excel_service import (
     _generate_excel_response,
@@ -40,10 +39,17 @@ def test_generic_export_sheet_is_named_in_ukrainian():
 
 
 def test_shift_report_sheets_are_named_in_ukrainian():
-    att = [{"Працівник": "Тест", "Спеціалізація": "Пайщик", "Явка": "Так",
-            "Відпрацьований час": "9 год"}]
-    logs = [{"Працівник": "Тест", "Замовлення": "PRO-6S3P",
-             "Тип роботи": "Пайка", "Кількість (шт)": 5}]
+    att = [
+        {
+            "Працівник": "Тест",
+            "Спеціалізація": "Пайщик",
+            "Явка": "Так",
+            "Відпрацьований час": "9 год",
+        }
+    ]
+    logs = [
+        {"Працівник": "Тест", "Замовлення": "PRO-6S3P", "Тип роботи": "Пайка", "Кількість (шт)": 5}
+    ]
 
     buffer = generate_shift_report_buffer(att, logs)
 
@@ -59,6 +65,6 @@ def test_no_russian_letters_anywhere_in_the_workbook_strings():
     with zipfile.ZipFile(buffer) as zf:
         for member in ("xl/workbook.xml", "xl/sharedStrings.xml"):
             if member in zf.namelist():
-                assert not RUSSIAN_ONLY_LETTERS.search(
-                    zf.read(member).decode("utf-8")
-                ), f"російські літери у {member}"
+                assert not RUSSIAN_ONLY_LETTERS.search(zf.read(member).decode("utf-8")), (
+                    f"російські літери у {member}"
+                )

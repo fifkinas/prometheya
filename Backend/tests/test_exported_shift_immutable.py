@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 An exported shift never goes back to "closed".
 
@@ -8,6 +7,7 @@ response was lost, and a supervisor pressing close on an already-exported shift.
 Either way the next boot's catch-up saw `closed` again and exported the date a
 second time — as a partial file under the same Drive filename as the full one.
 """
+
 from datetime import timedelta
 
 import pytest
@@ -38,8 +38,7 @@ async def test_offline_replay_does_not_demote_an_exported_shift(db, make_worker,
 
     await db.refresh(shift)
     assert shift.status == "exported", (
-        "повторний sync повернув зміну в 'closed' — наступний catch-up "
-        "вивантажив би дату вдруге"
+        "повторний sync повернув зміну в 'closed' — наступний catch-up вивантажив би дату вдруге"
     )
 
 

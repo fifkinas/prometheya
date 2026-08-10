@@ -1,12 +1,15 @@
 from fastapi import HTTPException
-from datetime import datetime, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from database.models import PrintLog, Worker
-from core.security import Permission, ROLE_PERMISSIONS
-from core.timeutils import days_ago_start, today_kyiv, to_kyiv
 
-async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, current_user: Worker) -> dict:
+from core.security import ROLE_PERMISSIONS, Permission
+from core.timeutils import days_ago_start, to_kyiv, today_kyiv
+from database.models import PrintLog, Worker
+
+
+async def get_worker_stats_data(
+    target_worker_code: str, db: AsyncSession, current_user: Worker
+) -> dict:
     if current_user.unique_code != target_worker_code:
         user_permissions = ROLE_PERMISSIONS.get(current_user.system_role, [])
         if Permission.VIEW_ALL_LOGS not in user_permissions:
@@ -24,8 +27,9 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
     today_date = today_kyiv()
 
     logs_res = await db.execute(
-        select(PrintLog.timestamp, PrintLog.amount)
-        .where(PrintLog.worker_id == target_worker.id, PrintLog.timestamp >= seven_days_ago)
+        select(PrintLog.timestamp, PrintLog.amount).where(
+            PrintLog.worker_id == target_worker.id, PrintLog.timestamp >= seven_days_ago
+        )
     )
     logs = logs_res.all()
 
@@ -36,7 +40,7 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
             daily_totals[d] = daily_totals.get(d, 0) + amount
 
     today_total = daily_totals.get(today_date, 0)
-    past_dates = sorted([d for d in daily_totals.keys() if d < today_date], reverse=True)
+    past_dates = sorted([d for d in daily_totals if d < today_date], reverse=True)
     last_active_total = daily_totals[past_dates[0]] if past_dates else None
 
     week_totals = list(daily_totals.values())
@@ -56,7 +60,9 @@ async def get_worker_stats_data(target_worker_code: str, db: AsyncSession, curre
 
     return {
         "today": today_total if today_total > 0 else "-",
-        "last_active": last_active_total if last_active_total is not None and last_active_total > 0 else "-",
+        "last_active": last_active_total
+        if last_active_total is not None and last_active_total > 0
+        else "-",
         "week_avg": week_avg,
-        "trends": {"vs_last_active": trend_yesterday, "vs_week_avg": trend_week}
+        "trends": {"vs_last_active": trend_yesterday, "vs_week_avg": trend_week},
     }

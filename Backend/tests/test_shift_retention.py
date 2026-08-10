@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 What the 03:00 cleanup is allowed to delete.
 
@@ -11,6 +10,7 @@ the catch-up. Backups are kept 30 days. So an unclosed shift left the backup
 rotation at day 30 and was deleted here at day 60, after which it existed
 nowhere -- silently, because the job also swallowed its own exception.
 """
+
 from datetime import timedelta
 
 import pytest
@@ -54,8 +54,9 @@ async def old_shift(db, make_worker, make_shift):
         shift = await make_shift(foreman, status=status)
         shift.date = today_kyiv() - timedelta(days=days_old)
         worker = await make_worker("worker")
-        db.add(Attendance(shift_id=shift.id, worker_id=worker.id,
-                          is_present=True, hours=9, minutes=0))
+        db.add(
+            Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0)
+        )
         await db.flush()
         return shift
 
@@ -63,7 +64,9 @@ async def old_shift(db, make_worker, make_shift):
 
 
 async def _exists(db, shift_id: int) -> bool:
-    return (await db.execute(select(Shift.id).where(Shift.id == shift_id))).scalar_one_or_none() is not None
+    return (
+        await db.execute(select(Shift.id).where(Shift.id == shift_id))
+    ).scalar_one_or_none() is not None
 
 
 async def test_an_exported_shift_past_the_cutoff_is_deleted(db, run_cleanup, old_shift):

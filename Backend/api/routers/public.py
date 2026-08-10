@@ -29,7 +29,11 @@ async def public_shifts_live(db: AsyncSession = Depends(get_db)):
     return {
         "status": "success",
         "data": [
-            {"foreman_name": r["foreman_name"], "status": r["status"], "submitted_at": r["submitted_at"]}
+            {
+                "foreman_name": r["foreman_name"],
+                "status": r["status"],
+                "submitted_at": r["submitted_at"],
+            }
             for r in rows
         ],
     }

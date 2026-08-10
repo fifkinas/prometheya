@@ -1,23 +1,33 @@
-import traceback
-import pandas as pd
-from datetime import datetime, date, timedelta
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
+
+import pandas as pd
 from fastapi import HTTPException
+from sqlalchemy import delete, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func, delete, or_
-from sqlalchemy.exc import IntegrityError
 
-from database.models import Worker, PrintLog, Shift, Attendance, WorkLog, ProductionOrder, AdminActionLog
+from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
+from core.timesheet import consolidate_attendance
+from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    Attendance,
+    PrintLog,
+    ProductionOrder,
+    Shift,
+    Worker,
+    WorkLog,
+)
+
 # Shared with the QR registration path: the same Postgres advisory lock, so two
 # people being registered at the same time can never get the same number.
 from services.auth_service import get_next_worker_code_async
-from core.timeutils import start_of_day_kyiv, as_aware, EPOCH, today_kyiv
-from core.timesheet import consolidate_attendance
-from core.logger import logger
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
 
 async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     """
@@ -30,7 +40,9 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
 
     res = await db.execute(
         select(Worker.full_name, func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"))
-        .outerjoin(PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start))
+        .outerjoin(
+            PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
+        )
         .where(Worker.is_hidden.isnot(True))
         .group_by(Worker.id, Worker.full_name)
     )
@@ -48,7 +60,7 @@ async def get_leaderboard_data(db: AsyncSession):
         today_start = start_of_day_kyiv()
 
         logs_res = await db.execute(
-            select(PrintLog.worker_id, func.sum(PrintLog.amount).label('total'))
+            select(PrintLog.worker_id, func.sum(PrintLog.amount).label("total"))
             .where(PrintLog.timestamp >= today_start)
             .group_by(PrintLog.worker_id)
         )
@@ -57,12 +69,19 @@ async def get_leaderboard_data(db: AsyncSession):
 
         leaderboard = [
             {
-                "id": w.id, "unique_code": w.unique_code, "full_name": w.full_name,
-                "specialization": w.specialization if w.specialization else "", "system_role": w.system_role,
-                "is_hidden": getattr(w, "is_hidden", False), "hourly_rate": getattr(w, "hourly_rate", 0),
-                "rate_solder": getattr(w, "rate_solder", 0), "rate_weld": getattr(w, "rate_weld", 0),
-                "rate_assemble": getattr(w, "rate_assemble", 0), "today_total": logs_dict.get(w.id, 0)
-            } for w in workers
+                "id": w.id,
+                "unique_code": w.unique_code,
+                "full_name": w.full_name,
+                "specialization": w.specialization if w.specialization else "",
+                "system_role": w.system_role,
+                "is_hidden": getattr(w, "is_hidden", False),
+                "hourly_rate": getattr(w, "hourly_rate", 0),
+                "rate_solder": getattr(w, "rate_solder", 0),
+                "rate_weld": getattr(w, "rate_weld", 0),
+                "rate_assemble": getattr(w, "rate_assemble", 0),
+                "today_total": logs_dict.get(w.id, 0),
+            }
+            for w in workers
         ]
         leaderboard.sort(key=lambda x: x["full_name"])
         return leaderboard
@@ -72,8 +91,16 @@ async def get_leaderboard_data(db: AsyncSession):
         logger.error(f"[РЕЙТИНГ] Помилка формування лідерборда: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")
 
+
 # Role levels: you may only edit someone STRICTLY below you.
-ROLE_RANK = {"worker": 0, "hr": 1, "sub_admin": 2, "shift_supervisor": 3, "director": 4, "super_admin": 5}
+ROLE_RANK = {
+    "worker": 0,
+    "hr": 1,
+    "sub_admin": 2,
+    "shift_supervisor": 3,
+    "director": 4,
+    "super_admin": 5,
+}
 
 
 def _assert_can_manage(actor: Worker, target: Worker) -> None:
@@ -98,9 +125,20 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
 # privilege ladder, since specialization == 'shift_supervisor' is treated as
 # management elsewhere (director_service).
 ASSIGNABLE_SPECIALIZATIONS = (
-    "solderer", "welder", "assembler", "packer", "preparator", "feeder",
-    "handyman", "trainee", "student", "senior_solderer", "senior_welder",
-    "group_leader", "industrial_engineer", "product_engineer",
+    "solderer",
+    "welder",
+    "assembler",
+    "packer",
+    "preparator",
+    "feeder",
+    "handyman",
+    "trainee",
+    "student",
+    "senior_solderer",
+    "senior_welder",
+    "group_leader",
+    "industrial_engineer",
+    "product_engineer",
 )
 
 
@@ -166,12 +204,14 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         is_hidden=False,
     )
     db.add(worker)
-    db.add(AdminActionLog(
-        admin_name=current_user.full_name,
-        action_type="Реєстрація",
-        description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-                    f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}",
-    ))
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Реєстрація",
+            description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
+            f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}",
+        )
+    )
 
     try:
         await db.commit()
@@ -192,7 +232,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
 async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker: raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
     _assert_can_manage(current_user, worker)
 
@@ -207,7 +248,8 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
     if current_user.system_role == "super_admin":
         if data.unique_code and data.unique_code != worker.unique_code:
             c_res = await db.execute(select(Worker).where(Worker.unique_code == data.unique_code))
-            if c_res.scalar_one_or_none(): raise HTTPException(status_code=400, detail=f"ID {data.unique_code} вже зайнятий!")
+            if c_res.scalar_one_or_none():
+                raise HTTPException(status_code=400, detail=f"ID {data.unique_code} вже зайнятий!")
             changes.append(f"ID-код з '{worker.unique_code}' на '{data.unique_code}'")
             worker.unique_code = data.unique_code
 
@@ -223,18 +265,32 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         worker.is_hidden = data.is_hidden
 
     if changes:
-        db.add(AdminActionLog(admin_name=current_user.full_name, action_type="Профіль", description=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes)))
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Профіль",
+                description=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes),
+            )
+        )
     await db.commit()
+
 
 async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
-    if not worker: raise HTTPException(status_code=404, detail="Співробітника не знайдено")
-    if worker.id == current_user.id: raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    if worker.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
     _assert_can_manage(current_user, worker)
 
-    if worker.system_role in ["super_admin", "director", "shift_supervisor", "sub_admin", "hr"] and current_user.system_role != "super_admin":
-        raise HTTPException(status_code=403, detail="Відмова: Бригадирам заборонено видаляти керівництво!")
+    if (
+        worker.system_role in ["super_admin", "director", "shift_supervisor", "sub_admin", "hr"]
+        and current_user.system_role != "super_admin"
+    ):
+        raise HTTPException(
+            status_code=403, detail="Відмова: Бригадирам заборонено видаляти керівництво!"
+        )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
 
@@ -248,6 +304,7 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
+
 
 # How many log rows are returned at once. print_logs is the fastest-growing table
 # (a row per printed label), and it used to be read IN FULL, with no date filter
@@ -274,11 +331,13 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
     period_start = start_of_day_kyiv(start_date)
     period_end = start_of_day_kyiv(end_date + timedelta(days=1))
 
-    total = (await db.execute(
-        select(func.count()).select_from(PrintLog).where(
-            PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(PrintLog)
+            .where(PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end)
         )
-    )).scalar_one()
+    ).scalar_one()
 
     if total > MAX_EXPORT_ROWS:
         raise HTTPException(
@@ -286,7 +345,7 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
             detail=(
                 f"За вибраний період {total:,} записів — це забагато для одного файлу. "
                 f"Звузьте діапазон дат (ліміт — {MAX_EXPORT_ROWS:,})."
-            ).replace(",", " ")
+            ).replace(",", " "),
         )
 
     res = await db.execute(
@@ -299,23 +358,42 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
     for log, worker in res.all():
         local_time = ""
         if log.timestamp:
-            dt = log.timestamp.replace(tzinfo=ZoneInfo("UTC")) if not log.timestamp.tzinfo else log.timestamp
+            dt = (
+                log.timestamp.replace(tzinfo=ZoneInfo("UTC"))
+                if not log.timestamp.tzinfo
+                else log.timestamp
+            )
             local_time = dt.astimezone(KYIV_TZ).strftime("%Y-%m-%d %H:%M:%S")
-        data.append({
-            "ID Операції": log.id, "Код співробітника": worker.unique_code if worker else "???",
-            "Співробітник": worker.full_name if worker else "Видалений/Невідомий",
-            "Час": local_time, "Роль": ROLE_TRANSLATIONS.get(log.role, log.role), "Кількість етикеток": log.amount
-        })
+        data.append(
+            {
+                "ID Операції": log.id,
+                "Код співробітника": worker.unique_code if worker else "???",
+                "Співробітник": worker.full_name if worker else "Видалений/Невідомий",
+                "Час": local_time,
+                "Роль": ROLE_TRANSLATIONS.get(log.role, log.role),
+                "Кількість етикеток": log.amount,
+            }
+        )
     return pd.DataFrame(data)
+
 
 async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
     res = await db.execute(select(Worker))
-    data = [{
-        "Унікальний код": w.unique_code, "ПІБ": w.full_name, "Email": w.email, "Телефон": w.phone,
-        "Роль в системі": ROLE_TRANSLATIONS.get(w.system_role, w.system_role),
-        "Спеціалізація": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "-"
-    } for w in res.scalars().all()]
+    data = [
+        {
+            "Унікальний код": w.unique_code,
+            "ПІБ": w.full_name,
+            "Email": w.email,
+            "Телефон": w.phone,
+            "Роль в системі": ROLE_TRANSLATIONS.get(w.system_role, w.system_role),
+            "Спеціалізація": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
+            if w.specialization
+            else "-",
+        }
+        for w in res.scalars().all()
+    ]
     return pd.DataFrame(data)
+
 
 async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     """
@@ -343,24 +421,34 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     )
     rows = res.all()
     if not rows:
-        return pd.DataFrame(columns=['Співробітник', 'Роль', 'Всього надруковано (шт)'])
+        return pd.DataFrame(columns=["Співробітник", "Роль", "Всього надруковано (шт)"])
 
-    return pd.DataFrame([
-        {
-            'Співробітник': full_name or "Видалений/Невідомий",
-            'Роль': ROLE_TRANSLATIONS.get(role, role),
-            'Всього надруковано (шт)': int(amount or 0),
-        }
-        for full_name, role, amount in rows
-    ])
+    return pd.DataFrame(
+        [
+            {
+                "Співробітник": full_name or "Видалений/Невідомий",
+                "Роль": ROLE_TRANSLATIONS.get(role, role),
+                "Всього надруковано (шт)": int(amount or 0),
+            }
+            for full_name, role, amount in rows
+        ]
+    )
+
 
 async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
-    s_res = await db.execute(select(Shift).where(Shift.date == target_date, Shift.status.in_(['closed', 'exported'])))
+    s_res = await db.execute(
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
+    )
     shifts = s_res.scalars().all()
-    if not shifts: raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
+    if not shifts:
+        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
 
     shift_ids = [s.id for s in shifts]
-    a_res = await db.execute(select(Attendance, Worker).join(Worker, Attendance.worker_id == Worker.id).where(Attendance.shift_id.in_(shift_ids)))
+    a_res = await db.execute(
+        select(Attendance, Worker)
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids))
+    )
     attendances = a_res.all()
     # as_aware/EPOCH instead of datetime.min: a naive bound next to a timestamptz
     # crashed sorted() with a TypeError as soon as one shift had no submitted_at.
@@ -369,11 +457,20 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
     worker_attendances = {}
     for att, worker in attendances:
         if worker.id not in worker_attendances:
-            worker_attendances[worker.id] = {"Працівник": worker.full_name, "Спеціалізація": worker.specialization or worker.system_role, "records": []}
-        worker_attendances[worker.id]["records"].append({
-            "is_present": att.is_present, "hours": att.hours, "minutes": getattr(att, "minutes", 0),
-            "absence_reason": getattr(att, "absence_reason", None), "submitted_at": shift_time_map.get(att.shift_id, EPOCH)
-        })
+            worker_attendances[worker.id] = {
+                "Працівник": worker.full_name,
+                "Спеціалізація": worker.specialization or worker.system_role,
+                "records": [],
+            }
+        worker_attendances[worker.id]["records"].append(
+            {
+                "is_present": att.is_present,
+                "hours": att.hours,
+                "minutes": getattr(att, "minutes", 0),
+                "absence_reason": getattr(att, "absence_reason", None),
+                "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
+            }
+        )
 
     # core.timesheet, not a local copy: this export and the automated 17:40 one are
     # the same day's payroll figures in two documents, and they each used to
@@ -399,23 +496,49 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
     )
     consolidated_logs = {}
     for log, worker, order in w_res.all():
-        label = order.order_number if order else (getattr(log, "battery_name", None) or "Без замовлення")
+        label = (
+            order.order_number
+            if order
+            else (getattr(log, "battery_name", None) or "Без замовлення")
+        )
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         worker_key = worker.id if worker else f"deleted:{log.worker_id}"
         worker_name = worker.full_name if worker else "Видалений працівник"
         key = (worker_key, label, task_name)
         if key not in consolidated_logs:
-            consolidated_logs[key] = {"Працівник": worker_name, "Замовлення": label, "Тип роботи": task_name, "Кількість (шт)": log.amount}
+            consolidated_logs[key] = {
+                "Працівник": worker_name,
+                "Замовлення": label,
+                "Тип роботи": task_name,
+                "Кількість (шт)": log.amount,
+            }
         else:
             consolidated_logs[key]["Кількість (шт)"] += log.amount
 
     att_data = []
-    reason_map = {'sick': 'Лікарняний', 'vacation': 'Відпустка', 'personal': 'Відгул', 'truancy': 'Прогул'}
+    reason_map = {
+        "sick": "Лікарняний",
+        "vacation": "Відпустка",
+        "personal": "Відгул",
+        "truancy": "Прогул",
+    }
     for wid, data in consolidated_att.items():
-        att_data.append({
-            "Працівник": data["Працівник"], "Спеціалізація": ROLE_TRANSLATIONS.get(data["Спеціалізація"], data["Спеціалізація"]),
-            "Явка": "Так" if data["is_present"] else reason_map.get(data["absence_reason"], "Прогул"),
-            "Відпрацьовані години": (f"{data['hours']} год" + (f" {data['minutes']} хв" if data['minutes'] > 0 else "")) if data["is_present"] else "-",
-        })
+        att_data.append(
+            {
+                "Працівник": data["Працівник"],
+                "Спеціалізація": ROLE_TRANSLATIONS.get(
+                    data["Спеціалізація"], data["Спеціалізація"]
+                ),
+                "Явка": "Так"
+                if data["is_present"]
+                else reason_map.get(data["absence_reason"], "Прогул"),
+                "Відпрацьовані години": (
+                    f"{data['hours']} год"
+                    + (f" {data['minutes']} хв" if data["minutes"] > 0 else "")
+                )
+                if data["is_present"]
+                else "-",
+            }
+        )
 
     return att_data, list(consolidated_logs.values())

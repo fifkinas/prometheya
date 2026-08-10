@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The nightly backup, and the properties that made it unrestorable.
 
@@ -14,6 +13,7 @@ needs a real Postgres and the client tools, so it lives in
 asserted without them, and it is the part most likely to be undone by accident:
 the flags.
 """
+
 import pytest
 
 from services import scheduler_service as sched

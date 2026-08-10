@@ -1,12 +1,14 @@
-import os
 import html
-from gtts import gTTS
+import os
+
 import httpx
+from gtts import gTTS
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Worker
 from core.logger import logger
+from database.models import Worker
+
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
 def play_factory_announcement(text: str):
@@ -26,7 +28,7 @@ def play_factory_announcement(text: str):
             logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
         # 3. Synthesise the voice
-        tts = gTTS(text=text, lang='uk')
+        tts = gTTS(text=text, lang="uk")
         speech_path = os.path.join(base_dir, "public", "sounds", "announcement.mp3")
         os.makedirs(os.path.dirname(speech_path), exist_ok=True)
         tts.save(speech_path)
@@ -42,7 +44,7 @@ def play_factory_announcement(text: str):
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
-        raise Exception(str(e)) # 🔥 Re-raise the error!
+        raise Exception(str(e))  # 🔥 Re-raise the error!
     finally:
         os.system("amixer -D pulse sset Master 100% > /dev/null 2>&1")
 
@@ -57,7 +59,7 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
         select(Worker).where(
             Worker.system_role.in_(["sub_admin", "shift_supervisor", "super_admin"]),
             Worker.tg_chat_id.isnot(None),
-            Worker.is_hidden.isnot(True)  # Equally, do not spam anyone in stealth mode
+            Worker.is_hidden.isnot(True),  # Equally, do not spam anyone in stealth mode
         )
     )
     foremen = res.scalars().all()
@@ -72,6 +74,9 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     async with httpx.AsyncClient(timeout=10.0) as client:
         for foreman in foremen:
             try:
-                await client.post(tg_api_url, json={"chat_id": foreman.tg_chat_id, "text": message, "parse_mode": "HTML"})
+                await client.post(
+                    tg_api_url,
+                    json={"chat_id": foreman.tg_chat_id, "text": message, "parse_mode": "HTML"},
+                )
             except Exception as e:
                 logger.error(f"[TG BROADCAST] Помилка: {e}")

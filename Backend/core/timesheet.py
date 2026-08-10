@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Consolidating a day's timesheets into one record per worker.
 
@@ -29,10 +28,11 @@ said absent, the minimum is taken over the *present* records only. Otherwise the
 absent record's zero hours would win and a worker who was there all day would be
 paid nothing -- with the timesheet still showing them present.
 """
-from typing import Any, Optional
+
+from typing import Any
 
 
-def consolidate_attendance(records: list[dict]) -> Optional[dict]:
+def consolidate_attendance(records: list[dict]) -> dict | None:
     """
     One worker's records for a day -> the record that is paid.
 

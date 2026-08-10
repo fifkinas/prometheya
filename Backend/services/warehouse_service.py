@@ -1,18 +1,21 @@
 from decimal import Decimal
 
-from fastapi import HTTPException, BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from database.models import Material, MaterialTransaction, BatterySpec, Worker
-from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
+
+from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
+from database.models import BatterySpec, Material, MaterialTransaction, Worker
 from services.telegram_service import send_warehouse_confirmation
+
 
 async def get_all_materials(db: AsyncSession):
     res = await db.execute(select(Material))
     return res.scalars().all()
+
 
 async def create_new_material(db: AsyncSession, data: MaterialCreate):
     res = await db.execute(select(Material).where(Material.name == data.name))
@@ -31,7 +34,10 @@ async def create_new_material(db: AsyncSession, data: MaterialCreate):
     await db.refresh(new_mat)
     return new_mat
 
-async def process_transaction(db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks) -> Decimal:
+
+async def process_transaction(
+    db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks
+) -> Decimal:
     """
     Records one warehouse movement and returns the resulting stock.
 
@@ -80,19 +86,16 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
         # been written and the transaction is healthy, so there is nothing to
         # roll back; re-read instead, and quote the stock as it actually stands
         # rather than the value this request happened to see first.
-        current = (await db.execute(
-            select(Material.current_stock).where(Material.id == data.material_id)
-        )).scalar_one_or_none() or Decimal(0)
+        current = (
+            await db.execute(select(Material.current_stock).where(Material.id == data.material_id))
+        ).scalar_one_or_none() or Decimal(0)
         raise HTTPException(
             status_code=409,
-            detail=f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}"
+            detail=f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}",
         )
 
     tx = MaterialTransaction(
-        material_id=data.material_id,
-        amount=delta,
-        tx_type=data.tx_type,
-        comment=data.comment
+        material_id=data.material_id, amount=delta, tx_type=data.tx_type, comment=data.comment
     )
     db.add(tx)
     try:
@@ -102,15 +105,22 @@ async def process_transaction(db: AsyncSession, data: MaterialTxCreate, backgrou
         await db.rollback()
         raise
 
-    if data.tx_type == 'OUT' and data.target_foreman_id:
+    if data.tx_type == "OUT" and data.target_foreman_id:
         f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))
         foreman = f_res.scalar_one_or_none()
         if foreman and foreman.tg_chat_id:
-            background_tasks.add_task(send_warehouse_confirmation, foreman.tg_chat_id, tx.id, material_name, abs(data.amount))
+            background_tasks.add_task(
+                send_warehouse_confirmation,
+                foreman.tg_chat_id,
+                tx.id,
+                material_name,
+                abs(data.amount),
+            )
 
     # From RETURNING, not from the ORM object: `mat` was loaded before the UPDATE
     # and its current_stock is one version behind whatever the database now holds.
     return new_stock
+
 
 async def get_all_specs(db: AsyncSession) -> list[dict]:
     # One join instead of a separate query per material for each bill of material:
@@ -131,6 +141,7 @@ async def get_all_specs(db: AsyncSession) -> list[dict]:
         }
         for spec, mat in res.all()
     ]
+
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
     """
@@ -153,6 +164,7 @@ async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
         )
     )
     await db.commit()
+
 
 async def update_material_info(db: AsyncSession, material_id: int, data):
     res = await db.execute(select(Material).where(Material.id == material_id))

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Outbound Telegram: retries, and the one file the plant cannot afford to lose.
 
@@ -8,6 +7,7 @@ scheduler_service had its own single-attempt POST, so the messages nobody is
 waiting at a screen for, including the evening export sent as a file when Google
 Drive is unreachable, were the ones with no second chance.
 """
+
 import httpx
 import pytest
 
@@ -36,9 +36,9 @@ class FakeTransport:
         return False
 
     async def post(self, url, **kwargs):
-        request = httpx.Request("POST", url, **{
-            k: v for k, v in kwargs.items() if k in ("json", "data")
-        })
+        request = httpx.Request(
+            "POST", url, **{k: v for k, v in kwargs.items() if k in ("json", "data")}
+        )
         self.requests.append(request)
         status = self.statuses.pop(0) if self.statuses else 200
         return httpx.Response(status, request=request)
@@ -108,6 +108,7 @@ async def test_a_client_error_is_not_retried(telegram, monkeypatch):
     A 400 means the request is wrong, and a 403 means the bot is blocked. Sending
     it again three times just delays the failure and hammers the API.
     """
+
     async def ignore_error(*_args, **_kwargs):
         return None
 
