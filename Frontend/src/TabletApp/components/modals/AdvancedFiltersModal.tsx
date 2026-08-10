@@ -9,7 +9,13 @@ interface AdvancedFiltersModalProps {
     toggleFilter: (spec: string) => void;
 }
 
-export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, activeFilters, toggleFilter }: AdvancedFiltersModalProps) {
+export default function AdvancedFiltersModal({
+    isOpen,
+    onClose,
+    availableSpecs,
+    activeFilters,
+    toggleFilter,
+}: AdvancedFiltersModalProps) {
     return (
         <Modal
             isOpen={isOpen}
@@ -18,7 +24,12 @@ export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, 
             size="md"
             className="max-w-[460px]"
             footer={
-                <Button variant="secondary" size="lg" onClick={onClose} className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong">
+                <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={onClose}
+                    className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong"
+                >
                     ГОТОВО
                 </Button>
             }

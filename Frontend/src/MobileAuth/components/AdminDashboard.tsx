@@ -49,7 +49,12 @@ type Draft = Partial<Record<EditableField, string | number>>;
  */
 const estimateCardHeight = (isSuperAdmin: boolean) => (isSuperAdmin ? 420 : 220);
 
-export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
+export function AdminDashboard({
+    workerName,
+    workerNumber,
+    role,
+    onPrintClick,
+}: AdminDashboardProps) {
     const { clearAuth } = useAuthStore();
     const toast = useToast();
     const confirm = useConfirm();
@@ -167,8 +172,12 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">
             {/* Header */}
             <div className="text-center mb-10">
-                <p className="text-sm text-ink-muted font-black uppercase tracking-widest mb-3">Панель керування</p>
-                <h1 className="text-4xl font-black text-ink uppercase mb-4 leading-tight">{workerName}</h1>
+                <p className="text-sm text-ink-muted font-black uppercase tracking-widest mb-3">
+                    Панель керування
+                </p>
+                <h1 className="text-4xl font-black text-ink uppercase mb-4 leading-tight">
+                    {workerName}
+                </h1>
                 <div className="inline-flex items-center bg-surface border-2 border-line-strong px-5 py-2.5 rounded-full">
                     <span className="text-danger font-black text-sm tracking-widest uppercase">
                         {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
@@ -199,7 +208,10 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     // Only the cards near the viewport exist in the DOM. The whole
                     // roster used to render at once — with four number inputs per
                     // person for a super admin, that is thousands of nodes on a phone.
-                    <div ref={listRef} style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+                    <div
+                        ref={listRef}
+                        style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
+                    >
                         {virtualRows.map((virtualRow) => {
                             const w = filtered[virtualRow.index];
                             return (
@@ -208,7 +220,9 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                     data-index={virtualRow.index}
                                     ref={virtualizer.measureElement}
                                     className="absolute left-0 top-0 w-full pb-5"
-                                    style={{ transform: `translateY(${virtualRow.start - listOffset}px)` }}
+                                    style={{
+                                        transform: `translateY(${virtualRow.start - listOffset}px)`,
+                                    }}
                                 >
                                     <div className="bg-surface p-6 rounded-[24px] border border-line-strong flex flex-col gap-5 shadow-lg w-full">
                                         <div className="flex flex-col gap-1.5">
@@ -218,7 +232,12 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                             <div className="text-ink-muted text-sm font-bold flex items-center gap-2">
                                                 <span>ID: {w.unique_code}</span>
                                                 <span className="text-ink-subtle">|</span>
-                                                <span>Друк: <span className="text-accent-text">{w.today_total} шт.</span></span>
+                                                <span>
+                                                    Друк:{' '}
+                                                    <span className="text-accent-text">
+                                                        {w.today_total} шт.
+                                                    </span>
+                                                </span>
                                             </div>
                                         </div>
 
@@ -227,14 +246,26 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                                 aria-label={`Посада: ${w.full_name}`}
                                                 value={String(valueOf(w, 'specialization') || '')}
                                                 onChange={(e) => {
-                                                    setDraft(w.id, 'specialization', e.target.value);
+                                                    setDraft(
+                                                        w.id,
+                                                        'specialization',
+                                                        e.target.value,
+                                                    );
                                                     saveMutation.mutate({ worker: w });
                                                 }}
                                                 options={SPECIALIZATIONS}
-                                                className={valueOf(w, 'specialization') ? 'text-success' : ''}
+                                                className={
+                                                    valueOf(w, 'specialization')
+                                                        ? 'text-success'
+                                                        : ''
+                                                }
                                             />
 
-                                            <Button size="md" className="shrink-0" onClick={() => onPrintClick(w.unique_code)}>
+                                            <Button
+                                                size="md"
+                                                className="shrink-0"
+                                                onClick={() => onPrintClick(w.unique_code)}
+                                            >
                                                 🖨️ Друк
                                             </Button>
                                         </div>
@@ -253,9 +284,18 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                                                             inputSize="sm"
                                                             type="number"
                                                             value={valueOf(w, item.field)}
-                                                            onChange={(e) => setDraft(w.id, item.field, e.target.value)}
+                                                            onChange={(e) =>
+                                                                setDraft(
+                                                                    w.id,
+                                                                    item.field,
+                                                                    e.target.value,
+                                                                )
+                                                            }
                                                             onBlur={() => {
-                                                                if (drafts[w.id]) saveMutation.mutate({ worker: w });
+                                                                if (drafts[w.id])
+                                                                    saveMutation.mutate({
+                                                                        worker: w,
+                                                                    });
                                                             }}
                                                         />
                                                     ))}
@@ -303,7 +343,11 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
 
             {/* Footer Buttons */}
             <div className="flex flex-col items-center w-full gap-4 pt-4 pb-2 mt-auto">
-                <Button variant="outline" className="border-line-strong text-accent-text hover:border-accent" onClick={() => onPrintClick()}>
+                <Button
+                    variant="outline"
+                    className="border-line-strong text-accent-text hover:border-accent"
+                    onClick={() => onPrintClick()}
+                >
                     🖨️ Друкувати для себе
                 </Button>
 

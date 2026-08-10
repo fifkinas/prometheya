@@ -22,10 +22,10 @@ export const useAuthStore = create<AuthState>()(
 
             clearAuth: () => {
                 set({ workerCode: null, workerName: null, role: null, hasTg: false });
-            }
+            },
         }),
         {
             name: 'auth-storage', // The key the data is stored under in the browser
-        }
-    )
+        },
+    ),
 );

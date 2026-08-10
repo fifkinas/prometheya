@@ -68,9 +68,8 @@ export default function RegisterWorkerPanel() {
         e.preventDefault();
         const name = fullName.trim();
 
-        const nameProblem = name.split(/\s+/).filter(Boolean).length < 2
-            ? 'Вкажіть прізвище та ім’я'
-            : null;
+        const nameProblem =
+            name.split(/\s+/).filter(Boolean).length < 2 ? 'Вкажіть прізвище та ім’я' : null;
         const specProblem = specialization ? null : 'Оберіть посаду';
 
         setNameError(nameProblem);
@@ -153,8 +152,8 @@ export default function RegisterWorkerPanel() {
                 </form>
 
                 <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
-                    Контакти потрібні лише для входу з власного телефона — їх можна
-                    заповнити пізніше.
+                    Контакти потрібні лише для входу з власного телефона — їх можна заповнити
+                    пізніше.
                 </p>
             </Card>
 

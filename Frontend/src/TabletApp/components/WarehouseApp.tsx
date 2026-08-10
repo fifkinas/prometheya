@@ -13,9 +13,13 @@ export default function WarehouseApp() {
     const { workerCode } = useAuthStore(); // Kept for `enabled` in useQuery
 
     const {
-        searchQuery, setSearchQuery,
-        isModalOpen, selectedMaterialId, transactionType,
-        openTransactionModal, closeModal
+        searchQuery,
+        setSearchQuery,
+        isModalOpen,
+        selectedMaterialId,
+        transactionType,
+        openTransactionModal,
+        closeModal,
     } = useWarehouseStore();
 
     const [amount, setAmount] = useState<string>('');
@@ -25,7 +29,7 @@ export default function WarehouseApp() {
     const { data: materials, isLoading: isMaterialsLoading } = useQuery<Material[]>({
         queryKey: directorKeys.materials(),
         queryFn: () => directorApi.getMaterials(),
-        enabled: !!workerCode
+        enabled: !!workerCode,
     });
 
     // Same hook the director's warehouse tab uses — see staffQueries.
@@ -56,26 +60,32 @@ export default function WarehouseApp() {
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
             handleCloseModal();
-        }
+        },
     });
 
-    const filteredMaterials = materials?.filter(m =>
-        m.name.toLowerCase().includes(searchQuery.toLowerCase())
+    const filteredMaterials = materials?.filter((m) =>
+        m.name.toLowerCase().includes(searchQuery.toLowerCase()),
     );
 
     // The store holds only an id and a name, while the shared form needs the material
     // itself (it has more to show than the name -- units of measure, for instance).
-    const selectedMaterial = materials?.find(m => m.id === selectedMaterialId) ?? null;
+    const selectedMaterial = materials?.find((m) => m.id === selectedMaterialId) ?? null;
 
     if (isMaterialsLoading) {
-        return <div className="min-h-screen bg-canvas flex justify-center items-center"><div className="text-6xl animate-spin text-ink">⏳</div></div>;
+        return (
+            <div className="min-h-screen bg-canvas flex justify-center items-center">
+                <div className="text-6xl animate-spin text-ink">⏳</div>
+            </div>
+        );
     }
 
     return (
         <div className="w-full min-h-screen bg-canvas text-ink p-5 md:p-8 font-sans box-border overflow-x-hidden">
             <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 pb-4 border-b border-surface-hover gap-4">
                 <div className="flex flex-col">
-                    <h1 className="text-2xl font-black text-accent-text uppercase m-0">СКЛАД 2.0</h1>
+                    <h1 className="text-2xl font-black text-accent-text uppercase m-0">
+                        СКЛАД 2.0
+                    </h1>
                     <span className="text-ink-muted text-sm font-bold uppercase mt-1">
                         Управління залишками та транзакціями
                     </span>
@@ -93,10 +103,15 @@ export default function WarehouseApp() {
                 {filteredMaterials?.map((mat) => {
                     const isOut = mat.current_stock <= 0;
                     return (
-                        <div key={mat.id} className={`flex flex-col gap-4 p-6 rounded-2xl border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}>
+                        <div
+                            key={mat.id}
+                            className={`flex flex-col gap-4 p-6 rounded-2xl border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
+                        >
                             <h3 className="m-0 text-lg text-ink font-black">{mat.name}</h3>
                             <div className="flex items-baseline gap-2">
-                                <span className={`text-5xl font-black ${isOut ? 'text-danger' : 'text-ink'}`}>
+                                <span
+                                    className={`text-5xl font-black ${isOut ? 'text-danger' : 'text-ink'}`}
+                                >
                                     {mat.current_stock.toFixed(1)}
                                 </span>
                                 <span className="text-ink-muted font-bold text-lg">{mat.unit}</span>

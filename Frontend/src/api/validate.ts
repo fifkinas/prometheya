@@ -24,11 +24,7 @@ import { z } from 'zod';
  * The schemas still pay for themselves at build time: `z.infer` is what
  * replaced `any[]` in the dashboard types.
  */
-export function validate<S extends z.ZodType>(
-    schema: S,
-    data: unknown,
-    label: string,
-): z.infer<S> {
+export function validate<S extends z.ZodType>(schema: S, data: unknown, label: string): z.infer<S> {
     const result = schema.safeParse(data);
 
     if (result.success) return result.data;
@@ -65,7 +61,9 @@ export function validateList<S extends z.ZodType>(
 ): z.infer<S>[] {
     if (!Array.isArray(data)) {
         console.error(`[API contract] ${label} expected a list, got:`, data);
-        Sentry.captureMessage(`API contract mismatch: ${label} is not a list`, { level: 'warning' });
+        Sentry.captureMessage(`API contract mismatch: ${label} is not a list`, {
+            level: 'warning',
+        });
         return [];
     }
 

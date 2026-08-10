@@ -5,8 +5,29 @@ import { foremanKeys } from '@/api/queryKeys';
 
 export const useUpdateAttendanceMutation = () => {
     return useMutation({
-        mutationFn: ({ shiftId, workerId, isPresent, hours, minutes, absenceReason }: { shiftId: number, workerId: number, isPresent: boolean, hours: number | string, minutes: number, absenceReason?: string | null }) =>
-            foremanApi.updateAttendance(shiftId, workerId, isPresent, hours, minutes, absenceReason)
+        mutationFn: ({
+            shiftId,
+            workerId,
+            isPresent,
+            hours,
+            minutes,
+            absenceReason,
+        }: {
+            shiftId: number;
+            workerId: number;
+            isPresent: boolean;
+            hours: number | string;
+            minutes: number;
+            absenceReason?: string | null;
+        }) =>
+            foremanApi.updateAttendance(
+                shiftId,
+                workerId,
+                isPresent,
+                hours,
+                minutes,
+                absenceReason,
+            ),
     });
 };
 
@@ -25,7 +46,7 @@ export const useAddWorkLogMutation = () => {
         }) => foremanApi.addWorkLog(params),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+        },
     });
 };
 
@@ -35,7 +56,7 @@ export const useDeleteWorkLogMutation = () => {
         mutationFn: (logId: number) => foremanApi.deleteWorkLog(logId),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+        },
     });
 };
 
@@ -47,7 +68,7 @@ export const useSyncShiftMutation = () => {
         onSuccess: () => {
             // On a successful close, refresh the shift status in the UI automatically
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+        },
     });
 };
 
@@ -59,6 +80,6 @@ export const useDeleteWorkerMutation = () => {
         onSuccess: () => {
             // Refresh the worker list automatically
             void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-        }
+        },
     });
 };

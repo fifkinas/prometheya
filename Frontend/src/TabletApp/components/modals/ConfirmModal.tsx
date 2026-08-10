@@ -12,7 +12,11 @@ interface ConfirmModalProps {
     executeCloseShift: () => void;
 }
 
-export default function ConfirmModal({ modalConfig, setModalConfig, executeCloseShift }: ConfirmModalProps) {
+export default function ConfirmModal({
+    modalConfig,
+    setModalConfig,
+    executeCloseShift,
+}: ConfirmModalProps) {
     const isOverwrite = modalConfig.type === 'overwrite';
     const colorClass = isOverwrite ? 'text-danger' : 'text-info';
     const bgClass = isOverwrite ? 'bg-danger' : 'bg-info';
@@ -27,11 +31,16 @@ export default function ConfirmModal({ modalConfig, setModalConfig, executeClose
             className={`max-w-[400px] border-2 ${isOverwrite ? 'border-danger' : 'border-info'}`}
         >
             <div className="text-center">
-                <div className={`mb-2.5 text-[4.5rem] font-black drop-shadow-xl ${colorClass}`} aria-hidden="true">
+                <div
+                    className={`mb-2.5 text-[4.5rem] font-black drop-shadow-xl ${colorClass}`}
+                    aria-hidden="true"
+                >
                     ?
                 </div>
 
-                <h2 className={`${colorClass} m-0 mb-4 text-3xl font-black uppercase tracking-wide`}>
+                <h2
+                    className={`${colorClass} m-0 mb-4 text-3xl font-black uppercase tracking-wide`}
+                >
                     Підтвердження
                 </h2>
 

@@ -16,7 +16,11 @@ const spinnerSizes = {
     lg: 'h-10 w-10 border-[3px]',
 };
 
-export const Spinner: React.FC<SpinnerProps> = ({ size = 'md', label = 'Завантаження', className = '' }) => (
+export const Spinner: React.FC<SpinnerProps> = ({
+    size = 'md',
+    label = 'Завантаження',
+    className = '',
+}) => (
     <span
         role="status"
         aria-live="polite"
@@ -69,7 +73,9 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ icon, title, description
             </span>
         )}
         <h3 className="text-base font-black tracking-tight text-ink">{title}</h3>
-        {description && <p className="max-w-sm text-sm leading-relaxed text-ink-muted">{description}</p>}
+        {description && (
+            <p className="max-w-sm text-sm leading-relaxed text-ink-muted">{description}</p>
+        )}
         {action && <div className="mt-2">{action}</div>}
     </div>
 );

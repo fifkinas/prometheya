@@ -11,7 +11,9 @@ interface HRTabProps {
 function Metric({ title, value, tone }: { title: string; value: number; tone: string }) {
     return (
         <Card padding="sm" className="flex flex-col items-center justify-center gap-1">
-            <span className={`text-xs font-extrabold uppercase tracking-wide ${tone}`}>{title}</span>
+            <span className={`text-xs font-extrabold uppercase tracking-wide ${tone}`}>
+                {title}
+            </span>
             <strong className={`text-3xl font-black leading-none ${tone}`}>{value}</strong>
         </Card>
     );
@@ -60,7 +62,7 @@ export default function HRTab({ data }: HRTabProps) {
         }
 
         if (searchQuery) {
-            result = result.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
+            result = result.filter((r) => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
         }
 
         return result;
@@ -68,11 +70,11 @@ export default function HRTab({ data }: HRTabProps) {
 
     const stats = useMemo(() => {
         return {
-            sick: absentees.filter(a => a.reason === 'sick').length,
-            vacation: absentees.filter(a => a.reason === 'vacation').length,
-            personal: absentees.filter(a => a.reason === 'personal').length,
-            truancy: absentees.filter(a => a.reason === 'truancy').length,
-            total: absentees.length
+            sick: absentees.filter((a) => a.reason === 'sick').length,
+            vacation: absentees.filter((a) => a.reason === 'vacation').length,
+            personal: absentees.filter((a) => a.reason === 'personal').length,
+            truancy: absentees.filter((a) => a.reason === 'truancy').length,
+            total: absentees.length,
         };
     }, [absentees]);
 
@@ -98,7 +100,7 @@ export default function HRTab({ data }: HRTabProps) {
                             aria-label="Пошук за прізвищем"
                             placeholder="🔍 Пошук..."
                             value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
+                            onChange={(e) => setSearchQuery(e.target.value)}
                         />
                     </div>
                 </div>
@@ -115,7 +117,10 @@ export default function HRTab({ data }: HRTabProps) {
                         // list recomputed — losing focus and restarting animations.
                         // Attendance is one row per worker, so the name is unique here.
                         absentees.map((person) => {
-                            const reason = REASONS[person.reason] ?? { label: 'Невідомо', tone: 'danger' as const };
+                            const reason = REASONS[person.reason] ?? {
+                                label: 'Невідомо',
+                                tone: 'danger' as const,
+                            };
                             return (
                                 <Card
                                     key={person.name}
@@ -127,14 +132,19 @@ export default function HRTab({ data }: HRTabProps) {
                                         <span className="min-w-0 flex-1 truncate text-base font-black leading-tight text-ink">
                                             {person.name}
                                         </span>
-                                        <Badge tone={reason.tone} size="sm" className="shrink-0">{reason.label}</Badge>
+                                        <Badge tone={reason.tone} size="sm" className="shrink-0">
+                                            {reason.label}
+                                        </Badge>
                                     </div>
                                     <div className="mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden">
                                         <span className="block w-full truncate text-xs font-bold uppercase text-ink-muted">
                                             {getRoleLabel(person.role)}
                                         </span>
                                         <span className="block w-full truncate text-[0.7rem] text-ink-subtle">
-                                            Відмітив: <span className="text-ink">{shortenName(person.foreman)}</span>
+                                            Відмітив:{' '}
+                                            <span className="text-ink">
+                                                {shortenName(person.foreman)}
+                                            </span>
                                         </span>
                                     </div>
                                 </Card>

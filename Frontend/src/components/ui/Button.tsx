@@ -9,7 +9,18 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-    ({ className = '', variant = 'primary', size = 'md', isLoading = false, disabled, children, ...props }, ref) => {
+    (
+        {
+            className = '',
+            variant = 'primary',
+            size = 'md',
+            isLoading = false,
+            disabled,
+            children,
+            ...props
+        },
+        ref,
+    ) => {
         // This used to say `focus:outline-none focus:ring-0` -- the primitive
         // extinguished the focus indicator on every button in the application,
         // which made keyboard navigation invisible. Removed; the visible focus
@@ -23,7 +34,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             primary: 'bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98]',
             success: 'bg-success text-on-accent hover:opacity-90 active:scale-[0.98]',
             danger: 'bg-danger-solid text-white hover:opacity-90 active:scale-[0.98]',
-            secondary: 'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98]',
+            secondary:
+                'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98]',
             outline:
                 'bg-transparent text-ink-muted border border-line hover:border-accent hover:text-accent-text active:scale-[0.98]',
             ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-[0.98]',

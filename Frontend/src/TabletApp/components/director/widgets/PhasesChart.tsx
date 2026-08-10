@@ -2,7 +2,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 
 export interface PhasePoint {
     name: string;
-    'Кількість': number;
+    Кількість: number;
 }
 
 /**
@@ -24,14 +24,40 @@ export default function PhasesChart({ data }: { data: PhasePoint[] }) {
                     so this refers to the token layer's variables directly --
                     that way the chart repaints along with a theme change too. */}
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--p-line)" vertical={false} />
-                <XAxis dataKey="name" stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dy={10} />
-                <YAxis stroke="var(--p-ink-muted)" fontSize={13} fontFamily="Inter" tickLine={false} axisLine={false} dx={-10} />
+                <XAxis
+                    dataKey="name"
+                    stroke="var(--p-ink-muted)"
+                    fontSize={13}
+                    fontFamily="Inter"
+                    tickLine={false}
+                    axisLine={false}
+                    dy={10}
+                />
+                <YAxis
+                    stroke="var(--p-ink-muted)"
+                    fontSize={13}
+                    fontFamily="Inter"
+                    tickLine={false}
+                    axisLine={false}
+                    dx={-10}
+                />
                 <Tooltip
-                    contentStyle={{ backgroundColor: 'var(--p-surface)', borderColor: 'var(--p-line-strong)', borderRadius: '16px', color: 'var(--p-ink)', fontWeight: 'bold' }}
+                    contentStyle={{
+                        backgroundColor: 'var(--p-surface)',
+                        borderColor: 'var(--p-line-strong)',
+                        borderRadius: '16px',
+                        color: 'var(--p-ink)',
+                        fontWeight: 'bold',
+                    }}
                     itemStyle={{ color: 'var(--p-accent-text)', fontWeight: '900' }}
                     cursor={{ fill: 'var(--p-surface-hover)' }}
                 />
-                <Bar dataKey="Кількість" fill="var(--p-accent)" radius={[12, 12, 0, 0]} maxBarSize={70} />
+                <Bar
+                    dataKey="Кількість"
+                    fill="var(--p-accent)"
+                    radius={[12, 12, 0, 0]}
+                    maxBarSize={70}
+                />
             </BarChart>
         </ResponsiveContainer>
     );

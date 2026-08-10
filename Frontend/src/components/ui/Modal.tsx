@@ -44,7 +44,7 @@ const FOCUSABLE =
  * three different ways, and not one of them closed on Escape, kept focus inside
  * or returned it afterwards. On a tablet in the shop that was a dead end: the
  * only way to close a dialog was to hit a small cross with a finger.
- * 
+ *
  *
  * The primitive was written back in Phase 4 but adopted in exactly one place --
  * everything else stayed on its own `fixed inset-0 z-[999999]`. All of them are
@@ -188,7 +188,10 @@ export const Modal: React.FC<ModalProps> = ({
                             <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-5">
                                 <div className="min-w-0">
                                     {title && (
-                                        <h2 id={titleId} className="text-lg font-black tracking-tight text-ink">
+                                        <h2
+                                            id={titleId}
+                                            className="text-lg font-black tracking-tight text-ink"
+                                        >
                                             {title}
                                         </h2>
                                     )}
@@ -206,7 +209,9 @@ export const Modal: React.FC<ModalProps> = ({
                                         aria-label="Закрити"
                                         className="-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
                                     >
-                                        <span aria-hidden="true" className="text-xl leading-none">×</span>
+                                        <span aria-hidden="true" className="text-xl leading-none">
+                                            ×
+                                        </span>
                                     </button>
                                 )}
                             </div>

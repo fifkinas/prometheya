@@ -22,7 +22,13 @@ interface WorkLogHistoryModalProps {
     isPending: boolean;
 }
 
-export default function WorkLogHistoryModal({ aggLog, onClose, onDelete, onAddDefect, isPending }: WorkLogHistoryModalProps) {
+export default function WorkLogHistoryModal({
+    aggLog,
+    onClose,
+    onDelete,
+    onAddDefect,
+    isPending,
+}: WorkLogHistoryModalProps) {
     const [defectAmount, setDefectAmount] = useState('');
 
     if (!aggLog) return null;
@@ -42,14 +48,26 @@ export default function WorkLogHistoryModal({ aggLog, onClose, onDelete, onAddDe
             description={`${aggLog.battery_name} (${aggLog.task_type})`}
         >
             <div className="scrollbar-hide mb-5 max-h-[200px] overflow-y-auto rounded-xl border border-surface-hover bg-canvas p-3">
-                <div className="mb-2 text-xs font-bold uppercase tracking-widest text-ink-muted">Історія записів:</div>
+                <div className="mb-2 text-xs font-bold uppercase tracking-widest text-ink-muted">
+                    Історія записів:
+                </div>
                 {aggLog.history.map((log) => (
-                    <div key={log.id} className="flex items-center justify-between border-b border-surface py-2.5 last:border-0">
+                    <div
+                        key={log.id}
+                        className="flex items-center justify-between border-b border-surface py-2.5 last:border-0"
+                    >
                         <div className="flex items-center gap-2">
-                            <span className={`text-lg font-black ${log.is_defect ? 'text-danger' : 'text-success'}`}>
-                                {log.is_defect ? '-' : '+'}{log.amount} шт.
+                            <span
+                                className={`text-lg font-black ${log.is_defect ? 'text-danger' : 'text-success'}`}
+                            >
+                                {log.is_defect ? '-' : '+'}
+                                {log.amount} шт.
                             </span>
-                            {log.is_defect && <Badge tone="danger" size="sm">БРАК</Badge>}
+                            {log.is_defect && (
+                                <Badge tone="danger" size="sm">
+                                    БРАК
+                                </Badge>
+                            )}
                         </div>
                         <Button
                             variant="outline"
@@ -64,7 +82,9 @@ export default function WorkLogHistoryModal({ aggLog, onClose, onDelete, onAddDe
             </div>
 
             <div className="rounded-xl border border-danger/30 bg-danger/15 p-4">
-                <div className="mb-3 text-xs font-bold uppercase tracking-widest text-danger">Зафіксувати брак</div>
+                <div className="mb-3 text-xs font-bold uppercase tracking-widest text-danger">
+                    Зафіксувати брак
+                </div>
                 <div className="flex items-start gap-3">
                     <Input
                         type="number"
@@ -72,7 +92,7 @@ export default function WorkLogHistoryModal({ aggLog, onClose, onDelete, onAddDe
                         aria-label="Кількість браку"
                         placeholder="Кількість..."
                         value={defectAmount}
-                        onChange={e => setDefectAmount(e.target.value)}
+                        onChange={(e) => setDefectAmount(e.target.value)}
                         className="text-center text-lg font-black"
                     />
                     <Button

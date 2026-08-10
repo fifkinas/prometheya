@@ -13,7 +13,8 @@ export default function MobileAuth() {
     const sessionId = searchParams.get('session');
     const navigate = useNavigate();
 
-    const { status, message, workerNumber, workerName, role, isSubmitting, login, register } = useWorkerAuth(sessionId);
+    const { status, message, workerNumber, workerName, role, isSubmitting, login, register } =
+        useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
     // 🔥 Call updated
     const printLogic = useMobilePrint(() => {
@@ -65,7 +66,11 @@ export default function MobileAuth() {
 
                 {role === 'sub_admin' ? (
                     <div className="flex flex-col gap-4 p-5">
-                        <Button size="lg" variant="secondary" onClick={() => navigate('/foreman-dashboard')}>
+                        <Button
+                            size="lg"
+                            variant="secondary"
+                            onClick={() => navigate('/foreman-dashboard')}
+                        >
                             📋 Відкрити панель бригадира
                         </Button>
                         <AdminDashboard

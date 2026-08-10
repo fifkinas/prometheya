@@ -107,7 +107,9 @@ describe('requestZoomReset', () => {
 
         requestZoomReset();
 
-        expect(meta().getAttribute('content')).toBe('width=device-width, maximum-scale=1, user-scalable=no');
+        expect(meta().getAttribute('content')).toBe(
+            'width=device-width, maximum-scale=1, user-scalable=no',
+        );
     });
 
     it('does nothing when there is no viewport tag at all', () => {

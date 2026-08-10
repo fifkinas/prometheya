@@ -46,7 +46,12 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
 
     const handleRegisterSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
-        onRegister(formData.full_name, formData.email.trim(), formData.phone.replace(/\s+/g, ''), 'handyman');
+        onRegister(
+            formData.full_name,
+            formData.email.trim(),
+            formData.phone.replace(/\s+/g, ''),
+            'handyman',
+        );
     };
 
     return (
@@ -72,11 +77,19 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                     </form>
 
                     <div className="flex flex-col items-center gap-4 mt-2">
-                        <Button variant="ghost" onClick={() => changeView('login_email')} className="text-sm">
+                        <Button
+                            variant="ghost"
+                            onClick={() => changeView('login_email')}
+                            className="text-sm"
+                        >
                             УВІЙТИ ЗА ДОПОМОГОЮ EMAIL
                         </Button>
                         <div className="w-12 h-[2px] bg-line rounded-full"></div>
-                        <Button variant="ghost" onClick={() => changeView('register')} className="text-sm">
+                        <Button
+                            variant="ghost"
+                            onClick={() => changeView('register')}
+                            className="text-sm"
+                        >
                             НОВИЙ СПІВРОБІТНИК? РЕЄСТРАЦІЯ
                         </Button>
                     </div>
@@ -97,7 +110,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             required
                             disabled={isSubmitting}
                             value={contactInput}
-                            onChange={e => setContactInput(e.target.value)}
+                            onChange={(e) => setContactInput(e.target.value)}
                         />
                         <Button variant="primary" type="submit" isLoading={isSubmitting}>
                             Увійти
@@ -105,7 +118,11 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                     </form>
 
                     <div className="flex flex-col items-center mt-2">
-                        <Button variant="ghost" onClick={() => changeView('login_phone')} className="text-sm">
+                        <Button
+                            variant="ghost"
+                            onClick={() => changeView('login_phone')}
+                            className="text-sm"
+                        >
                             ПОВЕРНУТИСЯ ДО ТЕЛЕФОНУ
                         </Button>
                     </div>
@@ -126,7 +143,9 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             required
                             disabled={isSubmitting}
                             value={formData.full_name}
-                            onChange={e => setFormData({...formData, full_name: e.target.value})}
+                            onChange={(e) =>
+                                setFormData({ ...formData, full_name: e.target.value })
+                            }
                         />
                         <Input
                             label="Електронна пошта"
@@ -135,7 +154,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             required
                             disabled={isSubmitting}
                             value={formData.email}
-                            onChange={e => setFormData({...formData, email: e.target.value})}
+                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                         />
                         <Input
                             label="Номер телефону"
@@ -143,16 +162,30 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             required
                             disabled={isSubmitting}
                             value={formData.phone}
-                            onChange={e => setFormData({...formData, phone: formatPhoneNumber(e.target.value)})}
+                            onChange={(e) =>
+                                setFormData({
+                                    ...formData,
+                                    phone: formatPhoneNumber(e.target.value),
+                                })
+                            }
                         />
-                        <Button variant="primary" type="submit" isLoading={isSubmitting} className="mt-2">
+                        <Button
+                            variant="primary"
+                            type="submit"
+                            isLoading={isSubmitting}
+                            className="mt-2"
+                        >
                             Зареєструватися
                         </Button>
                     </form>
 
                     <div className="flex flex-col items-center mt-2 gap-4">
                         <div className="w-12 h-[2px] bg-line rounded-full"></div>
-                        <Button variant="ghost" onClick={() => changeView('login_phone')} className="text-sm">
+                        <Button
+                            variant="ghost"
+                            onClick={() => changeView('login_phone')}
+                            className="text-sm"
+                        >
                             ВЖЕ РЕЄСТРУВАЛИСЬ? ВХІД
                         </Button>
                     </div>

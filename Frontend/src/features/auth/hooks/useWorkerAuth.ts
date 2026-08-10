@@ -7,11 +7,15 @@ import { useToast } from '@/components/ui';
 
 export function useWorkerAuth(sessionId: string | null) {
     const toast = useToast();
-    const setAuthData = useAuthStore(state => state.setAuthData);
-    const clearAuth = useAuthStore(state => state.clearAuth);
+    const setAuthData = useAuthStore((state) => state.setAuthData);
+    const clearAuth = useAuthStore((state) => state.clearAuth);
     const { workerCode, workerName, role } = useAuthStore();
 
-    const { data: sessionData, isLoading: isCheckingSession, isError: isSessionError } = useSessionQuery(sessionId || '');
+    const {
+        data: sessionData,
+        isLoading: isCheckingSession,
+        isError: isSessionError,
+    } = useSessionQuery(sessionId || '');
 
     const loginMutation = useLoginMutation();
     const registerMutation = useRegisterMutation();
@@ -22,7 +26,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 workerCode: sessionData.worker_id,
                 workerName: sessionData.worker_name,
                 role: sessionData.role,
-                hasTg: sessionData.has_tg
+                hasTg: sessionData.has_tg,
             });
         } else if (sessionData?.status === 'not_authorized') {
             // The server has already cleared the expired cookie. Without doing the same here,
@@ -41,7 +45,7 @@ export function useWorkerAuth(sessionId: string | null) {
                             workerCode: data.worker_id,
                             workerName: data.worker_name,
                             role: data.role,
-                            hasTg: data.has_tg
+                            hasTg: data.has_tg,
                         });
                     } else {
                         toast.error(data.detail || data.message || 'Співробітника не знайдено');
@@ -51,8 +55,8 @@ export function useWorkerAuth(sessionId: string | null) {
                 // be neither styled nor driven from the keyboard. Toasts now.
                 onError: (error: Error) => {
                     toast.error(error.message || 'Сервер не відповідає', 6000);
-                }
-            }
+                },
+            },
         );
     };
 
@@ -66,7 +70,7 @@ export function useWorkerAuth(sessionId: string | null) {
                             workerCode: data.worker_id,
                             workerName: data.worker_name,
                             role: data.role,
-                            hasTg: data.has_tg
+                            hasTg: data.has_tg,
                         });
                     } else {
                         toast.error(data.detail || data.message || 'Помилка сервера');
@@ -74,8 +78,8 @@ export function useWorkerAuth(sessionId: string | null) {
                 },
                 onError: (error: Error) => {
                     toast.error(error.message || 'Сервер не відповідає', 6000);
-                }
-            }
+                },
+            },
         );
     };
 
@@ -99,6 +103,6 @@ export function useWorkerAuth(sessionId: string | null) {
         role: role || '',
         isSubmitting: loginMutation.isPending || registerMutation.isPending,
         login,
-        register
+        register,
     };
 }

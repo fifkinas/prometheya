@@ -1,8 +1,20 @@
 export const ROLE_PRIORITY: Record<string, number> = {
-    'director': 1, 'super_admin': 2, 'hr': 3, 'shift_supervisor': 4, 'sub_admin': 5,
-    'senior_solderer': 8, 'senior_welder': 9, 'solderer': 10,
-    'welder': 11, 'assembler': 12, 'preparator': 13,
-    'feeder': 14, 'packer': 15, 'handyman': 16, 'trainee': 17, 'student': 18
+    director: 1,
+    super_admin: 2,
+    hr: 3,
+    shift_supervisor: 4,
+    sub_admin: 5,
+    senior_solderer: 8,
+    senior_welder: 9,
+    solderer: 10,
+    welder: 11,
+    assembler: 12,
+    preparator: 13,
+    feeder: 14,
+    packer: 15,
+    handyman: 16,
+    trainee: 17,
+    student: 18,
 };
 
 export const SPECIALIZATIONS = [
@@ -25,26 +37,28 @@ export const SPECIALIZATIONS = [
     { value: 'packer', label: 'Упаковщик' },
     { value: 'handyman', label: 'Різноробочий' },
     { value: 'trainee', label: 'Стажер' },
-    { value: 'student', label: 'Студент' }
+    { value: 'student', label: 'Студент' },
 ];
 
 export const REASON_LABELS: Record<string, string> = {
-    'sick': '🏥 Лікарняний', 'vacation': '🌴 Відпустка',
-    'personal': 'Відгул', 'truancy': '🚫 Прогул'
+    sick: '🏥 Лікарняний',
+    vacation: '🌴 Відпустка',
+    personal: 'Відгул',
+    truancy: '🚫 Прогул',
 };
 
 export const normalizeRoleKey = (dbVal: string | null | undefined) => {
     if (!dbVal) return '';
     const safeVal = dbVal.trim().toLowerCase();
-    const foundByValue = SPECIALIZATIONS.find(s => s.value.toLowerCase() === safeVal);
+    const foundByValue = SPECIALIZATIONS.find((s) => s.value.toLowerCase() === safeVal);
     if (foundByValue) return foundByValue.value;
-    const foundByLabel = SPECIALIZATIONS.find(s => s.label.toLowerCase() === safeVal);
+    const foundByLabel = SPECIALIZATIONS.find((s) => s.label.toLowerCase() === safeVal);
     return foundByLabel ? foundByLabel.value : dbVal;
 };
 
 export const getRoleLabel = (val: string | null | undefined) => {
     if (!val) return 'Без посади';
-    const spec = SPECIALIZATIONS.find(s => s.value === normalizeRoleKey(val));
+    const spec = SPECIALIZATIONS.find((s) => s.value === normalizeRoleKey(val));
     return spec ? spec.label : val;
 };
 

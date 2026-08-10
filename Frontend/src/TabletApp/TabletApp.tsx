@@ -40,7 +40,6 @@ export default function TabletApp() {
 
     return (
         <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
-
             {/* Corner navigation. The foreman-panel button is gone by owner
                 request: the kiosk main screen shows the QR code; foremen use
                 /foreman-dashboard. ForemanLogin below stays reachable through
@@ -55,7 +54,10 @@ export default function TabletApp() {
             )}
 
             {state.viewMode === 'battery' && state.currentStep === 'QR_SCAN' && (
-                <button className={`${NAV_BUTTON} right-6`} onClick={() => actions.setViewMode('main')}>
+                <button
+                    className={`${NAV_BUTTON} right-6`}
+                    onClick={() => actions.setViewMode('main')}
+                >
                     ← До QR-коду
                 </button>
             )}
@@ -68,7 +70,10 @@ export default function TabletApp() {
                             {/* The white background here is not a theme choice but a scanner
                                 requirement: a QR code only reads dark-on-light. */}
                             <div className="mb-10 rounded-3xl bg-white p-8 shadow-2xl">
-                                <QRCodeSVG value={`${FRONTEND_URL}/?session=${state.wsSessionId}`} size={320} />
+                                <QRCodeSVG
+                                    value={`${FRONTEND_URL}/?session=${state.wsSessionId}`}
+                                    size={320}
+                                />
                             </div>
                             <h2 className="text-center text-4xl font-bold tracking-wide text-ink-muted">
                                 Відскануйте QR-код з телефона
@@ -142,8 +147,12 @@ export default function TabletApp() {
                                     value={state.selectedMonth}
                                     onChange={(e) => actions.setSelectedMonth(e.target.value)}
                                 >
-                                    {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((m) => (
-                                        <option key={m} value={m}>{m}</option>
+                                    {Array.from({ length: 12 }, (_, i) =>
+                                        String(i + 1).padStart(2, '0'),
+                                    ).map((m) => (
+                                        <option key={m} value={m}>
+                                            {m}
+                                        </option>
                                     ))}
                                 </select>
                                 <select
@@ -152,9 +161,13 @@ export default function TabletApp() {
                                     value={state.selectedYear}
                                     onChange={(e) => actions.setSelectedYear(e.target.value)}
                                 >
-                                    {Array.from({ length: 6 }, (_, i) => String(2025 + i)).map((y) => (
-                                        <option key={y} value={y}>{y}</option>
-                                    ))}
+                                    {Array.from({ length: 6 }, (_, i) => String(2025 + i)).map(
+                                        (y) => (
+                                            <option key={y} value={y}>
+                                                {y}
+                                            </option>
+                                        ),
+                                    )}
                                 </select>
                             </div>
                         </div>
@@ -167,7 +180,11 @@ export default function TabletApp() {
                                 <button
                                     aria-label="Зменшити кількість"
                                     className={ROUND_BUTTON}
-                                    onClick={() => actions.setBatteryAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}
+                                    onClick={() =>
+                                        actions.setBatteryAmount((a) =>
+                                            String(Math.max(1, (parseInt(a) || 1) - 1)),
+                                        )
+                                    }
                                 >
                                     −
                                 </button>
@@ -177,13 +194,24 @@ export default function TabletApp() {
                                     type="tel"
                                     inputMode="numeric"
                                     value={state.batteryAmount}
-                                    onChange={(e) => actions.handleNumberInput(e.target.value, actions.setBatteryAmount)}
-                                    onBlur={() => { if (!state.batteryAmount) actions.setBatteryAmount('1'); }}
+                                    onChange={(e) =>
+                                        actions.handleNumberInput(
+                                            e.target.value,
+                                            actions.setBatteryAmount,
+                                        )
+                                    }
+                                    onBlur={() => {
+                                        if (!state.batteryAmount) actions.setBatteryAmount('1');
+                                    }}
                                 />
                                 <button
                                     aria-label="Збільшити кількість"
                                     className={ROUND_BUTTON}
-                                    onClick={() => actions.setBatteryAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}
+                                    onClick={() =>
+                                        actions.setBatteryAmount((a) =>
+                                            String(Math.min(1000, (parseInt(a) || 1) + 1)),
+                                        )
+                                    }
                                 >
                                     +
                                 </button>
@@ -201,7 +229,9 @@ export default function TabletApp() {
             {state.viewMode === 'main' && state.currentStep === 'ROLE_SELECT' && (
                 <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
                     <h1 className="mb-14 text-center text-5xl font-black uppercase tracking-wider text-ink">
-                        {state.workerFullName ? `Хто ви сьогодні, ${state.workerFullName}?` : 'Хто ви сьогодні?'}
+                        {state.workerFullName
+                            ? `Хто ви сьогодні, ${state.workerFullName}?`
+                            : 'Хто ви сьогодні?'}
                     </h1>
 
                     <div className="mb-14 flex w-full justify-center gap-8">
@@ -235,14 +265,20 @@ export default function TabletApp() {
             {state.viewMode === 'main' && state.currentStep === 'AMOUNT_INPUT' && (
                 <form
                     className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10"
-                    onSubmit={(e) => { e.preventDefault(); actions.handlePrint(); }}
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        actions.handlePrint();
+                    }}
                 >
                     <h1 className="mb-12 text-center text-5xl font-black uppercase tracking-wider text-ink">
                         Параметри друку
                     </h1>
 
                     <div className="mb-10 flex flex-col items-center gap-5">
-                        <label htmlFor="print-amount" className="text-2xl font-bold uppercase tracking-wide text-ink-muted">
+                        <label
+                            htmlFor="print-amount"
+                            className="text-2xl font-bold uppercase tracking-wide text-ink-muted"
+                        >
                             Кількість наліпок
                         </label>
                         <div className="flex items-center gap-5">
@@ -250,7 +286,11 @@ export default function TabletApp() {
                                 type="button"
                                 aria-label="Зменшити кількість"
                                 className={ROUND_BUTTON}
-                                onClick={() => actions.setAmount(a => String(Math.max(1, (parseInt(a) || 1) - 1)))}
+                                onClick={() =>
+                                    actions.setAmount((a) =>
+                                        String(Math.max(1, (parseInt(a) || 1) - 1)),
+                                    )
+                                }
                             >
                                 −
                             </button>
@@ -260,15 +300,24 @@ export default function TabletApp() {
                                 type="tel"
                                 inputMode="numeric"
                                 value={state.amount}
-                                onChange={(e) => actions.handleNumberInput(e.target.value, actions.setAmount)}
-                                onBlur={() => { if (state.amount === '' || parseInt(state.amount) < 1) actions.setAmount('1'); }}
+                                onChange={(e) =>
+                                    actions.handleNumberInput(e.target.value, actions.setAmount)
+                                }
+                                onBlur={() => {
+                                    if (state.amount === '' || parseInt(state.amount) < 1)
+                                        actions.setAmount('1');
+                                }}
                                 autoFocus
                             />
                             <button
                                 type="button"
                                 aria-label="Збільшити кількість"
                                 className={ROUND_BUTTON}
-                                onClick={() => actions.setAmount(a => String(Math.min(1000, (parseInt(a) || 1) + 1)))}
+                                onClick={() =>
+                                    actions.setAmount((a) =>
+                                        String(Math.min(1000, (parseInt(a) || 1) + 1)),
+                                    )
+                                }
                             >
                                 +
                             </button>
@@ -276,7 +325,10 @@ export default function TabletApp() {
                     </div>
 
                     <div className="mb-12 flex flex-col items-center gap-5">
-                        <label htmlFor="print-start" className="text-2xl font-bold uppercase tracking-wide text-ink-muted">
+                        <label
+                            htmlFor="print-start"
+                            className="text-2xl font-bold uppercase tracking-wide text-ink-muted"
+                        >
                             Почати з номера
                         </label>
                         <input
@@ -285,8 +337,13 @@ export default function TabletApp() {
                             type="tel"
                             inputMode="numeric"
                             value={state.startFrom}
-                            onChange={(e) => actions.handleNumberInput(e.target.value, actions.setStartFrom)}
-                            onBlur={() => { if (state.startFrom === '' || parseInt(state.startFrom) < 1) actions.setStartFrom('1'); }}
+                            onChange={(e) =>
+                                actions.handleNumberInput(e.target.value, actions.setStartFrom)
+                            }
+                            onBlur={() => {
+                                if (state.startFrom === '' || parseInt(state.startFrom) < 1)
+                                    actions.setStartFrom('1');
+                            }}
                         />
                     </div>
 
@@ -313,7 +370,10 @@ export default function TabletApp() {
                 not at the tablet -- the state has to be spoken, not only shown. */}
             {state.currentStep === 'PRINTING' && (
                 <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
-                    <div aria-live="polite" className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-accent-text">
+                    <div
+                        aria-live="polite"
+                        className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-accent-text"
+                    >
                         {state.statusMessage || 'Друкуємо…'}
                     </div>
                 </div>

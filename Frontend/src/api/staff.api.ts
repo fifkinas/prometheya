@@ -52,7 +52,12 @@ export const staffApi = {
 
     // `targetWorkerCode: null` means "print for myself" — the backend falls
     // back to the code in the session cookie.
-    printWorkerLabels: (targetWorkerCode: string | null, role: PrintRole, amount: number, startFrom: number) =>
+    printWorkerLabels: (
+        targetWorkerCode: string | null,
+        role: PrintRole,
+        amount: number,
+        startFrom: number,
+    ) =>
         api.post<{ status: string; message: string }>('/api/v1/print/mobile', {
             role,
             amount,

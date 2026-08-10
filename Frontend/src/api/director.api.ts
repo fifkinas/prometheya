@@ -103,7 +103,7 @@ export type LiveAttendanceRow = z.infer<typeof LiveAttendanceRowSchema>;
 
 export const PhasePointSchema = z.object({
     name: z.string(),
-    'Кількість': z.number(),
+    Кількість: z.number(),
 });
 export type PhasePoint = z.infer<typeof PhasePointSchema>;
 
@@ -130,7 +130,9 @@ export const directorApi = {
     // No adminCode in the parameters: the server identifies the user by the HttpOnly cookie.
 
     getLiveShifts: async (): Promise<ShiftLiveStatus[]> => {
-        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/shifts/live');
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/shifts/live',
+        );
         return validateList(ShiftLiveStatusSchema, res.data ?? [], 'director/shifts/live');
     },
 
@@ -148,27 +150,37 @@ export const directorApi = {
     },
 
     getPhasesAnalytics: async (): Promise<PhasePoint[]> => {
-        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/analytics/phases');
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/analytics/phases',
+        );
         return validateList(PhasePointSchema, res.data ?? [], 'director/analytics/phases');
     },
 
     overrideAttendance: (attId: number, data: DirectorAttendanceUpdate) =>
-        api.put<{ status: string; message: string }>(`/api/v1/director/attendance/${attId}/override`, data),
+        api.put<{ status: string; message: string }>(
+            `/api/v1/director/attendance/${attId}/override`,
+            data,
+        ),
 
     broadcast: (text: string, target: 'telegram' | 'audio') =>
         api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
 
     getActionLogs: async (): Promise<ActionLog[]> => {
-        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/action-logs');
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/action-logs',
+        );
         return validateList(ActionLogSchema, res.data ?? [], 'director/action-logs');
     },
 
     exportSalary: (startDate: string, endDate: string, rateHigh: number, rateLow: number) =>
-        api.download(
-            '/api/v1/director/export/salary',
-            `Зарплата_${startDate}_${endDate}.xlsx`,
-            { params: { start_date: startDate, end_date: endDate, rate_high: rateHigh, rate_low: rateLow } },
-        ),
+        api.download('/api/v1/director/export/salary', `Зарплата_${startDate}_${endDate}.xlsx`, {
+            params: {
+                start_date: startDate,
+                end_date: endDate,
+                rate_high: rateHigh,
+                rate_low: rateLow,
+            },
+        }),
 
     // --- 🔋 BATTERY CATALOGUE ---
 
@@ -196,8 +208,20 @@ export const directorApi = {
     updateMaterial: (materialId: number, name: string, unit: string) =>
         api.put<{ status: string }>(`/api/v1/director/materials/${materialId}`, { name, unit }),
 
-    addTransaction: (materialId: number, amount: number, type: 'IN' | 'OUT', comment: string, targetForemanId?: number) =>
-        api.post('/api/v1/director/transaction', { material_id: materialId, amount, tx_type: type, comment, target_foreman_id: targetForemanId }),
+    addTransaction: (
+        materialId: number,
+        amount: number,
+        type: 'IN' | 'OUT',
+        comment: string,
+        targetForemanId?: number,
+    ) =>
+        api.post('/api/v1/director/transaction', {
+            material_id: materialId,
+            amount,
+            tx_type: type,
+            comment,
+            target_foreman_id: targetForemanId,
+        }),
 
     getSpecs: async (): Promise<BatterySpec[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/specs');
@@ -205,5 +229,9 @@ export const directorApi = {
     },
 
     addSpec: (batteryName: string, materialId: number, quantity: number) =>
-        api.post('/api/v1/director/specs', { battery_name: batteryName, material_id: materialId, quantity_per_unit: quantity }),
+        api.post('/api/v1/director/specs', {
+            battery_name: batteryName,
+            material_id: materialId,
+            quantity_per_unit: quantity,
+        }),
 };

@@ -50,7 +50,9 @@ describe('the token layer', () => {
         const missingInLight = [...dark].filter((t) => !light.has(t));
         const missingInDark = [...light].filter((t) => !dark.has(t));
 
-        expect(missingInLight, `missing in the light theme: ${missingInLight.join(', ')}`).toEqual([]);
+        expect(missingInLight, `missing in the light theme: ${missingInLight.join(', ')}`).toEqual(
+            [],
+        );
         expect(missingInDark, `missing in the dark theme: ${missingInDark.join(', ')}`).toEqual([]);
     });
 
@@ -70,7 +72,10 @@ describe('the token layer', () => {
     it('every semantic Tailwind token points at a variable that exists', () => {
         // @theme inline maps --color-* onto var(--p-*). If a variable disappears, the
         // bg-surface utility silently stops producing a colour.
-        const themeBlock = css.slice(css.indexOf('@theme inline'), css.indexOf('/* ====', css.indexOf('@theme inline')));
+        const themeBlock = css.slice(
+            css.indexOf('@theme inline'),
+            css.indexOf('/* ====', css.indexOf('@theme inline')),
+        );
         const referenced = [...themeBlock.matchAll(/var\((--p-[a-z0-9-]+)\)/g)].map((m) => m[1]);
 
         expect(referenced.length).toBeGreaterThan(10);

@@ -61,11 +61,9 @@ export const adminApi = {
         api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/specialization`, payload),
 
     exportDailyShift: (targetDate: string) =>
-        api.download(
-            '/api/v1/admin/export/daily_shift',
-            `Звіт_виробництва_${targetDate}.xlsx`,
-            { params: { target_date: targetDate } },
-        ),
+        api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {
+            params: { target_date: targetDate },
+        }),
 };
 
 /** Shared by the warehouse screen and the director's warehouse tab. */

@@ -62,13 +62,24 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
     );
 
     const workerPrintMut = useMutation({
-        mutationFn: () => staffApi.printWorkerLabels(targetCode, role, clampAmount(amount), clampAmount(startFrom)),
+        mutationFn: () =>
+            staffApi.printWorkerLabels(
+                targetCode,
+                role,
+                clampAmount(amount),
+                clampAmount(startFrom),
+            ),
         onSuccess: (res) => toast.success(res.message || 'Відправлено на принтер'),
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
     const batteryPrintMut = useMutation({
-        mutationFn: () => staffApi.printBatteryLabels(batteryType, `${month}.${year}`, clampAmount(batteryAmount)),
+        mutationFn: () =>
+            staffApi.printBatteryLabels(
+                batteryType,
+                `${month}.${year}`,
+                clampAmount(batteryAmount),
+            ),
         onSuccess: (res) => toast.success(res.message || 'Черга батарей запущена'),
         onError: (err: Error) => toast.error(err.message, 6000),
     });
@@ -91,7 +102,9 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Етикетки працівника</h2>
+                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">
+                    Етикетки працівника
+                </h2>
                 <p className="mb-5 text-sm text-ink-muted">
                     Друк за працівника — без сканування QR-коду на планшеті.
                 </p>
@@ -144,7 +157,9 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
             </Card>
 
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Етикетки батарей</h2>
+                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">
+                    Етикетки батарей
+                </h2>
                 <p className="mb-5 text-sm text-ink-muted">Окремий принтер, окрема черга.</p>
 
                 <form onSubmit={submitBattery} className="flex flex-col gap-4">
@@ -186,7 +201,12 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
                         hint="1–1000"
                     />
 
-                    <Button type="submit" size="lg" variant="secondary" isLoading={batteryPrintMut.isPending}>
+                    <Button
+                        type="submit"
+                        size="lg"
+                        variant="secondary"
+                        isLoading={batteryPrintMut.isPending}
+                    >
                         Друкувати батареї
                     </Button>
                 </form>

@@ -13,8 +13,16 @@ interface WarehouseMaterialModalProps {
 }
 
 export default function WarehouseMaterialModal({
-                                                   isOpen, isCreate, editName, setEditName, editUnit, setEditUnit, isSubmitting, onClose, onSubmit
-                                               }: WarehouseMaterialModalProps) {
+    isOpen,
+    isCreate,
+    editName,
+    setEditName,
+    editUnit,
+    setEditUnit,
+    isSubmitting,
+    onClose,
+    onSubmit,
+}: WarehouseMaterialModalProps) {
     return (
         <Modal
             isOpen={isOpen}
@@ -27,7 +35,12 @@ export default function WarehouseMaterialModal({
                     <Button variant="outline" size="lg" className="flex-1" onClick={onClose}>
                         Скасувати
                     </Button>
-                    <Button size="lg" className="flex-[2]" onClick={onSubmit} isLoading={isSubmitting}>
+                    <Button
+                        size="lg"
+                        className="flex-[2]"
+                        onClick={onSubmit}
+                        isLoading={isSubmitting}
+                    >
                         ЗБЕРЕГТИ
                     </Button>
                 </div>
@@ -37,13 +50,13 @@ export default function WarehouseMaterialModal({
                 <Input
                     label="Назва (напр. Нікель 0.15)"
                     value={editName}
-                    onChange={e => setEditName(e.target.value)}
+                    onChange={(e) => setEditName(e.target.value)}
                     autoFocus
                 />
                 <Input
                     label="Одиниці (шт, кг, м)"
                     value={editUnit}
-                    onChange={e => setEditUnit(e.target.value)}
+                    onChange={(e) => setEditUnit(e.target.value)}
                 />
             </div>
         </Modal>

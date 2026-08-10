@@ -22,7 +22,20 @@ const sizes = {
 };
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
-    ({ label, error, hint, options, placeholder, selectSize = 'md', className = '', id, ...props }, ref) => {
+    (
+        {
+            label,
+            error,
+            hint,
+            options,
+            placeholder,
+            selectSize = 'md',
+            className = '',
+            id,
+            ...props
+        },
+        ref,
+    ) => {
         const generatedId = useId();
         const selectId = id || generatedId;
         const errorId = `${selectId}-error`;

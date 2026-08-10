@@ -19,15 +19,16 @@ export class ApiError extends Error {
         const detail = body.detail;
 
         // If detail is an array (a Pydantic validation error), take the first message
-        const firstIssue = Array.isArray(detail) && detail.length > 0
-            ? (detail[0] as { msg?: string })?.msg
-            : undefined;
+        const firstIssue =
+            Array.isArray(detail) && detail.length > 0
+                ? (detail[0] as { msg?: string })?.msg
+                : undefined;
 
         const errorMessage =
-            firstIssue
-            ?? (typeof detail === 'string' ? detail : undefined)
-            ?? (typeof body.message === 'string' ? body.message : undefined)
-            ?? `API Error: ${status}`;
+            firstIssue ??
+            (typeof detail === 'string' ? detail : undefined) ??
+            (typeof body.message === 'string' ? body.message : undefined) ??
+            `API Error: ${status}`;
 
         super(errorMessage);
         this.name = 'ApiError';
@@ -95,7 +96,11 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
  * Errors surface as the same `ApiError` as every other route, so a caller can
  * show `error.message` without caring which shape the answer had.
  */
-async function downloadFile(endpoint: string, filename: string, options: FetchOptions = {}): Promise<void> {
+async function downloadFile(
+    endpoint: string,
+    filename: string,
+    options: FetchOptions = {},
+): Promise<void> {
     const { params, headers, ...customOptions } = options;
 
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -144,10 +149,18 @@ export const api = {
         fetchClient<T>(url, { ...options, method: 'GET' }),
 
     post: <T>(url: string, body?: unknown, options?: FetchOptions) =>
-        fetchClient<T>(url, { ...options, method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+        fetchClient<T>(url, {
+            ...options,
+            method: 'POST',
+            body: body ? JSON.stringify(body) : undefined,
+        }),
 
     put: <T>(url: string, body?: unknown, options?: FetchOptions) =>
-        fetchClient<T>(url, { ...options, method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
+        fetchClient<T>(url, {
+            ...options,
+            method: 'PUT',
+            body: body ? JSON.stringify(body) : undefined,
+        }),
 
     delete: <T>(url: string, options?: FetchOptions) =>
         fetchClient<T>(url, { ...options, method: 'DELETE' }),

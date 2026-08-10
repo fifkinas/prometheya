@@ -45,12 +45,17 @@ export const useForemanStore = create<ForemanUIState>()(
             setSearchQuery: (query) => set({ searchQuery: query }),
             setShowPresent: (show) => set({ showPresent: show }),
             setShowAbsent: (show) => set({ showAbsent: show }),
-            toggleFilter: (spec) => set((state) => ({
-                activeFilters: { ...state.activeFilters, [spec]: state.activeFilters[spec] ? false : true }
-            })),
-            setFiltersBatch: (updates) => set((state) => ({
-                activeFilters: { ...state.activeFilters, ...updates }
-            })),
+            toggleFilter: (spec) =>
+                set((state) => ({
+                    activeFilters: {
+                        ...state.activeFilters,
+                        [spec]: state.activeFilters[spec] ? false : true,
+                    },
+                })),
+            setFiltersBatch: (updates) =>
+                set((state) => ({
+                    activeFilters: { ...state.activeFilters, ...updates },
+                })),
             setSelectedWorkerId: (id) => set({ selectedWorkerId: id }),
             setModalConfig: (config) => set({ modalConfig: config }),
             setInfoModalWorker: (worker) => set({ infoModalWorker: worker }),
@@ -65,6 +70,6 @@ export const useForemanStore = create<ForemanUIState>()(
                 showAbsent: state.showAbsent,
                 activeFilters: state.activeFilters,
             }),
-        }
-    )
+        },
+    ),
 );

@@ -73,12 +73,14 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             setPollToken(data.poll_token);
             setStep('WAITING');
         } catch (error) {
-            const errText = error instanceof Error && error.message
-                ? error.message
-                : 'Помилка авторизації';
+            const errText =
+                error instanceof Error && error.message ? error.message : 'Помилка авторизації';
             setErrorMsg(errText);
 
-            if (errText.includes("Telegram не прив'язано") || errText.includes('Telegram не привязан')) {
+            if (
+                errText.includes("Telegram не прив'язано") ||
+                errText.includes('Telegram не привязан')
+            ) {
                 setShowTgBinding(true);
             }
         } finally {
@@ -98,6 +100,6 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
 
     return {
         state: { localCode, pinCode, step, errorMsg, isLoading, showTgBinding, isChecking: false },
-        actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding }
+        actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding },
     };
 }

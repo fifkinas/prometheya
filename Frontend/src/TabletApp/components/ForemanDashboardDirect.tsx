@@ -50,7 +50,8 @@ export default function ForemanDashboardDirect() {
             if (data.detail?.includes('Telegram')) {
                 const openBot = await confirm({
                     title: "Прив'яжіть Telegram",
-                    message: 'Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив\'язку.',
+                    message:
+                        "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
                     confirmLabel: 'Відкрити бота',
                 });
                 if (openBot) {
@@ -72,10 +73,5 @@ export default function ForemanDashboardDirect() {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 
-    return (
-        <ForemanDashboard
-            foremanCode={data.worker_id}
-            onLogout={() => navigate(-1)}
-        />
-    );
+    return <ForemanDashboard foremanCode={data.worker_id} onLogout={() => navigate(-1)} />;
 }

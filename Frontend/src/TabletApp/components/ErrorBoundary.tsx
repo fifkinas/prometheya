@@ -61,8 +61,12 @@ export class ErrorBoundary extends Component<Props, State> {
                     className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink"
                 >
                     <div className="max-w-md rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
-                        <div className="mb-4 text-6xl" aria-hidden="true">🔥</div>
-                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">Системний збій</h1>
+                        <div className="mb-4 text-6xl" aria-hidden="true">
+                            🔥
+                        </div>
+                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">
+                            Системний збій
+                        </h1>
                         <p className="mb-6 text-ink-muted">
                             Щось пішло не так. Натисніть кнопку, щоб продовжити роботу.
                         </p>

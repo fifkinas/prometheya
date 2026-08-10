@@ -47,7 +47,10 @@ const cookieIdx = process.argv.indexOf('--cookie');
 let headersPath = null;
 if (cookieIdx !== -1 && process.argv[cookieIdx + 1]) {
     headersPath = join(OUT, 'headers.json');
-    writeFileSync(headersPath, JSON.stringify({ Cookie: `worker_code=${process.argv[cookieIdx + 1]}` }));
+    writeFileSync(
+        headersPath,
+        JSON.stringify({ Cookie: `worker_code=${process.argv[cookieIdx + 1]}` }),
+    );
 }
 
 // Lighthouse drives any Chromium. Edge is what Windows machines actually have.
@@ -56,7 +59,10 @@ if (!process.env.CHROME_PATH) {
         'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
         'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
     ]) {
-        if (existsSync(p)) { process.env.CHROME_PATH = p; break; }
+        if (existsSync(p)) {
+            process.env.CHROME_PATH = p;
+            break;
+        }
     }
 }
 
@@ -66,9 +72,11 @@ for (const [route, slug] of ROUTES) {
     const args = [
         `${ORIGIN}${route}`,
         '--only-categories=performance,accessibility',
-        '--output=json', `--output-path=${json}`,
+        '--output=json',
+        `--output-path=${json}`,
         '--chrome-flags=--headless=new --no-sandbox --disable-gpu',
-        '--quiet', '--no-enable-error-reporting',
+        '--quiet',
+        '--no-enable-error-reporting',
     ];
     if (headersPath) args.push(`--extra-headers=${headersPath}`);
 
@@ -103,12 +111,18 @@ for (const [route, slug] of ROUTES) {
 }
 
 const pad = (s, n) => String(s).padEnd(n);
-console.log(`${pad('ROUTE', 24)}${pad('PERF', 6)}${pad('A11Y', 6)}${pad('LCP', 9)}${pad('CLS', 7)}FAILURES`);
+console.log(
+    `${pad('ROUTE', 24)}${pad('PERF', 6)}${pad('A11Y', 6)}${pad('LCP', 9)}${pad('CLS', 7)}FAILURES`,
+);
 console.log('-'.repeat(88));
 for (const r of rows) {
     console.log(
-        pad(r.route, 24) + pad(r.error ?? r.perf, 6) + pad(r.error ?? r.a11y, 6) +
-        pad(r.lcp, 9) + pad(r.cls, 7) + (r.fails.join(', ') || 'none'),
+        pad(r.route, 24) +
+            pad(r.error ?? r.perf, 6) +
+            pad(r.error ?? r.a11y, 6) +
+            pad(r.lcp, 9) +
+            pad(r.cls, 7) +
+            (r.fails.join(', ') || 'none'),
     );
 }
 

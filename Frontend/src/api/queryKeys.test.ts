@@ -3,13 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import {
-    directorKeys,
-    foremanKeys,
-    publicKeys,
-    staffKeys,
-    statsKeys,
-} from './queryKeys';
+import { directorKeys, foremanKeys, publicKeys, staffKeys, statsKeys } from './queryKeys';
 
 /** Whether `invalidateQueries({ queryKey: prefix })` clears the cache under `key`. */
 function invalidates(prefix: readonly unknown[], key: readonly unknown[]) {

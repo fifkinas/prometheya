@@ -2,7 +2,14 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import { validate } from '@/api/validate';
-import type { BatteryOption, CurrentShift, OrderInfo, SyncShiftPayload, TaskType, WorkerInfo } from '@/types';
+import type {
+    BatteryOption,
+    CurrentShift,
+    OrderInfo,
+    SyncShiftPayload,
+    TaskType,
+    WorkerInfo,
+} from '@/types';
 
 // --- Read-only shift report ------------------------------------------------
 // Opened from a Telegram link by a foreman checking someone else's numbers.
@@ -46,24 +53,30 @@ export interface AuthRequestResponse {
 }
 
 export const foremanApi = {
-    getWorkers: () =>
-        api.get<WorkerInfo[]>('/api/v1/foreman/workers'),
+    getWorkers: () => api.get<WorkerInfo[]>('/api/v1/foreman/workers'),
 
-    getCurrentShift: () =>
-        api.get<CurrentShift>(`/api/v1/foreman/shift/current?t=${Date.now()}`),
+    getCurrentShift: () => api.get<CurrentShift>(`/api/v1/foreman/shift/current?t=${Date.now()}`),
 
-    getActiveOrders: () =>
-        api.get<OrderInfo[]>('/api/v1/foreman/orders/active'),
+    getActiveOrders: () => api.get<OrderInfo[]>('/api/v1/foreman/orders/active'),
 
     closeShift: (shiftId: number) =>
-        api.post<{ status: string, detail?: string, error?: string }>(`/api/v1/foreman/shift/${shiftId}/close`),
+        api.post<{ status: string; detail?: string; error?: string }>(
+            `/api/v1/foreman/shift/${shiftId}/close`,
+        ),
 
-    updateAttendance: (shiftId: number, workerId: number, isPresent: boolean, hours: number | string, minutes: number, absenceReason?: string | null) =>
+    updateAttendance: (
+        shiftId: number,
+        workerId: number,
+        isPresent: boolean,
+        hours: number | string,
+        minutes: number,
+        absenceReason?: string | null,
+    ) =>
         api.put(`/api/v1/foreman/shift/${shiftId}/attendance/${workerId}`, {
             is_present: isPresent,
             hours: Number(hours),
             minutes,
-            absence_reason: absenceReason || null
+            absence_reason: absenceReason || null,
         }),
 
     // battery_name and is_defect are part of the payload on purpose: the backend
@@ -80,37 +93,38 @@ export const foremanApi = {
         timePeriod: string;
         isDefect?: boolean;
     }) =>
-        api.post<{ status: string, log_id: number }>(`/api/v1/foreman/shift/${params.shiftId}/log`, {
-            worker_id: params.workerId,
-            order_id: params.orderId,
-            battery_name: params.batteryName,
-            task_type: params.taskType,
-            amount: params.amount,
-            time_period: params.timePeriod,
-            is_defect: params.isDefect ?? false,
-        }),
+        api.post<{ status: string; log_id: number }>(
+            `/api/v1/foreman/shift/${params.shiftId}/log`,
+            {
+                worker_id: params.workerId,
+                order_id: params.orderId,
+                battery_name: params.batteryName,
+                task_type: params.taskType,
+                amount: params.amount,
+                time_period: params.timePeriod,
+                is_defect: params.isDefect ?? false,
+            },
+        ),
 
-    deleteWorkLog: (logId: number) =>
-        api.delete(`/api/v1/foreman/shift/log/${logId}`),
+    deleteWorkLog: (logId: number) => api.delete(`/api/v1/foreman/shift/log/${logId}`),
 
     checkSession: () =>
         // Kiosks sit behind an aggressive service worker cache; a stale answer
         // here would let a logged-out tablet look logged in.
-        api.get<{ status: string, role: string, worker_id: string, detail?: string }>(
+        api.get<{ status: string; role: string; worker_id: string; detail?: string }>(
             '/api/v1/foreman/check-session',
             { cache: 'no-store', params: { t: Date.now() } },
         ),
 
     // 🔥 ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>
-        api.post<{ status: string, detail?: string }>('/api/v1/foreman/sync-shift', payload),
+        api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
     // 🔥 ADDED: worker deletion (IDOR fixed)
     deleteWorker: (workerId: number) =>
-        api.delete<{ status: string, detail?: string }>(`/api/v1/admin/worker/${workerId}`),
+        api.delete<{ status: string; detail?: string }>(`/api/v1/admin/worker/${workerId}`),
 
-    getActiveBatteries: () =>
-        api.get<BatteryOption[]>('/api/v1/foreman/batteries/active'),
+    getActiveBatteries: () => api.get<BatteryOption[]>('/api/v1/foreman/batteries/active'),
 
     // --- Management login: password, then Telegram approval ---------------
     // The two tokens are deliberately different values. `poll_token` only asks

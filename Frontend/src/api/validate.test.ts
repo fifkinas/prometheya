@@ -54,7 +54,10 @@ describe('validate', () => {
 
 describe('validateList', () => {
     it('returns the items when the array is valid', () => {
-        const rows = [{ id: 1, full_name: 'А' }, { id: 2, full_name: 'Б' }];
+        const rows = [
+            { id: 1, full_name: 'А' },
+            { id: 2, full_name: 'Б' },
+        ];
         expect(validateList(Worker, rows, 'workers')).toEqual(rows);
     });
 
@@ -65,7 +68,10 @@ describe('validateList', () => {
     });
 
     it('does not drop rows where only some fields are malformed', () => {
-        const rows = [{ id: 1, full_name: 'А' }, { id: 'два', full_name: 'Б' }];
+        const rows = [
+            { id: 1, full_name: 'А' },
+            { id: 'два', full_name: 'Б' },
+        ];
         expect(validateList(Worker, rows, 'workers')).toHaveLength(2);
     });
 

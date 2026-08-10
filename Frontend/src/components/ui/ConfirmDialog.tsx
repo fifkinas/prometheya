@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
 
 import { Button } from './Button';
 import { Modal } from './Modal';
@@ -91,7 +99,9 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
 export function useConfirm(): ConfirmFn {
     const ctx = useContext(ConfirmContext);
     if (!ctx) {
-        throw new Error('useConfirm викликано поза ConfirmProvider — оберніть застосунок у <ConfirmProvider>.');
+        throw new Error(
+            'useConfirm викликано поза ConfirmProvider — оберніть застосунок у <ConfirmProvider>.',
+        );
     }
     return ctx;
 }

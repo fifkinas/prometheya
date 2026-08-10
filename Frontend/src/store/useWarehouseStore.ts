@@ -23,16 +23,18 @@ export const useWarehouseStore = create<WarehouseState>((set) => ({
     selectedMaterialName: '',
     transactionType: null,
 
-    openTransactionModal: (id, name, type) => set({
-        isModalOpen: true,
-        selectedMaterialId: id,
-        selectedMaterialName: name,
-        transactionType: type
-    }),
-    closeModal: () => set({
-        isModalOpen: false,
-        selectedMaterialId: null,
-        selectedMaterialName: '',
-        transactionType: null
-    })
+    openTransactionModal: (id, name, type) =>
+        set({
+            isModalOpen: true,
+            selectedMaterialId: id,
+            selectedMaterialName: name,
+            transactionType: type,
+        }),
+    closeModal: () =>
+        set({
+            isModalOpen: false,
+            selectedMaterialId: null,
+            selectedMaterialName: '',
+            transactionType: null,
+        }),
 }));

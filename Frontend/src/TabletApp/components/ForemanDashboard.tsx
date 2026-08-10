@@ -19,13 +19,21 @@ const TABS: { id: ForemanStep; label: string }[] = [
     { id: 'STAFF', label: '➕ Штат' },
 ];
 
-export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCode: string, onLogout: () => void }) {
+export default function ForemanDashboard({
+    foremanCode,
+    onLogout,
+}: {
+    foremanCode: string;
+    onLogout: () => void;
+}) {
     const navigate = useNavigate();
     const { state, actions, computed } = useForemanDashboard({ foremanCode });
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
-    const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(null);
+    const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(
+        null,
+    );
 
     const handleAbsenceReasonSelect = (reason: string) => {
         if (!selectedWorkerForAbsence) return;
@@ -38,7 +46,6 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
         <div className="flex justify-center w-full min-h-screen bg-canvas font-sans overflow-x-hidden pb-12 sm:pb-24">
             {/* Container width and inner padding reduced for compactness */}
             <div className="w-full max-w-[900px] px-3 sm:px-6 pt-4 sm:pt-6 flex flex-col gap-4 animate-fade-in box-border">
-
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -76,13 +83,22 @@ export default function ForemanDashboard({ foremanCode, onLogout }: { foremanCod
                 {/* Accent save button */}
                 <button
                     className={`w-full h-[52px] rounded-[16px] text-[14px] font-bold uppercase tracking-wider transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger-solid text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
-                    onClick={() => setModalConfig({ show: true, type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial' })}
+                    onClick={() =>
+                        setModalConfig({
+                            show: true,
+                            type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
+                        })
+                    }
                 >
                     {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : '💾 Зберегти зміну'}
                 </button>
 
                 {/* Tab switcher (iOS segmented control) */}
-                <div role="tablist" aria-label="Розділи панелі" className="flex bg-surface rounded-[16px] p-1 border border-line shadow-inner mt-1">
+                <div
+                    role="tablist"
+                    aria-label="Розділи панелі"
+                    className="flex bg-surface rounded-[16px] p-1 border border-line shadow-inner mt-1"
+                >
                     {TABS.map((tab) => (
                         <button
                             key={tab.id}

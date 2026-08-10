@@ -7,4 +7,4 @@ export default {
         // не лишилося жодного .scss-файлу.
         '@tailwindcss/postcss': {},
     },
-}
+};

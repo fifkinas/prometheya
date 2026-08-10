@@ -20,11 +20,11 @@ export default function ForemanConfirm() {
     // in an effect: the screen used to show a "Підтвердити" button before it
     // turned out that the link carried no token at all.
     const [sessionId] = useState<string | null>(readSessionFromUrl);
-    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>(
-        () => (readSessionFromUrl() ? 'prompt' : 'error'),
+    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>(() =>
+        readSessionFromUrl() ? 'prompt' : 'error',
     );
-    const [errorMessage, setErrorMessage] = useState<string>(
-        () => (readSessionFromUrl() ? '' : 'Невірне посилання. Сесію не знайдено.'),
+    const [errorMessage, setErrorMessage] = useState<string>(() =>
+        readSessionFromUrl() ? '' : 'Невірне посилання. Сесію не знайдено.',
     );
 
     const handleConfirm = async () => {
@@ -53,17 +53,22 @@ export default function ForemanConfirm() {
 
     return (
         <div className="flex min-h-screen w-full flex-col items-center justify-center bg-canvas p-5">
-            <Card padding="lg" className={`w-full max-w-[420px] animate-rise border-2 text-center ${borderTone}`}>
+            <Card
+                padding="lg"
+                className={`w-full max-w-[420px] animate-rise border-2 text-center ${borderTone}`}
+            >
                 {status === 'prompt' && (
                     <>
-                        <div aria-hidden="true" className="mb-4 text-7xl">🔐</div>
+                        <div aria-hidden="true" className="mb-4 text-7xl">
+                            🔐
+                        </div>
                         <h1 className="mb-4 text-3xl font-black uppercase tracking-wide text-ink">
                             Запит на вхід
                         </h1>
                         <p className="mb-8 text-lg leading-relaxed text-ink-muted">
                             Хтось намагається увійти в{' '}
-                            <span className="font-bold text-accent-text">панель бригадира</span> з планшета
-                            на виробництві. Це ви?
+                            <span className="font-bold text-accent-text">панель бригадира</span> з
+                            планшета на виробництві. Це ви?
                         </p>
 
                         <div className="flex flex-col gap-3">
@@ -96,7 +101,9 @@ export default function ForemanConfirm() {
 
                 {status === 'success' && (
                     <div aria-live="polite">
-                        <div aria-hidden="true" className="mb-4 text-7xl">✅</div>
+                        <div aria-hidden="true" className="mb-4 text-7xl">
+                            ✅
+                        </div>
                         <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-success">
                             Успішно
                         </h1>
@@ -111,7 +118,9 @@ export default function ForemanConfirm() {
 
                 {status === 'error' && (
                     <div aria-live="assertive">
-                        <div aria-hidden="true" className="mb-4 text-7xl">❌</div>
+                        <div aria-hidden="true" className="mb-4 text-7xl">
+                            ❌
+                        </div>
                         <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-danger">
                             Відмовлено
                         </h1>

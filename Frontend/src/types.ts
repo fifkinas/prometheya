@@ -3,7 +3,13 @@ export type ServerMessage =
     | { type: 'new_qr'; session_id: string }
     // print_token: the print grant issued by this QR scan. Without it the server
     // refuses to print -- /ws used to accept any payroll number from anyone.
-    | { type: 'auth_success'; worker_id: string; worker_full_name: string; today_prints?: Record<string, number>; print_token?: string }
+    | {
+          type: 'auth_success';
+          worker_id: string;
+          worker_full_name: string;
+          today_prints?: Record<string, number>;
+          print_token?: string;
+      }
     | { type: 'print_processing'; message: string }
     | { type: 'print_success'; message: string }
     | { type: 'print_error'; message: string };
@@ -18,7 +24,7 @@ export type Role = 'solderer' | 'welder' | 'assembler' | null;
 export const TASK_TYPES = ['Пайка', 'Сварка', 'Збірка'] as const;
 
 // Derive the type from the array: 'Пайка' | 'Сварка' | 'Збірка' (erased at build time)
-export type TaskType = typeof TASK_TYPES[number];
+export type TaskType = (typeof TASK_TYPES)[number];
 
 export interface WorkerInfo {
     id: number;

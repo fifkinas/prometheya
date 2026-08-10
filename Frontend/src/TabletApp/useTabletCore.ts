@@ -41,7 +41,10 @@ export function useTabletCore() {
 
     // Worker state (printing for people)
     const [workerId, setWorkerId] = usePersistentState<string>('tablet_workerId', '');
-    const [workerFullName, setWorkerFullName] = usePersistentState<string>('tablet_workerFullName', '');
+    const [workerFullName, setWorkerFullName] = usePersistentState<string>(
+        'tablet_workerFullName',
+        '',
+    );
     // The print grant issued by the server together with the screen unlock. Stored
     // next to workerId so that reloading the page midway through choosing a quantity
     // does not throw the worker back to the QR code.
@@ -51,7 +54,10 @@ export function useTabletCore() {
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
 
     // Battery printing state
-    const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>('tablet_batteryType', '6s3p');
+    const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>(
+        'tablet_batteryType',
+        '6s3p',
+    );
     // Default to the current month/year, including when localStorage holds the
     // empty string an older build wrote there.
     const [selectedMonth, setSelectedMonth] = usePersistentState<string>(
@@ -64,7 +70,10 @@ export function useTabletCore() {
         currentYear(),
         (saved) => saved || currentYear(),
     );
-    const [batteryAmount, setBatteryAmount] = usePersistentState<string>('tablet_batteryAmount', '1');
+    const [batteryAmount, setBatteryAmount] = usePersistentState<string>(
+        'tablet_batteryAmount',
+        '1',
+    );
 
     // Foreman state
     const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
@@ -101,8 +110,15 @@ export function useTabletCore() {
         // nothing: their identity is stable and resetToStart keeps the identity
         // the WebSocket effect below depends on.
     }, [
-        setViewMode, setCurrentStep, setWorkerId, setPrintToken, setRole,
-        setAmount, setStartFrom, setBatteryAmount, setForemanCode,
+        setViewMode,
+        setCurrentStep,
+        setWorkerId,
+        setPrintToken,
+        setRole,
+        setAmount,
+        setStartFrom,
+        setBatteryAmount,
+        setForemanCode,
     ]);
 
     // Viewport and PWA meta tags for the kiosk. Zoom is deliberately NOT locked
@@ -116,13 +132,17 @@ export function useTabletCore() {
                 const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 if (!Array.isArray(queue) || queue.length === 0) return;
 
-                console.log(`[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`);
+                console.log(
+                    `[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Знайдено ${queue.length} збережених звітів. Відправляємо...`,
+                );
                 const remainingQueue = [];
 
                 for (const payload of queue) {
                     try {
                         await foremanApi.syncShift(payload);
-                        console.log('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!');
+                        console.log(
+                            '[ОФЛАЙН-СИНХРОНІЗАЦІЯ] ✅ Звіт успішно вивантажено на сервер!',
+                        );
                     } catch (error) {
                         // Anything that fails goes back in the queue, including
                         // a 403 or a 409 that will fail again on every retry.
@@ -133,20 +153,26 @@ export function useTabletCore() {
                         // what the bare `catch` used to do.
                         remainingQueue.push(payload);
 
-                        const reason = error instanceof ApiError
-                            ? `${error.status}: ${error.message}`
-                            : String(error);
-                        console.error('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Звіт не прийнято, лишається в черзі:', reason);
+                        const reason =
+                            error instanceof ApiError
+                                ? `${error.status}: ${error.message}`
+                                : String(error);
+                        console.error(
+                            '[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Звіт не прийнято, лишається в черзі:',
+                            reason,
+                        );
 
                         if (error instanceof ApiError && error.status !== 401) {
-                            Sentry.captureException(error, { extra: { queueLength: queue.length } });
+                            Sentry.captureException(error, {
+                                extra: { queueLength: queue.length },
+                            });
                         }
                     }
                 }
 
                 await set('pending_shifts', remainingQueue);
             } catch (error) {
-                console.error("[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Помилка роботи з IndexedDB:", error);
+                console.error('[ОФЛАЙН-СИНХРОНІЗАЦІЯ] Помилка роботи з IndexedDB:', error);
             }
         };
 
@@ -167,7 +193,10 @@ export function useTabletCore() {
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
-        if (viewMode !== 'main' || (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT')) {
+        if (
+            viewMode !== 'main' ||
+            (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT')
+        ) {
             inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000);
         }
     }, [currentStep, viewMode, resetToStart]);
@@ -218,7 +247,8 @@ export function useTabletCore() {
                         setCurrentStep('RESULT');
                         setStatusMessage('Готово!');
                         setTimeout(() => {
-                            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: 'get_qr' }));
+                            if (ws.readyState === WebSocket.OPEN)
+                                ws.send(JSON.stringify({ action: 'get_qr' }));
                             resetToStart();
                         }, 5000);
                         break;
@@ -275,14 +305,16 @@ export function useTabletCore() {
     const handlePrint = () => {
         vibrate(50);
         if (wsRef.current?.readyState !== WebSocket.OPEN || !workerId || !role) return;
-        wsRef.current.send(JSON.stringify({
-            action: 'print',
-            worker_id: workerId,
-            role: role,
-            amount: parseInt(amount, 10) || 1,
-            start_from: parseInt(startFrom, 10) || 1,
-            print_token: printToken
-        }));
+        wsRef.current.send(
+            JSON.stringify({
+                action: 'print',
+                worker_id: workerId,
+                role: role,
+                amount: parseInt(amount, 10) || 1,
+                start_from: parseInt(startFrom, 10) || 1,
+                print_token: printToken,
+            }),
+        );
     };
 
     const handleBatteryPrint = async () => {
@@ -308,12 +340,20 @@ export function useTabletCore() {
                 // The commonest reason for a refusal is simply that nobody is signed in on
                 // the tablet. Lead the person to the login rather than a bare "Error 401".
                 setStatusMessage('Потрібен вхід бригадира');
-                setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('foreman_login'); }, 2500);
+                setTimeout(() => {
+                    setCurrentStep('QR_SCAN');
+                    setViewMode('foreman_login');
+                }, 2500);
                 return;
             }
 
-            setStatusMessage(`Помилка: ${error instanceof Error ? error.message : 'Помилка сервера'}`);
-            setTimeout(() => { setCurrentStep('QR_SCAN'); setViewMode('battery'); }, 3000);
+            setStatusMessage(
+                `Помилка: ${error instanceof Error ? error.message : 'Помилка сервера'}`,
+            );
+            setTimeout(() => {
+                setCurrentStep('QR_SCAN');
+                setViewMode('battery');
+            }, 3000);
         }
     };
 
@@ -325,14 +365,30 @@ export function useTabletCore() {
 
     return {
         state: {
-            viewMode, isConnected, wsSessionId, currentStep, statusMessage,
-            workerFullName, role, amount, startFrom,
-            batteryType, selectedMonth, selectedYear, batteryAmount,
-            foremanCode
+            viewMode,
+            isConnected,
+            wsSessionId,
+            currentStep,
+            statusMessage,
+            workerFullName,
+            role,
+            amount,
+            startFrom,
+            batteryType,
+            selectedMonth,
+            selectedYear,
+            batteryAmount,
+            foremanCode,
         },
         actions: {
-            setViewMode: (mode: ViewMode) => { vibrate(30); setViewMode(mode); },
-            setCurrentStep: (step: AppStep) => { vibrate(30); setCurrentStep(step); },
+            setViewMode: (mode: ViewMode) => {
+                vibrate(30);
+                setViewMode(mode);
+            },
+            setCurrentStep: (step: AppStep) => {
+                vibrate(30);
+                setCurrentStep(step);
+            },
 
             // 🔥 SMART PRINTING: sets the role and works out the next number automatically
             setRole: (r: Role) => {
@@ -344,7 +400,17 @@ export function useTabletCore() {
                 }
             },
 
-            setAmount, setStartFrom, setBatteryType, setSelectedMonth, setSelectedYear, setBatteryAmount, setForemanCode, handlePrint, handleBatteryPrint, handleNumberInput, resetToStart
-        }
+            setAmount,
+            setStartFrom,
+            setBatteryType,
+            setSelectedMonth,
+            setSelectedYear,
+            setBatteryAmount,
+            setForemanCode,
+            handlePrint,
+            handleBatteryPrint,
+            handleNumberInput,
+            resetToStart,
+        },
     };
 }
