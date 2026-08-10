@@ -9,6 +9,7 @@ import httpx
 from dotenv import load_dotenv
 from sqlalchemy.future import select
 
+from core import http
 from core.logger import logger
 from database.config import AsyncSessionLocal
 from database.models import Worker
@@ -87,13 +88,11 @@ async def send_message(
     delay = 1.0
     for attempt in range(1, TG_MAX_ATTEMPTS + 1):
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                if document:
-                    res = await client.post(
-                        url, data=form, files={"document": document}, timeout=30.0
-                    )
-                else:
-                    res = await client.post(url, json=body)
+            client = http.get_client()
+            if document:
+                res = await client.post(url, data=form, files={"document": document}, timeout=30.0)
+            else:
+                res = await client.post(url, json=body)
             res.raise_for_status()
             return True
 

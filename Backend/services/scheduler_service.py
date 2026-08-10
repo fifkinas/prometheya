@@ -10,12 +10,12 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
-import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import case, delete, func
 from sqlalchemy.future import select
 
+from core import http
 from core.logger import logger
 from core.observability import report
 from core.schemas import ROLE_TRANSLATIONS
@@ -372,15 +372,14 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
                 try:
                     windows_agent_url = "http://192.168.0.208:8001/print_excel"
                     output_buffer.seek(0)
-                    async with httpx.AsyncClient() as client:
-                        files = {
-                            "file": (
-                                file_name,
-                                output_buffer.read(),
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            )
-                        }
-                        await client.post(windows_agent_url, files=files, timeout=20.0)
+                    files = {
+                        "file": (
+                            file_name,
+                            output_buffer.read(),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        )
+                    }
+                    await http.get_client().post(windows_agent_url, files=files, timeout=20.0)
                     logger.info(
                         "[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер (192.168.0.208)!"
                     )

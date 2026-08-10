@@ -22,6 +22,7 @@ from api.routers import (
 from api.routers import (
     print as print_router,
 )
+from core import http
 from core.logger import logger
 from core.observability import init_sentry
 from services.printer_service import print_worker
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     printer_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await printer_task
+    # The shared outbound HTTP client (core/http.py) closes with the app.
+    await http.aclose()
 
 
 app = FastAPI(title="Prometheya API", lifespan=lifespan)

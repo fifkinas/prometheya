@@ -56,7 +56,8 @@ def telegram(monkeypatch):
 
     def install(*statuses: int) -> FakeTransport:
         transport = FakeTransport(*statuses)
-        monkeypatch.setattr(tg.httpx, "AsyncClient", lambda **_: transport)
+        # send_message now takes the process-wide client from core.http.
+        monkeypatch.setattr(tg.http, "get_client", lambda: transport)
         return transport
 
     return install
