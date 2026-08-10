@@ -51,7 +51,7 @@ describe('updateWorkerProfile', () => {
             is_hidden: true,
         });
 
-        const [, payload] = vi.mocked(api.put).mock.calls[0];
+        const [, payload] = vi.mocked(api.put).mock.calls[0]!;
         expect(payload).toHaveProperty('is_hidden', true);
     });
 
@@ -65,7 +65,7 @@ describe('updateWorkerProfile', () => {
             is_hidden: false,
         });
 
-        const [url] = vi.mocked(api.put).mock.calls[0];
+        const [url] = vi.mocked(api.put).mock.calls[0]!;
         expect(url).toContain('/42/');
     });
 });
@@ -75,7 +75,7 @@ describe('getStaff', () => {
         vi.mocked(api.get).mockResolvedValue({ status: 'ok', data: [staffMember()] });
         const staff = await adminApi.getStaff();
         expect(staff).toHaveLength(1);
-        expect(staff[0].full_name).toBe('Петренко Іван');
+        expect(staff[0]!.full_name).toBe('Петренко Іван');
     });
 
     it('returns an empty list rather than throwing when the backend sends no array', async () => {

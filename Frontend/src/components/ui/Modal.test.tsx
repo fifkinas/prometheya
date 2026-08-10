@@ -87,7 +87,7 @@ describe('Modal', () => {
 
         const dialog = screen.getByRole('dialog');
         const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button, input'));
-        focusable[focusable.length - 1].focus();
+        focusable[focusable.length - 1]!.focus();
 
         await user.tab();
 

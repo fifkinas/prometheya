@@ -41,7 +41,7 @@ describe('validate', () => {
     it('logs the field path, not just that something is wrong', () => {
         validate(Worker, { id: 'нi', full_name: 'Іван' }, 'worker');
 
-        const [, issues] = vi.mocked(console.error).mock.calls[0];
+        const [, issues] = vi.mocked(console.error).mock.calls[0]!;
         expect(String(issues)).toContain('id');
     });
 

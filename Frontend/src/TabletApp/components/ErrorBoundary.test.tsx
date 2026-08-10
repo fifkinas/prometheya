@@ -51,7 +51,7 @@ describe('ErrorBoundary', () => {
         );
         // captureException's second argument is a union of a Scope and several
         // hint shapes, so it needs narrowing to the one this call passes.
-        const [, hint] = vi.mocked(Sentry.captureException).mock.calls[0];
+        const [, hint] = vi.mocked(Sentry.captureException).mock.calls[0]!;
         const context = hint as {
             contexts?: { react?: { componentStack?: string } };
             tags?: Record<string, string>;

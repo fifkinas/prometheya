@@ -34,7 +34,7 @@ describe('addWorkLog', () => {
             timePeriod: 'MORNING',
         });
 
-        const [url, payload] = vi.mocked(api.post).mock.calls[0];
+        const [url, payload] = vi.mocked(api.post).mock.calls[0]!;
         expect(url).toBe('/api/v1/foreman/shift/3/log');
         expect(payload).toMatchObject({
             worker_id: 12,
@@ -61,7 +61,7 @@ describe('addWorkLog', () => {
             isDefect: true,
         });
 
-        const [, payload] = vi.mocked(api.post).mock.calls[0];
+        const [, payload] = vi.mocked(api.post).mock.calls[0]!;
         expect(payload).toHaveProperty('is_defect', true);
     });
 
@@ -79,7 +79,7 @@ describe('addWorkLog', () => {
             timePeriod: 'AFTERNOON',
         });
 
-        const [, payload] = vi.mocked(api.post).mock.calls[0];
+        const [, payload] = vi.mocked(api.post).mock.calls[0]!;
         expect(payload).toHaveProperty('is_defect', false);
     });
 });

@@ -49,9 +49,8 @@ export default function HRTab({ data }: HRTabProps) {
     const absentees = useMemo(() => {
         let result: Absentee[] = [];
         for (const record of liveAttendance) {
-            if (!record.marks || record.marks.length === 0) continue;
             const latestMark = record.marks[0];
-            if (latestMark.is_present) continue;
+            if (!latestMark || latestMark.is_present) continue;
 
             result.push({
                 name: record.worker_name,

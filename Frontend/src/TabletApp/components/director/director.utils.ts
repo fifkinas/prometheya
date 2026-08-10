@@ -71,9 +71,9 @@ export const formatTime = (h: number, m: number) => {
 
 // 🔥 AGGRESSIVE NAME SHORTENING ("Бражник Станіслав" -> "Бражник С.")
 export const shortenName = (fullName: string) => {
-    if (!fullName) return '';
-    const parts = fullName.trim().split(/\s+/);
-    if (parts.length === 1) return parts[0];
-    if (parts.length === 2) return `${parts[0]} ${parts[1][0]}.`;
-    return `${parts[0]} ${parts[1][0]}. ${parts[2][0]}.`;
+    const [first, second, third] = fullName.trim().split(/\s+/);
+    if (!first) return '';
+    if (!second) return first;
+    if (!third) return `${first} ${second.charAt(0)}.`;
+    return `${first} ${second.charAt(0)}. ${third.charAt(0)}.`;
 };

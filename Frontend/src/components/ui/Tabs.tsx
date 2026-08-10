@@ -36,9 +36,10 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
         else return;
 
         e.preventDefault();
-        const id = tabs[next].id;
-        onChange(id);
-        refs.current[id]?.focus();
+        const tab = tabs[next];
+        if (!tab) return;
+        onChange(tab.id);
+        refs.current[tab.id]?.focus();
     };
 
     return (

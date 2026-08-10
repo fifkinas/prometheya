@@ -37,7 +37,7 @@ function Stat({
 }: {
     label: string;
     value: React.ReactNode;
-    trend?: number | null;
+    trend?: number | null | undefined;
     large?: boolean;
 }) {
     return (

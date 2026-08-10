@@ -133,9 +133,8 @@ export default function MainTab({
             if (activeAbsenceFilter) {
                 res = res.filter((w) => {
                     const record = attendanceByName.get(w.full_name);
-                    if (!record || record.marks.length === 0) return false;
-                    const latestMark = record.marks[0];
-                    if (latestMark.is_present) return false;
+                    const latestMark = record?.marks[0];
+                    if (!latestMark || latestMark.is_present) return false;
                     const actualReason = latestMark.absence_reason || 'truancy';
                     return actualReason === activeAbsenceFilter;
                 });
@@ -199,6 +198,15 @@ export default function MainTab({
             };
 
         const mark = record.marks[0];
+        if (!mark)
+            return {
+                badge: (
+                    <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
+                        НЕ ПОЧИНАВ
+                    </span>
+                ),
+                marker: null,
+            };
         const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
         const isStandard = mark.hours >= 9;

@@ -95,7 +95,8 @@ export default function WorkLogsTab() {
                 ЗБІРКА: 'assembler',
                 ІНШІ: 'handyman',
             };
-            res = res.filter((w) => (w.specialization || '').includes(map[activeWorkerTag]));
+            const specNeedle = map[activeWorkerTag];
+            if (specNeedle) res = res.filter((w) => (w.specialization || '').includes(specNeedle));
         }
         return res;
     }, [safeWorkers, activeWorkerTag]);

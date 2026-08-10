@@ -114,7 +114,11 @@ async function downloadFile(
 
     let response: Response;
     try {
-        response = await fetch(url, { credentials: 'include', headers, ...customOptions });
+        response = await fetch(url, {
+            credentials: 'include',
+            ...(headers ? { headers } : {}),
+            ...customOptions,
+        });
     } catch (error) {
         console.error('[Network Error]:', error);
         throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
@@ -152,14 +156,14 @@ export const api = {
         fetchClient<T>(url, {
             ...options,
             method: 'POST',
-            body: body ? JSON.stringify(body) : undefined,
+            ...(body ? { body: JSON.stringify(body) } : {}),
         }),
 
     put: <T>(url: string, body?: unknown, options?: FetchOptions) =>
         fetchClient<T>(url, {
             ...options,
             method: 'PUT',
-            body: body ? JSON.stringify(body) : undefined,
+            ...(body ? { body: JSON.stringify(body) } : {}),
         }),
 
     delete: <T>(url: string, options?: FetchOptions) =>

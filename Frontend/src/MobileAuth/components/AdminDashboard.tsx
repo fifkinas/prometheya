@@ -215,6 +215,7 @@ export function AdminDashboard({
                     >
                         {virtualRows.map((virtualRow) => {
                             const w = filtered[virtualRow.index];
+                            if (!w) return null;
                             return (
                                 <div
                                     key={w.id}

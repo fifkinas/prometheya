@@ -23,10 +23,10 @@ export function useWorkerAuth(sessionId: string | null) {
     useEffect(() => {
         if (sessionData?.status === 'success') {
             setAuthData({
-                workerCode: sessionData.worker_id,
-                workerName: sessionData.worker_name,
-                role: sessionData.role,
-                hasTg: sessionData.has_tg,
+                workerCode: sessionData.worker_id ?? null,
+                workerName: sessionData.worker_name ?? null,
+                role: sessionData.role ?? null,
+                hasTg: sessionData.has_tg ?? false,
             });
         } else if (sessionData?.status === 'not_authorized') {
             // The server has already cleared the expired cookie. Without doing the same here,
@@ -42,10 +42,10 @@ export function useWorkerAuth(sessionId: string | null) {
                 onSuccess: (data) => {
                     if (data.status === 'success') {
                         setAuthData({
-                            workerCode: data.worker_id,
-                            workerName: data.worker_name,
-                            role: data.role,
-                            hasTg: data.has_tg,
+                            workerCode: data.worker_id ?? null,
+                            workerName: data.worker_name ?? null,
+                            role: data.role ?? null,
+                            hasTg: data.has_tg ?? false,
                         });
                     } else {
                         toast.error(data.detail || data.message || 'Співробітника не знайдено');
@@ -67,10 +67,10 @@ export function useWorkerAuth(sessionId: string | null) {
                 onSuccess: (data) => {
                     if (data.status === 'success') {
                         setAuthData({
-                            workerCode: data.worker_id,
-                            workerName: data.worker_name,
-                            role: data.role,
-                            hasTg: data.has_tg,
+                            workerCode: data.worker_id ?? null,
+                            workerName: data.worker_name ?? null,
+                            role: data.role ?? null,
+                            hasTg: data.has_tg ?? false,
                         });
                     } else {
                         toast.error(data.detail || data.message || 'Помилка сервера');

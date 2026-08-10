@@ -74,10 +74,10 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
 
-        expect(JSON.parse(socket.sent[0])).toEqual({ action: 'subscribe_dashboard' });
+        expect(JSON.parse(socket.sent[0]!)).toEqual({ action: 'subscribe_dashboard' });
     });
 
     it('answers a ping, because the server drops silent sockets after 60 s', () => {
@@ -85,7 +85,7 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
         socket.receive({ type: 'ping' });
 
@@ -99,7 +99,7 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
         socket.receive({ type: 'dashboard_update', reason: 'attendance' });
 
@@ -115,7 +115,7 @@ describe('useDashboardChannel', () => {
 
         expect(result.current).toBe(false);
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
         socket.receive({ type: 'subscribed', topic: 'dashboard' });
 
@@ -127,7 +127,7 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
         socket.receive({ type: 'subscribe_error', message: 'Потрібен вхід керівника.' });
 
@@ -141,7 +141,7 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
 
         expect(() => act(() => socket.onmessage?.({ data: 'не json' }))).not.toThrow();
@@ -171,7 +171,7 @@ describe('useDashboardChannel', () => {
 
         rerender({ key: ['director', 'сьогодні'] });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         socket.open();
         socket.receive({ type: 'dashboard_update', reason: 'attendance' });
 
@@ -183,7 +183,7 @@ describe('useDashboardChannel', () => {
             wrapper: wrapper(queryClient),
         });
 
-        const socket = FakeSocket.instances[0];
+        const socket = FakeSocket.instances[0]!;
         unmount();
 
         expect(socket.closed).toBe(true);

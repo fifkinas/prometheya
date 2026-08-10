@@ -35,7 +35,7 @@ function bodyOf(theme: 'dark' | 'light'): string {
 }
 
 function tokensOf(theme: 'dark' | 'light'): Set<string> {
-    return new Set([...bodyOf(theme).matchAll(/(--p-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+    return new Set([...bodyOf(theme).matchAll(/(--p-[a-z0-9-]+)\s*:/g)].map((m) => m[1] ?? ''));
 }
 
 const dark = tokensOf('dark');
@@ -76,7 +76,9 @@ describe('the token layer', () => {
             css.indexOf('@theme inline'),
             css.indexOf('/* ====', css.indexOf('@theme inline')),
         );
-        const referenced = [...themeBlock.matchAll(/var\((--p-[a-z0-9-]+)\)/g)].map((m) => m[1]);
+        const referenced = [...themeBlock.matchAll(/var\((--p-[a-z0-9-]+)\)/g)].map(
+            (m) => m[1] ?? '',
+        );
 
         expect(referenced.length).toBeGreaterThan(10);
         for (const token of referenced) {
@@ -95,5 +97,5 @@ describe('the token layer', () => {
 
 function valueOf(theme: 'dark' | 'light', token: string): string {
     const match = new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(bodyOf(theme));
-    return match ? match[1].trim() : '';
+    return match?.[1] ? match[1].trim() : '';
 }

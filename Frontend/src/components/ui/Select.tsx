@@ -8,7 +8,7 @@ export interface SelectOption {
 
 export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
     label?: string;
-    error?: string;
+    error?: string | undefined;
     hint?: string;
     options: SelectOption[];
     placeholder?: string;

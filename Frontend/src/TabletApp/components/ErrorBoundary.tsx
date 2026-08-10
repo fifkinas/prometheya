@@ -31,7 +31,7 @@ interface State {
  * is the useful half.
  */
 export class ErrorBoundary extends Component<Props, State> {
-    public state: State = {
+    public override state: State = {
         hasError: false,
         eventId: null,
     };
@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<Props, State> {
         return { hasError: true };
     }
 
-    public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    public override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
         console.error('Uncaught error:', error, errorInfo);
 
         // Sentry is a no-op without VITE_SENTRY_DSN (see main.tsx), and
@@ -53,7 +53,7 @@ export class ErrorBoundary extends Component<Props, State> {
         this.setState({ eventId });
     }
 
-    public render() {
+    public override render() {
         if (this.state.hasError) {
             return (
                 <div

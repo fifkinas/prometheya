@@ -42,7 +42,7 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
 
     // --- Battery labels ---
     const now = new Date();
-    const [batteryType, setBatteryType] = useState(BATTERY_TYPES[0]);
+    const [batteryType, setBatteryType] = useState(BATTERY_TYPES[0] ?? '6s3p');
     const [month, setMonth] = useState(String(now.getMonth() + 1).padStart(2, '0'));
     const [year, setYear] = useState(String(now.getFullYear()));
     const [batteryAmount, setBatteryAmount] = useState('1');

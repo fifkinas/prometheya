@@ -2,7 +2,7 @@ import React, { forwardRef, useId } from 'react';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
     label?: string;
-    error?: string;
+    error?: string | undefined;
     /** A hint under the field: format, example and so on. */
     hint?: string;
     inputSize?: 'sm' | 'md' | 'lg' | 'xl';

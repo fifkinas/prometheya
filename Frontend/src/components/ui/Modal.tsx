@@ -97,6 +97,7 @@ export const Modal: React.FC<ModalProps> = ({
 
             const first = items[0];
             const last = items[items.length - 1];
+            if (!first || !last) return;
 
             if (e.shiftKey && document.activeElement === first) {
                 e.preventDefault();

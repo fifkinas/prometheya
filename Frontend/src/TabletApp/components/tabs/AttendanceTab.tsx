@@ -95,7 +95,7 @@ export default function AttendanceTab({
             WORKERS: [],
         };
         availableSpecs.forEach((spec: string) => {
-            cats[getMacroCategory(spec)].push(spec);
+            cats[getMacroCategory(spec)]?.push(spec);
         });
         return cats;
     }, [availableSpecs]);
