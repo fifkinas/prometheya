@@ -214,8 +214,7 @@ export default function MainTab({
         if (!mark.is_present) {
             const reasonKey = mark.absence_reason || 'truancy';
             const reasonData = ABSENCE_FILTERS.find((f) => f.id === reasonKey);
-            let labelText = reasonData ? reasonData.label : 'Прогул';
-            if (labelText.includes('сві')) labelText = 'Відгул';
+            const labelText = reasonData ? reasonData.label : 'Прогул';
 
             return {
                 badge: (

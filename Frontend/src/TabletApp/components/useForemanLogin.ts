@@ -78,10 +78,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                 error instanceof Error && error.message ? error.message : 'Помилка авторизації';
             setErrorMsg(errText);
 
-            if (
-                errText.includes("Telegram не прив'язано") ||
-                errText.includes('Telegram не привязан')
-            ) {
+            if (errText.includes("Telegram не прив'язано")) {
                 setShowTgBinding(true);
             }
         } finally {

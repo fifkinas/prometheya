@@ -90,11 +90,6 @@ class SyncShiftRequest(BaseModel):
     work_logs: list[WorkLogItem]
 
 
-class BroadcastRequest(BaseModel):
-    text: str
-    target: str
-
-
 # Warehouse quantities are Decimal all the way in, not float.
 #
 # Pydantic parses a JSON number into Decimal through its text form, so 0.1 on the
