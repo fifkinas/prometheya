@@ -16,7 +16,7 @@ the flags.
 
 import pytest
 
-from services import scheduler_service as sched
+from services import backup_job as sched
 
 pytestmark = pytest.mark.asyncio
 

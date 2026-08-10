@@ -15,7 +15,8 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from core.timeutils import today_kyiv
-from services import scheduler_service as sched
+from services import export_job as sched
+from services import scheduler_service
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -55,10 +56,10 @@ def exported_dates(db, monkeypatch):
 
 async def test_catch_up_is_a_repeating_job_with_an_immediate_first_run(monkeypatch):
     fresh = AsyncIOScheduler(timezone=sched.KYIV_TZ)
-    monkeypatch.setattr(sched, "scheduler", fresh)
+    monkeypatch.setattr(scheduler_service, "scheduler", fresh)
     monkeypatch.setattr(fresh, "start", lambda: None)
 
-    sched.start_scheduler()
+    scheduler_service.start_scheduler()
 
     jobs = [j for j in fresh.get_jobs() if j.func.__name__ == "catch_up_missed_exports"]
     assert len(jobs) == 1, "the catch-up must be registered exactly once"

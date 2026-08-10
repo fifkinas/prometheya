@@ -216,9 +216,9 @@ class TestBothExportsAgree:
     def test_neither_export_carries_its_own_copy_of_the_rule(self):
         import inspect
 
-        from services import admin_service, scheduler_service
+        from services import admin_service, export_job
 
-        for module in (admin_service, scheduler_service):
+        for module in (admin_service, export_job):
             source = inspect.getsource(module)
             assert 'key=lambda x: (x["hours"]' not in source, (
                 f"{module.__name__} has grown its own copy of the payroll rule "

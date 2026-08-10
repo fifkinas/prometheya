@@ -1,0 +1,91 @@
+"""The 08:45 stock forecast (split out of scheduler_service).
+
+Registered in scheduler_service under job_guard.
+"""
+
+from datetime import datetime, timedelta
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy.future import select
+
+from core.logger import logger
+from database.config import AsyncSessionLocal
+from database.models import Worker
+from services.telegram_service import notify_chats
+
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+
+async def analyze_stock_and_predict():
+    """🤖 AI analytics: works out how many days the materials will last and warns the director."""
+    from sqlalchemy import func
+
+    from database.models import Material, MaterialTransaction
+
+    async with AsyncSessionLocal() as db:
+        try:
+            res_mat = await db.execute(select(Material))
+            materials = res_mat.scalars().all()
+            if not materials:
+                return
+
+            alerts = []
+            seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
+
+            # One aggregate for all materials instead of a query per material.
+            # This used to be a textbook N+1: a warehouse of 40 items meant 41 queries every
+            # morning, each of them reading material_transactions with no index.
+            res_usage = await db.execute(
+                select(
+                    MaterialTransaction.material_id,
+                    func.sum(MaterialTransaction.amount),
+                )
+                .where(
+                    MaterialTransaction.amount < 0,
+                    MaterialTransaction.timestamp >= seven_days_ago,
+                )
+                .group_by(MaterialTransaction.material_id)
+            )
+            usage_by_material = {mid: abs(total or 0) for mid, total in res_usage.all()}
+
+            for mat in materials:
+                # Decimal(7), not 7.0: the quantities are Numeric now, and
+                # Decimal / float is a TypeError rather than a rounding question.
+                avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
+
+                if avg_daily_usage > 0:
+                    days_left = mat.current_stock / avg_daily_usage
+                    if days_left <= 3.0:
+                        alerts.append(
+                            f"⚠️ <b>{mat.name}</b>: Залишок {mat.current_stock:.1f} {mat.unit}.\n"
+                            f"📉 Вистачить на <b>{days_left:.1f} днів</b> (Витрата: {avg_daily_usage:.1f} {mat.unit}/день)."
+                        )
+                elif mat.current_stock <= 0:
+                    alerts.append(f"🚨 <b>{mat.name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
+
+            if alerts:
+                res_dir = await db.execute(
+                    select(Worker).where(
+                        Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
+                    )
+                )
+                directors = res_dir.scalars().all()
+                chat_ids = {d.tg_chat_id for d in directors}
+
+                msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
+                msg += "\n\n".join(alerts)
+                msg += (
+                    "\n\n<i>Згенеровано автоматично на основі аналізу витрат за останні 7 днів.</i>"
+                )
+
+                await notify_chats(chat_ids, msg)
+
+        except Exception as e:
+            # Re-raised, like the export and the backup. job_guard turns an
+            # escaping exception into a Sentry event and a Telegram message to
+            # the director; a job that swallows its own defeats that, and a
+            # silent failure of the stock forecast is indistinguishable from
+            # "nothing is running low".
+            logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}", exc_info=True)
+            raise

@@ -13,7 +13,7 @@ from sqlalchemy import insert
 from sqlalchemy.exc import IntegrityError
 
 from database.models import WorkLog
-from services import scheduler_service as sched
+from services import conflict_watch as sched
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -88,7 +88,7 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
         captured["text"] = text
 
     monkeypatch.setattr(sched, "AsyncSessionLocal", lambda: _Handle(db))
-    monkeypatch.setattr(sched, "_notify_foremen", capture)
+    monkeypatch.setattr(sched, "notify_chats", capture)
 
     await sched.weekly_defect_report()
 

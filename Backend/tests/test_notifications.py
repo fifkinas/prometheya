@@ -141,13 +141,28 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
     """
     import inspect
 
-    from services import scheduler_service
-
-    source = inspect.getsource(scheduler_service)
-    assert "api.telegram.org" not in source, (
-        "scheduler_service is talking to Telegram directly again -- send it "
-        "through telegram_service.send_message, which retries"
+    from services import (
+        backup_job,
+        conflict_watch,
+        export_job,
+        scheduler_service,
+        shift_cleanup,
+        stock_prediction,
     )
+
+    for module in (
+        scheduler_service,
+        export_job,
+        conflict_watch,
+        shift_cleanup,
+        stock_prediction,
+        backup_job,
+    ):
+        source = inspect.getsource(module)
+        assert "api.telegram.org" not in source, (
+            f"{module.__name__} is talking to Telegram directly again -- send it "
+            "through telegram_service.send_message, which retries"
+        )
 
 
 async def test_broadcast_goes_through_the_retrying_sender():

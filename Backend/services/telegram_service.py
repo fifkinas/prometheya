@@ -229,3 +229,20 @@ async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: s
         },
         context="TG СКЛАД",
     )
+
+
+async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
+    """
+    Fan a scheduled notification out to a set of chats.
+
+    Lives here (it used to be scheduler_service._notify_foremen) so every job
+    module shares the one retrying sender. It used to be its own single-attempt
+    POST: no retry, no backoff, and a bare `except Exception` -- so every
+    scheduled notification, including the evening export sent as a file when
+    Google Drive is down, had exactly one chance and a log line if it missed.
+    """
+    if not chat_ids:
+        return
+
+    for chat_id in chat_ids:
+        await send_message(chat_id, text, document=document, context="ПЛАНУВАЛЬНИК")

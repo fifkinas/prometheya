@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from core.timeutils import today_kyiv
 from database.models import Attendance, Shift
-from services import scheduler_service as sched
+from services import shift_cleanup as sched
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -127,7 +127,7 @@ async def test_the_admins_are_told_about_a_shift_nothing_else_holds(
         sent.append(text)
         return True
 
-    monkeypatch.setattr(sched, "send_message", record)
+    monkeypatch.setattr(sched, "notify_chats", record)
     await make_worker("super_admin")  # somebody has to be on the receiving end
     await old_shift("draft")
 

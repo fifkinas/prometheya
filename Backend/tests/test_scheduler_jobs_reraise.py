@@ -13,7 +13,7 @@ from datetime import datetime
 
 import pytest
 
-from services import scheduler_service as sched
+from services import conflict_watch, export_job
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -34,15 +34,19 @@ class _Frozen17(datetime):
 
 
 @pytest.mark.parametrize(
-    "job_name",
-    ["draft_reminder_to_foremen", "check_and_spam_conflicts", "weekly_defect_report"],
+    ("module", "job_name"),
+    [
+        (export_job, "draft_reminder_to_foremen"),
+        (conflict_watch, "check_and_spam_conflicts"),
+        (conflict_watch, "weekly_defect_report"),
+    ],
 )
-async def test_job_reraises_so_job_guard_can_report_it(monkeypatch, job_name):
-    monkeypatch.setattr(sched, "select", _ExplodingSelect())
+async def test_job_reraises_so_job_guard_can_report_it(monkeypatch, module, job_name):
+    monkeypatch.setattr(module, "select", _ExplodingSelect())
     # The conflict detector returns early outside 17:00-18:00; pin the clock there.
-    monkeypatch.setattr(sched, "datetime", _Frozen17)
+    monkeypatch.setattr(module, "datetime", _Frozen17, raising=False)
 
-    job = getattr(sched, job_name)
+    job = getattr(module, job_name)
 
     with pytest.raises(RuntimeError):
         await job()

@@ -103,6 +103,11 @@ ignore_missing_imports = true
 module = [
     "auth_bot",
     "services.scheduler_service",
+    "services.export_job",
+    "services.conflict_watch",
+    "services.shift_cleanup",
+    "services.stock_prediction",
+    "services.backup_job",
     "services.director_service",
     "services.foreman_service",
     "services.excel_service",
