@@ -99,10 +99,18 @@ INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes) VA
 INSERT INTO attendance_audit (id, attendance_id, director_id, old_hours, new_hours) VALUES
     (9301, 9201, 9001, 9, 8);
 
-INSERT INTO work_logs (id, shift_id, worker_id, battery_name, task_type, amount) VALUES
-    (9401, 9101, 9002, '6СТ-190', 'Пайка',  10),
-    (9402, 9102, 9002, NULL,      'Сварка',  5),
-    (9403, 9103, 9002, '6СТ-190', 'Збірка', -7);
+INSERT INTO work_logs (id, shift_id, worker_id, battery_name, task_type, amount,
+                       is_defect, time_period) VALUES
+    (9401, 9101, 9002, '6СТ-190', 'Пайка',  10, NULL, NULL),
+    (9402, 9102, 9002, NULL,      'Сварка',  5, true, 'MORNING'),
+    (9403, 9103, 9002, '6СТ-190', 'Збірка', -7, NULL, 'EVENING');
+
+-- Client-only defaults left NULLs no filter ever saw (A-7): a battery that is
+-- neither active nor archived, and an order with no status.
+INSERT INTO battery_configs (id, name, norm, is_active) VALUES
+    (9901, 'PRO-ПРИМАРА', 1, NULL);
+INSERT INTO production_orders (id, order_number, status) VALUES
+    (9951, 'ORD-БЕЗ-СТАТУСУ', NULL);
 
 INSERT INTO print_logs (id, worker_id, role, amount) VALUES
     (9501, 9002, 'welder', NULL),
@@ -231,6 +239,21 @@ def verify(conn: psycopg.Connection) -> None:
           "unknown movement type with a positive amount -> IN")
     check(one("SELECT tx_type FROM material_transactions WHERE id = 9702") == "OUT",
           "unknown movement type with a negative amount -> OUT")
+
+    print("\n client-only defaults now live in the schema")
+    check(one("SELECT is_defect FROM work_logs WHERE id = 9401") is False,
+          "NULL is_defect -> false, matching what the defect report already read")
+    check(one("SELECT is_defect FROM work_logs WHERE id = 9402") is True,
+          "an explicit defect flag was left alone")
+    check(one("SELECT time_period FROM work_logs WHERE id = 9401") == "MORNING",
+          "NULL time_period -> MORNING")
+    check(one("SELECT time_period FROM work_logs WHERE id = 9403") == "EVENING",
+          "an explicit phase was left alone")
+    check(one("SELECT is_active FROM battery_configs WHERE id = 9901") is False,
+          "NULL is_active -> archived: it was invisible to foremen all along, "
+          "and true would silently put it back on every tablet")
+    check(one("SELECT status FROM production_orders WHERE id = 9951") == "active",
+          "NULL order status -> active")
 
     print("\n the warehouse")
     check(one("SELECT current_stock FROM materials WHERE id = 9601") == 0, "negative stock -> 0")

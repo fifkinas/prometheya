@@ -12,6 +12,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
@@ -113,7 +114,7 @@ class ProductionOrder(Base):
     id = Column(Integer, primary_key=True, index=True)
     order_number = Column(String, unique=True, index=True)
     description = Column(String, nullable=True)
-    status = Column(String, default="active")
+    status = Column(String, default="active", server_default="active", nullable=False)
 
 
 class Shift(Base):
@@ -247,8 +248,8 @@ class WorkLog(Base):
     # A negative amount would subtract from the shop's output and from the
     # material charged against it.
     amount = Column(Integer, nullable=False)
-    time_period = Column(String, default="MORNING")
-    is_defect = Column(Boolean, default=False)
+    time_period = Column(String, default="MORNING", server_default="MORNING", nullable=False)
+    is_defect = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
 
     __table_args__ = (
         # A shift's output: WHERE shift_id IN (...) -- in every report.
@@ -410,7 +411,9 @@ class BatteryConfig(Base):
     name = Column(String, unique=True, index=True, nullable=False)  # e.g. PRO-6S3P-21700-EVE50E-01
     norm = Column(Integer, nullable=False, default=1)  # Target per shift
     weight = Column(String, nullable=True)  # Weight, if the labels need it
-    is_active = Column(Boolean, default=True)  # If False, foremen do not see it
+    is_active = Column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )  # If False, foremen do not see it
 
 
 # 🔥 ENTITY 5: administrative action log (audit)

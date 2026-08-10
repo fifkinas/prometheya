@@ -10,6 +10,7 @@ an invisible pile of normal work read as a 100% defect rate.
 
 import pytest
 from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
 
 from database.models import WorkLog
 from services import scheduler_service as sched
@@ -30,12 +31,35 @@ class _Handle:
         return False
 
 
-async def test_null_is_defect_counts_as_normal_output(db, monkeypatch, make_worker, make_shift):
+async def test_schema_refuses_a_null_is_defect(db, make_worker, make_shift):
+    # The original bug: legacy Core inserts wrote NULL into is_defect and the
+    # report counted those rows in neither bucket (A-6). The report now reads
+    # NULL as normal output AND migration e7a91b3c5d20 makes the state
+    # impossible for new rows — this pins the second half.
+    foreman = await make_worker(role="sub_admin")
+    worker = await make_worker(role="worker")
+    shift = await make_shift(foreman, status="closed")
+
+    with pytest.raises(IntegrityError):
+        await db.execute(
+            insert(WorkLog).values(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="PRO-6S3P",
+                task_type="Пайка",
+                amount=19,
+                is_defect=None,
+            )
+        )
+    await db.rollback()
+
+
+async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make_shift):
     foreman = await make_worker(role="sub_admin")
     worker = await make_worker(role="worker", full_name="Пайщик Норми")
     shift = await make_shift(foreman, status="closed")
 
-    # One genuine defect...
+    # One genuine defect against 19 normal units: the share is exactly 5%.
     db.add(
         WorkLog(
             shift_id=shift.id,
@@ -46,20 +70,17 @@ async def test_null_is_defect_counts_as_normal_output(db, monkeypatch, make_work
             is_defect=True,
         )
     )
-    await db.flush()
-    # ...against 19 units whose is_defect is genuinely NULL. A Core insert, not
-    # the ORM: the ORM applies the client-side default to a None attribute, so
-    # only this writes the NULL that legacy history actually holds.
-    await db.execute(
-        insert(WorkLog).values(
+    db.add(
+        WorkLog(
             shift_id=shift.id,
             worker_id=worker.id,
             battery_name="PRO-6S3P",
             task_type="Пайка",
             amount=19,
-            is_defect=None,
+            is_defect=False,
         )
     )
+    await db.flush()
 
     captured = {}
 
@@ -71,8 +92,7 @@ async def test_null_is_defect_counts_as_normal_output(db, monkeypatch, make_work
 
     await sched.weekly_defect_report()
 
-    assert "text" in captured, "1 брак із 20 одиниць — поріг 5% має спрацювати"
+    assert "text" in captured, "1 defect out of 20 units - the 5% threshold must fire"
     assert "5.0%" in captured["text"], (
-        "NULL-рядки випали з підрахунку — 1 брак на тлі невидимих 19 одиниць "
-        f"порахувався як інший відсоток: {captured['text']!r}"
+        f"expected exactly 5.0% for 1 defect in 20 units, got: {captured['text']!r}"
     )
