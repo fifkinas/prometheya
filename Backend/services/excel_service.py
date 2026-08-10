@@ -13,7 +13,9 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 def _generate_excel_response(df, base_filename) -> tuple[io.BytesIO, str]:
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, sheet_name='Отчет')
+        # "Звіт", not the Russian "Отчет" it shipped as: the sheet tab is
+        # user-visible in three admin exports, and the policy is Ukrainian only.
+        df.to_excel(writer, index=False, sheet_name='Звіт')
     output.seek(0)
     timestamp = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
     final_filename = f"{base_filename}_{timestamp}.xlsx"
