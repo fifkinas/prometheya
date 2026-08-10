@@ -31,7 +31,17 @@ export default defineConfig({
         coverage: {
             provider: 'v8',
             reporter: ['text-summary'],
-            include: ['src/api/**', 'src/components/ui/**', 'src/hooks/**'],
+            include: ['src/**'],
+            exclude: ['src/test/**', 'src/**/*.test.*', 'src/vite-env.d.ts'],
+            // Measured reality (2026-08-10) over the WHOLE tree, not an aspiration:
+            // the previous scope counted only api/ui/hooks and flattered the number.
+            // Raise these as Phase E lands tests; never lower them.
+            thresholds: {
+                statements: 11,
+                branches: 10,
+                functions: 8,
+                lines: 11,
+            },
         },
     },
 });
