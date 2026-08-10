@@ -77,6 +77,14 @@ INFRA_FILES = [
     "Frontend/tsconfig.app.json",
     "Frontend/tsconfig.node.json",
     "Frontend/tsconfig.test.json",
+    # Build configs sit outside Frontend/src, so the tree walk never saw them —
+    # and that is exactly where Ukrainian (and one Russian) comment blocks hid.
+    "Frontend/vite.config.ts",
+    "Frontend/vitest.config.ts",
+    "Frontend/eslint.config.js",
+    "Frontend/postcss.config.js",
+    ".github/workflows/pr.yml",
+    ".pre-commit-config.yaml",
 ]
 # Which scanner each one needs: `#` comments for shell/YAML/Dockerfile/ini, and
 # the C-style ones for the tsconfigs, which are JSON-with-comments.

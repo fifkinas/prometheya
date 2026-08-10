@@ -84,7 +84,8 @@ export default defineConfig({
         chunkSizeWarningLimit: 1000,
         rollupOptions: {
             output: {
-                // 🔥 ЖЕЛЕЗОБЕТОННЫЙ ФИКС: Используем функцию вместо объекта
+                // A function, not an object: the object form matches by exact module id
+                // and silently skipped everything it did not name.
                 manualChunks(id) {
                     if (id.includes('node_modules')) {
                         if (id.includes('@sentry')) return 'sentry';

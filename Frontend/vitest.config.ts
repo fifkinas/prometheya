@@ -3,12 +3,12 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'url';
 
 /**
- * Окремий конфіг, а не блок `test` усередині vite.config.ts.
+ * A separate config, not a `test` block inside vite.config.ts.
  *
- * Причина проста: у vite.config.ts підключені sentryVitePlugin (лізе по
- * токен релізу), VitePWA (генерує service worker) і React Compiler. Жодне
- * з цього тестам не потрібне, зате кожне сповільнює запуск і може впасти
- * без змінних оточення, яких у тестовому середовищі немає.
+ * The reason is simple: vite.config.ts wires up sentryVitePlugin (which
+ * reaches for a release token), VitePWA (which generates a service worker)
+ * and the React Compiler. Tests need none of that, while each one slows
+ * startup and can fail without env vars the test environment does not have.
  */
 export default defineConfig({
     plugins: [react()],
@@ -23,9 +23,9 @@ export default defineConfig({
         environment: 'jsdom',
         setupFiles: ['./src/test/setup.ts'],
         css: false,
-        // Явні import { describe, it, expect } у кожному файлі замість
-        // глобалів: так видно, звідки що береться, і не треба тягнути
-        // окремий блок types у tsconfig.
+        // Explicit import { describe, it, expect } in every file instead of
+        // globals: it is visible where things come from, and no separate
+        // types block is needed in tsconfig.
         globals: false,
         include: ['src/**/*.test.{ts,tsx}'],
         coverage: {

@@ -1,10 +1,9 @@
 export default {
     plugins: {
-        // Tailwind v4 сам додає вендорні префікси (через Lightning CSS),
-        // тому autoprefixer тут не потрібен — офіційний гайд з переходу на v4
-        // прямо радить його прибрати. Разом із ним поїхали sass-embedded,
-        // sass-loader і scss: після видалення DirectorDashboard.scss у проєкті
-        // не лишилося жодного .scss-файлу.
+        // Tailwind v4 adds vendor prefixes itself (via Lightning CSS), so
+        // autoprefixer is not needed — the official v4 migration guide says to
+        // remove it. sass-embedded, sass-loader and scss left with it: after
+        // DirectorDashboard.scss was deleted, not one .scss file remained.
         '@tailwindcss/postcss': {},
     },
 };
