@@ -33,14 +33,15 @@ export default defineConfig({
             reporter: ['text-summary'],
             include: ['src/**'],
             exclude: ['src/test/**', 'src/**/*.test.*', 'src/vite-env.d.ts'],
-            // Measured reality (2026-08-11) over the WHOLE tree, not an aspiration:
-            // the previous scope counted only api/ui/hooks and flattered the number.
-            // Raise these as Phase E lands tests; never lower them.
+            // Measured reality (2026-08-11, after the F-6/F-7 test additions)
+            // over the WHOLE tree, not an aspiration: the previous scope counted
+            // only api/ui/hooks and flattered the number.
+            // Raise these as new tests land; never lower them.
             thresholds: {
-                statements: 18,
-                branches: 13,
-                functions: 11,
-                lines: 19,
+                statements: 21,
+                branches: 15,
+                functions: 14,
+                lines: 21,
             },
         },
     },
