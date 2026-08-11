@@ -1,22 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import * as Sentry from '@sentry/react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { ApiError } from '@/api/client';
-import { foremanApi } from '@/api/foreman.api';
-import { log } from '@/lib/log';
 import { staffApi } from '@/api/staff.api';
-import type { ServerMessage, AppStep, Role, SyncShiftPayload } from '../types';
-import { get, set } from 'idb-keyval';
+import type { AppStep, Role } from '../types';
 import { applyKioskViewport, requestZoomReset } from './kioskViewport';
-
-const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-const WS_URL = `${wsProtocol}//${location.host}/ws`;
+import { useKioskSocket } from './useKioskSocket';
+import { useOfflineShiftSync } from './useOfflineShiftSync';
 
 export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard';
-
-// Refresh the QR noticeably before it expires on the server
-// (QR_SESSION_TTL = 120 s), leaving room for the network and reconnects.
-const QR_REFRESH_MS = 90_000;
 
 const currentMonth = () => String(new Date().getMonth() + 1).padStart(2, '0');
 const currentYear = () => String(new Date().getFullYear());
@@ -80,16 +71,10 @@ export function useTabletCore() {
     const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
 
     // System state (not persisted to localStorage)
-    const [isConnected, setIsConnected] = useState<boolean>(false);
-    const [wsSessionId, setWsSessionId] = useState<string>('loading');
     const [statusMessage, setStatusMessage] = useState<string>('');
     const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 TODAY'S STATISTICS
 
-    // Refs for the timers and the socket
-    const wsRef = useRef<WebSocket | null>(null);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const isUnmounted = useRef<boolean>(false);
 
     const resetToStart = useCallback(() => {
         setViewMode('main');
@@ -126,72 +111,33 @@ export function useTabletCore() {
     // any more -- see kioskViewport.ts for why the lock was the wrong trade.
     useEffect(applyKioskViewport, []);
 
-    // Offline synchronisation
-    useEffect(() => {
-        // Mount, the 30 s interval and the `online` listener can all fire while
-        // a sync is still running; two concurrent runs would double-submit the
-        // same report and last-write-wins the queue rewrite. One in-flight
-        // guard covers all three triggers.
-        let syncing = false;
+    useOfflineShiftSync();
 
-        const syncPendingShifts = async () => {
-            if (syncing) return;
-            syncing = true;
-            try {
-                const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
-                if (!Array.isArray(queue) || queue.length === 0) return;
-
-                log.info(`[offline-sync] found ${queue.length} stored report(s), sending...`);
-                const remainingQueue = [];
-
-                for (const payload of queue) {
-                    try {
-                        await foremanApi.syncShift(payload);
-                        log.info('[offline-sync] report delivered');
-                    } catch (error) {
-                        // Anything that fails goes back in the queue, including
-                        // a 403 or a 409 that will fail again on every retry.
-                        // A jammed queue is bad; silently discarding a whole
-                        // shift of attendance and output — which is what feeds
-                        // payroll — is worse. So the report is kept and the
-                        // reason is reported instead of swallowed, which is
-                        // what the bare `catch` used to do.
-                        remainingQueue.push(payload);
-
-                        const reason =
-                            error instanceof ApiError
-                                ? `${error.status}: ${error.message}`
-                                : String(error);
-                        log.warn('[offline-sync] report refused, kept in the queue:', reason);
-
-                        if (error instanceof ApiError && error.status !== 401) {
-                            Sentry.captureException(error, {
-                                extra: { queueLength: queue.length },
-                            });
-                        }
-                    }
-                }
-
-                await set('pending_shifts', remainingQueue);
-            } catch (error) {
-                log.error('[offline-sync] IndexedDB failure', error);
-            } finally {
-                syncing = false;
-            }
-        };
-
-        const runSync = () => {
-            void syncPendingShifts();
-        };
-        const intervalId = setInterval(runSync, 30000);
-        window.addEventListener('online', runSync);
-        runSync();
-
-        return () => {
-            clearInterval(intervalId);
-            window.removeEventListener('online', runSync);
-        };
-    }, []);
+    const { isConnected, wsSessionId, send } = useKioskSocket(currentStep, {
+        onAuthSuccess: (data) => {
+            vibrate([100, 50, 100]);
+            setWorkerId(data.worker_id);
+            setWorkerFullName(data.worker_full_name);
+            setPrintToken(data.print_token || '');
+            setTodayPrints(data.today_prints || {}); // 🔥 Store the statistics from the backend
+            setCurrentStep('ROLE_SELECT');
+        },
+        onPrintProcessing: () => {
+            setCurrentStep('PRINTING');
+            setStatusMessage('Друк...');
+        },
+        onPrintSuccess: () => {
+            vibrate([200]);
+            setCurrentStep('RESULT');
+            setStatusMessage('Готово!');
+        },
+        onPrintError: (message) => {
+            vibrate([50, 100, 50, 100, 50]);
+            setCurrentStep('RESULT');
+            setStatusMessage(`Помилка: ${message}`);
+        },
+        resetToStart,
+    });
 
     // Inactivity timer
     const resetInactivityTimer = useCallback(() => {
@@ -211,114 +157,20 @@ export function useTabletCore() {
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
 
-    // WebSocket connection
-    useEffect(() => {
-        isUnmounted.current = false;
-
-        const connectWebSocket = () => {
-            if (isUnmounted.current) return;
-            const ws = new WebSocket(WS_URL);
-            wsRef.current = ws;
-
-            ws.onopen = () => {
-                setIsConnected(true);
-                ws.send(JSON.stringify({ action: 'get_qr' }));
-            };
-
-            ws.onmessage = (event) => {
-                const data = JSON.parse(event.data as string) as ServerMessage;
-                switch (data.type) {
-                    case 'ping':
-                        ws.send(JSON.stringify({ action: 'pong' }));
-                        break;
-                    case 'new_qr':
-                        setWsSessionId(data.session_id);
-                        break;
-                    case 'auth_success':
-                        vibrate([100, 50, 100]);
-                        setWorkerId(data.worker_id);
-                        setWorkerFullName(data.worker_full_name);
-                        setPrintToken(data.print_token || '');
-                        setTodayPrints(data.today_prints || {}); // 🔥 Store the statistics from the backend
-                        setCurrentStep('ROLE_SELECT');
-                        break;
-                    case 'print_processing':
-                        setCurrentStep('PRINTING');
-                        setStatusMessage('Друк...');
-                        break;
-                    case 'print_success':
-                        vibrate([200]);
-                        setCurrentStep('RESULT');
-                        setStatusMessage('Готово!');
-                        setTimeout(() => {
-                            if (ws.readyState === WebSocket.OPEN)
-                                ws.send(JSON.stringify({ action: 'get_qr' }));
-                            resetToStart();
-                        }, 5000);
-                        break;
-                    case 'print_error':
-                        vibrate([50, 100, 50, 100, 50]);
-                        setCurrentStep('RESULT');
-                        setStatusMessage(`Помилка: ${data.message}`);
-                        setTimeout(resetToStart, 5000);
-                        break;
-                }
-            };
-
-            ws.onclose = () => {
-                setIsConnected(false);
-                if (!isUnmounted.current) {
-                    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-                    reconnectTimerRef.current = setTimeout(connectWebSocket, 3000);
-                }
-            };
-
-            ws.onerror = () => ws.close();
-        };
-
-        connectWebSocket();
-
-        return () => {
-            isUnmounted.current = true;
-            if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-            wsRef.current?.close();
-        };
-    }, [resetToStart, setCurrentStep, setPrintToken, setWorkerFullName, setWorkerId]);
-
-    // Reissuing the QR code on a timer.
-    // On the server the session is single-use and lives for QR_SESSION_TTL (120 s by
-    // default), so the code on screen has to be refreshed EARLY. Otherwise the tablet
-    // would display an already-invalid QR for hours, and a worker would be turned
-    // away instead of signed in.
-    useEffect(() => {
-        if (currentStep !== 'QR_SCAN') return;
-
-        const requestQr = () => {
-            const ws = wsRef.current;
-            if (ws?.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ action: 'get_qr' }));
-            }
-        };
-
-        requestQr();
-        const intervalId = setInterval(requestQr, QR_REFRESH_MS);
-        return () => clearInterval(intervalId);
-    }, [currentStep, isConnected]);
-
     // Actions
     const handlePrint = () => {
         vibrate(50);
-        if (wsRef.current?.readyState !== WebSocket.OPEN || !workerId || !role) return;
-        wsRef.current.send(
-            JSON.stringify({
-                action: 'print',
-                worker_id: workerId,
-                role: role,
-                amount: parseInt(amount, 10) || 1,
-                start_from: parseInt(startFrom, 10) || 1,
-                print_token: printToken,
-            }),
-        );
+        if (!workerId || !role) return;
+        // send() is a no-op when the socket is not open — the pre-split code
+        // returned early on the same condition.
+        send({
+            action: 'print',
+            worker_id: workerId,
+            role: role,
+            amount: parseInt(amount, 10) || 1,
+            start_from: parseInt(startFrom, 10) || 1,
+            print_token: printToken,
+        });
     };
 
     const handleBatteryPrint = async () => {

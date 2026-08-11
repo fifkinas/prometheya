@@ -1,0 +1,134 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+import type { ServerMessage, AppStep } from '../types';
+
+const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${wsProtocol}//${location.host}/ws`;
+
+// Refresh the QR noticeably before it expires on the server
+// (QR_SESSION_TTL = 120 s), leaving room for the network and reconnects.
+const QR_REFRESH_MS = 90_000;
+
+export interface KioskSocketHandlers {
+    onAuthSuccess: (data: Extract<ServerMessage, { type: 'auth_success' }>) => void;
+    onPrintProcessing: () => void;
+    onPrintSuccess: () => void;
+    onPrintError: (message: string) => void;
+    /** Called 5 s after a print outcome to hand the screen back to the QR. */
+    resetToStart: () => void;
+}
+
+/**
+ * The tablet's WebSocket: connect, reconnect after 3 s, answer pings, keep the
+ * QR session fresh, and hand domain messages to the caller's handlers.
+ */
+export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandlers) {
+    const [isConnected, setIsConnected] = useState<boolean>(false);
+    const [wsSessionId, setWsSessionId] = useState<string>('loading');
+
+    const wsRef = useRef<WebSocket | null>(null);
+    const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isUnmounted = useRef<boolean>(false);
+
+    // Latest-ref so the socket connects exactly once: the handlers object is
+    // rebuilt every render, and putting it in the connection effect's
+    // dependencies would tear the connection down on each one.
+    const handlersRef = useRef(handlers);
+    useEffect(() => {
+        handlersRef.current = handlers;
+    });
+
+    useEffect(() => {
+        isUnmounted.current = false;
+
+        const connectWebSocket = () => {
+            if (isUnmounted.current) return;
+            const ws = new WebSocket(WS_URL);
+            wsRef.current = ws;
+
+            ws.onopen = () => {
+                setIsConnected(true);
+                ws.send(JSON.stringify({ action: 'get_qr' }));
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data as string) as ServerMessage;
+                switch (data.type) {
+                    case 'ping':
+                        ws.send(JSON.stringify({ action: 'pong' }));
+                        break;
+                    case 'new_qr':
+                        setWsSessionId(data.session_id);
+                        break;
+                    case 'auth_success':
+                        handlersRef.current.onAuthSuccess(data);
+                        break;
+                    case 'print_processing':
+                        handlersRef.current.onPrintProcessing();
+                        break;
+                    case 'print_success':
+                        handlersRef.current.onPrintSuccess();
+                        setTimeout(() => {
+                            // Closes over THIS socket: after a reconnect the old
+                            // one is not OPEN, and the fresh QR request is skipped
+                            // rather than sent into a session the server replaced.
+                            if (ws.readyState === WebSocket.OPEN)
+                                ws.send(JSON.stringify({ action: 'get_qr' }));
+                            handlersRef.current.resetToStart();
+                        }, 5000);
+                        break;
+                    case 'print_error':
+                        handlersRef.current.onPrintError(data.message);
+                        setTimeout(() => handlersRef.current.resetToStart(), 5000);
+                        break;
+                }
+            };
+
+            ws.onclose = () => {
+                setIsConnected(false);
+                if (!isUnmounted.current) {
+                    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+                    reconnectTimerRef.current = setTimeout(connectWebSocket, 3000);
+                }
+            };
+
+            ws.onerror = () => ws.close();
+        };
+
+        connectWebSocket();
+
+        return () => {
+            isUnmounted.current = true;
+            if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+            wsRef.current?.close();
+        };
+    }, []);
+
+    // Reissuing the QR code on a timer.
+    // On the server the session is single-use and lives for QR_SESSION_TTL (120 s by
+    // default), so the code on screen has to be refreshed EARLY. Otherwise the tablet
+    // would display an already-invalid QR for hours, and a worker would be turned
+    // away instead of signed in (invariant 25: QR_REFRESH_MS stays under the TTL).
+    useEffect(() => {
+        if (currentStep !== 'QR_SCAN') return;
+
+        const requestQr = () => {
+            const ws = wsRef.current;
+            if (ws?.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ action: 'get_qr' }));
+            }
+        };
+
+        requestQr();
+        const intervalId = setInterval(requestQr, QR_REFRESH_MS);
+        return () => clearInterval(intervalId);
+    }, [currentStep, isConnected]);
+
+    /** Send if the socket is open; silently a no-op otherwise, like before the split. */
+    const send = useCallback((payload: Record<string, unknown>) => {
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify(payload));
+        }
+    }, []);
+
+    return { isConnected, wsSessionId, send };
+}
