@@ -21,7 +21,11 @@ export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
 export const authApi = {
     checkSession: async (sessionId: string): Promise<AuthResponse> => {
-        const data = await api.get<unknown>(`/api/v1/auth/check?session_id=${sessionId}`);
+        // Encoded even though today's session ids are uuid-safe: this value
+        // arrives from a scanned QR code, i.e. from outside the app.
+        const data = await api.get<unknown>(
+            `/api/v1/auth/check?session_id=${encodeURIComponent(sessionId)}`,
+        );
         return validate(AuthResponseSchema, data, 'auth/check');
     },
 
