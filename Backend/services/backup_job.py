@@ -213,6 +213,72 @@ async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
         Path(plain_path).unlink(missing_ok=True)
 
 
+async def _dump_database(parsed, dump_env: dict, dump_path: str) -> int:
+    """Runs pg_dump and returns the dump's size; raises on anything doubtful."""
+    code, _, stderr = await _run(build_pg_dump_command(parsed, dump_path), dump_env)
+
+    if code != 0:
+        # There used to be a quiet return here: the backup failed and management received
+        # nothing. Silence became indistinguishable from success.
+        raise RuntimeError(f"pg_dump завершився з кодом {code}: {stderr[:400]}")
+
+    # An empty or suspiciously small dump is worse than none:
+    # it looks like a backup but will restore nothing.
+    dump_path_p = Path(dump_path)
+    dump_size = dump_path_p.stat().st_size if dump_path_p.exists() else 0
+    if dump_size < 1024:
+        raise RuntimeError(f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним.")
+    return dump_size
+
+
+async def _encrypt_and_upload(
+    dump_path: str, enc_path: str, file_name: str, dump_size: int, key: str
+):
+    """Seals the dump, destroys the plaintext, and streams the ciphertext to Drive."""
+    from core.backup_crypto import encrypt_file
+    from services.gdrive_service import upload_backup_to_drive
+
+    # AES-256-GCM, key derived from the passphrase with scrypt. Runs in a
+    # worker thread: it is CPU-bound file I/O, and blocking the event loop
+    # here would stall every request for the length of the backup.
+    enc_size = await asyncio.to_thread(encrypt_file, dump_path, enc_path, key)
+    logger.info(f"[BACKUP] Дамп зашифровано: {dump_size} Б -> {enc_size} Б ({file_name})")
+
+    # The plaintext dump dies here, before anything leaves the process --
+    # not in a cleanup step that an upload failure could skip.
+    Path(dump_path).unlink()
+
+    # Streamed straight from disk instead of io.BytesIO(f.read()): the
+    # dump only grows, and there is no reason to hold a second copy of it
+    # in the container's memory while Google is uploading the first.
+    with Path(enc_path).open("rb") as f:
+        return await asyncio.to_thread(
+            upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
+        )
+
+
+async def _notify_backup_success(dump_size: int, link: str, verify_note: str, removed: int):
+    """Tells the super admins the copy is up, verified (or loudly not), and pruned."""
+    async with AsyncSessionLocal() as db:
+        res_adm = await db.execute(
+            select(Worker).where(Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None))
+        )
+        admins = res_adm.scalars().all()
+        chat_ids = {a.tg_chat_id for a in admins}
+
+        size_mb = dump_size / (1024 * 1024)
+        msg = (
+            f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
+            f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
+            f"{verify_note}\n"
+            f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
+        )
+        if removed:
+            msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
+
+        await notify_chats(chat_ids, msg)
+
+
 async def auto_backup_database():
     """Automatic PostgreSQL backup at 04:00"""
     logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
@@ -246,45 +312,16 @@ async def auto_backup_database():
         if parsed.password:
             dump_env["PGPASSWORD"] = unquote(parsed.password)
 
-        code, _, stderr = await _run(build_pg_dump_command(parsed, dump_path), dump_env)
+        dump_size = await _dump_database(parsed, dump_env, dump_path)
 
-        if code != 0:
-            # There used to be a quiet return here: the backup failed and management received
-            # nothing. Silence became indistinguishable from success.
-            raise RuntimeError(f"pg_dump завершився з кодом {code}: {stderr[:400]}")
-
-        # An empty or suspiciously small dump is worse than none:
-        # it looks like a backup but will restore nothing.
-        dump_path_p = Path(dump_path)
-        dump_size = dump_path_p.stat().st_size if dump_path_p.exists() else 0
-        if dump_size < 1024:
-            raise RuntimeError(
-                f"Дамп підозріло малий ({dump_size} байт) — вважаємо його непридатним."
-            )
-
-        from core.backup_crypto import encrypt_file
-        from services.gdrive_service import prune_old_backups, upload_backup_to_drive
+        from services.gdrive_service import prune_old_backups
 
         try:
-            # AES-256-GCM, key derived from the passphrase with scrypt. Runs in a
-            # worker thread: it is CPU-bound file I/O, and blocking the event loop
-            # here would stall every request for the length of the backup.
-            enc_size = await asyncio.to_thread(
-                encrypt_file, dump_path, enc_path, BACKUP_ENCRYPTION_KEY
+            # The key is passed down after the guard above, so the helper never
+            # has to re-decide what a missing key means.
+            link = await _encrypt_and_upload(
+                dump_path, enc_path, file_name, dump_size, BACKUP_ENCRYPTION_KEY
             )
-            logger.info(f"[BACKUP] Дамп зашифровано: {dump_size} Б -> {enc_size} Б ({file_name})")
-
-            # The plaintext dump dies here, before anything leaves the process --
-            # not in a cleanup step that an upload failure could skip.
-            Path(dump_path).unlink()
-
-            # Streamed straight from disk instead of io.BytesIO(f.read()): the
-            # dump only grows, and there is no reason to hold a second copy of it
-            # in the container's memory while Google is uploading the first.
-            with Path(enc_path).open("rb") as f:
-                link = await asyncio.to_thread(
-                    upload_backup_to_drive, f, file_name, GDRIVE_BACKUP_FOLDER_ID
-                )
 
             # Verified after the upload, deliberately. If the copy turns out not
             # to restore we want it on Drive anyway -- an unverified copy still
@@ -311,26 +348,7 @@ async def auto_backup_database():
             prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
         )
 
-        async with AsyncSessionLocal() as db:
-            res_adm = await db.execute(
-                select(Worker).where(
-                    Worker.system_role == "super_admin", Worker.tg_chat_id.isnot(None)
-                )
-            )
-            admins = res_adm.scalars().all()
-            chat_ids = {a.tg_chat_id for a in admins}
-
-            size_mb = dump_size / (1024 * 1024)
-            msg = (
-                f"💾 <b>БЕКАП СИСТЕМИ УСПІШНИЙ!</b>\n\n"
-                f"База даних збережена ({size_mb:.1f} МБ), файл зашифровано.\n"
-                f"{verify_note}\n"
-                f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
-            )
-            if removed:
-                msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
-
-            await notify_chats(chat_ids, msg)
+        await _notify_backup_success(dump_size, link, verify_note, removed)
 
     except Exception as e:
         # A silent backup failure is the worst case of all: the absence of copies is
