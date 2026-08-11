@@ -277,6 +277,9 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'attendances' "
               "AND column_name = 'worker_id'") == "YES",
           "attendances.worker_id accepts NULL, so the SET NULL has somewhere to go")
+    check(one("SELECT confdeltype FROM pg_constraint "
+              "WHERE conname = 'shifts_foreman_id_fkey'") == "n",
+          "shifts.foreman_id is ON DELETE SET NULL (D-4), not RESTRICT")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

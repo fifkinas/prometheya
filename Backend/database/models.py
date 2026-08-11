@@ -126,7 +126,12 @@ class Shift(Base):
     # evening export, so its timesheet still reaches payroll -- which means the
     # migration could neither delete such rows nor invent an owner for them, and
     # a constraint a migration cannot satisfy is a backend that will not start.
-    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="RESTRICT"))
+    #
+    # SET NULL, not RESTRICT (owner decision D-4): RESTRICT forced
+    # remove_worker to delete the shifts first, and the shift CASCADE took the
+    # whole crew's timesheet and output with it. An orphaned shift keeps every
+    # crew row and still reaches payroll.
+    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"))
     # A NULL status is skipped by `WHERE status = 'closed'`, so the shift is
     # never exported and never reported missing either.
     status = Column(String, default="draft", server_default="draft", nullable=False)

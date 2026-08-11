@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -294,16 +294,22 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
 
-    try:
-        await db.execute(delete(Attendance).where(Attendance.worker_id == worker.id))
-        await db.execute(delete(WorkLog).where(WorkLog.worker_id == worker.id))
-        await db.execute(delete(PrintLog).where(PrintLog.worker_id == worker.id))
-        await db.execute(delete(Shift).where(Shift.foreman_id == worker.id))
-        await db.delete(worker)
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
+    # No manual child deletes, and no except-everything (A-30: the old handler
+    # turned every failure into an anonymous 500 with nothing in the log). The
+    # schema owns what deletion means now: attendances and work_logs keep their
+    # rows with worker_id = NULL (D-3), shifts they ran are orphaned with the
+    # whole crew's data intact (D-4), print_logs cascade. An IntegrityError
+    # reaches the central CONSTRAINT_MESSAGES handler; anything else reaches
+    # the log as itself, with its traceback, and get_db rolls the session back.
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Видалення",
+            description=f"Видалено співробітника '{worker.full_name}' (№{worker.unique_code})",
+        )
+    )
+    await db.delete(worker)
+    await db.commit()
 
 
 # How many log rows are returned at once. print_logs is the fastest-growing table
