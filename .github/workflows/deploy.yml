@@ -32,7 +32,7 @@ jobs:
       # cause. Frontend/.npmrc now sets engine-strict, so a wrong version fails
       # at install instead.
       - name: 📦 Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: './Frontend/.nvmrc'
           cache: 'npm'
