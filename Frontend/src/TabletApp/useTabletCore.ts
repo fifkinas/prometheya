@@ -128,7 +128,15 @@ export function useTabletCore() {
 
     // Offline synchronisation
     useEffect(() => {
+        // Mount, the 30 s interval and the `online` listener can all fire while
+        // a sync is still running; two concurrent runs would double-submit the
+        // same report and last-write-wins the queue rewrite. One in-flight
+        // guard covers all three triggers.
+        let syncing = false;
+
         const syncPendingShifts = async () => {
+            if (syncing) return;
+            syncing = true;
             try {
                 const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 if (!Array.isArray(queue) || queue.length === 0) return;
@@ -167,6 +175,8 @@ export function useTabletCore() {
                 await set('pending_shifts', remainingQueue);
             } catch (error) {
                 log.error('[offline-sync] IndexedDB failure', error);
+            } finally {
+                syncing = false;
             }
         };
 

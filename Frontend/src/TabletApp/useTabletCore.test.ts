@@ -253,6 +253,30 @@ describe('offline shift queue', () => {
         });
     });
 
+    it('overlapping sync triggers do not double-submit a report', async () => {
+        // Mount, the 30 s interval and the `online` listener share one queue;
+        // without the in-flight guard a slow request meant the same shift
+        // report was posted twice and the queue rewrite raced itself.
+        idbStore.set('pending_shifts', [report('2026-08-10')]);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const sync = vi.spyOn(foremanApi, 'syncShift').mockImplementation(async () => {
+            await gate;
+            return { status: 'success' };
+        });
+
+        renderHook(() => useTabletCore());
+        await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+
+        act(() => {
+            window.dispatchEvent(new Event('online'));
+        });
+        release();
+
+        await vi.waitFor(() => expect(idbStore.get('pending_shifts')).toEqual([]));
+        expect(sync).toHaveBeenCalledTimes(1);
+    });
+
     it('one refused report does not block the ones behind it', async () => {
         idbStore.set('pending_shifts', [report('2026-08-09'), report('2026-08-10')]);
         const sync = vi
