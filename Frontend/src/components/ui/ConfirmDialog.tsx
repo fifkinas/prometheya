@@ -1,7 +1,7 @@
 import React, {
     createContext,
+    use,
     useCallback,
-    useContext,
     useEffect,
     useMemo,
     useRef,
@@ -60,7 +60,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const api = useMemo(() => confirm, [confirm]);
 
     return (
-        <ConfirmContext.Provider value={api}>
+        <ConfirmContext value={api}>
             {children}
 
             <Modal
@@ -88,7 +88,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
                     <p className="text-sm leading-relaxed text-ink-muted">{pending.message}</p>
                 ) : null}
             </Modal>
-        </ConfirmContext.Provider>
+        </ConfirmContext>
     );
 };
 
@@ -97,7 +97,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
 // refresh in development.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useConfirm(): ConfirmFn {
-    const ctx = useContext(ConfirmContext);
+    const ctx = use(ConfirmContext);
     if (!ctx) {
         throw new Error(
             'useConfirm викликано поза ConfirmProvider — оберніть застосунок у <ConfirmProvider>.',

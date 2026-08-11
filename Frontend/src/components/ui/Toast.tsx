@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import React, { createContext, use, useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
@@ -84,7 +84,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     return (
-        <ToastContext.Provider value={api}>
+        <ToastContext value={api}>
             {children}
             {typeof document !== 'undefined' &&
                 createPortal(
@@ -131,7 +131,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     </div>,
                     document.body,
                 )}
-        </ToastContext.Provider>
+        </ToastContext>
     );
 };
 
@@ -140,7 +140,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 // in development.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastApi {
-    const ctx = useContext(ToastContext);
+    const ctx = use(ToastContext);
     if (!ctx) {
         throw new Error(
             'useToast викликано поза ToastProvider — оберніть застосунок у <ToastProvider>.',
