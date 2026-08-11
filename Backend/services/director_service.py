@@ -543,36 +543,12 @@ def _generate_salary_excel(
     return output
 
 
-async def generate_salary_report(
-    db: AsyncSession, start_date: date, end_date: date, rate_high: Decimal, rate_low: Decimal
-) -> io.BytesIO:
-    # The dates arrive already parsed: FastAPI validates the format at the boundary.
-    s_date, e_date = start_date, end_date
-
-    res_shifts = await db.execute(
-        select(Shift).where(
-            Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(["closed", "exported"])
-        )
-    )
-    shifts = res_shifts.scalars().all()
-    if not shifts:
-        raise ValueError("Немає закритих змін за цей період")
-
-    shift_ids = [s.id for s in shifts]
-    res_att = await db.execute(
-        select(Attendance, Worker)
-        .join(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
-    )
-    attendances = res_att.all()
-
-    worker_hours = {}
-    worker_specs = {}
-    worker_names = {}
+def _daily_attendance_records(shifts, attendances) -> dict:
+    """Group attendance by (worker, day), each entry carrying its report time."""
     # Look a shift up by id through a dict rather than scanning linearly in a loop.
     shift_by_id = {s.id: s for s in shifts}
     shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
-    daily_records = {}
+    daily_records: dict = {}
 
     for att, w in attendances:
         shift = shift_by_id.get(att.shift_id)
@@ -596,6 +572,15 @@ async def generate_salary_report(
             }
         )
 
+    return daily_records
+
+
+def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict]:
+    """Resolve each day to one paid figure: minimal hours, latest report's identity."""
+    worker_hours: dict = {}
+    worker_specs: dict = {}
+    worker_names: dict = {}
+
     # Money math in Decimal end-to-end: float accumulation drifted at the
     # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
     # the one report where that difference is a person's pay.
@@ -609,6 +594,17 @@ async def generate_salary_report(
         worker_specs[wid] = records[0]["spec"]
         worker_names[wid] = records[0]["name"]
 
+    return worker_hours, worker_specs, worker_names
+
+
+def _salary_rows(
+    worker_hours: dict,
+    worker_specs: dict,
+    worker_names: dict,
+    rate_high: Decimal,
+    rate_low: Decimal,
+) -> tuple[list, Decimal, Decimal]:
+    """Price the totals into sheet rows; returns (rows, hours sum, salary sum)."""
     data = []
     kop = Decimal("0.01")
     total_hours_sum = Decimal(0)
@@ -633,6 +629,39 @@ async def generate_salary_report(
                 "Зароблено (грн)": float(salary),
             }
         )
+
+    return data, total_hours_sum, total_salary_sum
+
+
+async def generate_salary_report(
+    db: AsyncSession, start_date: date, end_date: date, rate_high: Decimal, rate_low: Decimal
+) -> io.BytesIO:
+    # The dates arrive already parsed: FastAPI validates the format at the boundary.
+    s_date, e_date = start_date, end_date
+
+    res_shifts = await db.execute(
+        select(Shift).where(
+            Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(["closed", "exported"])
+        )
+    )
+    shifts = res_shifts.scalars().all()
+    if not shifts:
+        raise ValueError("Немає закритих змін за цей період")
+
+    shift_ids = [s.id for s in shifts]
+    res_att = await db.execute(
+        select(Attendance, Worker)
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
+    )
+    attendances = res_att.all()
+
+    daily_records = _daily_attendance_records(shifts, attendances)
+    worker_hours, worker_specs, worker_names = _sum_worker_hours(daily_records)
+    data, total_hours_sum, total_salary_sum = _salary_rows(
+        worker_hours, worker_specs, worker_names, rate_high, rate_low
+    )
+    kop = Decimal("0.01")
 
     df = pd.DataFrame(data)
     df["Пріоритет"] = df["Спеціалізація"].map(lambda x: ROLE_PRIORITY.get(x, 99))
