@@ -140,7 +140,9 @@ export default function WorkerDossierModal({
             return setModalError('🛡️ Неможливо видалити Творця.');
         const ok = await confirm({
             title: `Видалити ${worker.full_name}?`,
-            message: 'Зникнуть явка, виробіток і журнал друку цієї людини. Дію не можна скасувати.',
+            message:
+                'Явка та виробіток залишаться у звітах як «Видалений працівник», ' +
+                'журнал друку зникне. Дію не можна скасувати.',
             confirmLabel: 'Видалити назавжди',
             danger: true,
         });
