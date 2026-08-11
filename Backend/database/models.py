@@ -160,7 +160,11 @@ class Attendance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
+    # SET NULL, matching work_logs.worker_id (owner decision D-3): deleting a
+    # worker used to destroy their hours for any not-yet-exported shift while
+    # their piece-rate output survived. Readers outerjoin and show the row as
+    # «Видалений працівник».
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
     # The defaults say "present for a full day", which is what the panel assumes
     # when it opens a shift. The migration backfilled existing NULLs to 0/false
     # instead -- not the same question: that is what consolidate_attendance

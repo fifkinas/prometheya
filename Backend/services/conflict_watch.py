@@ -31,6 +31,10 @@ async def _collect_worker_marks(db, closed_shifts) -> dict:
 
     res_att = await db.execute(
         select(Attendance, Worker)
+        # Deliberately an INNER join: worker_id goes SET NULL on deletion
+        # (D-3), and this job warns foremen about disagreements they can still
+        # fix before 18:00. Nobody can re-mark a deleted worker, so their rows
+        # are excluded here; the export's merge rule handles them.
         .join(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids))
     )

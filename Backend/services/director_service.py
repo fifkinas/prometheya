@@ -127,6 +127,11 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
 
     res_att = await db.execute(
         select(Attendance, Worker)
+        # Deliberately an INNER join, unlike the exports: worker_id goes
+        # SET NULL on deletion (D-3), and the live board keys its cards by a
+        # numeric worker_id the frontend contract requires. A just-deleted
+        # worker has nothing actionable on a LIVE board; their hours still
+        # reach payroll through the export's outer join.
         .join(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids))
     )
@@ -558,20 +563,24 @@ def _daily_attendance_records(shifts, attendances) -> dict:
         if not shift:
             continue
 
-        key = f"{w.id}_{shift.date}"
+        # Deleted workers pool per day under one id (D-3): SET NULL erases
+        # which worker it was. «Різноробочий» prices them at the LOW rate —
+        # under-guessing pay is recoverable, over-guessing is not.
+        wid = w.id if w else "deleted"
+        key = f"{wid}_{shift.date}"
         if key not in daily_records:
             daily_records[key] = []
 
         daily_records[key].append(
             {
-                "worker_id": w.id,
+                "worker_id": wid,
                 "hours": att.hours,
                 "minutes": getattr(att, "minutes", 0),
                 "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
                 "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
-                if w.specialization
+                if w and w.specialization
                 else "Різноробочий",
-                "name": w.full_name,
+                "name": w.full_name if w else "Видалений працівник",
             }
         )
 
@@ -654,7 +663,9 @@ async def generate_salary_report(
     shift_ids = [s.id for s in shifts]
     res_att = await db.execute(
         select(Attendance, Worker)
-        .join(Worker, Attendance.worker_id == Worker.id)
+        # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3).
+        # Payroll is the one report where a dropped row is somebody's pay.
+        .outerjoin(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
     )
     attendances = res_att.all()

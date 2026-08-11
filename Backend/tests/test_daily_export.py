@@ -11,8 +11,9 @@ are there and the totals add up".
 """
 
 import pytest
+from sqlalchemy import delete, select
 
-from database.models import Attendance, WorkLog
+from database.models import Attendance, Worker, WorkLog
 from services.admin_service import get_daily_shift_data
 
 pytestmark = pytest.mark.db
@@ -137,6 +138,36 @@ async def test_output_of_a_deleted_worker_still_reaches_the_report(db, make_work
     assert any(r["Працівник"] == "Видалений працівник" for r in logs), (
         "виробіток звільненого працівника зник зі звіту"
     )
+
+
+async def test_attendance_of_a_deleted_worker_survives_and_reaches_the_report(
+    db, make_worker, make_shift
+):
+    """
+    Deleting a worker must not destroy the record that they showed up (D-3).
+    Under the old ON DELETE CASCADE the attendance row died with the worker,
+    and the day's timesheet quietly lost paid hours.
+    """
+    foreman = await make_worker(role="sub_admin")
+    worker = await make_worker(role="worker", full_name="Звільнений Тестовий")
+    shift = await make_shift(foreman, status="closed")
+
+    att = Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=8, minutes=30)
+    db.add(att)
+    await db.flush()
+
+    # A Core DELETE so the database-level ON DELETE fires -- the point of the
+    # test is the foreign key itself, not any Python-side cleanup.
+    await db.execute(delete(Worker).where(Worker.id == worker.id))
+
+    kept = await db.execute(select(Attendance.worker_id).where(Attendance.id == att.id))
+    assert kept.scalar_one() is None, "рядок явки мав лишитися з worker_id = NULL"
+
+    attendance, _logs = await get_daily_shift_data(db, shift.date)
+    row = next((r for r in attendance if r["Працівник"] == "Видалений працівник"), None)
+    assert row is not None, "явка звільненого працівника зникла зі звіту"
+    assert row["Явка"] == "Так"
+    assert "8 год" in row["Відпрацьовані години"]
 
 
 async def test_draft_shifts_are_not_exported(db, make_worker, make_shift):

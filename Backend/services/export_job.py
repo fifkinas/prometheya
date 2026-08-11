@@ -78,7 +78,9 @@ async def _consolidate_shift_attendance(db, shift_ids):
     closed_shifts = res_shifts.scalars().all()
     res_att = await db.execute(
         select(Attendance, Worker)
-        .join(Worker, Attendance.worker_id == Worker.id)
+        # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3),
+        # and an inner join dropped a deleted person's hours from the export.
+        .outerjoin(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids))
     )
     attendances = res_att.all()
@@ -87,14 +89,17 @@ async def _consolidate_shift_attendance(db, shift_ids):
 
     worker_attendances = {}
     for att, worker in attendances:
-        if worker.id not in worker_attendances:
-            worker_attendances[worker.id] = {
-                "Працівник": worker.full_name,
-                "Спеціалізація": worker.specialization or worker.system_role,
+        # Deleted workers pool into one row: SET NULL erases which worker it
+        # was, the same convention _consolidate_shift_logs uses for work_logs.
+        wid = worker.id if worker else f"deleted:{att.worker_id}"
+        if wid not in worker_attendances:
+            worker_attendances[wid] = {
+                "Працівник": worker.full_name if worker else "Видалений працівник",
+                "Спеціалізація": (worker.specialization or worker.system_role) if worker else "-",
                 "worker_obj": worker,
                 "records": [],
             }
-        worker_attendances[worker.id]["records"].append(
+        worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,
                 "hours": att.hours,

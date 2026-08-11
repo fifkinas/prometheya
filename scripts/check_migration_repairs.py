@@ -270,6 +270,14 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT quantity_per_unit FROM battery_specs WHERE id = 9803") == Decimal("1.5"),
           "a negative consumption norm -> its absolute value")
 
+    print("\n deleting a worker no longer deletes the timesheet")
+    check(one("SELECT confdeltype FROM pg_constraint "
+              "WHERE conname = 'attendances_worker_id_fkey'") == "n",
+          "attendances.worker_id is ON DELETE SET NULL (D-3), not CASCADE")
+    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'attendances' "
+              "AND column_name = 'worker_id'") == "YES",
+          "attendances.worker_id accepts NULL, so the SET NULL has somewhere to go")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
