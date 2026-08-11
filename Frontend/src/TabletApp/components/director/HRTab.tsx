@@ -41,9 +41,11 @@ export default function HRTab({ data }: HRTabProps) {
 
     // Was a linear `workers.find(...)` inside a loop over attendance —
     // O(workers × attendance) on every keystroke in the search box.
-    const specByName = useMemo(() => {
-        const map = new Map<string, string>();
-        for (const w of workers) map.set(w.full_name, w.specialization);
+    // Keyed by id, not full_name: two same-named workers used to share
+    // whichever specialization the map kept last.
+    const specById = useMemo(() => {
+        const map = new Map<number, string>();
+        for (const w of workers) map.set(w.id, w.specialization);
         return map;
     }, [workers]);
 
@@ -55,7 +57,7 @@ export default function HRTab({ data }: HRTabProps) {
 
             result.push({
                 name: record.worker_name,
-                role: specByName.get(record.worker_name) || 'Різноробочий',
+                role: specById.get(record.worker_id) || 'Різноробочий',
                 reason: latestMark.absence_reason || 'truancy',
                 foreman: latestMark.foreman,
             });
@@ -66,7 +68,7 @@ export default function HRTab({ data }: HRTabProps) {
         }
 
         return result;
-    }, [liveAttendance, specByName, searchQuery]);
+    }, [liveAttendance, specById, searchQuery]);
 
     const stats = useMemo(() => {
         return {

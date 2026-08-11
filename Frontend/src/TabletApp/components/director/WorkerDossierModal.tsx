@@ -62,8 +62,10 @@ export default function WorkerDossierModal({
     const [isOverriding, setIsOverriding] = useState(false);
 
     const activeAttRecord = useMemo(
-        () => liveAttendance.find((la) => la.worker_name === worker.full_name),
-        [liveAttendance, worker.full_name],
+        // By id, not full_name — two workers sharing a name are two people,
+        // and the dossier used to show one person's marks under the other.
+        () => liveAttendance.find((la) => la.worker_id === worker.id),
+        [liveAttendance, worker.id],
     );
     // Lazy initializer, so the form is already filled on the very first render
     // — the effect this replaced left it empty until after the first paint.

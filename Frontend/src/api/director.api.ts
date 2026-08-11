@@ -92,6 +92,9 @@ export const LiveAttendanceMarkSchema = z.object({
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
 export const LiveAttendanceRowSchema = z.object({
+    // The id is the join key to the staff roster — matching by full_name
+    // collapsed two same-named workers into one card.
+    worker_id: z.number(),
     worker_name: z.string(),
     specialization: z.string(),
     marks: z.array(LiveAttendanceMarkSchema),

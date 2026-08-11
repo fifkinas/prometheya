@@ -149,6 +149,9 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                 else "Різноробочий"
             )
             worker_data[worker.id] = {
+                # The id is what the dashboard keys its maps by — matching on
+                # full_name collapsed two same-named workers into one card.
+                "worker_id": worker.id,
                 "worker_name": worker.full_name,
                 "specialization": spec_ua,
                 "marks": [],

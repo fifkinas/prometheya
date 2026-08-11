@@ -58,7 +58,7 @@ export default function RosterPanel({
     const stealthWorkers = useMemo(() => workers.filter((w) => w.is_hidden), [workers]);
 
     /**
-     * Attendance indexed by name — the single change that matters here.
+     * Attendance indexed by worker id — the single change that matters here.
      *
      * Five separate places did `liveAttendance.find(...)` per worker: the
      * absence filter, the conflict flag, the "already marked" flag, the sort
@@ -66,10 +66,12 @@ export default function RosterPanel({
      * linear scan per comparison, so sorting the roster cost O(n² log n) — and
      * it ran again on every render, meaning on every keystroke in the search
      * box and on every dashboard refresh, with the whole factory in the list.
+     *
+     * Keyed by id, not full_name: two workers sharing a name are two people.
      */
-    const attendanceByName = useMemo(() => {
-        const map = new Map<string, LiveAttendanceRow>();
-        for (const row of liveAttendance) map.set(row.worker_name, row);
+    const attendanceById = useMemo(() => {
+        const map = new Map<number, LiveAttendanceRow>();
+        for (const row of liveAttendance) map.set(row.worker_id, row);
         return map;
     }, [liveAttendance]);
 
@@ -93,7 +95,7 @@ export default function RosterPanel({
 
             if (activeAbsenceFilter) {
                 res = res.filter((w) => {
-                    const record = attendanceByName.get(w.full_name);
+                    const record = attendanceById.get(w.id);
                     const latestMark = record?.marks[0];
                     if (!latestMark || latestMark.is_present) return false;
                     const actualReason = latestMark.absence_reason || 'truancy';
@@ -102,13 +104,13 @@ export default function RosterPanel({
             }
             return res;
         },
-        [searchQuery, selectedSpec, activeAbsenceFilter, attendanceByName],
+        [searchQuery, selectedSpec, activeAbsenceFilter, attendanceById],
     );
 
     const sortWorkers = useCallback(
         (a: StaffMember, b: StaffMember) => {
-            const recordA = attendanceByName.get(a.full_name);
-            const recordB = attendanceByName.get(b.full_name);
+            const recordA = attendanceById.get(a.id);
+            const recordB = attendanceById.get(b.id);
 
             const conflictA = recordA?.has_conflict ? 1 : 0;
             const conflictB = recordB?.has_conflict ? 1 : 0;
@@ -123,7 +125,7 @@ export default function RosterPanel({
                 (ROLE_PRIORITY[normalizeRoleKey(b.specialization)] || 99)
             );
         },
-        [attendanceByName],
+        [attendanceById],
     );
 
     const filteredActiveWorkers = useMemo(
@@ -146,8 +148,8 @@ export default function RosterPanel({
         [workers],
     );
 
-    const getAttendanceStatus = (workerName: string) => {
-        const record = attendanceByName.get(workerName);
+    const getAttendanceStatus = (workerId: number) => {
+        const record = attendanceById.get(workerId);
         if (!record || record.marks.length === 0)
             return {
                 badge: (
@@ -261,8 +263,8 @@ export default function RosterPanel({
                     </div>
                 ) : (
                     filteredActiveWorkers.map((w) => {
-                        const { badge, marker } = getAttendanceStatus(w.full_name);
-                        const record = attendanceByName.get(w.full_name);
+                        const { badge, marker } = getAttendanceStatus(w.id);
+                        const record = attendanceById.get(w.id);
                         const hasConflict = record?.has_conflict || false;
 
                         return (
@@ -318,8 +320,8 @@ export default function RosterPanel({
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-90 hover:opacity-100 transition-opacity">
                         {filteredStealthWorkers.map((w) => {
-                            const { badge } = getAttendanceStatus(w.full_name);
-                            const record = attendanceByName.get(w.full_name);
+                            const { badge } = getAttendanceStatus(w.id);
+                            const record = attendanceById.get(w.id);
                             const hasConflict = record?.has_conflict || false;
 
                             return (
