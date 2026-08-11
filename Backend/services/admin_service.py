@@ -435,14 +435,8 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     )
 
 
-async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
-    s_res = await db.execute(
-        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
-    )
-    shifts = s_res.scalars().all()
-    if not shifts:
-        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
-
+async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
+    """One merged attendance record per worker across the day's shifts."""
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(
         select(Attendance, Worker)
@@ -480,7 +474,11 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
         paid = consolidate_attendance(w_data["records"])
         if paid:
             consolidated_att[wid] = {**w_data, **paid}
+    return consolidated_att
 
+
+async def _consolidated_output_rows(db: AsyncSession, shift_ids: list) -> list[dict]:
+    """The «Виробіток» rows: output summed per (worker, order-or-battery, task)."""
     # Both joins are outer joins.
     # ProductionOrder: order_id is mostly empty (the foreman panel never fills it in),
     # so an inner join discarded ALL output -- the "Виробіток" sheet came out empty.
@@ -514,7 +512,11 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
             }
         else:
             consolidated_logs[key]["Кількість (шт)"] += log.amount
+    return list(consolidated_logs.values())
 
+
+def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
+    """The «Явка» rows a director reads: status and hours in Ukrainian."""
     att_data = []
     reason_map = {
         "sick": "Лікарняний",
@@ -540,5 +542,17 @@ async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[lis
                 else "-",
             }
         )
+    return att_data
 
-    return att_data, list(consolidated_logs.values())
+
+async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
+    s_res = await db.execute(
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
+    )
+    shifts = s_res.scalars().all()
+    if not shifts:
+        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
+
+    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])
+    return _attendance_sheet_rows(consolidated_att), output_rows
