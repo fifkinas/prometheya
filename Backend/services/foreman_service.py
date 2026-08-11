@@ -242,6 +242,47 @@ async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> 
     return res.scalar_one()
 
 
+async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
+    """The shift as the foreman panel renders it: attendance plus output."""
+    res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
+    attendances = res_all_atts.scalars().all()
+
+    res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
+    work_logs = res_logs.scalars().all()
+
+    return {
+        "status": "success",
+        "shift_id": shift.id,
+        "shift_status": shift.status,
+        "attendances": [
+            {
+                "id": a.id,
+                "worker_id": a.worker_id,
+                "is_present": a.is_present,
+                "hours": a.hours,
+                "minutes": getattr(a, "minutes", 0),
+                "absence_reason": getattr(a, "absence_reason", None),
+            }
+            for a in attendances
+        ],
+        "work_logs": [
+            {
+                "id": log.id,
+                "worker_id": log.worker_id,
+                "order_id": log.order_id,
+                "battery_name": getattr(log, "battery_name", "Невідомо"),
+                "task_type": log.task_type.value
+                if hasattr(log.task_type, "value")
+                else log.task_type,
+                "amount": log.amount,
+                "time_period": getattr(log, "time_period", "MORNING"),
+                "is_defect": getattr(log, "is_defect", False),
+            }
+            for log in work_logs
+        ],
+    }
+
+
 async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
     foreman = res.scalar_one_or_none()
@@ -284,43 +325,7 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         logger.error(f"[БД] Помилка створення зміни: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="КРИТИЧНА ПОМИЛКА БАЗИ ДАНИХ")
 
-    res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
-    attendances = res_all_atts.scalars().all()
-
-    res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    work_logs = res_logs.scalars().all()
-
-    return {
-        "status": "success",
-        "shift_id": shift.id,
-        "shift_status": shift.status,
-        "attendances": [
-            {
-                "id": a.id,
-                "worker_id": a.worker_id,
-                "is_present": a.is_present,
-                "hours": a.hours,
-                "minutes": getattr(a, "minutes", 0),
-                "absence_reason": getattr(a, "absence_reason", None),
-            }
-            for a in attendances
-        ],
-        "work_logs": [
-            {
-                "id": log.id,
-                "worker_id": log.worker_id,
-                "order_id": log.order_id,
-                "battery_name": getattr(log, "battery_name", "Невідомо"),
-                "task_type": log.task_type.value
-                if hasattr(log.task_type, "value")
-                else log.task_type,
-                "amount": log.amount,
-                "time_period": getattr(log, "time_period", "MORNING"),
-                "is_defect": getattr(log, "is_defect", False),
-            }
-            for log in work_logs
-        ],
-    }
+    return await _shift_state(db, shift)
 
 
 async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tasks):
@@ -603,94 +608,68 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         )
 
 
-async def process_offline_sync(
-    payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker
-):
-    # The foreman is whoever is authenticated, not whoever the request body names.
-    # payload.foreman_code stays in the schema for compatibility with old drafts
-    # in IndexedDB on the tablets, but no longer affects anything.
-    foreman = current_user
+async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> None:
+    """Write the payload's attendance over whatever the shift already holds."""
+    # Last entry wins if the payload names a worker twice. A queue replayed
+    # from IndexedDB can carry the same worker more than once, and
+    # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
+    # it would fail the whole sync, which is the shift's payroll.
+    by_worker = {a.worker_id: a for a in attendances}
+    rows = [
+        {
+            "shift_id": shift.id,
+            "worker_id": a.worker_id,
+            "is_present": a.is_present,
+            "hours": a.hours if a.is_present else 0,
+            "minutes": getattr(a, "minutes", 0) if a.is_present else 0,
+            "absence_reason": None if a.is_present else getattr(a, "absence_reason", None),
+        }
+        for a in by_worker.values()
+    ]
+    stmt = pg_insert(Attendance).values(rows)
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendances_shift_worker",
+            set_={
+                "is_present": stmt.excluded.is_present,
+                "hours": stmt.excluded.hours,
+                "minutes": stmt.excluded.minutes,
+                "absence_reason": stmt.excluded.absence_reason,
+            },
+        )
+    )
 
-    shift = await _get_or_insert_shift(db, foreman.id, payload.shift_date)
 
-    if payload.attendances:
-        # Last entry wins if the payload names a worker twice. A queue replayed
-        # from IndexedDB can carry the same worker more than once, and
-        # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
-        # it would fail the whole sync, which is the shift's payroll.
-        by_worker = {a.worker_id: a for a in payload.attendances}
-        rows = [
-            {
-                "shift_id": shift.id,
-                "worker_id": a.worker_id,
-                "is_present": a.is_present,
-                "hours": a.hours if a.is_present else 0,
-                "minutes": getattr(a, "minutes", 0) if a.is_present else 0,
-                "absence_reason": None if a.is_present else getattr(a, "absence_reason", None),
-            }
-            for a in by_worker.values()
-        ]
-        stmt = pg_insert(Attendance).values(rows)
-        await db.execute(
-            stmt.on_conflict_do_update(
-                constraint="uq_attendances_shift_worker",
-                set_={
-                    "is_present": stmt.excluded.is_present,
-                    "hours": stmt.excluded.hours,
-                    "minutes": stmt.excluded.minutes,
-                    "absence_reason": stmt.excluded.absence_reason,
-                },
+async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, foreman_name: str):
+    """Replace the shift's work logs with the payload's and settle the warehouse."""
+    res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
+    for old_log in res_wl.scalars().all():
+        await db.delete(old_log)
+
+    # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
+    # store .value so the column holds the same format as it does in the router.
+    db.add_all(
+        [
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=w.worker_id,
+                battery_name=getattr(w, "battery_name", UNKNOWN_BATTERY),
+                order_id=getattr(w, "order_id", None),
+                task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
+                amount=w.amount,
+                time_period=getattr(w, "time_period", "MORNING"),
+                is_defect=getattr(w, "is_defect", False),
             )
-        )
+            for w in work_logs
+        ]
+    )
+    await db.flush()
 
-    # Output is replaced only by a payload that actually carries some.
-    #
-    # This endpoint has two callers with different intentions. A tablet that was
-    # offline all shift replays the whole shift at once, and its list is
-    # authoritative -- replacing is right, and appending would duplicate every row
-    # on the next retry. But the ordinary close from the foreman panel sends
-    # attendance and `work_logs: []`, because output went in through
-    # POST /shift/{id}/log as it happened. Treating that empty list as
-    # authoritative deleted every row of the shift's output, so the act of
-    # closing a shift erased what the shift had produced -- and the «Виробіток»
-    # sheet came out empty again, this time with the rows genuinely gone rather
-    # than merely unjoined.
-    if payload.work_logs:
-        res_wl = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-        for old_log in res_wl.scalars().all():
-            await db.delete(old_log)
+    await _charge_shift_for_output(db, shift, work_logs, foreman_name)
 
-        # task_type arrives as an enum (WorkLogItem inherits WorkLogCreate) --
-        # store .value so the column holds the same format as it does in the router.
-        db.add_all(
-            [
-                WorkLog(
-                    shift_id=shift.id,
-                    worker_id=w.worker_id,
-                    battery_name=getattr(w, "battery_name", UNKNOWN_BATTERY),
-                    order_id=getattr(w, "order_id", None),
-                    task_type=w.task_type.value if hasattr(w.task_type, "value") else w.task_type,
-                    amount=w.amount,
-                    time_period=getattr(w, "time_period", "MORNING"),
-                    is_defect=getattr(w, "is_defect", False),
-                )
-                for w in payload.work_logs
-            ]
-        )
-        await db.flush()
 
-        await _charge_shift_for_output(db, shift, payload.work_logs, foreman.full_name)
-
-    # The status must not regress from "exported": the tablet's queue replays a
-    # report whenever the response was lost, and a replay landing after the
-    # 17:40 export used to demote the shift -- so the next catch-up exported the
-    # date a second time. The data updates above still apply (the replay may
-    # carry a correction, and the material charge is idempotent either way).
-    if shift.status != "exported":
-        shift.status = "closed"
-        shift.submitted_at = datetime.now(KYIV_TZ)
-    await db.commit()
-
+async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, background_tasks):
+    """Queue the shift-submitted notice for management other than the submitter."""
     res_a = await db.execute(
         select(Worker).where(
             Worker.system_role.in_(["sub_admin", "super_admin"]),
@@ -707,6 +686,47 @@ async def process_offline_sync(
             shift.submitted_at,
             list(other_admins),
         )
+
+
+async def process_offline_sync(
+    payload: SyncShiftRequest, db: AsyncSession, background_tasks, current_user: Worker
+):
+    # The foreman is whoever is authenticated, not whoever the request body names.
+    # payload.foreman_code stays in the schema for compatibility with old drafts
+    # in IndexedDB on the tablets, but no longer affects anything.
+    foreman = current_user
+
+    shift = await _get_or_insert_shift(db, foreman.id, payload.shift_date)
+
+    if payload.attendances:
+        await _upsert_attendance(db, shift, payload.attendances)
+
+    # Output is replaced only by a payload that actually carries some.
+    #
+    # This endpoint has two callers with different intentions. A tablet that was
+    # offline all shift replays the whole shift at once, and its list is
+    # authoritative -- replacing is right, and appending would duplicate every row
+    # on the next retry. But the ordinary close from the foreman panel sends
+    # attendance and `work_logs: []`, because output went in through
+    # POST /shift/{id}/log as it happened. Treating that empty list as
+    # authoritative deleted every row of the shift's output, so the act of
+    # closing a shift erased what the shift had produced -- and the «Виробіток»
+    # sheet came out empty again, this time with the rows genuinely gone rather
+    # than merely unjoined.
+    if payload.work_logs:
+        await _replace_shift_output(db, shift, payload.work_logs, foreman.full_name)
+
+    # The status must not regress from "exported": the tablet's queue replays a
+    # report whenever the response was lost, and a replay landing after the
+    # 17:40 export used to demote the shift -- so the next catch-up exported the
+    # date a second time. The data updates above still apply (the replay may
+    # carry a correction, and the material charge is idempotent either way).
+    if shift.status != "exported":
+        shift.status = "closed"
+        shift.submitted_at = datetime.now(KYIV_TZ)
+    await db.commit()
+
+    await _notify_other_admins(db, foreman, shift, background_tasks)
 
     return {"status": "success", "message": "Звіт та склад успішно синхронізовано"}
 
