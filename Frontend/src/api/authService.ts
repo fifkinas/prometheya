@@ -1,34 +1,44 @@
 // src/api/authService.ts
-import { api } from '@/api/client';
+import { z } from 'zod';
 
-// 🔥 The response shape, stated strictly
-export interface AuthResponse {
-    status: string;
-    worker_id?: string;
-    worker_name?: string;
-    role?: string;
-    has_tg?: boolean;
-    detail?: string;
-    message?: string;
-}
+import { api } from '@/api/client';
+import { validate } from '@/api/validate';
+
+// Server truth for every /api/v1/auth answer: `status` is always there; the
+// worker fields appear on success, `detail`/`message` on the other outcomes.
+// Validation is report-only (api/validate.ts) — drift goes to Sentry, the
+// payload passes through.
+export const AuthResponseSchema = z.object({
+    status: z.string(),
+    worker_id: z.string().optional(),
+    worker_name: z.string().optional(),
+    role: z.string().optional(),
+    has_tg: z.boolean().optional(),
+    detail: z.string().optional(),
+    message: z.string().optional(),
+});
+export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
 export const authApi = {
-    checkSession: async (sessionId: string) => {
-        return api.get<AuthResponse>(`/api/v1/auth/check?session_id=${sessionId}`);
+    checkSession: async (sessionId: string): Promise<AuthResponse> => {
+        const data = await api.get<unknown>(`/api/v1/auth/check?session_id=${sessionId}`);
+        return validate(AuthResponseSchema, data, 'auth/check');
     },
 
-    login: async (data: { session_id: string; contact_info: string }) => {
-        return api.post<AuthResponse>('/api/v1/auth/login', data);
+    login: async (payload: { session_id: string; contact_info: string }): Promise<AuthResponse> => {
+        const data = await api.post<unknown>('/api/v1/auth/login', payload);
+        return validate(AuthResponseSchema, data, 'auth/login');
     },
 
-    register: async (data: {
+    register: async (payload: {
         session_id: string;
         full_name: string;
         email: string;
         phone: string;
         role: string;
-    }) => {
-        return api.post<AuthResponse>('/api/v1/auth/register', data);
+    }): Promise<AuthResponse> => {
+        const data = await api.post<unknown>('/api/v1/auth/register', payload);
+        return validate(AuthResponseSchema, data, 'auth/register');
     },
 
     logout: async () => {

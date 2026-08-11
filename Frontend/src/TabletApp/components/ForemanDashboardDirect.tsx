@@ -69,7 +69,9 @@ export default function ForemanDashboardDirect() {
         void reject();
     }, [data, isLoading, isError, confirm, toast, navigate]);
 
-    if (isLoading || data?.status !== 'success') {
+    // A success answer always carries worker_id; the extra check narrows the
+    // honest optional type instead of asserting it away.
+    if (isLoading || data?.status !== 'success' || !data.worker_id) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 

@@ -31,7 +31,9 @@ export interface WorkerInfo {
     unique_code: string;
     full_name: string;
     system_role: string;
-    specialization?: string;
+    // The server always sends the key and uses null for "none" — `| null`
+    // matches the wire, optionality is kept for locally-built fixtures.
+    specialization?: string | null;
     is_hidden?: boolean;
 }
 
