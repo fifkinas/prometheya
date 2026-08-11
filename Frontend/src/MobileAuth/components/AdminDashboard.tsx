@@ -2,13 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 
-import { Button, Input, Select, useConfirm, useToast } from '@/components/ui';
+import { Button, Input, useConfirm, useToast } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
+import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
 interface AdminDashboardProps {
     workerName: string;
@@ -16,30 +17,6 @@ interface AdminDashboardProps {
     role: string;
     onPrintClick: (targetCode?: string) => void;
 }
-
-const SPECIALIZATIONS = [
-    { value: '', label: '-- Без спеціальності --' },
-    { value: 'handyman', label: 'Різноробочий' },
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Сварщик' },
-    { value: 'packer', label: 'Упаковщик' },
-    { value: 'preparator', label: 'Препаратор' },
-    { value: 'feeder', label: 'Фідер' },
-    { value: 'assembler', label: 'Оператор позиції комплектування' },
-    { value: 'student', label: 'Студент' },
-    { value: 'trainee', label: 'Стажер' },
-];
-
-/** Editable numeric pay rates, in the order they appear on the card. */
-const RATE_FIELDS = [
-    { field: 'hourly_rate', label: 'Погодинна (1 год)' },
-    { field: 'rate_solder', label: 'Пайка (1 шт)' },
-    { field: 'rate_weld', label: 'Сварка (1 шт)' },
-    { field: 'rate_assemble', label: 'Збірка (1 шт)' },
-] as const;
-
-type RateField = (typeof RATE_FIELDS)[number]['field'];
-type EditableField = RateField | 'specialization';
 
 /** Unsaved edits, keyed by worker id, merged over the server's copy. */
 type Draft = Partial<Record<EditableField, string | number>>;
@@ -226,85 +203,15 @@ export function AdminDashboard({
                                         transform: `translateY(${virtualRow.start - listOffset}px)`,
                                     }}
                                 >
-                                    <div className="bg-surface p-6 rounded-[24px] border border-line-strong flex flex-col gap-5 shadow-lg w-full">
-                                        <div className="flex flex-col gap-1.5">
-                                            <h2 className="text-ink font-black text-xl uppercase tracking-wide leading-tight">
-                                                {w.full_name}
-                                            </h2>
-                                            <div className="text-ink-muted text-sm font-bold flex items-center gap-2">
-                                                <span>ID: {w.unique_code}</span>
-                                                <span className="text-ink-subtle">|</span>
-                                                <span>
-                                                    Друк:{' '}
-                                                    <span className="text-accent-text">
-                                                        {w.today_total} шт.
-                                                    </span>
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="flex gap-3 items-end w-full">
-                                            <Select
-                                                aria-label={`Посада: ${w.full_name}`}
-                                                value={String(valueOf(w, 'specialization') || '')}
-                                                onChange={(e) => {
-                                                    setDraft(
-                                                        w.id,
-                                                        'specialization',
-                                                        e.target.value,
-                                                    );
-                                                    saveMutation.mutate({ worker: w });
-                                                }}
-                                                options={SPECIALIZATIONS}
-                                                className={
-                                                    valueOf(w, 'specialization')
-                                                        ? 'text-success'
-                                                        : ''
-                                                }
-                                            />
-
-                                            <Button
-                                                size="md"
-                                                className="shrink-0"
-                                                onClick={() => onPrintClick(w.unique_code)}
-                                            >
-                                                🖨️ Друк
-                                            </Button>
-                                        </div>
-
-                                        {/* Financial Block (Super Admin Only) */}
-                                        {isSuperAdmin && (
-                                            <div className="bg-canvas rounded-2xl p-5 border border-line mt-2">
-                                                <div className="text-success text-xs font-black uppercase tracking-widest mb-4">
-                                                    💳 Персональні ставки (грн)
-                                                </div>
-                                                <div className="grid grid-cols-2 gap-4">
-                                                    {RATE_FIELDS.map((item) => (
-                                                        <Input
-                                                            key={item.field}
-                                                            label={item.label}
-                                                            inputSize="sm"
-                                                            type="number"
-                                                            value={valueOf(w, item.field)}
-                                                            onChange={(e) =>
-                                                                setDraft(
-                                                                    w.id,
-                                                                    item.field,
-                                                                    e.target.value,
-                                                                )
-                                                            }
-                                                            onBlur={() => {
-                                                                if (drafts[w.id])
-                                                                    saveMutation.mutate({
-                                                                        worker: w,
-                                                                    });
-                                                            }}
-                                                        />
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
+                                    <StaffCard
+                                        worker={w}
+                                        isSuperAdmin={isSuperAdmin}
+                                        valueOf={valueOf}
+                                        setDraft={setDraft}
+                                        hasDraft={Boolean(drafts[w.id])}
+                                        onSave={(worker) => saveMutation.mutate({ worker })}
+                                        onPrint={(code) => onPrintClick(code)}
+                                    />
                                 </div>
                             );
                         })}
