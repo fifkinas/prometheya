@@ -86,6 +86,24 @@ describe('useForemanLogin', () => {
         expect(result.current.state.showTgBinding).toBe(true);
     });
 
+    it('a denial from Telegram ends the wait without logging in', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'pending',
+            poll_token: 'poll-1',
+        });
+        vi.spyOn(foremanApi, 'getAuthStatus').mockResolvedValue({ status: 'denied' });
+        const onLogin = vi.fn();
+        const { result } = renderHook(() => useForemanLogin({ onLogin }));
+
+        await act(() => result.current.actions.requestAuth());
+        await act(() => vi.advanceTimersByTimeAsync(2100));
+
+        expect(result.current.state.step).toBe('INPUT');
+        expect(result.current.state.errorMsg).toBe('Вхід відхилено через Telegram.');
+        expect(onLogin).not.toHaveBeenCalled();
+    });
+
     it('a burnt session ends the wait and asks to start over', async () => {
         vi.useFakeTimers();
         vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({

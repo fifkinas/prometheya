@@ -125,6 +125,17 @@ async def confirm_foreman_auth(confirm_token: str):
     return {"status": "success"}
 
 
+@router.post(
+    "/deny-auth/{confirm_token}",
+    dependencies=[Depends(RateLimit("auth_deny", limit=30, window=600))],
+)
+async def deny_foreman_auth(confirm_token: str):
+    # Denial takes the same Telegram-only secret as confirmation: whoever may
+    # press «Ні» is exactly whoever could have pressed «Так».
+    await foreman_service.deny_session(confirm_token)
+    return {"status": "denied"}
+
+
 @router.post("/change-pin", dependencies=[Depends(RateLimit("change_pin", limit=10, window=600))])
 async def change_pin(
     payload: ChangePinRequest,

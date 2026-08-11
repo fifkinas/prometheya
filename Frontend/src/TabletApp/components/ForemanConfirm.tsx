@@ -20,8 +20,8 @@ export default function ForemanConfirm() {
     // in an effect: the screen used to show a "Підтвердити" button before it
     // turned out that the link carried no token at all.
     const [sessionId] = useState<string | null>(readSessionFromUrl);
-    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'error'>(() =>
-        readSessionFromUrl() ? 'prompt' : 'error',
+    const [status, setStatus] = useState<'prompt' | 'loading' | 'success' | 'denied' | 'error'>(
+        () => (readSessionFromUrl() ? 'prompt' : 'error'),
     );
     const [errorMessage, setErrorMessage] = useState<string>(() =>
         readSessionFromUrl() ? '' : 'Невірне посилання. Сесію не знайдено.',
@@ -44,10 +44,30 @@ export default function ForemanConfirm() {
         }
     };
 
+    const handleDeny = async () => {
+        if (!sessionId) return;
+
+        setStatus('loading');
+        try {
+            // The token must be burnt server-side (F-9): a purely local "no"
+            // left the refused link able to approve the login until its TTL.
+            await foremanApi.denyAuth(sessionId);
+            setStatus('denied');
+        } catch (err) {
+            setStatus('error');
+            setErrorMessage(
+                err instanceof Error && err.message
+                    ? err.message
+                    : 'Помилка. Можливо, час сесії вже минув.',
+            );
+        }
+    };
+
     const borderTone = {
         prompt: 'border-accent',
         loading: 'border-accent',
         success: 'border-success',
+        denied: 'border-danger',
         error: 'border-danger',
     }[status];
 
@@ -79,10 +99,7 @@ export default function ForemanConfirm() {
                                 variant="secondary"
                                 size="lg"
                                 className="text-danger"
-                                onClick={() => {
-                                    setStatus('error');
-                                    setErrorMessage('Вхід заблоковано користувачем.');
-                                }}
+                                onClick={handleDeny}
                             >
                                 Ні, заблокувати
                             </Button>
@@ -112,6 +129,25 @@ export default function ForemanConfirm() {
                             <br />
                             <br />
                             <span className="font-bold text-ink">Можете закрити цю сторінку.</span>
+                        </p>
+                    </div>
+                )}
+
+                {status === 'denied' && (
+                    <div aria-live="assertive">
+                        <div aria-hidden="true" className="mb-4 text-7xl">
+                            🚫
+                        </div>
+                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-danger">
+                            Заблоковано
+                        </h1>
+                        <p className="text-lg leading-relaxed text-ink-muted">
+                            Вхід відхилено, посилання більше не діє.
+                            <br />
+                            <br />
+                            <span className="font-bold text-ink">
+                                Якщо це були не ви — змініть PIN-код.
+                            </span>
                         </p>
                     </div>
                 )}

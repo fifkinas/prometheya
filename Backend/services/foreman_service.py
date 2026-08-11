@@ -216,6 +216,38 @@ async def confirm_session(confirm_token: str):
     return True
 
 
+async def deny_session(confirm_token: str):
+    """
+    «Ні» from Telegram: the account owner says the login attempt is not theirs.
+
+    Burns the confirm token exactly like confirm_session does and marks the
+    session denied so the tablet's poll shows the refusal. Leaving the token
+    alive was finding A-35: the deny button only painted a local error, and
+    the very link the owner just refused could still approve the login for
+    the rest of its TTL.
+    """
+    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    if not poll_token:
+        raise HTTPException(status_code=404, detail="Запит не знайдено або час підтвердження минув")
+
+    await redis_client.delete(f"auth_confirm:{confirm_token}")
+
+    data = await redis_client.get(f"auth_session:{poll_token}")
+    if not data:
+        return True
+
+    session = json.loads(data)
+    session["status"] = "denied"
+
+    # The refusal must survive long enough for the tablet's next poll to see
+    # it, even when the session's own TTL is nearly gone.
+    ttl = await redis_client.ttl(f"auth_session:{poll_token}")
+    await redis_client.setex(
+        f"auth_session:{poll_token}", max(int(ttl or 0), 30), json.dumps(session)
+    )
+    return True
+
+
 async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:
     """
     This foreman's shift for this day, creating it if it does not exist yet.

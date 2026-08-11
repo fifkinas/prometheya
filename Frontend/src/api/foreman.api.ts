@@ -226,6 +226,14 @@ export const foremanApi = {
             `/api/v1/foreman/confirm-auth/${encodeURIComponent(confirmToken)}`,
         ),
 
+    // Burns the confirm token server-side. Before F-9 «Ні, заблокувати» only
+    // painted a local error and the refused link could still approve the
+    // login for the rest of its TTL.
+    denyAuth: (confirmToken: string) =>
+        api.post<{ status: string; detail?: string }>(
+            `/api/v1/foreman/deny-auth/${encodeURIComponent(confirmToken)}`,
+        ),
+
     // --- Shift report shared with other foremen ---------------------------
 
     getReadonlyShift: async (shiftId: string | number): Promise<ReadonlyShift> => {

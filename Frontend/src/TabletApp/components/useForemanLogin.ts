@@ -34,6 +34,16 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                 if (!cancelled && data.status === 'approved') {
                     clearInterval(interval);
                     onLogin(localCode);
+                    return;
+                }
+                // The owner pressed «Ні» in Telegram (F-9): the session is
+                // dead, so waiting further would only mislead whoever is at
+                // the tablet.
+                if (!cancelled && data.status === 'denied') {
+                    clearInterval(interval);
+                    setStep('INPUT');
+                    setPollToken('');
+                    setErrorMsg('Вхід відхилено через Telegram.');
                 }
             } catch (error) {
                 // A 404 means the session is burnt: either the confirmation window passed or
