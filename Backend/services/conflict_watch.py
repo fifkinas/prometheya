@@ -142,7 +142,11 @@ async def weekly_defect_report():
 
             res_stats = await db.execute(
                 select(
-                    Worker.full_name,
+                    # Anchored on WorkLog with an OUTER join to Worker
+                    # (invariant 3): worker_id goes SET NULL on deletion, and
+                    # the old inner join dropped a deleted person's defects
+                    # from the analytics entirely.
+                    func.coalesce(Worker.full_name, "Видалений працівник").label("full_name"),
                     # isnot(True), not == False: is_defect is nullable, and in SQL
                     # `NULL = false` is NULL — a row never marked either way fell
                     # out of BOTH buckets, understating the totals silently.
@@ -153,7 +157,8 @@ async def weekly_defect_report():
                         "bad"
                     ),
                 )
-                .join(WorkLog, Worker.id == WorkLog.worker_id)
+                .select_from(WorkLog)
+                .outerjoin(Worker, Worker.id == WorkLog.worker_id)
                 .join(Shift, WorkLog.shift_id == Shift.id)
                 .where(Shift.date >= seven_days_ago)
                 .group_by(Worker.id)

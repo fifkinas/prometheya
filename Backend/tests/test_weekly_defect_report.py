@@ -96,3 +96,54 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
     assert "5.0%" in captured["text"], (
         f"expected exactly 5.0% for 1 defect in 20 units, got: {captured['text']!r}"
     )
+
+
+async def test_a_deleted_workers_defects_still_count(db, monkeypatch, make_worker, make_shift):
+    # WorkLog.worker_id goes SET NULL when the person is deleted; the report
+    # used to inner-join Worker and lose those rows entirely (A-12). Deleted
+    # workers share one "Видалений працівник" bucket, so the amounts are kept
+    # large enough that no real orphan rows in a dev database could dilute the
+    # share below the 5% alert threshold.
+    foreman = await make_worker(role="sub_admin")
+    worker = await make_worker(role="worker", full_name="Звільнений Пайщик")
+    shift = await make_shift(foreman, status="closed")
+
+    db.add(
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            battery_name="PRO-6S3P",
+            task_type="Пайка",
+            amount=100,
+            is_defect=True,
+        )
+    )
+    db.add(
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            battery_name="PRO-6S3P",
+            task_type="Пайка",
+            amount=100,
+            is_defect=False,
+        )
+    )
+    await db.flush()
+
+    await db.delete(worker)
+    await db.flush()
+
+    captured = {}
+
+    async def capture(chat_ids, text, document=None):
+        captured["text"] = text
+
+    monkeypatch.setattr(sched, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(sched, "notify_chats", capture)
+
+    await sched.weekly_defect_report()
+
+    assert "text" in captured, "the deleted worker's 50% defect share must fire the alert"
+    assert "Видалений працівник" in captured["text"], (
+        f"a deleted worker's defects vanished from the analytics: {captured['text']!r}"
+    )
