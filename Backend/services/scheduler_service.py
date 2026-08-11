@@ -18,6 +18,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.future import select
 
+from core.log_context import log_context
 from core.logger import logger
 from core.observability import report
 from database.config import AsyncSessionLocal
@@ -79,6 +80,9 @@ def job_guard(job_name: str):
     def decorator(fn):
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
+            # Every line the job logs carries its name (F-2) — at 04:00 the
+            # backup's lines and a conflict check's no longer read as one flow.
+            token = log_context.set(f"job:{job_name}")
             try:
                 return await fn(*args, **kwargs)
             except asyncio.CancelledError:
@@ -89,6 +93,8 @@ def job_guard(job_name: str):
                 )
                 report(e, job=job_name)
                 await _alert_admins_job_failed(job_name, e)
+            finally:
+                log_context.reset(token)
 
         return wrapper
 

@@ -19,7 +19,9 @@ from database.models import Worker
 from services.auth_service import get_today_prints, process_login, process_registration
 from services.ws_manager import manager
 
-logger = logging.getLogger("auth_router")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.auth_router")
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 # The only way for a worker to get a session is by scanning the QR on the tablet.

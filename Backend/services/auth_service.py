@@ -12,7 +12,9 @@ from core.schemas import WorkerRegistration
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
-logger = logging.getLogger("auth_service")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.auth_service")
 
 # Postgres advisory lock key. The value is arbitrary; what matters is that it is
 # the same in every process: the backend runs several workers, so a Python-level

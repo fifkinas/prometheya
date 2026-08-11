@@ -8,7 +8,9 @@ from sqlalchemy.future import select
 
 from database.models import PrintLog, Worker
 
-logger = logging.getLogger("db_crud")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.db_crud")
 
 # get_next_worker_code lived here and is gone. It read every unique_code in the
 # table into Python on each registration, and it took no lock, so two people

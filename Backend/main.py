@@ -1,10 +1,11 @@
 import asyncio
 import contextlib
 import os
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
@@ -24,6 +25,7 @@ from api.routers import (
 )
 from core import http
 from core.errors import DomainError
+from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
 from services.printer_service import print_worker
@@ -118,6 +120,23 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
     status = 422 if name.startswith("ck_") else 409
     logger.warning(f"[БД] Порушення обмеження {name or '?'}: {exc.orig}")
     return JSONResponse(status_code=status, content={"detail": detail})
+
+
+@app.middleware("http")
+async def tag_request_logs(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # Every line this request logs carries the same 8-hex tag (F-2), and the
+    # client gets it back in X-Request-ID — a screenshot of a failing tablet
+    # can be matched to the exact backend lines it produced.
+    request_id = uuid.uuid4().hex[:8]
+    token = log_context.set(f"req:{request_id}")
+    try:
+        response = await call_next(request)
+    finally:
+        log_context.reset(token)
+    response.headers["X-Request-ID"] = request_id
+    return response
 
 
 # The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).

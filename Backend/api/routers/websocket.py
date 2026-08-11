@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.future import select
 
 from core.crud import create_print_log
+from core.log_context import log_context
 from core.schemas import PrintRequest
 from core.security import ROLE_PERMISSIONS, Permission, verify_token_safe
 from database.config import AsyncSessionLocal
@@ -44,6 +45,11 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    # One tablet connection = one tag (F-2). The QR session ids rotate every
+    # 90 s on this socket, so the connection id, not a session id, is the
+    # stable handle for one kiosk's story in the log. No reset: the tag dies
+    # with this handler's task.
+    log_context.set(f"ws:{secrets.token_hex(4)}")
     await manager.connect(websocket)
 
     async def keep_alive():

@@ -19,7 +19,9 @@ from typing import Any
 
 import bcrypt
 
-logger = logging.getLogger("passwords")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.passwords")
 
 # 12 rounds is a sensible balance for the plant's server (~0.25 s per check).
 # That is enough to make brute-forcing a 4-digit PIN impractical even after a
