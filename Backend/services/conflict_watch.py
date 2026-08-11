@@ -20,6 +20,110 @@ from services.telegram_service import notify_chats
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
+async def _collect_worker_marks(db, closed_shifts) -> dict:
+    """Each worker's marks keyed by foreman id, with the foreman's name attached."""
+    shift_ids = [s.id for s in closed_shifts]
+    foreman_ids = [s.foreman_id for s in closed_shifts]
+
+    res_foremen = await db.execute(select(Worker).where(Worker.id.in_(foreman_ids)))
+    foremen = res_foremen.scalars().all()
+    foreman_dict = {f.id: f.full_name for f in foremen}
+
+    res_att = await db.execute(
+        select(Attendance, Worker)
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids))
+    )
+    attendances = res_att.all()
+
+    worker_records = {}
+    for att, worker in attendances:
+        shift = next((s for s in closed_shifts if s.id == att.shift_id), None)
+        if not shift:
+            continue
+
+        if worker.id not in worker_records:
+            worker_records[worker.id] = {"name": worker.full_name, "marks": {}}
+
+        minutes = getattr(att, "minutes", 0)
+        worker_records[worker.id]["marks"][shift.foreman_id] = {
+            "is_present": att.is_present,
+            "hours": att.hours,
+            "minutes": minutes,
+            "absence_reason": getattr(att, "absence_reason", None),
+            "foreman_name": foreman_dict.get(shift.foreman_id, "Невідомий бригадир"),
+        }
+    return worker_records
+
+
+def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
+    """
+    Per-worker conflict summaries and the foremen involved.
+
+    A conflict is two marks that differ after normalization (an absence's
+    hours never count) — the same rule the director's live board uses for
+    its has_conflict flag.
+    """
+    conflict_messages: list[str] = []
+    involved_foreman_ids: set[int] = set()
+
+    for data in worker_records.values():
+        marks = list(data["marks"].values())
+        unique_marks = set()
+        for mark in marks:
+            if mark["is_present"]:
+                unique_marks.add((True, mark["hours"], mark["minutes"], None))
+            else:
+                unique_marks.add((False, 0, 0, mark["absence_reason"]))
+
+        if len(unique_marks) > 1:
+            variants = {}
+            for mark in marks:
+                val = (
+                    mark["is_present"],
+                    mark["hours"],
+                    mark["minutes"],
+                    mark["absence_reason"],
+                )
+                if val not in variants:
+                    variants[val] = []
+                variants[val].append(mark["foreman_name"])
+
+            if len(variants) > 1:
+                details = f"👷 <b>{data['name']}</b>:\n"
+                for val, f_names in variants.items():
+                    if val[0]:  # is_present == True
+                        status_str = f"Присутній ({val[1]}г {val[2]}хв)"
+                    else:
+                        reason_map = {
+                            "sick": "🏥 Лікарняний",
+                            "vacation": "🌴 Відпустка",
+                            "personal": "🏠 Відгул",
+                            "truancy": "🚫 Прогул",
+                        }
+                        status_str = f"Відсутній ({reason_map.get(val[3], 'Невідомо')})"
+                    details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
+
+                conflict_messages.append(details)
+                involved_foreman_ids.update(data["marks"].keys())
+
+    return conflict_messages, involved_foreman_ids
+
+
+async def _warn_involved_foremen(db, conflict_messages: list[str], involved_foreman_ids: set[int]):
+    """Send the summaries to exactly the foremen who disagree, 15 per message."""
+    res_warn = await db.execute(select(Worker).where(Worker.id.in_(involved_foreman_ids)))
+    foremen_to_notify = res_warn.scalars().all()
+    chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
+    chunk_size = 15
+    for i in range(0, len(conflict_messages), chunk_size):
+        chunk = conflict_messages[i : i + chunk_size]
+        msg = "🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>\n\nОсь хто і як проголосував:\n\n"
+        msg += "\n".join(chunk)
+        msg += "\n\n❗️ <b>ЧАС ВИЧЕРПУЄТЬСЯ! НЕГАЙНО узгодьте дані до 18:00!</b>"
+        await notify_chats(chat_ids, msg)
+
+
 async def check_and_spam_conflicts():
     """Discrepancy detector. Runs strictly between 17:00 and 18:00."""
     now = datetime.now(KYIV_TZ)
@@ -36,94 +140,10 @@ async def check_and_spam_conflicts():
             if len(closed_shifts) < 2:
                 return
 
-            shift_ids = [s.id for s in closed_shifts]
-            foreman_ids = [s.foreman_id for s in closed_shifts]
-
-            res_foremen = await db.execute(select(Worker).where(Worker.id.in_(foreman_ids)))
-            foremen = res_foremen.scalars().all()
-            foreman_dict = {f.id: f.full_name for f in foremen}
-
-            res_att = await db.execute(
-                select(Attendance, Worker)
-                .join(Worker, Attendance.worker_id == Worker.id)
-                .where(Attendance.shift_id.in_(shift_ids))
-            )
-            attendances = res_att.all()
-
-            worker_records = {}
-            for att, worker in attendances:
-                shift = next((s for s in closed_shifts if s.id == att.shift_id), None)
-                if not shift:
-                    continue
-
-                if worker.id not in worker_records:
-                    worker_records[worker.id] = {"name": worker.full_name, "marks": {}}
-
-                minutes = getattr(att, "minutes", 0)
-                worker_records[worker.id]["marks"][shift.foreman_id] = {
-                    "is_present": att.is_present,
-                    "hours": att.hours,
-                    "minutes": minutes,
-                    "absence_reason": getattr(att, "absence_reason", None),
-                    "foreman_name": foreman_dict.get(shift.foreman_id, "Невідомий бригадир"),
-                }
-
-            conflict_messages = []
-            involved_foreman_ids = set()
-
-            for data in worker_records.values():
-                marks = list(data["marks"].values())
-                unique_marks = set()
-                for mark in marks:
-                    if mark["is_present"]:
-                        unique_marks.add((True, mark["hours"], mark["minutes"], None))
-                    else:
-                        unique_marks.add((False, 0, 0, mark["absence_reason"]))
-
-                if len(unique_marks) > 1:
-                    variants = {}
-                    for mark in marks:
-                        val = (
-                            mark["is_present"],
-                            mark["hours"],
-                            mark["minutes"],
-                            mark["absence_reason"],
-                        )
-                        if val not in variants:
-                            variants[val] = []
-                        variants[val].append(mark["foreman_name"])
-
-                    if len(variants) > 1:
-                        details = f"👷 <b>{data['name']}</b>:\n"
-                        for val, f_names in variants.items():
-                            if val[0]:  # is_present == True
-                                status_str = f"Присутній ({val[1]}г {val[2]}хв)"
-                            else:
-                                reason_map = {
-                                    "sick": "🏥 Лікарняний",
-                                    "vacation": "🌴 Відпустка",
-                                    "personal": "🏠 Відгул",
-                                    "truancy": "🚫 Прогул",
-                                }
-                                status_str = f"Відсутній ({reason_map.get(val[3], 'Невідомо')})"
-                            details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
-
-                        conflict_messages.append(details)
-                        involved_foreman_ids.update(data["marks"].keys())
-
+            worker_records = await _collect_worker_marks(db, closed_shifts)
+            conflict_messages, involved_foreman_ids = _conflict_details(worker_records)
             if conflict_messages:
-                res_warn = await db.execute(
-                    select(Worker).where(Worker.id.in_(involved_foreman_ids))
-                )
-                foremen_to_notify = res_warn.scalars().all()
-                chat_ids = {f.tg_chat_id for f in foremen_to_notify if f.tg_chat_id}
-                chunk_size = 15
-                for i in range(0, len(conflict_messages), chunk_size):
-                    chunk = conflict_messages[i : i + chunk_size]
-                    msg = "🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b>\n\nОсь хто і як проголосував:\n\n"
-                    msg += "\n".join(chunk)
-                    msg += "\n\n❗️ <b>ЧАС ВИЧЕРПУЄТЬСЯ! НЕГАЙНО узгодьте дані до 18:00!</b>"
-                    await notify_chats(chat_ids, msg)
+                await _warn_involved_foremen(db, conflict_messages, involved_foreman_ids)
 
         except Exception as e:
             # Re-raised (invariant 22). This job is the last warning foremen get
