@@ -4,9 +4,6 @@
  * work glove.
  */
 
-export const NAV_BUTTON =
-    'absolute top-6 z-50 rounded-2xl border-2 border-line-strong bg-surface px-8 py-4 text-xl font-bold uppercase text-ink transition-colors hover:border-accent hover:text-accent-text active:scale-[0.96]';
-
 export const KIOSK_INPUT =
     'w-[180px] rounded-2xl border-2 border-line-strong bg-surface px-3 py-4 text-center text-6xl font-extrabold tabular-nums text-ink caret-accent transition-colors focus:border-accent';
 
