@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
-import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
+import { getWorkerSpec } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';

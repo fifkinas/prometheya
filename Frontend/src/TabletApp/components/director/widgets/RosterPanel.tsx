@@ -1,11 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
-import {
-    ROLE_PRIORITY,
-    normalizeRoleKey,
-    getRoleLabel,
-    shortenName,
-    formatTime,
-} from '@/TabletApp/components/director/director.utils';
+import { shortenName, formatTime } from '@/TabletApp/components/director/director.utils';
+import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel } from '@/lib/roles';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
 

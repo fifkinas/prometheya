@@ -1,6 +1,6 @@
 import { Button, Modal, useConfirm } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
-import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
+import { getWorkerSpec } from '@/lib/roles';
 
 interface WorkerInfoModalProps {
     worker: WorkerInfo | null;

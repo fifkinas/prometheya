@@ -5,37 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { foremanApi } from '@/api/foreman.api';
 import { Modal, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
-
-const SPECIALIZATIONS = [
-    { value: '', label: 'Без посади' },
-    { value: 'director', label: 'Директор' },
-    { value: 'super_admin', label: 'Керівник' },
-    { value: 'shift_supervisor', label: 'Керівник зміни' },
-    { value: 'sub_admin', label: 'Бригадир' },
-    { value: 'group_leader', label: 'Груп лідер' },
-    { value: 'product_engineer', label: 'Продукт інженер' },
-    { value: 'industrial_engineer', label: 'Індастріал інженер' },
-    { value: 'senior_solderer', label: 'Старший пайщик' },
-    { value: 'senior_welder', label: 'Старший сварщик' },
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Сварщик' },
-    { value: 'assembler', label: 'Оператор комплектування' },
-    { value: 'preparator', label: 'Препаратор' },
-    { value: 'feeder', label: 'Фідер' },
-    { value: 'packer', label: 'Упаковщик' },
-    { value: 'handyman', label: 'Різноробочий' },
-    { value: 'trainee', label: 'Стажер' },
-    { value: 'student', label: 'Студент' },
-];
-
-const getRoleLabel = (dbVal: string | null | undefined) => {
-    if (!dbVal) return 'Без посади';
-    const safeVal = dbVal.trim().toLowerCase();
-    const found = SPECIALIZATIONS.find(
-        (s) => s.value.toLowerCase() === safeVal || s.label.toLowerCase() === safeVal,
-    );
-    return found ? found.label : dbVal;
-};
+import { getRoleLabel } from '@/lib/roles';
 
 const formatTime = (h: number, m: number) => {
     if (h > 0 && m > 0) return `${h}г ${m}хв`;

@@ -11,50 +11,7 @@ import {
 } from '@/features/foreman/api/foremanMutations';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
-
-export const ROLE_PRIORITY: Record<string, number> = {
-    director: 1,
-    super_admin: 2,
-    hr: 3,
-    shift_supervisor: 4,
-    sub_admin: 5,
-    group_leader: 6,
-    industrial_engineer: 7,
-    product_engineer: 8,
-    senior_solderer: 9,
-    senior_welder: 10,
-    solderer: 11,
-    welder: 12,
-    assembler: 13,
-    preparator: 14,
-    feeder: 15,
-    packer: 16,
-    handyman: 17,
-    trainee: 18,
-    student: 19,
-};
-
-export const ROLE_TRANSLATIONS: Record<string, string> = {
-    solderer: 'Пайщик',
-    welder: 'Сварщик',
-    handyman: 'Різноробочий',
-    packer: 'Упаковщик',
-    preparator: 'Препаратор',
-    feeder: 'Фідер',
-    assembler: 'Комплектувальник',
-    trainee: 'Стажер',
-    student: 'Студент',
-    senior_solderer: 'Ст. пайщик',
-    senior_welder: 'Ст. сварщик',
-    group_leader: 'Груп лідер',
-    shift_supervisor: 'Керівник зміни',
-    director: 'Директор',
-};
-
-export const getWorkerSpec = (w: Partial<WorkerInfo>): string => {
-    if (!w?.specialization) return 'Різноробочий';
-    return ROLE_TRANSLATIONS[w.specialization] || 'Різноробочий';
-};
+import { ROLE_PRIORITY } from '@/lib/roles';
 
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();

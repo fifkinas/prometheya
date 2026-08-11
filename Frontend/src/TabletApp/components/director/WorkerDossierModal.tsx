@@ -4,12 +4,11 @@ import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api
 import { foremanApi } from '@/api/foreman.api';
 import { Modal, Switch, useConfirm, useToast } from '@/components/ui';
 import {
-    SPECIALIZATIONS,
     REASON_LABELS,
-    normalizeRoleKey,
     formatTime,
     shortenName,
 } from '@/TabletApp/components/director/director.utils';
+import { SPECIALIZATIONS, normalizeRoleKey } from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;

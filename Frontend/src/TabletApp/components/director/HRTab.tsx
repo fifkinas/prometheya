@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Badge, Card, Input, type BadgeTone } from '@/components/ui';
-import { shortenName, getRoleLabel } from './director.utils';
+import { shortenName } from './director.utils';
+import { getRoleLabel } from '@/lib/roles';
 import type { DashboardData } from './useDirectorData';
 
 interface HRTabProps {

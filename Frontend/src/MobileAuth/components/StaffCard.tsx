@@ -1,18 +1,6 @@
 import { Button, Input, Select } from '@/components/ui';
 import type { StaffMember } from '@/api/admin.api';
-
-const SPECIALIZATIONS = [
-    { value: '', label: '-- Без спеціальності --' },
-    { value: 'handyman', label: 'Різноробочий' },
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Сварщик' },
-    { value: 'packer', label: 'Упаковщик' },
-    { value: 'preparator', label: 'Препаратор' },
-    { value: 'feeder', label: 'Фідер' },
-    { value: 'assembler', label: 'Оператор позиції комплектування' },
-    { value: 'student', label: 'Студент' },
-    { value: 'trainee', label: 'Стажер' },
-];
+import { ASSIGNABLE_SPECIALIZATIONS } from '@/lib/roles';
 
 /** Editable numeric pay rates, in the order they appear on the card. */
 const RATE_FIELDS = [
@@ -70,7 +58,7 @@ export default function StaffCard({
                         setDraft(w.id, 'specialization', e.target.value);
                         onSave(w);
                     }}
-                    options={SPECIALIZATIONS}
+                    options={ASSIGNABLE_SPECIALIZATIONS}
                     className={valueOf(w, 'specialization') ? 'text-success' : ''}
                 />
 

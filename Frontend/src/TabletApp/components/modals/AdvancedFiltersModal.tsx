@@ -1,5 +1,5 @@
 import { Button, Modal } from '@/components/ui';
-import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
+import { getWorkerSpec } from '@/lib/roles';
 
 interface AdvancedFiltersModalProps {
     isOpen: boolean;
