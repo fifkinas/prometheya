@@ -1,0 +1,106 @@
+/**
+ * The management sign-in machine: code + PIN, then a Telegram confirmation.
+ *
+ * Since owner decision D-2 this hook is the only password login in the
+ * product — the kiosk viewMode that used to host it is gone and
+ * /foreman-dashboard renders it directly. These tests pin the 2FA choreography:
+ * the poll token alone must never log anyone in; only the backend flipping the
+ * session to approved may.
+ */
+
+import { act } from 'react';
+import { renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '@/api/client';
+import { foremanApi } from '@/api/foreman.api';
+
+import { useForemanLogin } from './useForemanLogin';
+
+afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+});
+
+describe('useForemanLogin', () => {
+    it('keeps only digits in the code and caps the PIN at four', () => {
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        act(() => result.current.actions.handleCodeInput('a1b2c3'));
+        act(() => result.current.actions.handlePinInput('987654'));
+
+        expect(result.current.state.localCode).toBe('123');
+        expect(result.current.state.pinCode).toBe('9876');
+    });
+
+    it('moves to WAITING after the PIN passes and logs in once Telegram approves', async () => {
+        // Fake timers from the start: the hook registers its poll interval on
+        // mount-time globals, so swapping clocks later would miss it.
+        vi.useFakeTimers();
+        vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'pending',
+            poll_token: 'poll-1',
+        });
+        const getStatus = vi
+            .spyOn(foremanApi, 'getAuthStatus')
+            .mockResolvedValue({ status: 'pending' });
+        const onLogin = vi.fn();
+        const { result } = renderHook(() => useForemanLogin({ onLogin }));
+
+        act(() => result.current.actions.handleCodeInput('42'));
+        act(() => result.current.actions.handlePinInput('1234'));
+        await act(() => result.current.actions.requestAuth());
+
+        expect(result.current.state.step).toBe('WAITING');
+        // The correct PIN alone must not log anyone in — that is the point of 2FA.
+        await act(() => vi.advanceTimersByTimeAsync(2100));
+        expect(onLogin).not.toHaveBeenCalled();
+
+        getStatus.mockResolvedValue({ status: 'approved' });
+        await act(() => vi.advanceTimersByTimeAsync(2100));
+
+        expect(onLogin).toHaveBeenCalledWith('42');
+    });
+
+    it('a wrong PIN shows the backend message and stays on the form', async () => {
+        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(
+            new ApiError(403, { detail: 'Невірний PIN-код! Залишилось спроб: 2' }),
+        );
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        await act(() => result.current.actions.requestAuth());
+
+        expect(result.current.state.step).toBe('INPUT');
+        expect(result.current.state.errorMsg).toBe('Невірний PIN-код! Залишилось спроб: 2');
+        expect(result.current.state.showTgBinding).toBe(false);
+    });
+
+    it('an unlinked Telegram account gets the binding help, not a dead end', async () => {
+        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(
+            new ApiError(403, { detail: "Telegram не прив'язано" }),
+        );
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        await act(() => result.current.actions.requestAuth());
+
+        expect(result.current.state.showTgBinding).toBe(true);
+    });
+
+    it('a burnt session ends the wait and asks to start over', async () => {
+        vi.useFakeTimers();
+        vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'pending',
+            poll_token: 'poll-1',
+        });
+        vi.spyOn(foremanApi, 'getAuthStatus').mockRejectedValue(new ApiError(404, {}));
+        const onLogin = vi.fn();
+        const { result } = renderHook(() => useForemanLogin({ onLogin }));
+
+        await act(() => result.current.actions.requestAuth());
+        await act(() => vi.advanceTimersByTimeAsync(2100));
+
+        expect(result.current.state.step).toBe('INPUT');
+        expect(result.current.state.errorMsg).toBe('Час підтвердження минув. Спробуйте ще раз.');
+        expect(onLogin).not.toHaveBeenCalled();
+    });
+});

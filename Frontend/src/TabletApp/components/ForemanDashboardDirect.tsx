@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
+import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
 import { FullScreenLoader, useConfirm, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
@@ -11,6 +12,7 @@ export default function ForemanDashboardDirect() {
     const navigate = useNavigate();
     const toast = useToast();
     const confirm = useConfirm();
+    const queryClient = useQueryClient();
 
     const { data, isLoading, isError } = useQuery({
         queryKey: foremanKeys.session(),
@@ -26,6 +28,10 @@ export default function ForemanDashboardDirect() {
     // it the Telegram dialog could open twice for a single failed check.
     const handledRef = useRef(false);
 
+    // A signed-in manager without the second factor cannot fix that by logging
+    // in again — they need the bot, not the form.
+    const needsTelegram = data?.status !== 'success' && !!data?.detail?.includes('Telegram');
+
     useEffect(() => {
         if (isLoading || handledRef.current) return;
 
@@ -38,40 +44,53 @@ export default function ForemanDashboardDirect() {
             return;
         }
 
-        if (!data) return;
-        // The backend decides who may open this panel; it already accepts every
-        // management role. Re-listing roles here is what shut the director out
-        // of the panel their own dashboard links to.
-        if (data.status === 'success') return;
+        if (!data || data.status === 'success' || !needsTelegram) return;
 
         handledRef.current = true;
 
         const reject = async () => {
-            if (data.detail?.includes('Telegram')) {
-                const openBot = await confirm({
-                    title: "Прив'яжіть Telegram",
-                    message:
-                        "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
-                    confirmLabel: 'Відкрити бота',
-                });
-                if (openBot) {
-                    window.location.href = 'https://t.me/prometeya_auth_Bot';
-                    return;
-                }
-            } else {
-                // Show the real reason from the backend (e.g. «Недійсний токен»)
-                // rather than a generic "no access".
-                toast.error(data.detail || 'Недостатньо прав', 6000);
+            const openBot = await confirm({
+                title: "Прив'яжіть Telegram",
+                message:
+                    "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
+                confirmLabel: 'Відкрити бота',
+            });
+            if (openBot) {
+                window.location.href = 'https://t.me/prometeya_auth_Bot';
+                return;
             }
             void navigate('/');
         };
 
         void reject();
-    }, [data, isLoading, isError, confirm, toast, navigate]);
+    }, [data, isLoading, isError, needsTelegram, confirm, toast, navigate]);
+
+    if (isLoading) {
+        return <FullScreenLoader label="Перевіряємо доступ" />;
+    }
+
+    // The kiosk no longer carries the foreman login (owner decision D-2):
+    // this route IS the whole foreman flow now, so an anonymous or
+    // under-privileged visit gets the sign-in form here instead of a bounce
+    // to the worker QR page. The backend decides who may open the panel; it
+    // already accepts every management role — re-listing roles here is what
+    // once shut the director out of the panel their own dashboard links to.
+    if (data && data.status !== 'success' && !needsTelegram) {
+        return (
+            <ForemanLogin
+                onLogin={() => {
+                    // The 2FA poll has just set the cookie; re-ask the backend
+                    // rather than trusting the client's own state.
+                    void queryClient.invalidateQueries({ queryKey: foremanKeys.session() });
+                }}
+                onBack={() => void navigate('/')}
+            />
+        );
+    }
 
     // A success answer always carries worker_id; the extra check narrows the
     // honest optional type instead of asserting it away.
-    if (isLoading || data?.status !== 'success' || !data.worker_id) {
+    if (data?.status !== 'success' || !data.worker_id) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 
