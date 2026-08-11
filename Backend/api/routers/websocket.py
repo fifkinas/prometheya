@@ -43,6 +43,80 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
     return Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS.get(worker.system_role, [])
 
 
+async def _handle_get_qr(websocket: WebSocket) -> None:
+    """Issue a fresh QR session for this tablet and show it the code."""
+    # This used to be uuid4()[:8] -- 8 hexadecimal characters.
+    # The QR session id is now the only thing standing between a
+    # stranger and an unlocked tablet, so it has to be
+    # cryptographically random, not a truncated UUID.
+    new_session_id = secrets.token_urlsafe(12)
+    manager.assign_session(new_session_id, websocket)
+    await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
+
+
+async def _handle_subscribe_dashboard(websocket: WebSocket) -> None:
+    """Subscribe a management screen to change signals, or refuse."""
+    if not await _may_watch_dashboard(websocket):
+        await websocket.send_json(
+            {
+                "type": "subscribe_error",
+                "message": "Потрібен вхід керівника.",
+            }
+        )
+        return
+    manager.subscribe_dashboard(websocket)
+    await websocket.send_json({"type": "subscribed", "topic": "dashboard"})
+
+
+async def _handle_print(websocket: WebSocket, payload: dict) -> None:
+    """Validate a print request, log it and queue the labels."""
+    try:
+        print_req = PrintRequest(**payload)
+    except ValidationError:
+        await websocket.send_json({"type": "print_error", "message": "Помилка даних."})
+        return
+
+    # Printing is allowed only to whoever just scanned the QR.
+    # There was no check at all: anyone on the plant network could
+    # open /ws and queue a thousand labels under someone else's name.
+    if not manager.use_print_grant(print_req.print_token, print_req.worker_id):
+        await websocket.send_json(
+            {
+                "type": "print_error",
+                "message": "Сесію втрачено. Відскануйте QR-код ще раз.",
+            }
+        )
+        return
+
+    # 🔥 Fully asynchronous, no thread pool
+    async with AsyncSessionLocal() as db:
+        worker, new_log = await create_print_log(
+            db, print_req.worker_id, print_req.role, print_req.amount
+        )
+
+    if not worker or not new_log:
+        await websocket.send_json({"type": "print_error", "message": "Номер не знайдено"})
+        return
+
+    from services.printer_service import print_queue
+
+    await print_queue.put(
+        {
+            "worker_name": worker.full_name,
+            "unique_code": worker.unique_code,
+            "role": print_req.role,
+            "amount": print_req.amount,
+            "start_from": print_req.start_from,
+            "log_id": new_log.id,
+            "websocket": websocket,
+        }
+    )
+
+    await websocket.send_json(
+        {"type": "print_processing", "message": f"Друк для {worker.full_name}"}
+    )
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     # One tablet connection = one tag (F-2). The QR session ids rotate every
@@ -76,72 +150,11 @@ async def websocket_endpoint(websocket: WebSocket):
             if action == "pong":
                 continue
             elif action == "get_qr":
-                # This used to be uuid4()[:8] -- 8 hexadecimal characters.
-                # The QR session id is now the only thing standing between a
-                # stranger and an unlocked tablet, so it has to be
-                # cryptographically random, not a truncated UUID.
-                new_session_id = secrets.token_urlsafe(12)
-                manager.assign_session(new_session_id, websocket)
-                await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
+                await _handle_get_qr(websocket)
             elif action == "subscribe_dashboard":
-                if not await _may_watch_dashboard(websocket):
-                    await websocket.send_json(
-                        {
-                            "type": "subscribe_error",
-                            "message": "Потрібен вхід керівника.",
-                        }
-                    )
-                    continue
-                manager.subscribe_dashboard(websocket)
-                await websocket.send_json({"type": "subscribed", "topic": "dashboard"})
+                await _handle_subscribe_dashboard(websocket)
             elif action == "print":
-                try:
-                    print_req = PrintRequest(**payload)
-                except ValidationError:
-                    await websocket.send_json({"type": "print_error", "message": "Помилка даних."})
-                    continue
-
-                # Printing is allowed only to whoever just scanned the QR.
-                # There was no check at all: anyone on the plant network could
-                # open /ws and queue a thousand labels under someone else's name.
-                if not manager.use_print_grant(print_req.print_token, print_req.worker_id):
-                    await websocket.send_json(
-                        {
-                            "type": "print_error",
-                            "message": "Сесію втрачено. Відскануйте QR-код ще раз.",
-                        }
-                    )
-                    continue
-
-                # 🔥 Fully asynchronous, no thread pool
-                async with AsyncSessionLocal() as db:
-                    worker, new_log = await create_print_log(
-                        db, print_req.worker_id, print_req.role, print_req.amount
-                    )
-
-                if not worker:
-                    await websocket.send_json(
-                        {"type": "print_error", "message": "Номер не знайдено"}
-                    )
-                    continue
-
-                from services.printer_service import print_queue
-
-                await print_queue.put(
-                    {
-                        "worker_name": worker.full_name,
-                        "unique_code": worker.unique_code,
-                        "role": print_req.role,
-                        "amount": print_req.amount,
-                        "start_from": print_req.start_from,
-                        "log_id": new_log.id,
-                        "websocket": websocket,
-                    }
-                )
-
-                await websocket.send_json(
-                    {"type": "print_processing", "message": f"Друк для {worker.full_name}"}
-                )
+                await _handle_print(websocket, payload)
 
     except (TimeoutError, WebSocketDisconnect):
         pass
