@@ -295,6 +295,26 @@ async def process_appeal_step(message):
         await bot.send_message(message.chat.id, "⚠️ Помилка обробки апеляції.")
 
 
+async def _register_failed_attempt(
+    chat_id, state, retry_text, final_text, next_handler, parse_mode=None
+):
+    """Count a failed try; the third one resets the dialog instead of retrying.
+
+    `retry_text` may carry an `{attempts}` placeholder — it is formatted after
+    the increment, so the number shown is the attempt just spent.
+    """
+    state["attempts"] += 1
+    if state["attempts"] >= 3:
+        await bot.send_message(chat_id, final_text, parse_mode=parse_mode)
+        user_states.pop(chat_id, None)
+    else:
+        user_states[chat_id] = state
+        msg = await bot.send_message(
+            chat_id, retry_text.format(attempts=state["attempts"]), parse_mode=parse_mode
+        )
+        bot.register_next_step_handler(msg, next_handler)
+
+
 async def process_id_step(message):
     try:
         chat_id = message.chat.id
@@ -311,19 +331,13 @@ async def process_id_step(message):
             worker = res_w.scalar_one_or_none()
 
             if not worker:
-                state["attempts"] += 1
-                if state["attempts"] >= 3:
-                    await bot.send_message(
-                        chat_id, "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку."
-                    )
-                    user_states.pop(chat_id, None)
-                else:
-                    user_states[chat_id] = state
-                    msg = await bot.send_message(
-                        chat_id,
-                        f"❌ Співробітника не знайдено.\nСпробуйте ще раз (спроба {state['attempts']}/3). Введіть ID:",
-                    )
-                    bot.register_next_step_handler(msg, process_id_step)
+                await _register_failed_attempt(
+                    chat_id,
+                    state,
+                    "❌ Співробітника не знайдено.\nСпробуйте ще раз (спроба {attempts}/3). Введіть ID:",
+                    "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку.",
+                    process_id_step,
+                )
                 return
 
             if worker.system_role not in ["sub_admin", "super_admin", "shift_supervisor"]:
@@ -342,6 +356,29 @@ async def process_id_step(message):
 
     except Exception as e:
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
+
+
+async def _link_and_congratulate(db, worker, chat_id):
+    """Bind this chat as the account's 2FA channel and confirm it to the user."""
+    worker.tg_chat_id = str(chat_id)
+    await db.commit()
+
+    role_disp = worker.specialization if worker.specialization else worker.system_role
+
+    markup = InlineKeyboardMarkup()
+    btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL)
+    markup.add(btn)
+
+    await bot.send_message(
+        chat_id,
+        f"✅ <b>Успішно прив'язано!</b>\n\n"
+        f"👤 <b>Користувач:</b> {html.escape(worker.full_name)}\n"
+        f"🪪 <b>ID:</b> {worker.unique_code}\n"
+        f"🛠 <b>Посада:</b> {html.escape(role_disp)}\n\n"
+        f"🛡 Ваш Telegram успішно підключено до системи 2FA.",
+        reply_markup=markup,
+        parse_mode="HTML",
+    )
 
 
 async def process_pin_step(message):
@@ -379,43 +416,17 @@ async def process_pin_step(message):
                 # rehash. This used to hold its own copy of the comparison
                 # against unsalted SHA-256 and plaintext.
                 if not await verify_and_upgrade_secret(db, worker, input_pin):
-                    state["attempts"] += 1
-                    if state["attempts"] >= 3:
-                        await bot.send_message(
-                            chat_id,
-                            "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start.",
-                            parse_mode="HTML",
-                        )
-                        user_states.pop(chat_id, None)
-                    else:
-                        user_states[chat_id] = state
-                        msg = await bot.send_message(
-                            chat_id,
-                            f"❌ <b>Невірний PIN-код!</b>\nСпробуйте ще раз (спроба {state['attempts']}/3):",
-                            parse_mode="HTML",
-                        )
-                        bot.register_next_step_handler(msg, process_pin_step)
+                    await _register_failed_attempt(
+                        chat_id,
+                        state,
+                        "❌ <b>Невірний PIN-код!</b>\nСпробуйте ще раз (спроба {attempts}/3):",
+                        "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start.",
+                        process_pin_step,
+                        parse_mode="HTML",
+                    )
                     return
 
-                worker.tg_chat_id = str(chat_id)
-                await db.commit()
-
-                role_disp = worker.specialization if worker.specialization else worker.system_role
-
-                markup = InlineKeyboardMarkup()
-                btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL)
-                markup.add(btn)
-
-                await bot.send_message(
-                    chat_id,
-                    f"✅ <b>Успішно прив'язано!</b>\n\n"
-                    f"👤 <b>Користувач:</b> {html.escape(worker.full_name)}\n"
-                    f"🪪 <b>ID:</b> {worker.unique_code}\n"
-                    f"🛠 <b>Посада:</b> {html.escape(role_disp)}\n\n"
-                    f"🛡 Ваш Telegram успішно підключено до системи 2FA.",
-                    reply_markup=markup,
-                    parse_mode="HTML",
-                )
+                await _link_and_congratulate(db, worker, chat_id)
 
             except Exception as db_e:
                 await db.rollback()
