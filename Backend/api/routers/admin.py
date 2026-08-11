@@ -36,18 +36,75 @@ class WorkerCreate(BaseModel):
     email: str | None = Field(default=None, max_length=120)
 
 
+class SpecializationCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+
+
+class SpecializationRetire(BaseModel):
+    is_retired: bool
+
+
+def _spec_label(code: str) -> str:
+    """Seeded English codes translate; director-created Ukrainian ones ARE the label."""
+    return ROLE_TRANSLATIONS.get(code, code)
+
+
 @router.get("/specializations")
 async def list_specializations(
+    db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """Posts that may be assigned from the dashboard, already translated."""
+    rows = await admin_service.get_specializations(db)
+    return {
+        "status": "success",
+        "data": [{"value": row.code, "label": _spec_label(row.code)} for row in rows],
+    }
+
+
+@router.get("/specializations/manage")
+async def list_specializations_for_management(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """The whole dictionary, retired entries included — the director's view."""
+    rows = await admin_service.get_specializations(db, include_retired=True)
     return {
         "status": "success",
         "data": [
-            {"value": spec, "label": ROLE_TRANSLATIONS.get(spec, spec)}
-            for spec in admin_service.ASSIGNABLE_SPECIALIZATIONS
+            {
+                "id": row.id,
+                "value": row.code,
+                "label": _spec_label(row.code),
+                "is_retired": row.is_retired,
+            }
+            for row in rows
         ],
     }
+
+
+@router.post("/specializations", status_code=201)
+async def create_specialization(
+    data: SpecializationCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    spec = await admin_service.create_specialization(db, data.name, current_user)
+    return {
+        "status": "success",
+        "data": {"id": spec.id, "value": spec.code, "label": _spec_label(spec.code)},
+    }
+
+
+@router.put("/specializations/{spec_id}")
+async def retire_or_restore_specialization(
+    spec_id: int,
+    data: SpecializationRetire,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    await admin_service.set_specialization_retired(db, spec_id, data.is_retired, current_user)
+    return {"status": "success"}
 
 
 @router.post("/workers", status_code=201)

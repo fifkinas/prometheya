@@ -77,6 +77,13 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
     (9003, 'Робітник Два',   'D003', NULL,        false),
     (9004, 'Роль З Майбутнього', 'D004', 'overlord', false);
 
+-- A post the code-level list never knew, and one spelled like a management
+-- role. The dictionary migration must capture the first as retired (not
+-- assignable, not lost) and keep the second out entirely.
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, specialization) VALUES
+    (9005, 'Мотальник Легасі', 'D005', 'worker', false, 'мотальник'),
+    (9006, 'Спец Керівник',    'D006', 'worker', false, 'shift_supervisor');
+
 -- Two shifts for one foreman on one day: the fault that made the panel answer
 -- 500 to every open and every close. Both carry data, and the *later* one is
 -- the one that was closed.
@@ -281,12 +288,23 @@ def verify(conn: psycopg.Connection) -> None:
               "WHERE conname = 'shifts_foreman_id_fkey'") == "n",
           "shifts.foreman_id is ON DELETE SET NULL (D-4), not RESTRICT")
 
+    print("\n the specialization dictionary")
+    check(one("SELECT count(*) FROM specializations WHERE is_retired = false") >= 14,
+          "the assignable posts are seeded")
+    check(one("SELECT is_retired FROM specializations WHERE code = 'мотальник'") is True,
+          "a legacy free-text post was captured as retired, not made assignable")
+    check(one("SELECT count(*) FROM specializations WHERE code IN "
+              "('sub_admin', 'shift_supervisor', 'director', 'super_admin', 'hr')") == 0,
+          "management roles stayed out of the dictionary")
+    check(one("SELECT specialization FROM workers WHERE id = 9005") == 'мотальник',
+          "the worker holding the legacy post was not mutated")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
           "the ledger is numeric, not double precision")
     expected = {
-        "uq_shifts_foreman_date", "uq_attendances_shift_worker",
+        "uq_shifts_foreman_date", "uq_attendances_shift_worker", "uq_specializations_code",
         "uq_battery_specs_name_material", "ck_workers_system_role", "ck_shifts_status",
         "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
         "ck_print_logs_amount", "ck_materials_stock_non_negative",

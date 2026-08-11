@@ -1,0 +1,89 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ToastProvider } from '@/components/ui';
+import SpecializationsPanel from './SpecializationsPanel';
+import { staffApi } from '@/api/staff.api';
+
+vi.mock('@/api/staff.api', () => ({
+    staffApi: {
+        getSpecializationDictionary: vi.fn(),
+        createSpecialization: vi.fn(),
+        setSpecializationRetired: vi.fn(),
+    },
+}));
+
+function renderPanel() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<SpecializationsPanel />, { wrapper });
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
+        { id: 1, value: 'solderer', label: 'Пайщик', is_retired: false },
+        { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true },
+    ]);
+});
+
+describe('SpecializationsPanel', () => {
+    it('shows every dictionary row with its state', async () => {
+        renderPanel();
+
+        expect(await screen.findByText('Пайщик')).toBeInTheDocument();
+        expect(screen.getByText('мотальник')).toBeInTheDocument();
+        // The retired row offers restore, the active one offers retire.
+        expect(screen.getByRole('button', { name: 'Повернути' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Вивести' })).toBeInTheDocument();
+    });
+
+    it('retires a post through the API', async () => {
+        vi.mocked(staffApi.setSpecializationRetired).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Вивести' }));
+
+        await waitFor(() => {
+            expect(staffApi.setSpecializationRetired).toHaveBeenCalledWith(1, true);
+        });
+    });
+
+    it('creates a post from the trimmed input', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await userEvent.type(
+            await screen.findByLabelText('Назва нової посади'),
+            '  Фрезерувальник  ',
+        );
+        await userEvent.click(screen.getByRole('button', { name: /Додати/ }));
+
+        // First argument only: TanStack Query hands the mutationFn a context
+        // object as its second argument.
+        await waitFor(() => {
+            expect(vi.mocked(staffApi.createSpecialization).mock.calls[0]![0]).toBe(
+                'Фрезерувальник',
+            );
+        });
+    });
+
+    it('refuses a blank name without calling the API', async () => {
+        renderPanel();
+
+        await screen.findByText('Пайщик');
+        await userEvent.click(screen.getByRole('button', { name: /Додати/ }));
+
+        expect(staffApi.createSpecialization).not.toHaveBeenCalled();
+        expect(screen.getByText('Вкажіть назву посади')).toBeInTheDocument();
+    });
+});

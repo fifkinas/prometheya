@@ -13,6 +13,7 @@ import LiveShiftsPanel from '@/TabletApp/components/director/widgets/LiveShiftsP
 import PrintMatrixPanel from '@/TabletApp/components/director/widgets/PrintMatrixPanel';
 import RosterPanel from '@/TabletApp/components/director/widgets/RosterPanel';
 import SalaryRatesPanel from '@/TabletApp/components/director/widgets/SalaryRatesPanel';
+import SpecializationsPanel from '@/TabletApp/components/director/widgets/SpecializationsPanel';
 import BroadcastPanel from '@/TabletApp/components/director/widgets/BroadcastPanel';
 
 interface MainTabProps {
@@ -92,6 +93,8 @@ export default function MainTab({
                 setAttDate={setAttDate}
                 onSelectWorker={setSelectedWorker}
             />
+
+            <SpecializationsPanel />
 
             <SalaryRatesPanel
                 rateHigh={rateHigh}

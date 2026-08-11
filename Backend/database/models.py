@@ -108,6 +108,31 @@ class Worker(Base):
     )
 
 
+class Specialization(Base):
+    """The dictionary of assignable posts (owner decision D-5).
+
+    `code` is the exact string stored in workers.specialization. Seeded rows
+    carry the historic English codes (translated via ROLE_TRANSLATIONS at the
+    edge); director-created rows carry the Ukrainian name itself — every
+    report already displays an unknown code as-is, so no reader changes.
+
+    Retirement blocks NEW assignment only: workers holding a retired code
+    keep it, and every reader keeps displaying it.
+    """
+
+    __tablename__ = "specializations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, nullable=False)
+    is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    __table_args__ = (
+        # Named so the central IntegrityError handler can translate a race
+        # between two directors adding the same post (invariant 9).
+        UniqueConstraint("code", name="uq_specializations_code"),
+    )
+
+
 class ProductionOrder(Base):
     __tablename__ = "production_orders"
 

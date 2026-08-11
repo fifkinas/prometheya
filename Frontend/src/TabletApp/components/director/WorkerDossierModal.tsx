@@ -1,14 +1,17 @@
 import { useState, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
+import { staffApi } from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
 import { Modal, Switch, useConfirm, useToast } from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
     shortenName,
 } from '@/TabletApp/components/director/director.utils';
-import { SPECIALIZATIONS, normalizeRoleKey } from '@/lib/roles';
+import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
@@ -60,6 +63,30 @@ export default function WorkerDossierModal({
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     const [isOverriding, setIsOverriding] = useState(false);
+
+    // The assignable posts come from the server dictionary (owner decision
+    // D-5), not the static list: the director adds and retires posts at
+    // runtime, and the static list also carried management roles — which the
+    // backend now refuses, so offering them here would only produce errors.
+    const { data: dictionary = [] } = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        staleTime: 1000 * 60 * 60,
+    });
+    const specOptions = useMemo(() => {
+        const options = [
+            { value: '', label: 'Без посади' },
+            ...dictionary.map((s) => ({ value: s.value, label: s.label })),
+        ];
+        // A worker may hold a retired or legacy post. It stays selectable so a
+        // rates-only edit round-trips unchanged (the backend allows keeping
+        // the current value; it refuses only NEW assignment).
+        const current = editData.specialization;
+        if (current && !options.some((o) => o.value === current)) {
+            options.push({ value: current, label: `${getRoleLabel(current)} (не активна)` });
+        }
+        return options;
+    }, [dictionary, editData.specialization]);
 
     const activeAttRecord = useMemo(
         // By id, not full_name — two workers sharing a name are two people,
@@ -217,7 +244,7 @@ export default function WorkerDossierModal({
                             setEditData({ ...editData, specialization: e.target.value })
                         }
                     >
-                        {SPECIALIZATIONS.map((s) => (
+                        {specOptions.map((s) => (
                             <option key={s.value} value={s.value}>
                                 {s.label}
                             </option>

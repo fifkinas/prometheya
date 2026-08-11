@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
 from core.timesheet import consolidate_attendance
@@ -18,6 +19,7 @@ from database.models import (
     PrintLog,
     ProductionOrder,
     Shift,
+    Specialization,
     Worker,
     WorkLog,
 )
@@ -120,26 +122,91 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
         )
 
 
-# Specializations a manager may hand out from the dashboard. Management roles
-# are absent on purpose: creating a director from the foreman panel would be a
-# privilege ladder, since specialization == 'shift_supervisor' is treated as
-# management elsewhere (director_service).
-ASSIGNABLE_SPECIALIZATIONS = (
-    "solderer",
-    "welder",
-    "assembler",
-    "packer",
-    "preparator",
-    "feeder",
-    "handyman",
-    "trainee",
-    "student",
-    "senior_solderer",
-    "senior_welder",
-    "group_leader",
-    "industrial_engineer",
-    "product_engineer",
-)
+# Management roles may never enter the specializations dictionary: creating a
+# post named like one of these would be a privilege ladder, since
+# specialization == 'shift_supervisor' is treated as management elsewhere
+# (director_service). The assignable posts themselves live in the
+# `specializations` table (owner decision D-5), seeded by c9d5e7f3a8b2.
+MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "shift_supervisor", "director", "super_admin", "hr")
+
+
+async def get_specializations(
+    db: AsyncSession, include_retired: bool = False
+) -> list[Specialization]:
+    """The dictionary of posts, seeded order first (id ascending)."""
+    stmt = select(Specialization).order_by(Specialization.id)
+    if not include_retired:
+        stmt = stmt.where(Specialization.is_retired.isnot(True))
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def create_specialization(db: AsyncSession, name: str, current_user: Worker):
+    """A new assignable post. The director types it in Ukrainian; the code IS
+    the display string (reports already show unknown codes as-is)."""
+    code = " ".join((name or "").split())
+    if len(code) < 2:
+        raise ValidationError("Вкажіть назву посади")
+    if code in MANAGEMENT_SPECIALIZATIONS:
+        raise ValidationError("Керівні посади призначаються не через довідник")
+
+    dup = await db.execute(
+        select(Specialization).where(func.lower(Specialization.code) == code.lower())
+    )
+    existing = dup.scalar_one_or_none()
+    if existing:
+        if existing.is_retired:
+            raise ConflictError(
+                f"Посада «{existing.code}» вже існує, але виведена з ужитку — поверніть її"
+            )
+        raise ConflictError(f"Посада «{existing.code}» вже існує")
+
+    spec = Specialization(code=code)
+    db.add(spec)
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Посади",
+            description=f"Додано посаду «{code}»",
+        )
+    )
+    # A race between two directors lands on uq_specializations_code and the
+    # central IntegrityError handler answers in Ukrainian (invariant 9).
+    await db.commit()
+    await db.refresh(spec)
+    return spec
+
+
+async def set_specialization_retired(
+    db: AsyncSession, spec_id: int, retired: bool, current_user: Worker
+):
+    """Retire or restore a post. Never touches the workers who hold it (D-5)."""
+    res = await db.execute(select(Specialization).where(Specialization.id == spec_id))
+    spec = res.scalar_one_or_none()
+    if not spec:
+        raise NotFoundError("Посаду не знайдено")
+
+    if bool(spec.is_retired) != retired:
+        spec.is_retired = retired
+        action = "Виведено з ужитку" if retired else "Повернуто в ужиток"
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Посади",
+                description=f"{action}: посада «{spec.code}»",
+            )
+        )
+        await db.commit()
+    return spec
+
+
+async def _assert_assignable_specialization(db: AsyncSession, code: str) -> None:
+    """422 unless `code` is an active dictionary entry."""
+    res = await db.execute(select(Specialization).where(Specialization.code == code))
+    spec = res.scalar_one_or_none()
+    if spec is None:
+        raise ValidationError("Невідома посада")
+    if spec.is_retired:
+        raise ValidationError(f"Посаду «{spec.code}» виведено з ужитку — призначати її не можна")
 
 
 async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
@@ -161,8 +228,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     if len(full_name) < 3:
         raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
 
-    if data.specialization not in ASSIGNABLE_SPECIALIZATIONS:
-        raise HTTPException(status_code=422, detail="Невідома посада")
+    await _assert_assignable_specialization(db, data.specialization)
 
     phone = (data.phone or "").strip() or None
     email = (data.email or "").strip().lower() or None
@@ -242,6 +308,11 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
     changes = []
 
     if old_spec != new_spec:
+        # Only a CHANGE is checked against the dictionary: a rates-only edit
+        # carries the current value back, and a worker holding a retired post
+        # keeps it (D-5 — retirement never mutates holders). Clearing is free.
+        if new_spec is not None:
+            await _assert_assignable_specialization(db, new_spec)
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 

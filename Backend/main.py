@@ -86,6 +86,7 @@ CONSTRAINT_MESSAGES = {
     "uq_shifts_foreman_date": "Зміна цього бригадира на цю дату вже існує",
     "uq_attendances_shift_worker": "Цей працівник уже є в табелі цієї зміни",
     "uq_battery_specs_name_material": "Цей матеріал уже є у специфікації цієї батареї",
+    "uq_specializations_code": "Така посада вже існує",
     "ix_materials_name": "Матеріал з такою назвою вже існує",
     "ix_workers_unique_code": "Працівник з таким номером уже існує",
     "workers_phone_key": "Цей номер телефону вже зареєстровано",

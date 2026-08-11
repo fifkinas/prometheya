@@ -22,6 +22,20 @@ const SpecializationsResponseSchema = z.object({
     data: z.array(SpecializationSchema),
 });
 
+/** A dictionary row as the director sees it — retired entries included. */
+export const ManagedSpecializationSchema = z.object({
+    id: z.number(),
+    value: z.string(),
+    label: z.string(),
+    is_retired: z.boolean(),
+});
+export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
+
+const ManagedSpecializationsResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(ManagedSpecializationSchema),
+});
+
 export const CreatedWorkerSchema = z.object({
     id: z.number(),
     unique_code: z.string(),
@@ -52,6 +66,27 @@ export const staffApi = {
         // genuinely be missing, and the dropdown degrades to empty.
         return res.data || [];
     },
+
+    // ---- The dictionary itself (director only, owner decision D-5) ----
+
+    getSpecializationDictionary: async (): Promise<ManagedSpecialization[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/specializations/manage');
+        const res = validate(
+            ManagedSpecializationsResponseSchema,
+            data,
+            'admin/specializations/manage',
+        );
+        return res.data || [];
+    },
+
+    createSpecialization: (name: string) =>
+        api.post<{ status: string }>('/api/v1/admin/specializations', { name }),
+
+    /** Retire or restore a post. Never touches the workers holding it. */
+    setSpecializationRetired: (id: number, isRetired: boolean) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            is_retired: isRetired,
+        }),
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {
