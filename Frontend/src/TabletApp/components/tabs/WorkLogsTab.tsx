@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import type { TaskType, TimePeriod, WorkLogItem, WorkerInfo } from '@/types';
+import type { TaskType, TimePeriod, WorkerInfo } from '@/types';
 import { TASK_TYPES } from '@/types';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
@@ -12,6 +12,9 @@ import {
     useDeleteWorkLogMutation,
 } from '@/features/foreman/api/foremanMutations';
 import WorkLogHistoryModal from '@/TabletApp/components/modals/WorkLogHistoryModal';
+import WorkerPicker from '@/TabletApp/components/tabs/worklogs/WorkerPicker';
+import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
+import HistoryList, { type AggregatedLog } from '@/TabletApp/components/tabs/worklogs/HistoryList';
 import { Button, useConfirm, useToast } from '@/components/ui';
 
 const PERIODS = [
@@ -19,21 +22,6 @@ const PERIODS = [
     { id: 'AFTERNOON', label: 'ДЕНЬ' },
     { id: 'EVENING', label: 'ВЕЧІР' },
 ] as const;
-
-const BAT_TAGS = ['УСІ', 'EVE', 'Samsung', 'Molicel'];
-
-/** Output entries collapsed into one row per worker x battery x phase. */
-interface AggregatedLog {
-    key: string;
-    worker_id: number;
-    worker_name: string;
-    battery_name: string;
-    task_type: TaskType;
-    total_good: number;
-    total_defect: number;
-    history: WorkLogItem[];
-}
-const WORKER_TAGS = ['УСІ', 'ПАЙКА', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
 
 export default function WorkLogsTab() {
     const toast = useToast();
@@ -63,9 +51,7 @@ export default function WorkLogsTab() {
     // LOCAL UI STATE
     const [activePeriod, setActivePeriod] = useState<TimePeriod>('MORNING');
     const [workerId, setWorkerId] = useState<number | ''>('');
-    const [activeWorkerTag, setActiveWorkerTag] = useState<string>('УСІ');
     const [batteryId, setBatteryId] = useState<string>('');
-    const [activeBatTag, setActiveBatTag] = useState<string>('УСІ');
     const [taskType, setTaskType] = useState<TaskType | ''>('');
     const [amount, setAmount] = useState<string>('');
     const [selectedAggLog, setSelectedAggLog] = useState<AggregatedLog | null>(null);
@@ -85,31 +71,6 @@ export default function WorkLogsTab() {
         else if (spec.includes('welder')) setTaskType('Сварка');
         else if (spec.includes('assembler')) setTaskType('Збірка');
     };
-
-    const filteredWorkers = useMemo(() => {
-        let res = safeWorkers;
-        if (activeWorkerTag !== 'УСІ') {
-            const map: Record<string, string> = {
-                ПАЙКА: 'solderer',
-                ЗВАРЮВАННЯ: 'welder',
-                ЗБІРКА: 'assembler',
-                ІНШІ: 'handyman',
-            };
-            const specNeedle = map[activeWorkerTag];
-            if (specNeedle) res = res.filter((w) => (w.specialization || '').includes(specNeedle));
-        }
-        return res;
-    }, [safeWorkers, activeWorkerTag]);
-
-    const filteredBatteries = useMemo(() => {
-        let res = dbBatteries;
-        if (activeBatTag !== 'УСІ') {
-            if (activeBatTag === 'Samsung') res = res.filter((b) => b.name.includes('50S'));
-            else if (activeBatTag === 'Molicel') res = res.filter((b) => b.name.includes('P42A'));
-            else res = res.filter((b) => b.name.includes(activeBatTag));
-        }
-        return res;
-    }, [dbBatteries, activeBatTag]);
 
     const aggregatedLogs = useMemo(() => {
         if (!workLogs) return [];
@@ -249,67 +210,13 @@ export default function WorkLogsTab() {
             </div>
 
             <div className="bg-surface p-5 sm:p-8 rounded-[24px] shadow-xl flex flex-col gap-8 border border-surface-hover">
-                {/* 1. WORKER */}
-                <div className="flex flex-col gap-3">
-                    <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">
-                        1. Працівник
-                    </span>
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                        {WORKER_TAGS.map((tag) => (
-                            <Button
-                                key={tag}
-                                size="sm"
-                                variant={activeWorkerTag === tag ? 'primary' : 'secondary'}
-                                onClick={() => setActiveWorkerTag(tag)}
-                            >
-                                {tag}
-                            </Button>
-                        ))}
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
-                        {filteredWorkers.map((w: WorkerInfo) => (
-                            <Button
-                                key={w.id}
-                                variant={workerId === w.id ? 'success' : 'secondary'}
-                                onClick={() => selectWorker(w)}
-                                className="h-auto py-3 text-[13px] leading-tight"
-                            >
-                                {w.full_name}
-                            </Button>
-                        ))}
-                    </div>
-                </div>
+                <WorkerPicker workers={safeWorkers} selectedId={workerId} onSelect={selectWorker} />
 
-                {/* 2. BATTERY */}
-                <div className="flex flex-col gap-3 pt-2">
-                    <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">
-                        2. Батарея
-                    </span>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                        {BAT_TAGS.map((tag) => (
-                            <Button
-                                key={tag}
-                                size="sm"
-                                variant={activeBatTag === tag ? 'primary' : 'secondary'}
-                                onClick={() => setActiveBatTag(tag)}
-                            >
-                                {tag}
-                            </Button>
-                        ))}
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
-                        {filteredBatteries.map((b) => (
-                            <Button
-                                key={b.id}
-                                variant={batteryId === b.id ? 'primary' : 'secondary'}
-                                onClick={() => setBatteryId(b.id)}
-                                className="h-auto py-3 text-[13px] leading-tight"
-                            >
-                                {b.name}
-                            </Button>
-                        ))}
-                    </div>
-                </div>
+                <BatteryPicker
+                    batteries={dbBatteries}
+                    selectedId={batteryId}
+                    onSelect={setBatteryId}
+                />
 
                 {/* 3. QUANTITY AND ACTION */}
                 <div className="flex flex-col gap-4 pt-2">
@@ -360,46 +267,7 @@ export default function WorkLogsTab() {
                 </div>
             </div>
 
-            {/* HISTORY */}
-            <div className="bg-surface rounded-3xl p-5 sm:p-8 shadow-xl border border-surface-hover">
-                <h3 className="text-lg text-ink uppercase font-black tracking-widest border-b border-surface-hover pb-4 mb-5 mt-0">
-                    Історія (Сьогодні)
-                </h3>
-                {aggregatedLogs.length === 0 ? (
-                    <div className="text-center py-8 text-ink-subtle font-black uppercase tracking-widest text-sm bg-canvas rounded-2xl border border-dashed border-surface-hover">
-                        Пусто
-                    </div>
-                ) : (
-                    <div className="flex flex-col gap-3">
-                        {aggregatedLogs.map((aggLog) => (
-                            // The row opens the entry history and allows output
-                            // to be deleted -- that is an action, so <button>.
-                            <button
-                                key={aggLog.key}
-                                type="button"
-                                onClick={() => setSelectedAggLog(aggLog)}
-                                aria-label={`Історія записів: ${aggLog.worker_name}, ${aggLog.battery_name}, ${aggLog.task_type}`}
-                                className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-surface-hover bg-canvas p-4 text-left shadow-sm transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:p-5"
-                            >
-                                <span className="flex min-w-0 flex-col gap-1 pr-3">
-                                    <span className="truncate text-base font-black text-ink">
-                                        {aggLog.worker_name}
-                                    </span>
-                                    <span className="truncate text-xs font-bold uppercase text-ink-muted">
-                                        <span className="text-accent-text">
-                                            {aggLog.battery_name}
-                                        </span>{' '}
-                                        • {aggLog.task_type}
-                                    </span>
-                                </span>
-                                <span className="shrink-0 rounded-xl bg-success/15 px-4 py-2.5 text-lg font-black text-success">
-                                    {aggLog.total_good}
-                                </span>
-                            </button>
-                        ))}
-                    </div>
-                )}
-            </div>
+            <HistoryList logs={aggregatedLogs} onOpen={setSelectedAggLog} />
         </div>
     );
 }
