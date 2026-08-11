@@ -29,7 +29,7 @@ def _sheet_numbers(buffer: io.BytesIO) -> list[str]:
 
 
 async def test_half_kopiyka_rounds_up_like_an_accountant(db, make_worker):
-    # 30 minutes at 5.35 ₴/год = 2.675 ₴. Float round() gives 2.67; the
+    # 30 minutes at 5.35 ₴ per hour = 2.675 ₴. Float round() gives 2.67; the
     # accountant (and ROUND_HALF_UP) says 2.68.
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker", specialization="solderer", full_name="Дріб Тест")

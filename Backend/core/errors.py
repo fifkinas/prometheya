@@ -1,7 +1,7 @@
 """Domain exceptions, translated to HTTP in exactly one place.
 
-A service should state WHAT went wrong in domain terms — «недостатньо на
-складі», «зміну вже вивантажено» — not which HTTP status the current transport
+A service should state WHAT went wrong in domain terms — «немає на складі»,
+«зміну вже вивантажено» — not which HTTP status the current transport
 prefers. One handler in main.py maps these onto responses; the `detail` is
 Ukrainian because the person who reads it is a foreman or a storekeeper.
 
