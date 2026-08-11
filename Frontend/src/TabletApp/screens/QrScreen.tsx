@@ -16,7 +16,14 @@ export default function QrScreen({ isConnected, wsSessionId }: QrScreenProps) {
                     {/* The white background here is not a theme choice but a scanner
                         requirement: a QR code only reads dark-on-light. */}
                     <div className="mb-10 rounded-3xl bg-white p-8 shadow-2xl">
-                        <QRCodeSVG value={`${FRONTEND_URL}/?session=${wsSessionId}`} size={320} />
+                        {/* title: the svg carries role="img", and an image with no
+                            name is a serious axe violation — a screen reader met
+                            a large unlabeled graphic as the kiosk's whole face. */}
+                        <QRCodeSVG
+                            value={`${FRONTEND_URL}/?session=${wsSessionId}`}
+                            size={320}
+                            title="QR-код для входу"
+                        />
                     </div>
                     <h2 className="text-center text-4xl font-bold tracking-wide text-ink-muted">
                         Відскануйте QR-код з телефона
