@@ -1,0 +1,42 @@
+# Install once: pip install pre-commit && pre-commit install
+# CI remains the authoritative gate; these hooks catch the same problems before
+# a commit ever leaves the machine.
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.2
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+        files: ^Backend/
+      - id: ruff-format
+        files: ^Backend/
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: end-of-file-fixer
+        files: ^(Backend|scripts|docs)/
+      - id: trailing-whitespace
+        files: ^(Backend|scripts|docs)/
+        args: [--markdown-linebreak-ext=md]
+      - id: check-merge-conflict
+
+  - repo: local
+    hooks:
+      - id: comment-language
+        name: comments/test names English, UI strings Ukrainian
+        entry: python scripts/check_comment_language.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      # mypy needs the backend's dependencies importable, which the host usually
+      # does not have — run it on demand (pre-commit run mypy-backend --hook-stage
+      # manual) or rely on CI, where it runs inside the backend environment.
+      - id: mypy-backend
+        name: mypy (Backend)
+        entry: python -m mypy --config-file Backend/pyproject.toml Backend
+        language: system
+        pass_filenames: false
+        stages: [manual]

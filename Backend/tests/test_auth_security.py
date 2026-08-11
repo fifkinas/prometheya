@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Negative authentication checks -- one per hole found in Phase 1.
 
@@ -6,6 +5,7 @@ The happy path ("a manager signs in and sees the panel") breaks visibly.
 What breaks invisibly is the opposite: a protection quietly stops working and
 a stranger starts getting 200 where there should be a 401.
 """
+
 import pytest
 
 from core.security import create_access_token
@@ -53,7 +53,9 @@ async def test_token_signed_with_another_key_is_rejected(client, make_worker):
     import jwt
 
     worker = await make_worker(role="super_admin")
-    forged = jwt.encode({"sub": worker.unique_code}, "wrong-secret-key-" + "x" * 32, algorithm="HS256")
+    forged = jwt.encode(
+        {"sub": worker.unique_code}, "wrong-secret-key-" + "x" * 32, algorithm="HS256"
+    )
 
     resp = await client.get("/api/v1/foreman/workers", headers={"Cookie": f"worker_code={forged}"})
     assert resp.status_code == 401
@@ -100,3 +102,19 @@ async def test_management_without_telegram_is_locked_out(client, make_worker, au
     boss = await make_worker(role="super_admin", tg_chat_id=None)
     resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(boss))
     assert resp.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# Legacy password comparison must answer False, never crash
+
+
+def test_legacy_plaintext_match_accepts_non_ascii_without_crashing():
+    # hmac.compare_digest on `str` accepts ASCII only; a Cyrillic password
+    # attempt against a legacy plaintext pin used to raise TypeError and turn
+    # a login into a 500 (ledger A-20).
+    from core.passwords import legacy_secret_matches
+
+    assert legacy_secret_matches("пароль", "1234") is False
+    assert legacy_secret_matches("пароль", "пароль") is True
+    assert legacy_secret_matches("1234", "1234") is True
+    assert legacy_secret_matches("", "1234") is False

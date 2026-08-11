@@ -1,20 +1,21 @@
+import asyncio
 from datetime import date
-from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
-import asyncio
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.schemas import ROLE_TRANSLATIONS
+from core.security import Permission, RequirePermission
+from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from core.schemas import ROLE_TRANSLATIONS
-from core.security import RequirePermission, Permission
-from services.excel_service import create_excel_response, generate_shift_report_buffer
-from core.timeutils import content_disposition
 from services import admin_service
+from services.excel_service import create_excel_response, generate_shift_report_buffer
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
 
 class SpecUpdate(BaseModel):
     unique_code: str | None = None
@@ -25,6 +26,7 @@ class SpecUpdate(BaseModel):
     rate_assemble: float = 0.0
     is_hidden: bool = False
 
+
 class WorkerCreate(BaseModel):
     full_name: str = Field(min_length=3, max_length=120)
     specialization: str
@@ -33,9 +35,10 @@ class WorkerCreate(BaseModel):
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=120)
 
+
 @router.get("/specializations")
 async def list_specializations(
-        current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """Posts that may be assigned from the dashboard, already translated."""
     return {
@@ -46,11 +49,12 @@ async def list_specializations(
         ],
     }
 
+
 @router.post("/workers", status_code=201)
 async def create_worker(
-        data: WorkerCreate,
-        db: AsyncSession = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))
+    data: WorkerCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """
     Add a person without the tablet QR dance.
@@ -70,10 +74,11 @@ async def create_worker(
         },
     }
 
+
 @router.get("/leaderboard")
 async def get_leaderboard(
-        db: AsyncSession = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
     # This route used to be open and anonymously returned each worker's
     # unique_code, every hourly rate and the is_hidden flag. This is where the codes
@@ -81,22 +86,34 @@ async def get_leaderboard(
     data = await admin_service.get_leaderboard_data(db)
     return {"status": "success", "data": data}
 
+
 @router.put("/worker/{worker_id}/specialization")
-async def update_worker_specialization(worker_id: int, data: SpecUpdate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS))):
+async def update_worker_specialization(
+    worker_id: int,
+    data: SpecUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
     await admin_service.update_worker_profile(db, worker_id, data, current_user)
     return {"status": "success"}
 
+
 @router.delete("/worker/{worker_id}")
-async def delete_worker(worker_id: int, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS))):
+async def delete_worker(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+):
     await admin_service.remove_worker(db, worker_id, current_user)
     return {"status": "success"}
 
+
 @router.get("/export/logs")
 async def export_logs(
-        start_date: Optional[date] = None,
-        end_date: Optional[date] = None,
-        db: AsyncSession = Depends(get_db),
-        current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))
+    start_date: date | None = None,
+    end_date: date | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
     # The period is optional, but defaults to the last 90 days rather than all
     # history: the print log grows by a row per label.
@@ -106,20 +123,39 @@ async def export_logs(
     df = await admin_service.get_logs_dataframe(db, start_date, end_date)
     return await create_excel_response(df, "factory_logs")
 
+
 @router.get("/export/workers")
-async def export_workers(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
+async def export_workers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
     df = await admin_service.get_workers_dataframe(db)
     return await create_excel_response(df, "all_staff")
 
+
 @router.get("/export/stats")
-async def export_stats(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
+async def export_stats(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
     df = await admin_service.get_stats_dataframe(db)
     return await create_excel_response(df, "factory_stats")
 
+
 @router.get("/export/daily_shift")
-async def export_daily_shift(target_date: date, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL))):
+async def export_daily_shift(
+    target_date: date,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
     att_data, log_data = await admin_service.get_daily_shift_data(db, target_date)
-    output_buffer = await asyncio.to_thread(generate_shift_report_buffer, att_data, log_data, target_date)
+    output_buffer = await asyncio.to_thread(
+        generate_shift_report_buffer, att_data, log_data, target_date
+    )
     output_buffer.seek(0)
     headers = content_disposition(f"Звіт_виробництва_{target_date}.xlsx")
-    return StreamingResponse(output_buffer, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', headers=headers)
+    return StreamingResponse(
+        output_buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )

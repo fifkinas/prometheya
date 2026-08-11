@@ -107,7 +107,7 @@ function getSnapshot(): ThemeChoice {
 }
 
 export function useTheme() {
-    const choice = useSyncExternalStore(subscribe, getSnapshot, () => 'dark' as ThemeChoice);
+    const choice = useSyncExternalStore(subscribe, getSnapshot, (): ThemeChoice => 'dark');
     const resolved = resolveTheme(choice);
 
     // A safety net: if the attribute went missing (after an HMR reload, say).

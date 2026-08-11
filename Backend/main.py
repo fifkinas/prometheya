@@ -1,26 +1,42 @@
 import asyncio
+import contextlib
 import os
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
-    auth, admin, websocket, print as print_router,
-    foreman, director, warehouse, stats, public,
+    admin,
+    auth,
+    director,
+    foreman,
+    public,
+    stats,
+    warehouse,
+    websocket,
 )
-from services.printer_service import print_worker
-from services.scheduler_service import start_scheduler, scheduler
+from api.routers import (
+    print as print_router,
+)
+from core import http
+from core.errors import DomainError
+from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
+from services.printer_service import print_worker
+from services.scheduler_service import scheduler, start_scheduler
 
 # Initialised before the application is created, so startup errors are caught too.
 init_sentry()
 
+
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("[СИСТЕМА] Запуск фонових задач...")
 
     # The schema is prepared by prestart.sh (alembic upgrade head) before the app starts.
@@ -38,15 +54,17 @@ async def lifespan(app: FastAPI):
     if scheduler.running:
         scheduler.shutdown(wait=False)
     printer_task.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await printer_task
-    except asyncio.CancelledError:
-        pass
+    # The shared outbound HTTP client (core/http.py) closes with the app.
+    await http.aclose()
+
 
 app = FastAPI(title="Prometheya API", lifespan=lifespan)
 
+
 @app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.error(f"Необроблена помилка сервера: {exc}", exc_info=True)
     return JSONResponse(
         status_code=500,
@@ -84,8 +102,15 @@ CONSTRAINT_MESSAGES = {
 }
 
 
+@app.exception_handler(DomainError)
+async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+    # Services state what went wrong in domain terms (core/errors.py); this is
+    # the one place that decides how that reads over HTTP.
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+
 @app.exception_handler(IntegrityError)
-async def integrity_error_handler(request: Request, exc: IntegrityError):
+async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSONResponse:
     # psycopg reports which constraint failed; SQLAlchemy wraps the driver error
     # in .orig. Anything else (a driver without diagnostics, a wrapped error we
     # do not recognise) falls through to the generic message.
@@ -95,6 +120,24 @@ async def integrity_error_handler(request: Request, exc: IntegrityError):
     status = 422 if name.startswith("ck_") else 409
     logger.warning(f"[БД] Порушення обмеження {name or '?'}: {exc.orig}")
     return JSONResponse(status_code=status, content={"detail": detail})
+
+
+@app.middleware("http")
+async def tag_request_logs(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # Every line this request logs carries the same 8-hex tag (F-2), and the
+    # client gets it back in X-Request-ID — a screenshot of a failing tablet
+    # can be matched to the exact backend lines it produced.
+    request_id = uuid.uuid4().hex[:8]
+    token = log_context.set(f"req:{request_id}")
+    try:
+        response = await call_next(request)
+    finally:
+        log_context.reset(token)
+    response.headers["X-Request-ID"] = request_id
+    return response
+
 
 # The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
 # The defaults cover local development (Vite serves 5173, the built frontend in
@@ -128,6 +171,7 @@ app.include_router(stats.router)
 app.include_router(public.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 
+
 @app.get("/")
-def health_check():
+def health_check() -> dict[str, str]:
     return {"status": "online"}

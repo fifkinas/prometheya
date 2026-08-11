@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 IDOR on shifts.
 
@@ -7,6 +6,7 @@ ownership check: any foreman could rewrite another shift's timesheet.
 The timesheet feeds the merge in scheduler_service.execute_export_for_date
 directly, i.e. wages -- this is not a cosmetic bug.
 """
+
 import pytest
 
 pytestmark = pytest.mark.db
@@ -27,7 +27,9 @@ async def test_foreman_can_edit_their_own_shift(client, make_worker, make_shift,
     assert resp.status_code == 200
 
 
-async def test_foreman_cannot_edit_someone_elses_shift(client, make_worker, make_shift, auth_cookie):
+async def test_foreman_cannot_edit_someone_elses_shift(
+    client, make_worker, make_shift, auth_cookie
+):
     owner = await make_worker(role="sub_admin")
     intruder = await make_worker(role="sub_admin")
     worker = await make_worker(role="worker")

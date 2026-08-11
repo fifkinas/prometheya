@@ -5,17 +5,18 @@ Revises: c5e4c87f84ab
 Create Date: 2026-08-06 23:20:32.782405
 
 """
-from typing import Sequence, Union
 
-from alembic import op
+from collections.abc import Sequence
+
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = '7cb62549afdc'
-down_revision: Union[str, None] = 'c5e4c87f84ab'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "7cb62549afdc"
+down_revision: str | None = "c5e4c87f84ab"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -35,18 +36,20 @@ def upgrade() -> None:
     op.execute("UPDATE workers SET is_hidden = false WHERE is_hidden IS NULL")
 
     op.alter_column(
-        'workers', 'is_hidden',
+        "workers",
+        "is_hidden",
         existing_type=sa.BOOLEAN(),
-        server_default=sa.text('false'),
+        server_default=sa.text("false"),
         nullable=False,
     )
 
 
 def downgrade() -> None:
     op.alter_column(
-        'workers', 'is_hidden',
+        "workers",
+        "is_hidden",
         existing_type=sa.BOOLEAN(),
         server_default=None,
         nullable=True,
     )
-    op.drop_column('workers', 'password_hash')
+    op.drop_column("workers", "password_hash")

@@ -1,15 +1,18 @@
 import asyncio
-import os
 import html
+import os
 import random
-import httpx
 from datetime import datetime
 from zoneinfo import ZoneInfo
+
+import httpx
 from dotenv import load_dotenv
+from sqlalchemy.future import select
+
+from core import http
 from core.logger import logger
 from database.config import AsyncSessionLocal
 from database.models import Worker
-from sqlalchemy.future import select
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
@@ -37,9 +40,15 @@ async def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
                 logger.error(f"[TG] Не вдалося зняти прив'язку для {chat_id}: {db_e}")
 
 
-async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = None,
-                       parse_mode: str | None = "HTML", context: str = "TG",
-                       document: tuple | None = None) -> bool:
+async def send_message(
+    chat_id: str,
+    text: str,
+    *,
+    reply_markup: dict | None = None,
+    parse_mode: str | None = "HTML",
+    context: str = "TG",
+    document: tuple | None = None,
+) -> bool:
     """
     The single point where anything is sent to Telegram, with retries.
 
@@ -79,11 +88,11 @@ async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = N
     delay = 1.0
     for attempt in range(1, TG_MAX_ATTEMPTS + 1):
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                if document:
-                    res = await client.post(url, data=form, files={"document": document}, timeout=30.0)
-                else:
-                    res = await client.post(url, json=body)
+            client = http.get_client()
+            if document:
+                res = await client.post(url, data=form, files={"document": document}, timeout=30.0)
+            else:
+                res = await client.post(url, json=body)
             res.raise_for_status()
             return True
 
@@ -93,17 +102,23 @@ async def send_message(chat_id: str, text: str, *, reply_markup: dict | None = N
             if code != 429 and code < 500:
                 logger.error(f"[{context}] Telegram відмовив ({code}), повтор не допоможе.")
                 return False
-            logger.warning(f"[{context}] Telegram відповів {code}, спроба {attempt}/{TG_MAX_ATTEMPTS}")
+            logger.warning(
+                f"[{context}] Telegram відповів {code}, спроба {attempt}/{TG_MAX_ATTEMPTS}"
+            )
 
         except Exception as e:
-            logger.warning(f"[{context}] Збій зв'язку з Telegram ({e}), спроба {attempt}/{TG_MAX_ATTEMPTS}")
+            logger.warning(
+                f"[{context}] Збій зв'язку з Telegram ({e}), спроба {attempt}/{TG_MAX_ATTEMPTS}"
+            )
 
         if attempt < TG_MAX_ATTEMPTS:
             # Jitter, so several notifications in a row do not hit the API in lockstep.
             await asyncio.sleep(delay + random.uniform(0, 0.3))
             delay *= 2
 
-    logger.error(f"[{context}] Не вдалося надіслати повідомлення в чат {chat_id} за {TG_MAX_ATTEMPTS} спроб.")
+    logger.error(
+        f"[{context}] Не вдалося надіслати повідомлення в чат {chat_id} за {TG_MAX_ATTEMPTS} спроб."
+    )
     return False
 
 
@@ -114,6 +129,7 @@ async def send_tg_alert(chat_id: str):
         "Вхід <b>заблоковано на 15 хвилин</b>.",
         context="TG ALERT",
     )
+
 
 async def send_tg_confirmation(chat_id: str, confirm_token: str):
     """
@@ -131,6 +147,7 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str):
         context="TG 2FA",
     )
 
+
 async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_id: int, text: str):
     # Escape everything that came from a user: the message is sent with
     # parse_mode="HTML", so without escaping the text of a complaint could inject
@@ -139,9 +156,14 @@ async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_
         author_chat_id,
         f"⚠️ <b>СКАРГА НА ВАШ ЗВІТ!</b>\n\nБригадир <b>{html.escape(complainer_name)}</b> знайшов розбіжності у звіті №{shift_id}.\n\n"
         f"💬 <b>Причина:</b>\n<i>{html.escape(text)}</i>\n\nНатисніть кнопку нижче, щоб подати апеляцію.",
-        reply_markup={"inline_keyboard": [[{"text": "✍️ Подати апеляцію", "callback_data": f"appeal_{shift_id}"}]]},
+        reply_markup={
+            "inline_keyboard": [
+                [{"text": "✍️ Подати апеляцію", "callback_data": f"appeal_{shift_id}"}]
+            ]
+        },
         context="TG СКАРГА",
     )
+
 
 async def send_conflict_spam(chat_id: str, conflicting_workers: list):
     workers_list_str = "\n".join([f"❌ <b>{html.escape(str(w))}</b>" for w in conflicting_workers])
@@ -153,12 +175,18 @@ async def send_conflict_spam(chat_id: str, conflicting_workers: list):
         context="TG КОНФЛІКТ",
     )
 
+
 async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
     """🔥 CLEANED-UP FUNCTION: NO EXCEL, NO GOOGLE DRIVE ERRORS"""
-    if not BOT_TOKEN: return
+    if not BOT_TOKEN:
+        return
 
     if submitted_at:
-        local_time = submitted_at.astimezone(KYIV_TZ) if submitted_at.tzinfo else submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        local_time = (
+            submitted_at.astimezone(KYIV_TZ)
+            if submitted_at.tzinfo
+            else submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+        )
         time_str = local_time.strftime("%H:%M")
     else:
         time_str = datetime.now(KYIV_TZ).strftime("%H:%M")
@@ -174,7 +202,7 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
     reply_markup = {
         "inline_keyboard": [
             [{"text": "👀 Переглянути звіт", "url": report_link}],
-            [{"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}]
+            [{"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}],
         ]
     }
 
@@ -182,8 +210,10 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
     for admin in other_admins:
         if admin.tg_chat_id and admin.tg_chat_id not in sent_chats:
             sent_chats.add(admin.tg_chat_id)
-            await send_message(admin.tg_chat_id, message, reply_markup=reply_markup,
-                               context="TG ЗВІТ")
+            await send_message(
+                admin.tg_chat_id, message, reply_markup=reply_markup, context="TG ЗВІТ"
+            )
+
 
 async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: str, amount: float):
     await send_message(
@@ -192,6 +222,27 @@ async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: s
         f"Комірник щойно видав вам:\n"
         f"<b>{amount} {html.escape(str(material_name))}</b>\n\n"
         f"Будь ласка, натисніть кнопку нижче, щоб підтвердити отримання.",
-        reply_markup={"inline_keyboard": [[{"text": "✅ Я отримав матеріал", "callback_data": f"confirm_tx_{tx_id}"}]]},
+        reply_markup={
+            "inline_keyboard": [
+                [{"text": "✅ Я отримав матеріал", "callback_data": f"confirm_tx_{tx_id}"}]
+            ]
+        },
         context="TG СКЛАД",
     )
+
+
+async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
+    """
+    Fan a scheduled notification out to a set of chats.
+
+    Lives here (it used to be scheduler_service._notify_foremen) so every job
+    module shares the one retrying sender. It used to be its own single-attempt
+    POST: no retry, no backoff, and a bare `except Exception` -- so every
+    scheduled notification, including the evening export sent as a file when
+    Google Drive is down, had exactly one chance and a log line if it missed.
+    """
+    if not chat_ids:
+        return
+
+    for chat_id in chat_ids:
+        await send_message(chat_id, text, document=document, context="ПЛАНУВАЛЬНИК")

@@ -27,12 +27,20 @@ function Harness({ dismissible = true }: { dismissible?: boolean }) {
 
 describe('Modal', () => {
     it('renders nothing while closed', () => {
-        render(<Modal isOpen={false} onClose={() => {}} title="Тест">вміст</Modal>);
+        render(
+            <Modal isOpen={false} onClose={() => {}} title="Тест">
+                вміст
+            </Modal>,
+        );
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('announces itself to a screen reader as a named dialog', () => {
-        render(<Modal isOpen onClose={() => {}} title="Розрахунок ЗП">вміст</Modal>);
+        render(
+            <Modal isOpen onClose={() => {}} title="Розрахунок ЗП">
+                вміст
+            </Modal>,
+        );
 
         const dialog = screen.getByRole('dialog');
         expect(dialog).toHaveAttribute('aria-modal', 'true');
@@ -69,9 +77,7 @@ describe('Modal', () => {
 
         await user.click(screen.getByText('Відкрити'));
 
-        expect(screen.getByRole('dialog')).toContainElement(
-            document.activeElement as HTMLElement,
-        );
+        expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement);
     });
 
     it('traps focus: Tab from the last element goes to the first', async () => {
@@ -80,10 +86,8 @@ describe('Modal', () => {
         await user.click(screen.getByText('Відкрити'));
 
         const dialog = screen.getByRole('dialog');
-        const focusable = Array.from(
-            dialog.querySelectorAll<HTMLElement>('button, input'),
-        );
-        focusable[focusable.length - 1].focus();
+        const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button, input'));
+        focusable[focusable.length - 1]!.focus();
 
         await user.tab();
 
@@ -116,13 +120,17 @@ describe('Modal', () => {
 
     it('a backdrop click closes it, a panel click does not', async () => {
         const onClose = vi.fn();
-        render(<Modal isOpen onClose={onClose} title="Тест">вміст</Modal>);
+        render(
+            <Modal isOpen onClose={onClose} title="Тест">
+                вміст
+            </Modal>,
+        );
 
         const dialog = screen.getByRole('dialog');
         await userEvent.setup().click(dialog);
         expect(onClose).not.toHaveBeenCalled();
 
-        await userEvent.setup().click(dialog.parentElement as HTMLElement);
+        await userEvent.setup().click(dialog.parentElement!);
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 

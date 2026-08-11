@@ -1,39 +1,42 @@
 <!doctype html>
 <html lang="uk">
-<head>
-  <meta charset="UTF-8" />
+    <head>
+        <meta charset="UTF-8" />
 
-  <!-- Зум навмисно НЕ забороняємо.
+        <!-- Зум навмисно НЕ забороняємо.
        Раніше стояло maximum-scale=1.0 + user-scalable=no: це відрізало
        можливість збільшити екран усім, хто погано бачить, — а на заводі
        таких людей вистачає. Випадковий зум на планшеті-кіоску глушиться
        точково (touch-action у стилях кіоску), а не для всього сайту. -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
-  <!-- PWA: Основні налаштування -->
-  <link rel="manifest" href="/manifest.json" />
-  <!-- Колір шапки браузера слідує за темою. -->
-  <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)" />
-  <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" />
+        <!-- PWA: Основні налаштування -->
+        <link rel="manifest" href="/manifest.json" />
+        <!-- Колір шапки браузера слідує за темою. -->
+        <meta name="theme-color" content="#08080a" media="(prefers-color-scheme: dark)" />
+        <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" />
 
-  <!-- PWA: Підтримка iOS (iPhone/iPad) -->
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Prometheya" />
-  <!-- Якщо пізніше зробиш спеціальну PNG іконку для Apple, розкоментуй рядок нижче: -->
-  <!-- <link rel="apple-touch-icon" href="/apple-touch-icon.png" /> -->
+        <!-- PWA: Підтримка iOS (iPhone/iPad) -->
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta name="apple-mobile-web-app-title" content="Prometheya" />
+        <!-- Якщо пізніше зробиш спеціальну PNG іконку для Apple, розкоментуй рядок нижче: -->
+        <!-- <link rel="apple-touch-icon" href="/apple-touch-icon.png" /> -->
 
-  <!-- Іконка вкладки (Favicon) -->
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <!-- Іконка вкладки (Favicon) -->
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 
-  <!-- Базове SEO та опис -->
-  <meta name="description" content="Prometheya Factory Hub - Система управління виробництвом" />
+        <!-- Базове SEO та опис -->
+        <meta
+            name="description"
+            content="Prometheya Factory Hub - Система управління виробництвом"
+        />
 
-  <title>Prometheya | Factory Hub</title>
-</head>
-<body>
-<noscript>Для роботи системи потрібно увімкнути JavaScript.</noscript>
-<div id="root"></div>
-<script type="module" src="/src/main.tsx"></script>
-</body>
+        <title>Prometheya | Factory Hub</title>
+    </head>
+    <body>
+        <noscript>Для роботи системи потрібно увімкнути JavaScript.</noscript>
+        <div id="root"></div>
+        <script type="module" src="/src/main.tsx"></script>
+    </body>
 </html>

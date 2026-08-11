@@ -1,16 +1,17 @@
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum
-from fastapi import HTTPException, Depends, Cookie
+
 import jwt
+from fastapi import Cookie, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from database.config import get_db
-from database.models import Worker
 # Hashing lives in a separate, dependency-free module shared by the application
 # and the Telegram bot. The re-export stays for call-site compatibility.
 from core.passwords import hash_secret, verify_secret
+from database.config import get_db
+from database.models import Worker
 
 # The token signing key. This used to have a default value right there in the code --
 # so anyone with access to the repository could forge a token for any payroll
@@ -22,7 +23,9 @@ if not SECRET_KEY:
         "Згенеруйте ключ (`openssl rand -hex 32`) і додайте його в GitHub Secrets."
     )
 if len(SECRET_KEY) < 32:
-    raise RuntimeError("КРИТИЧНА ПОМИЛКА: JWT_SECRET_KEY закороткий — потрібно щонайменше 32 символи.")
+    raise RuntimeError(
+        "КРИТИЧНА ПОМИЛКА: JWT_SECRET_KEY закороткий — потрібно щонайменше 32 символи."
+    )
 
 ALGORITHM = "HS256"
 
@@ -43,6 +46,7 @@ COOKIE_PARAMS = {
     "path": "/",
 }
 
+
 class Permission(str, Enum):
     PRINT_LABELS = "print_labels"
     VIEW_OWN_LOGS = "view_own_logs"
@@ -56,56 +60,83 @@ class Permission(str, Enum):
     MANAGE_WAREHOUSE = "manage_warehouse"
     MANAGE_SYSTEM = "manage_system"
 
+
 # Roles for which a linked Telegram account is mandatory (the second factor).
 MANAGEMENT_ROLES = ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
 
 ROLE_PERMISSIONS = {
     "worker": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
     "sub_admin": [
-        Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS
+        Permission.PRINT_LABELS,
+        Permission.VIEW_OWN_LOGS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.REGISTER_WORKERS,
+        Permission.DELETE_WORKERS,
+        Permission.SUBMIT_REPORTS,
     ],
     "super_admin": [
-        Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS, Permission.MANAGE_WAREHOUSE, Permission.MANAGE_SYSTEM
+        Permission.PRINT_LABELS,
+        Permission.VIEW_OWN_LOGS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.REGISTER_WORKERS,
+        Permission.DELETE_WORKERS,
+        Permission.SUBMIT_REPORTS,
+        Permission.MANAGE_WAREHOUSE,
+        Permission.MANAGE_SYSTEM,
     ],
     # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
     # shift's attendance, so denying them the ability to add the person they
     # are marking present made no sense — it forced every new hire through the
     # tablet QR flow, which needs the worker's own phone to be present.
     "shift_supervisor": [
-        Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.SUBMIT_REPORTS, Permission.REGISTER_WORKERS
+        Permission.PRINT_LABELS,
+        Permission.VIEW_OWN_LOGS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.SUBMIT_REPORTS,
+        Permission.REGISTER_WORKERS,
     ],
     # The director and hr roles appeared in the data and in query filters but had no
     # entry in ROLE_PERMISSIONS. `.get(role, [])` silently returned an empty list, so
     # those users got a 403 on every protected route.
     "director": [
-        Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS, Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS, Permission.MANAGE_WAREHOUSE, Permission.MANAGE_SYSTEM
+        Permission.PRINT_LABELS,
+        Permission.VIEW_OWN_LOGS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.REGISTER_WORKERS,
+        Permission.DELETE_WORKERS,
+        Permission.SUBMIT_REPORTS,
+        Permission.MANAGE_WAREHOUSE,
+        Permission.MANAGE_SYSTEM,
     ],
     "hr": [
-        Permission.VIEW_OWN_LOGS, Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL, Permission.REGISTER_WORKERS
+        Permission.VIEW_OWN_LOGS,
+        Permission.VIEW_ALL_LOGS,
+        Permission.DOWNLOAD_EXCEL,
+        Permission.REGISTER_WORKERS,
     ],
 }
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return verify_secret(plain_password, hashed_password)
 
+
 def get_password_hash(password: str) -> str:
     return hash_secret(password)
+
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
     # timezone.utc rather than datetime.utcnow(): the latter returns a naive time
     # and is deprecated as of Python 3.12.
-    expire = datetime.now(timezone.utc) + (expires_delta if expires_delta else timedelta(minutes=15))
+    expire = datetime.now(UTC) + (expires_delta if expires_delta else timedelta(minutes=15))
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
 
 def verify_token(token: str) -> str:
     """Strict check: raises 401. Used where access is mandatory."""
@@ -117,7 +148,7 @@ def verify_token(token: str) -> str:
         raise HTTPException(status_code=401, detail="Недійсний токен")
 
     sub = payload.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         raise HTTPException(status_code=401, detail="Недійсний токен")
     return sub
 
@@ -139,9 +170,9 @@ def verify_token_safe(token: str | None) -> str | None:
         return None
     return payload.get("sub") or None
 
+
 async def get_current_user(
-        worker_code: str = Cookie(None),
-        db: AsyncSession = Depends(get_db)
+    worker_code: str = Cookie(None), db: AsyncSession = Depends(get_db)
 ) -> Worker:
     """
     The only way to identify a user is the signed cookie.
@@ -164,16 +195,22 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail="Сесія недійсна")
 
     if user.system_role in MANAGEMENT_ROLES and not user.tg_chat_id:
-        raise HTTPException(status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!")
+        raise HTTPException(
+            status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!"
+        )
 
     return user
+
 
 class RequirePermission:
     def __init__(self, required_permission: Permission):
         self.required_permission = required_permission
 
-    async def __call__(self, user: Worker = Depends(get_current_user)):
-        user_permissions = ROLE_PERMISSIONS.get(user.system_role, [])
+    async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
+        user_permissions = ROLE_PERMISSIONS.get(str(user.system_role), [])
         if self.required_permission not in user_permissions:
-            raise HTTPException(status_code=403, detail=f"Відмова в доступі. Потрібне право: {self.required_permission.value}")
+            raise HTTPException(
+                status_code=403,
+                detail=f"Відмова в доступі. Потрібне право: {self.required_permission.value}",
+            )
         return user

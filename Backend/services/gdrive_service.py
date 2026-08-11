@@ -1,65 +1,71 @@
-import os
 import io
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import BinaryIO
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
+
 from core.logger import logger
 
 # Filename prefix for the nightly dumps. Pruning of old copies keys off this and
 # nothing else -- so that nothing else in the folder is ever touched by accident.
 BACKUP_NAME_PREFIX = "prometheya_db_backup_"
 
-SCOPES = ['https://www.googleapis.com/auth/drive']
+SCOPES = ["https://www.googleapis.com/auth/drive"]
 
 # 🔥 SECURITY: look for the tokens in the secrets folder (Docker) or in the root (local)
-SECRETS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "secrets"))
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+SECRETS_DIR = _ROOT_DIR / "secrets"
 
-if os.path.exists(os.path.join(SECRETS_DIR, "token.json")):
-    TOKEN_FILE = os.path.join(SECRETS_DIR, "token.json")
+if (SECRETS_DIR / "token.json").exists():
+    TOKEN_FILE = SECRETS_DIR / "token.json"
 else:
-    TOKEN_FILE = os.path.join(ROOT_DIR, "token.json")
+    TOKEN_FILE = _ROOT_DIR / "token.json"
 
-def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3):
+
+def upload_excel_to_drive(
+    file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3
+) -> str | None:
     """Uploads a file straight from memory into a specific Google Drive folder (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки!")
         return None
 
-    if not os.path.exists(TOKEN_FILE):
+    if not TOKEN_FILE.exists():
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
 
-    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-    service = build('drive', 'v3', credentials=creds)
+    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+    service = build("drive", "v3", credentials=creds)
 
-    file_metadata = {
-        'name': file_name,
-        'parents': [folder_id]
-    }
+    file_metadata = {"name": file_name, "parents": [folder_id]}
 
     # 🔥 ADDED: retry logic
     for attempt in range(max_retries):
         try:
-            file_buffer.seek(0) # MANDATORY! Rewind the buffer cursor before every attempt
+            file_buffer.seek(0)  # MANDATORY! Rewind the buffer cursor before every attempt
 
             media = MediaIoBaseUpload(
                 file_buffer,
-                mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                resumable=True
+                mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                resumable=True,
             )
 
-            file = service.files().create(
-                body=file_metadata,
-                media_body=media,
-                fields='id, webViewLink',
-                supportsAllDrives=True
-            ).execute()
+            file = (
+                service.files()
+                .create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields="id, webViewLink",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
 
-            link = file.get('webViewLink')
+            link: str | None = file.get("webViewLink")
             logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
 
             # Public access ('anyone') has been removed: the reports carry attendance by name,
@@ -68,10 +74,14 @@ def upload_excel_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: st
             return link
 
         except Exception as e:
-            logger.error(f"[GDRIVE ERROR] Спроба {attempt + 1}/{max_retries} завантаження на диск провалилася: {e}")
+            logger.error(
+                f"[GDRIVE ERROR] Спроба {attempt + 1}/{max_retries} завантаження на диск провалилася: {e}"
+            )
             if attempt == max_retries - 1:
                 return None
-            time.sleep(3) # Wait 3 seconds before the next attempt (in case the connection blinked)
+            time.sleep(3)
+    return None
+
 
 def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:
     """
@@ -89,41 +99,45 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
 
     Returns the number of files deleted.
     """
-    if not folder_id or not os.path.exists(TOKEN_FILE):
+    if not folder_id or not TOKEN_FILE.exists():
         return 0
 
     try:
-        creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-        service = build('drive', 'v3', credentials=creds)
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+        service = build("drive", "v3", credentials=creds)
 
-        response = service.files().list(
-            q=(
-                f"'{folder_id}' in parents "
-                f"and name contains '{BACKUP_NAME_PREFIX}' "
-                f"and trashed = false"
-            ),
-            orderBy='createdTime desc',
-            fields='files(id, name, createdTime)',
-            pageSize=1000,
-            supportsAllDrives=True,
-            includeItemsFromAllDrives=True,
-        ).execute()
+        response = (
+            service.files()
+            .list(
+                q=(
+                    f"'{folder_id}' in parents "
+                    f"and name contains '{BACKUP_NAME_PREFIX}' "
+                    f"and trashed = false"
+                ),
+                orderBy="createdTime desc",
+                fields="files(id, name, createdTime)",
+                pageSize=1000,
+                supportsAllDrives=True,
+                includeItemsFromAllDrives=True,
+            )
+            .execute()
+        )
 
-        files = response.get('files', [])
-        cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
+        files = response.get("files", [])
+        cutoff = datetime.now(UTC) - timedelta(days=keep_days)
 
         # The list is already sorted newest first -- skip the youngest keep_minimum.
         removed = 0
         for entry in files[keep_minimum:]:
-            created = entry.get('createdTime')
+            created = entry.get("createdTime")
             if not created:
                 continue
-            created_at = datetime.fromisoformat(created.replace('Z', '+00:00'))
+            created_at = datetime.fromisoformat(created.replace("Z", "+00:00"))
             if created_at >= cutoff:
                 continue
 
-            service.files().delete(fileId=entry['id'], supportsAllDrives=True).execute()
-            logger.info("[GDRIVE] Видалено застарілий бекап %s (від %s)", entry['name'], created)
+            service.files().delete(fileId=entry["id"], supportsAllDrives=True).execute()
+            logger.info("[GDRIVE] Видалено застарілий бекап %s (від %s)", entry["name"], created)
             removed += 1
 
         return removed
@@ -134,44 +148,47 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
         return 0
 
 
-def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3):
+def upload_backup_to_drive(
+    file_buffer: BinaryIO, file_name: str, folder_id: str, max_retries: int = 3
+) -> str | None:
     """Uploads a database dump to Google Drive (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки для бекапу!")
         return None
 
-    if not os.path.exists(TOKEN_FILE):
+    if not TOKEN_FILE.exists():
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
         return None
 
-    creds = Credentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
-    service = build('drive', 'v3', credentials=creds)
+    creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+    service = build("drive", "v3", credentials=creds)
 
-    file_metadata = {
-        'name': file_name,
-        'parents': [folder_id]
-    }
+    file_metadata = {"name": file_name, "parents": [folder_id]}
 
     # 🔥 ADDED: retry logic
     for attempt in range(max_retries):
         try:
-            file_buffer.seek(0) # MANDATORY!
+            file_buffer.seek(0)  # MANDATORY!
 
             media = MediaIoBaseUpload(
-                file_buffer,
-                mimetype='application/octet-stream',
-                resumable=True
+                file_buffer, mimetype="application/octet-stream", resumable=True
             )
 
-            file = service.files().create(
-                body=file_metadata,
-                media_body=media,
-                fields='id, webViewLink',
-                supportsAllDrives=True
-            ).execute()
+            file = (
+                service.files()
+                .create(
+                    body=file_metadata,
+                    media_body=media,
+                    fields="id, webViewLink",
+                    supportsAllDrives=True,
+                )
+                .execute()
+            )
 
-            link = file.get('webViewLink')
-            logger.info(f"[GDRIVE] Бекап {file_name} успішно завантажено (доступ лише власнику теки).")
+            link: str | None = file.get("webViewLink")
+            logger.info(
+                f"[GDRIVE] Бекап {file_name} успішно завантажено (доступ лише власнику теки)."
+            )
 
             # We do NOT grant 'anyone' access. This is a full database dump: names, phone
             # numbers, emails, PIN hashes, tg_chat_id and every worker's hourly rate.
@@ -181,7 +198,10 @@ def upload_backup_to_drive(file_buffer: io.BytesIO, file_name: str, folder_id: s
             return link
 
         except Exception as e:
-            logger.error(f"[GDRIVE BACKUP ERROR] Спроба {attempt + 1}/{max_retries} завантаження бекапу провалилася: {e}")
+            logger.error(
+                f"[GDRIVE BACKUP ERROR] Спроба {attempt + 1}/{max_retries} завантаження бекапу провалилася: {e}"
+            )
             if attempt == max_retries - 1:
                 return None
             time.sleep(3)
+    return None

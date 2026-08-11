@@ -1,5 +1,5 @@
 import { Button, Modal } from '@/components/ui';
-import { getWorkerSpec } from '@/TabletApp/components/useForemanDashboard';
+import { getWorkerSpec } from '@/lib/roles';
 
 interface AdvancedFiltersModalProps {
     isOpen: boolean;
@@ -9,7 +9,13 @@ interface AdvancedFiltersModalProps {
     toggleFilter: (spec: string) => void;
 }
 
-export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, activeFilters, toggleFilter }: AdvancedFiltersModalProps) {
+export default function AdvancedFiltersModal({
+    isOpen,
+    onClose,
+    availableSpecs,
+    activeFilters,
+    toggleFilter,
+}: AdvancedFiltersModalProps) {
     return (
         <Modal
             isOpen={isOpen}
@@ -18,14 +24,19 @@ export default function AdvancedFiltersModal({ isOpen, onClose, availableSpecs, 
             size="md"
             className="max-w-[460px]"
             footer={
-                <Button variant="secondary" size="lg" onClick={onClose} className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong">
+                <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={onClose}
+                    className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong"
+                >
                     ГОТОВО
                 </Button>
             }
         >
             <div className="scrollbar-hide flex max-h-[50vh] flex-wrap gap-2.5 overflow-y-auto pr-2">
                 {availableSpecs.map((spec: string) => {
-                    const isActive = activeFilters[spec] !== false;
+                    const isActive = activeFilters[spec];
                     const translatedSpec = getWorkerSpec({ specialization: spec });
                     return (
                         <button

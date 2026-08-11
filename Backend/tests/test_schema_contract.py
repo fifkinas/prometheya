@@ -1,10 +1,10 @@
-# -*- coding: utf-8 -*-
 """
 Two promises the schema makes to the rest of the system.
 
 Both are structural rather than behavioural: they defend properties that cannot
 be expressed in a type, and that a plausible change would break silently.
 """
+
 import json
 from decimal import Decimal
 
@@ -35,8 +35,8 @@ def test_every_constraint_has_a_ukrainian_message():
                 named.add(constraint.name)
 
     untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
-    assert not untranslated, (
-        "these constraints would reach the user as a 500: " + ", ".join(untranslated)
+    assert not untranslated, "these constraints would reach the user as a 500: " + ", ".join(
+        untranslated
     )
 
 
@@ -55,9 +55,7 @@ async def test_warehouse_quantities_stay_json_numbers(db, client, make_worker, a
     await db.flush()
 
     director = await make_worker("super_admin")
-    response = await client.get(
-        "/api/v1/director/materials", headers=auth_cookie(director)
-    )
+    response = await client.get("/api/v1/director/materials", headers=auth_cookie(director))
     assert response.status_code == 200, response.text
 
     payload = json.loads(response.text)

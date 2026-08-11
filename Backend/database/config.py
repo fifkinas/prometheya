@@ -1,6 +1,8 @@
 import os
+from collections.abc import AsyncIterator
+
 from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import declarative_base
 
 load_dotenv()
@@ -19,24 +21,17 @@ elif ASYNC_DB_URL.startswith("postgresql+psycopg2://"):
     ASYNC_DB_URL = ASYNC_DB_URL.replace("postgresql+psycopg2://", "postgresql+psycopg://", 1)
 
 engine = create_async_engine(
-    ASYNC_DB_URL,
-    pool_size=20,
-    max_overflow=10,
-    pool_pre_ping=True,
-    pool_recycle=3600
+    ASYNC_DB_URL, pool_size=20, max_overflow=10, pool_pre_ping=True, pool_recycle=3600
 )
 
 AsyncSessionLocal = async_sessionmaker(
-    bind=engine,
-    class_=AsyncSession,
-    expire_on_commit=False,
-    autocommit=False,
-    autoflush=False
+    bind=engine, class_=AsyncSession, expire_on_commit=False, autocommit=False, autoflush=False
 )
 
 Base = declarative_base()
 
-async def get_db():
+
+async def get_db() -> AsyncIterator[AsyncSession]:
     """
     One session per request.
 

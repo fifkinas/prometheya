@@ -21,7 +21,9 @@ const MobileAuth = lazy(() => import('@/MobileAuth/MobileAuth.tsx'));
 const TabletApp = lazy(() => import('@/TabletApp/TabletApp.tsx'));
 const ForemanConfirm = lazy(() => import('@/TabletApp/components/ForemanConfirm.tsx'));
 const ReadOnlyShift = lazy(() => import('@/TabletApp/components/ReadOnlyShift.tsx'));
-const ForemanDashboardDirect = lazy(() => import('@/TabletApp/components/ForemanDashboardDirect.tsx'));
+const ForemanDashboardDirect = lazy(
+    () => import('@/TabletApp/components/ForemanDashboardDirect.tsx'),
+);
 const DirectorDashboard = lazy(() => import('@/TabletApp/components/DirectorDashboard.tsx'));
 const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
 const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));

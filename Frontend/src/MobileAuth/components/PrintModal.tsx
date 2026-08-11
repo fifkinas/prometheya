@@ -104,7 +104,9 @@ export function PrintModal({
                             variant="secondary"
                             size="icon"
                             aria-label="Зменшити кількість"
-                            onClick={() => setPrintAmount((a) => clamp(String((parseInt(a) || 1) - 1)) || '1')}
+                            onClick={() =>
+                                setPrintAmount((a) => clamp(String((parseInt(a) || 1) - 1)) || '1')
+                            }
                         >
                             −
                         </Button>
@@ -124,7 +126,9 @@ export function PrintModal({
                             variant="secondary"
                             size="icon"
                             aria-label="Збільшити кількість"
-                            onClick={() => setPrintAmount((a) => clamp(String((parseInt(a) || 0) + 1)) || '1')}
+                            onClick={() =>
+                                setPrintAmount((a) => clamp(String((parseInt(a) || 0) + 1)) || '1')
+                            }
                         >
                             +
                         </Button>
@@ -143,7 +147,12 @@ export function PrintModal({
                     <Button type="submit" size="lg">
                         Надрукувати
                     </Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => setPrintStep('ROLE')}>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setPrintStep('ROLE')}
+                    >
                         Назад
                     </Button>
                 </form>

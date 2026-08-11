@@ -28,9 +28,10 @@ them in with 0/false changes no payroll figure. That is a different question
 from what a *new* row should default to, which is why the model still says
 "present for a full day".
 """
-from alembic import op
+
 import sqlalchemy as sa
 
+from alembic import op
 
 revision = "d3f1a70c9e42"
 down_revision = "b41d9e2c7a58"
@@ -72,7 +73,8 @@ def upgrade() -> None:
     """)
     op.execute("DELETE FROM _shift_merge WHERE dup_id = keep_id")
 
-    _repair("""
+    _repair(
+        """
         UPDATE shifts k SET
             status = COALESCE((
                 SELECT CASE max(CASE d.status
@@ -87,13 +89,18 @@ def upgrade() -> None:
                 WHERE m.keep_id = k.id
             ))
         WHERE k.id IN (SELECT keep_id FROM _shift_merge)
-    """, "duplicate shifts: status/submitted_at carried onto the survivor")
+    """,
+        "duplicate shifts: status/submitted_at carried onto the survivor",
+    )
 
     for table in ("attendances", "work_logs", "material_transactions"):
-        _repair(f"""
+        _repair(
+            f"""
             UPDATE {table} t SET shift_id = m.keep_id
             FROM _shift_merge m WHERE t.shift_id = m.dup_id
-        """, f"{table} moved onto the surviving shift")
+        """,
+            f"{table} moved onto the surviving shift",
+        )
 
     _repair(
         "DELETE FROM shifts WHERE id IN (SELECT dup_id FROM _shift_merge)",
@@ -127,10 +134,13 @@ def upgrade() -> None:
     # attendance_audit cascades from attendances, so the audit trail has to be
     # moved before the duplicate goes, or deleting a duplicate would delete the
     # record of who edited it.
-    _repair("""
+    _repair(
+        """
         UPDATE attendance_audit a SET attendance_id = m.keep_id
         FROM _att_merge m WHERE a.attendance_id = m.dup_id
-    """, "attendance audit rows moved onto the surviving timesheet row")
+    """,
+        "attendance audit rows moved onto the surviving timesheet row",
+    )
 
     _repair(
         "DELETE FROM attendances WHERE id IN (SELECT dup_id FROM _att_merge)",
@@ -141,7 +151,8 @@ def upgrade() -> None:
     # 3. Duplicate bill-of-material lines. The highest id wins: create_or_update_spec
     #    updated in place, so the newest row is the one somebody last meant.
     # ------------------------------------------------------------------
-    _repair("""
+    _repair(
+        """
         DELETE FROM battery_specs bs USING (
             SELECT id, row_number() OVER (
                 PARTITION BY battery_name, material_id ORDER BY id DESC
@@ -149,7 +160,9 @@ def upgrade() -> None:
             FROM battery_specs WHERE material_id IS NOT NULL
         ) d
         WHERE bs.id = d.id AND d.rn > 1
-    """, "duplicate bill-of-material lines removed (they doubled every write-off)")
+    """,
+        "duplicate bill-of-material lines removed (they doubled every write-off)",
+    )
 
     # ------------------------------------------------------------------
     # 4. NULLs, out-of-range values and unknown enum values.
@@ -210,8 +223,8 @@ def upgrade() -> None:
         "ledger amounts that were not numbers -> 0",
     )
     _repair(
-        f"UPDATE battery_specs SET quantity_per_unit = abs(quantity_per_unit) "
-        f"WHERE quantity_per_unit < 0",
+        "UPDATE battery_specs SET quantity_per_unit = abs(quantity_per_unit) "
+        "WHERE quantity_per_unit < 0",
         "negative consumption norms -> their absolute value",
     )
     _repair(
@@ -230,20 +243,27 @@ def upgrade() -> None:
     # clamps above make the cast unable to overflow.
     # ------------------------------------------------------------------
     op.alter_column(
-        "materials", "current_stock",
-        existing_type=sa.Float(), type_=sa.Numeric(18, 4),
+        "materials",
+        "current_stock",
+        existing_type=sa.Float(),
+        type_=sa.Numeric(18, 4),
         postgresql_using="current_stock::numeric(18,4)",
-        nullable=False, server_default="0",
+        nullable=False,
+        server_default="0",
     )
     op.alter_column(
-        "material_transactions", "amount",
-        existing_type=sa.Float(), type_=sa.Numeric(18, 4),
+        "material_transactions",
+        "amount",
+        existing_type=sa.Float(),
+        type_=sa.Numeric(18, 4),
         postgresql_using="amount::numeric(18,4)",
         nullable=False,
     )
     op.alter_column(
-        "battery_specs", "quantity_per_unit",
-        existing_type=sa.Float(), type_=sa.Numeric(18, 4),
+        "battery_specs",
+        "quantity_per_unit",
+        existing_type=sa.Float(),
+        type_=sa.Numeric(18, 4),
         postgresql_using="quantity_per_unit::numeric(18,4)",
         nullable=False,
     )
@@ -262,20 +282,35 @@ def upgrade() -> None:
     # rows would mean either inventing an owner or deleting payroll data, and
     # neither is a decision a migration should take on its own at 06:00.
     # ------------------------------------------------------------------
-    op.alter_column("workers", "system_role", existing_type=sa.String(),
-                    nullable=False, server_default="worker")
-    op.alter_column("shifts", "status", existing_type=sa.String(),
-                    nullable=False, server_default="draft")
-    op.alter_column("attendances", "is_present", existing_type=sa.Boolean(),
-                    nullable=False, server_default=sa.text("true"))
-    op.alter_column("attendances", "hours", existing_type=sa.Integer(),
-                    nullable=False, server_default="9")
-    op.alter_column("attendances", "minutes", existing_type=sa.Integer(),
-                    nullable=False, server_default="0")
-    op.alter_column("work_logs", "battery_name", existing_type=sa.String(),
-                    nullable=False, server_default="Невідомо")
-    op.alter_column("print_logs", "amount", existing_type=sa.Integer(),
-                    nullable=False, server_default="0")
+    op.alter_column(
+        "workers", "system_role", existing_type=sa.String(), nullable=False, server_default="worker"
+    )
+    op.alter_column(
+        "shifts", "status", existing_type=sa.String(), nullable=False, server_default="draft"
+    )
+    op.alter_column(
+        "attendances",
+        "is_present",
+        existing_type=sa.Boolean(),
+        nullable=False,
+        server_default=sa.text("true"),
+    )
+    op.alter_column(
+        "attendances", "hours", existing_type=sa.Integer(), nullable=False, server_default="9"
+    )
+    op.alter_column(
+        "attendances", "minutes", existing_type=sa.Integer(), nullable=False, server_default="0"
+    )
+    op.alter_column(
+        "work_logs",
+        "battery_name",
+        existing_type=sa.String(),
+        nullable=False,
+        server_default="Невідомо",
+    )
+    op.alter_column(
+        "print_logs", "amount", existing_type=sa.Integer(), nullable=False, server_default="0"
+    )
 
     # ------------------------------------------------------------------
     # 7. The natural keys.
@@ -296,26 +331,24 @@ def upgrade() -> None:
     # did not, and a repair step would have to guess at content I cannot see.
     # ------------------------------------------------------------------
     op.create_check_constraint(
-        "ck_workers_system_role", "workers",
+        "ck_workers_system_role",
+        "workers",
         "system_role IN ('worker', 'sub_admin', 'super_admin', "
         "'shift_supervisor', 'director', 'hr')",
     )
     op.create_check_constraint(
         "ck_shifts_status", "shifts", "status IN ('draft', 'closed', 'exported')"
     )
-    op.create_check_constraint(
-        "ck_attendances_hours", "attendances", "hours >= 0 AND hours <= 24"
-    )
+    op.create_check_constraint("ck_attendances_hours", "attendances", "hours >= 0 AND hours <= 24")
     op.create_check_constraint(
         "ck_attendances_minutes", "attendances", "minutes >= 0 AND minutes <= 59"
     )
     op.create_check_constraint("ck_work_logs_amount", "work_logs", "amount >= 0")
     op.create_check_constraint("ck_print_logs_amount", "print_logs", "amount >= 0")
+    op.create_check_constraint("ck_materials_stock_non_negative", "materials", "current_stock >= 0")
     op.create_check_constraint(
-        "ck_materials_stock_non_negative", "materials", "current_stock >= 0"
-    )
-    op.create_check_constraint(
-        "ck_material_transactions_tx_type", "material_transactions",
+        "ck_material_transactions_tx_type",
+        "material_transactions",
         "tx_type IN ('IN', 'OUT', 'AUTO_SPEND')",
     )
     op.create_check_constraint(
@@ -350,34 +383,50 @@ def downgrade() -> None:
     op.drop_constraint("uq_attendances_shift_worker", "attendances", type_="unique")
     op.drop_constraint("uq_shifts_foreman_date", "shifts", type_="unique")
 
-    op.alter_column("print_logs", "amount", existing_type=sa.Integer(),
-                    nullable=True, server_default=None)
-    op.alter_column("work_logs", "battery_name", existing_type=sa.String(),
-                    nullable=True, server_default=None)
-    op.alter_column("attendances", "minutes", existing_type=sa.Integer(),
-                    nullable=True, server_default=None)
-    op.alter_column("attendances", "hours", existing_type=sa.Integer(),
-                    nullable=True, server_default=None)
-    op.alter_column("attendances", "is_present", existing_type=sa.Boolean(),
-                    nullable=True, server_default=None)
-    op.alter_column("shifts", "status", existing_type=sa.String(),
-                    nullable=True, server_default=None)
-    op.alter_column("workers", "system_role", existing_type=sa.String(),
-                    nullable=True, server_default=None)
+    op.alter_column(
+        "print_logs", "amount", existing_type=sa.Integer(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "work_logs", "battery_name", existing_type=sa.String(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "attendances", "minutes", existing_type=sa.Integer(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "attendances", "hours", existing_type=sa.Integer(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "attendances", "is_present", existing_type=sa.Boolean(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "shifts", "status", existing_type=sa.String(), nullable=True, server_default=None
+    )
+    op.alter_column(
+        "workers", "system_role", existing_type=sa.String(), nullable=True, server_default=None
+    )
 
     op.alter_column(
-        "battery_specs", "quantity_per_unit",
-        existing_type=sa.Numeric(18, 4), type_=sa.Float(),
-        postgresql_using="quantity_per_unit::double precision", nullable=False,
+        "battery_specs",
+        "quantity_per_unit",
+        existing_type=sa.Numeric(18, 4),
+        type_=sa.Float(),
+        postgresql_using="quantity_per_unit::double precision",
+        nullable=False,
     )
     op.alter_column(
-        "material_transactions", "amount",
-        existing_type=sa.Numeric(18, 4), type_=sa.Float(),
-        postgresql_using="amount::double precision", nullable=False,
+        "material_transactions",
+        "amount",
+        existing_type=sa.Numeric(18, 4),
+        type_=sa.Float(),
+        postgresql_using="amount::double precision",
+        nullable=False,
     )
     op.alter_column(
-        "materials", "current_stock",
-        existing_type=sa.Numeric(18, 4), type_=sa.Float(),
+        "materials",
+        "current_stock",
+        existing_type=sa.Numeric(18, 4),
+        type_=sa.Float(),
         postgresql_using="current_stock::double precision",
-        nullable=True, server_default=None,
+        nullable=True,
+        server_default=None,
     )

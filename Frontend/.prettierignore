@@ -1,0 +1,7 @@
+dist
+coverage
+dev-dist
+node_modules
+# index.css is the Tailwind v4 @theme + token layer — hand-structured, and
+# the theme tests parse its exact block layout. Prettier must not reflow it.
+*.css

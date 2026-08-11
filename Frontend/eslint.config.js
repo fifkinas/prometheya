@@ -1,37 +1,97 @@
-import js from '@eslint/js'
-import globals from 'globals'
-import jsxA11y from 'eslint-plugin-jsx-a11y'
-import reactHooks from 'eslint-plugin-react-hooks'
-import reactRefresh from 'eslint-plugin-react-refresh'
-import tseslint from 'typescript-eslint'
-import { defineConfig, globalIgnores } from 'eslint/config'
+import js from '@eslint/js';
+import globals from 'globals';
+import jsxA11y from 'eslint-plugin-jsx-a11y';
+import reactHooks from 'eslint-plugin-react-hooks';
+import reactRefresh from 'eslint-plugin-react-refresh';
+import tseslint from 'typescript-eslint';
+import { defineConfig, globalIgnores } from 'eslint/config';
 
 export default defineConfig([
-  globalIgnores(['dist', 'coverage']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      js.configs.recommended,
-      tseslint.configs.recommended,
-      reactHooks.configs.flat.recommended,
-      reactRefresh.configs.vite,
-      // Доступність перевіряє лінтер, а не читання очима. Саме цей набір
-      // правил ловить те, що доводилося знаходити вручну: <div onClick>
-      // без ролі й обробника клавіатури, кнопки без доступної назви,
-      // <label> без прив'язки до поля.
-      jsxA11y.flatConfigs.recommended,
-    ],
-    languageOptions: {
-      ecmaVersion: 2020,
-      globals: globals.browser,
+    globalIgnores(['dist', 'coverage']),
+    {
+        files: ['**/*.{ts,tsx}'],
+        extends: [
+            js.configs.recommended,
+            // Type-aware strict + stylistic: the recommended set missed whole bug
+            // classes (floating promises, unsafe any flows, always-true conditions).
+            tseslint.configs.strictTypeChecked,
+            tseslint.configs.stylisticTypeChecked,
+            reactHooks.configs.flat.recommended,
+            reactRefresh.configs.vite,
+            // Accessibility is checked by the linter, not by eyeballing. This rule
+            // set catches what used to be found by hand: <div onClick> without a
+            // role or keyboard handler, buttons without an accessible name,
+            // <label> not bound to its field.
+            jsxA11y.flatConfigs.recommended,
+        ],
+        languageOptions: {
+            ecmaVersion: 2020,
+            globals: globals.browser,
+            parserOptions: {
+                // Every file is type-checked against the project it belongs to
+                // (app / node / test tsconfigs), discovered automatically.
+                projectService: true,
+                tsconfigRootDir: import.meta.dirname,
+            },
+        },
+        rules: {
+            // All seven autoFocus usages in the project are either a field inside a
+            // just-opened dialog or the first step of the shop-floor kiosk, where
+            // the worker types a code immediately. The rule warns against autoFocus
+            // on page load; none exists here, and forcing someone in gloves to tap
+            // the field first is worse than the violation itself.
+            'jsx-a11y/no-autofocus': 'off',
+
+            // `onClick={() => setX(1)}` — the arrow-shorthand-returning-void pattern
+            // appears ~190 times and is idiomatic React; wrapping each in braces is
+            // churn with no behavioural content.
+            '@typescript-eslint/no-confusing-void-expression': 'off',
+
+            // `value || 'fallback'` is load-bearing all over the UI: empty strings
+            // (specialization, detail, comment) must fall through to the fallback.
+            // A mechanical switch to ?? would change what workers see on screen.
+            '@typescript-eslint/prefer-nullish-coalescing': 'off',
+
+            // api/validate.ts deliberately REPORTS contract drift and passes the
+            // payload through unvalidated, so the static types are honest only when
+            // the backend behaves. The "unnecessary" defensive conditions on API
+            // data are exactly the screens' protection against that drift.
+            '@typescript-eslint/no-unnecessary-condition': 'off',
+
+            // Numbers in Ukrainian UI strings (counts, payroll ids) are ubiquitous
+            // and render exactly as intended.
+            '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+
+            // Everything goes through src/lib/log.ts (dev-gated, errors to
+            // Sentry); a stray console.* on a wall kiosk reaches nobody.
+            'no-console': 'error',
+
+            // Async event handlers (`onClick={handleLogout}`) are idiomatic React —
+            // React ignores the returned promise by design. Other positions
+            // (arguments, return values) remain checked.
+            '@typescript-eslint/no-misused-promises': [
+                'error',
+                { checksVoidReturn: { attributes: false } },
+            ],
+        },
     },
-    rules: {
-      // Усі сім випадків autoFocus у проєкті — це або поле всередині щойно
-      // відкритого діалогу, або перший крок кіоску на планшеті в цеху, де
-      // працівник одразу набирає код. Правило застерігає від autoFocus при
-      // завантаженні сторінки; жодного такого тут немає, а змушувати людину
-      // в рукавичках спершу тицяти в поле — гірше за саме порушення.
-      'jsx-a11y/no-autofocus': 'off',
+    {
+        // Tests assert against fixtures they created one line earlier: `!` on a
+        // just-queried element, empty stubs for listener interfaces, and any-typed
+        // mocks are the working idiom, not a hazard. Production code keeps all
+        // three rules.
+        files: ['**/*.test.{ts,tsx}', 'src/test/**'],
+        rules: {
+            'no-console': 'off',
+            '@typescript-eslint/no-non-null-assertion': 'off',
+            '@typescript-eslint/no-empty-function': 'off',
+            '@typescript-eslint/no-unsafe-assignment': 'off',
+            '@typescript-eslint/no-unsafe-return': 'off',
+        },
     },
-  },
-])
+    {
+        // Node-side config files are not part of the browser app project.
+        files: ['*.config.{js,ts}', 'vitest.config.ts'],
+        extends: [tseslint.configs.disableTypeChecked],
+    },
+]);

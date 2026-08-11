@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Outbound Telegram: retries, and the one file the plant cannot afford to lose.
 
@@ -8,6 +7,7 @@ scheduler_service had its own single-attempt POST, so the messages nobody is
 waiting at a screen for, including the evening export sent as a file when Google
 Drive is unreachable, were the ones with no second chance.
 """
+
 import httpx
 import pytest
 
@@ -36,9 +36,9 @@ class FakeTransport:
         return False
 
     async def post(self, url, **kwargs):
-        request = httpx.Request("POST", url, **{
-            k: v for k, v in kwargs.items() if k in ("json", "data")
-        })
+        request = httpx.Request(
+            "POST", url, **{k: v for k, v in kwargs.items() if k in ("json", "data")}
+        )
         self.requests.append(request)
         status = self.statuses.pop(0) if self.statuses else 200
         return httpx.Response(status, request=request)
@@ -56,7 +56,8 @@ def telegram(monkeypatch):
 
     def install(*statuses: int) -> FakeTransport:
         transport = FakeTransport(*statuses)
-        monkeypatch.setattr(tg.httpx, "AsyncClient", lambda **_: transport)
+        # send_message now takes the process-wide client from core.http.
+        monkeypatch.setattr(tg.http, "get_client", lambda: transport)
         return transport
 
     return install
@@ -108,6 +109,7 @@ async def test_a_client_error_is_not_retried(telegram, monkeypatch):
     A 400 means the request is wrong, and a 403 means the bot is blocked. Sending
     it again three times just delays the failure and hammers the API.
     """
+
     async def ignore_error(*_args, **_kwargs):
         return None
 
@@ -139,10 +141,71 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
     """
     import inspect
 
-    from services import scheduler_service
+    from services import (
+        backup_job,
+        conflict_watch,
+        export_job,
+        scheduler_service,
+        shift_cleanup,
+        stock_prediction,
+    )
 
-    source = inspect.getsource(scheduler_service)
+    for module in (
+        scheduler_service,
+        export_job,
+        conflict_watch,
+        shift_cleanup,
+        stock_prediction,
+        backup_job,
+    ):
+        source = inspect.getsource(module)
+        assert "api.telegram.org" not in source, (
+            f"{module.__name__} is talking to Telegram directly again -- send it "
+            "through telegram_service.send_message, which retries"
+        )
+
+
+async def test_broadcast_goes_through_the_retrying_sender():
+    """Same structural property for the management broadcast (ledger A-19):
+    its own httpx client had one attempt, no raise_for_status — a refused send
+    vanished without a log line — and it bypassed the conftest stub guarding
+    the live bot token."""
+    import inspect
+
+    from services import broadcast_service
+
+    source = inspect.getsource(broadcast_service)
     assert "api.telegram.org" not in source, (
-        "scheduler_service is talking to Telegram directly again -- send it "
+        "broadcast_service is talking to Telegram directly again -- send it "
         "through telegram_service.send_message, which retries"
     )
+
+
+@pytest.mark.db
+async def test_broadcast_reaches_every_foreman_and_escapes_the_text(db, make_worker, monkeypatch):
+    from services import broadcast_service
+
+    # Distinct chat ids: the dev database may already hold foremen, so the
+    # assertions are membership-based, never absolute counts.
+    foreman = await make_worker("sub_admin", tg_chat_id="chat-visible")
+    await make_worker("shift_supervisor", tg_chat_id="chat-hidden", is_hidden=True)
+    await make_worker("worker")  # no Telegram spam for ordinary workers
+
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((chat_id, text))
+        return True
+
+    monkeypatch.setattr(broadcast_service.telegram_service, "send_message", record)
+
+    delivered = await broadcast_service.send_telegram_broadcast("Директор", "<script> увага", db)
+
+    chats = [chat for chat, _ in sent]
+    assert delivered == len(sent)
+    assert foreman.tg_chat_id in chats
+    assert "chat-hidden" not in chats
+
+    # parse_mode="HTML" + user text means escaping is load-bearing.
+    message = next(text for chat, text in sent if chat == "chat-visible")
+    assert "&lt;script&gt;" in message

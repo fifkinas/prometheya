@@ -19,7 +19,7 @@ export interface TabsProps {
  * Left/right arrows switch, Home/End jump to either end -- exactly how tabs
  * behave under the WAI-ARIA specification. Tabs on every screen used to be
  * just a row of <div>s with onClick: no focus, no keyboard, nothing announced.
- * 
+ *
  */
 export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = '' }) => {
     const refs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -36,9 +36,10 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
         else return;
 
         e.preventDefault();
-        const id = tabs[next].id;
-        onChange(id);
-        refs.current[id]?.focus();
+        const tab = tabs[next];
+        if (!tab) return;
+        onChange(tab.id);
+        refs.current[tab.id]?.focus();
     };
 
     return (

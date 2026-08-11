@@ -1,19 +1,27 @@
-import io
 import asyncio
+import io
+from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from zoneinfo import ZoneInfo
+
 import pandas as pd
 import xlsxwriter.utility
-from datetime import datetime, date, timedelta
-from zoneinfo import ZoneInfo
-from sqlalchemy import select, or_, func, case, desc
-from sqlalchemy.orm import aliased
-from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException
+from sqlalchemy import case, desc, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from database.models import (
-    Worker, Shift, Attendance, PrintLog, WorkLog,
-    AttendanceAudit, BatteryConfig, AdminActionLog
-)
 from core.schemas import ROLE_TRANSLATIONS
+from database.models import (
+    AdminActionLog,
+    Attendance,
+    AttendanceAudit,
+    BatteryConfig,
+    PrintLog,
+    Shift,
+    Worker,
+    WorkLog,
+)
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -23,16 +31,36 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 _EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
 ROLE_PRIORITY = {
-    'Директор': 1, 'Керівник': 2, 'Керівник зміни': 3, 'Бригадир': 4,
-    'Груп лідер': 5, 'Продукт інженер': 6, 'Індастріал інженер': 7,
-    'Старший пайщик': 8, 'Старший сварщик': 9, 'Пайщик': 10,
-    'Сварщик': 11, 'Оператор позиції комплектування': 12, 'Препаратор': 13,
-    'Фідер': 14, 'Упаковщик': 15, 'Різноробочий': 16, 'Стажер': 17, 'Студент': 18
+    "Директор": 1,
+    "Керівник": 2,
+    "Керівник зміни": 3,
+    "Бригадир": 4,
+    "Груп лідер": 5,
+    "Продукт інженер": 6,
+    "Індастріал інженер": 7,
+    "Старший пайщик": 8,
+    "Старший сварщик": 9,
+    "Пайщик": 10,
+    "Сварщик": 11,
+    "Оператор позиції комплектування": 12,
+    "Препаратор": 13,
+    "Фідер": 14,
+    "Упаковщик": 15,
+    "Різноробочий": 16,
+    "Стажер": 17,
+    "Студент": 18,
 }
 
+
 def _to_kyiv_time(dt: datetime) -> datetime:
-    if not dt: return None
-    return dt.astimezone(KYIV_TZ) if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+    if not dt:
+        return None
+    return (
+        dt.astimezone(KYIV_TZ)
+        if dt.tzinfo
+        else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
+    )
+
 
 async def get_live_shifts_status(db: AsyncSession):
     target_date = datetime.now(KYIV_TZ).date()
@@ -45,10 +73,12 @@ async def get_live_shifts_status(db: AsyncSession):
     res_admins = await db.execute(
         select(Worker).where(
             or_(
-                Worker.system_role.in_(["sub_admin", "super_admin", "director", "shift_supervisor"]),
-                Worker.specialization.in_(["shift_supervisor", "director"])
+                Worker.system_role.in_(
+                    ["sub_admin", "super_admin", "director", "shift_supervisor"]
+                ),
+                Worker.specialization.in_(["shift_supervisor", "director"]),
             ),
-            Worker.is_hidden.isnot(True)
+            Worker.is_hidden.isnot(True),
         )
     )
     admins = res_admins.scalars().all()
@@ -67,20 +97,23 @@ async def get_live_shifts_status(db: AsyncSession):
             local_time = _to_kyiv_time(s.submitted_at)
             time_str = local_time.strftime("%H:%M")
 
-        result.append({
-            "foreman_id": admin.id,
-            "foreman_name": admin.full_name,
-            "shift_id": s.id if s else None,
-            "status": status,
-            "submitted_at": time_str
-        })
+        result.append(
+            {
+                "foreman_id": admin.id,
+                "foreman_name": admin.full_name,
+                "shift_id": s.id if s else None,
+                "status": status,
+                "submitted_at": time_str,
+            }
+        )
 
     result.sort(key=lambda x: x["foreman_name"])
     return result
 
+
 async def get_live_attendance_board(db: AsyncSession, target_date: date):
     res_shifts = await db.execute(
-        select(Shift).where(Shift.date == target_date, Shift.status.in_(['closed', 'exported']))
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
     )
     closed_shifts = res_shifts.scalars().all()
     if not closed_shifts:
@@ -101,21 +134,29 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
 
     worker_data = {}
     now = datetime.now(KYIV_TZ)
-    is_today = (target_date == now.date())
+    is_today = target_date == now.date()
     shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
 
     for att, worker in attendances:
         shift = shift_map.get(att.shift_id)
-        if not shift: continue
+        if not shift:
+            continue
 
         if worker.id not in worker_data:
-            spec_ua = ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization) if worker.specialization else "Різноробочий"
+            spec_ua = (
+                ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization)
+                if worker.specialization
+                else "Різноробочий"
+            )
             worker_data[worker.id] = {
+                # The id is what the dashboard keys its maps by — matching on
+                # full_name collapsed two same-named workers into one card.
+                "worker_id": worker.id,
                 "worker_name": worker.full_name,
                 "specialization": spec_ua,
                 "marks": [],
                 "has_conflict": False,
-                "_priority": ROLE_PRIORITY.get(spec_ua, 99)
+                "_priority": ROLE_PRIORITY.get(spec_ua, 99),
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
@@ -134,17 +175,19 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                     live_hours = elapsed_h
                     live_minutes = 0
 
-        worker_data[worker.id]["marks"].append({
-            "att_id": att.id,
-            "foreman": foreman_name,
-            "is_present": att.is_present,
-            "hours": att.hours,
-            "minutes": getattr(att, "minutes", 0),
-            "live_hours": live_hours,
-            "live_minutes": live_minutes,
-            "absence_reason": getattr(att, "absence_reason", None),
-            "submitted_at": submitted_timestamp
-        })
+        worker_data[worker.id]["marks"].append(
+            {
+                "att_id": att.id,
+                "foreman": foreman_name,
+                "is_present": att.is_present,
+                "hours": att.hours,
+                "minutes": getattr(att, "minutes", 0),
+                "live_hours": live_hours,
+                "live_minutes": live_minutes,
+                "absence_reason": getattr(att, "absence_reason", None),
+                "submitted_at": submitted_timestamp,
+            }
+        )
 
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
@@ -154,16 +197,20 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                 unique_marks.add((True, m["hours"], m["minutes"], None))
             else:
                 unique_marks.add((False, 0, 0, m.get("absence_reason")))
-        if len(unique_marks) > 1: w_info["has_conflict"] = True
+        if len(unique_marks) > 1:
+            w_info["has_conflict"] = True
 
-    sorted_data = sorted(list(worker_data.values()), key=lambda x: (x["_priority"], x["worker_name"]))
-    for item in sorted_data: del item["_priority"]
+    sorted_data = sorted(worker_data.values(), key=lambda x: (x["_priority"], x["worker_name"]))
+    for item in sorted_data:
+        del item["_priority"]
 
     return False, sorted_data
+
 
 # ==========================================
 # PRINT ANALYTICS
 # ==========================================
+
 
 async def get_print_analytics(db: AsyncSession) -> dict:
     """
@@ -174,21 +221,25 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     """
     now = datetime.now(KYIV_TZ)
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    d3_start = today_start - timedelta(days=2)   # today plus the two preceding days
+    d3_start = today_start - timedelta(days=2)  # today plus the two preceding days
     d7_start = today_start - timedelta(days=6)
 
     res_trends = await db.execute(
         select(
-            func.coalesce(func.sum(case((PrintLog.timestamp >= today_start, PrintLog.amount), else_=0)), 0),
-            func.coalesce(func.sum(case((PrintLog.timestamp >= d3_start, PrintLog.amount), else_=0)), 0),
+            func.coalesce(
+                func.sum(case((PrintLog.timestamp >= today_start, PrintLog.amount), else_=0)), 0
+            ),
+            func.coalesce(
+                func.sum(case((PrintLog.timestamp >= d3_start, PrintLog.amount), else_=0)), 0
+            ),
             func.coalesce(func.sum(PrintLog.amount), 0),
         ).where(PrintLog.timestamp >= d7_start)
     )
     today_sum, d3_sum, d7_sum = res_trends.one()
 
     # Two separate roles for the workers table: who was printed for, and who printed.
-    Target = aliased(Worker)
-    Author = aliased(Worker)
+    Target = aliased(Worker)  # noqa: N806 — a mapper alias is a class, PascalCase is the convention
+    Author = aliased(Worker)  # noqa: N806
 
     res_logs = await db.execute(
         select(PrintLog.role, PrintLog.amount, Target.full_name, Author.full_name)
@@ -220,7 +271,8 @@ async def get_print_analytics(db: AsyncSession) -> dict:
             "author": author,
             "printed_for": sorted(
                 [{"target": t, "amount": a} for t, a in data["targets"].items()],
-                key=lambda x: x["amount"], reverse=True
+                key=lambda x: x["amount"],
+                reverse=True,
             ),
             "total_by_author": data["total"],
         }
@@ -263,6 +315,7 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
 # TIMESHEET OVERRIDE BY THE DIRECTOR (audited)
 # ==========================================
 
+
 async def override_attendance(db: AsyncSession, att_id: int, data, director: Worker) -> None:
     res = await db.execute(select(Attendance).where(Attendance.id == att_id))
     att = res.scalar_one_or_none()
@@ -274,16 +327,18 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     new_reason = None if data.is_present else (data.absence_reason or "truancy")
 
     # Record what is changing first -- otherwise the old values are lost.
-    db.add(AttendanceAudit(
-        attendance_id=att.id,
-        director_id=director.id,
-        old_is_present=att.is_present,
-        new_is_present=data.is_present,
-        old_hours=att.hours,
-        new_hours=new_hours,
-        old_reason=att.absence_reason,
-        new_reason=new_reason,
-    ))
+    db.add(
+        AttendanceAudit(
+            attendance_id=att.id,
+            director_id=director.id,
+            old_is_present=att.is_present,
+            new_is_present=data.is_present,
+            old_hours=att.hours,
+            new_hours=new_hours,
+            old_reason=att.absence_reason,
+            new_reason=new_reason,
+        )
+    )
 
     att.is_present = data.is_present
     att.hours = new_hours
@@ -291,11 +346,13 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     att.absence_reason = new_reason
     att.edited_by_id = director.id
 
-    db.add(AdminActionLog(
-        admin_name=director.full_name,
-        action_type="Редагування",
-        description=f"Перезаписав табель (відмітка #{att.id}): присутній={data.is_present}, {new_hours} год {new_minutes} хв",
-    ))
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Редагування",
+            description=f"Перезаписав табель (відмітка #{att.id}): присутній={data.is_present}, {new_hours} год {new_minutes} хв",
+        )
+    )
 
     try:
         await db.commit()
@@ -307,6 +364,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
 # ==========================================
 # BATTERY CATALOGUE
 # ==========================================
+
 
 async def list_battery_configs(db: AsyncSession) -> list[dict]:
     res = await db.execute(select(BatteryConfig).order_by(BatteryConfig.name))
@@ -321,20 +379,30 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     if exists.scalar_one_or_none():
         raise HTTPException(status_code=400, detail=f"Батарея «{data.name}» вже існує")
 
-    bat = BatteryConfig(name=data.name, norm=data.norm, weight=data.weight, is_active=data.is_active)
+    bat = BatteryConfig(
+        name=data.name, norm=data.norm, weight=data.weight, is_active=data.is_active
+    )
     db.add(bat)
-    db.add(AdminActionLog(
-        admin_name=director.full_name,
-        action_type="Створення",
-        description=f"Додав батарею «{data.name}» (норма {data.norm} шт.)",
-    ))
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Створення",
+            description=f"Додав батарею «{data.name}» (норма {data.norm} шт.)",
+        )
+    )
     try:
         await db.commit()
         await db.refresh(bat)
     except Exception:
         await db.rollback()
         raise
-    return {"id": bat.id, "name": bat.name, "norm": bat.norm, "weight": bat.weight, "is_active": bat.is_active}
+    return {
+        "id": bat.id,
+        "name": bat.name,
+        "norm": bat.norm,
+        "weight": bat.weight,
+        "is_active": bat.is_active,
+    }
 
 
 async def update_battery_config(db: AsyncSession, battery_id: int, data, director: Worker) -> None:
@@ -354,11 +422,13 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.weight = data.weight
     bat.is_active = data.is_active
 
-    db.add(AdminActionLog(
-        admin_name=director.full_name,
-        action_type="Редагування",
-        description=f"Змінив батарею «{bat.name}» (норма {data.norm} шт., активна={data.is_active})",
-    ))
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Редагування",
+            description=f"Змінив батарею «{bat.name}» (норма {data.norm} шт., активна={data.is_active})",
+        )
+    )
     try:
         await db.commit()
     except Exception:
@@ -369,6 +439,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
 # ==========================================
 # ADMINISTRATIVE ACTION LOG
 # ==========================================
+
 
 async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
     res = await db.execute(
@@ -390,29 +461,74 @@ async def get_action_logs(db: AsyncSession, limit: int = 50) -> list[dict]:
     ]
 
 
-def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, total_hours_sum: float, total_salary_sum: float) -> io.BytesIO:
+def _generate_salary_excel(
+    df: pd.DataFrame,
+    start_date: str,
+    end_date: str,
+    total_hours_sum: float,
+    total_salary_sum: float,
+) -> io.BytesIO:
     output = io.BytesIO()
-    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-        df.to_excel(writer, index=False, startrow=1, sheet_name='Зарплата')
+    with pd.ExcelWriter(output, engine="xlsxwriter") as writer:
+        df.to_excel(writer, index=False, startrow=1, sheet_name="Зарплата")
         workbook = writer.book
-        worksheet = writer.sheets['Зарплата']
+        worksheet = writer.sheets["Зарплата"]
 
-        title_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'font_size': 14, 'bg_color': '#D9E1F2', 'border': 1})
-        header_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'fg_color': '#4CAF50', 'font_color': 'white', 'border': 1})
-        money_format = workbook.add_format({'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'border': 1})
-        cell_format = workbook.add_format({'align': 'center', 'valign': 'vcenter', 'border': 1})
-        name_format = workbook.add_format({'align': 'left', 'valign': 'vcenter', 'border': 1})
-        total_row_format = workbook.add_format({'bold': True, 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
-        total_money_format = workbook.add_format({'bold': True, 'num_format': '#,##0.00 ₴', 'align': 'center', 'valign': 'vcenter', 'bg_color': '#FFD966', 'border': 1})
+        title_format = workbook.add_format(
+            {
+                "bold": True,
+                "align": "center",
+                "valign": "vcenter",
+                "font_size": 14,
+                "bg_color": "#D9E1F2",
+                "border": 1,
+            }
+        )
+        header_format = workbook.add_format(
+            {
+                "bold": True,
+                "align": "center",
+                "valign": "vcenter",
+                "fg_color": "#4CAF50",
+                "font_color": "white",
+                "border": 1,
+            }
+        )
+        money_format = workbook.add_format(
+            {"num_format": "#,##0.00 ₴", "align": "center", "valign": "vcenter", "border": 1}
+        )
+        cell_format = workbook.add_format({"align": "center", "valign": "vcenter", "border": 1})
+        name_format = workbook.add_format({"align": "left", "valign": "vcenter", "border": 1})
+        total_row_format = workbook.add_format(
+            {
+                "bold": True,
+                "align": "center",
+                "valign": "vcenter",
+                "bg_color": "#FFD966",
+                "border": 1,
+            }
+        )
+        total_money_format = workbook.add_format(
+            {
+                "bold": True,
+                "num_format": "#,##0.00 ₴",
+                "align": "center",
+                "valign": "vcenter",
+                "bg_color": "#FFD966",
+                "border": 1,
+            }
+        )
 
         max_col = len(df.columns) - 1
         last_col_letter = xlsxwriter.utility.xl_col_to_name(max_col)
-        worksheet.merge_range(f'A1:{last_col_letter}1', f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format)
+        worksheet.merge_range(
+            f"A1:{last_col_letter}1", f"ЗАРПЛАТА З {start_date} ПО {end_date}", title_format
+        )
 
-        worksheet.set_column('A:A', 35, name_format)
-        worksheet.set_column('B:B', 25, cell_format)
-        worksheet.set_column('C:D', 15, cell_format)
-        worksheet.set_column('E:E', 20, money_format)
+        worksheet.set_column("A:A", 35, name_format)
+        worksheet.set_column("B:B", 25, cell_format)
+        worksheet.set_column("C:D", 15, cell_format)
+        worksheet.set_column("E:E", 20, money_format)
 
         for col_num, value in enumerate(df.columns.values):
             worksheet.write(1, col_num, value, header_format)
@@ -429,14 +545,106 @@ def _generate_salary_excel(df: pd.DataFrame, start_date: str, end_date: str, tot
     output.seek(0)
     return output
 
-async def generate_salary_report(db: AsyncSession, start_date: date, end_date: date, rate_high: float, rate_low: float) -> io.BytesIO:
+
+def _daily_attendance_records(shifts, attendances) -> dict:
+    """Group attendance by (worker, day), each entry carrying its report time."""
+    # Look a shift up by id through a dict rather than scanning linearly in a loop.
+    shift_by_id = {s.id: s for s in shifts}
+    shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
+    daily_records: dict = {}
+
+    for att, w in attendances:
+        shift = shift_by_id.get(att.shift_id)
+        if not shift:
+            continue
+
+        key = f"{w.id}_{shift.date}"
+        if key not in daily_records:
+            daily_records[key] = []
+
+        daily_records[key].append(
+            {
+                "worker_id": w.id,
+                "hours": att.hours,
+                "minutes": getattr(att, "minutes", 0),
+                "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
+                "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
+                if w.specialization
+                else "Різноробочий",
+                "name": w.full_name,
+            }
+        )
+
+    return daily_records
+
+
+def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict]:
+    """Resolve each day to one paid figure: minimal hours, latest report's identity."""
+    worker_hours: dict = {}
+    worker_specs: dict = {}
+    worker_names: dict = {}
+
+    # Money math in Decimal end-to-end: float accumulation drifted at the
+    # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
+    # the one report where that difference is a person's pay.
+    for records in daily_records.values():
+        records.sort(key=lambda x: x["submitted_at"], reverse=True)
+        wid = records[0]["worker_id"]
+        min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
+        hours_today = Decimal(min_record["hours"]) + Decimal(min_record["minutes"]) / 60
+
+        worker_hours[wid] = worker_hours.get(wid, Decimal(0)) + hours_today
+        worker_specs[wid] = records[0]["spec"]
+        worker_names[wid] = records[0]["name"]
+
+    return worker_hours, worker_specs, worker_names
+
+
+def _salary_rows(
+    worker_hours: dict,
+    worker_specs: dict,
+    worker_names: dict,
+    rate_high: Decimal,
+    rate_low: Decimal,
+) -> tuple[list, Decimal, Decimal]:
+    """Price the totals into sheet rows; returns (rows, hours sum, salary sum)."""
+    data = []
+    kop = Decimal("0.01")
+    total_hours_sum = Decimal(0)
+    total_salary_sum = Decimal(0)
+
+    for w_id, total_hours in worker_hours.items():
+        spec = worker_specs[w_id]
+        rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
+        salary = (total_hours * rate).quantize(kop, rounding=ROUND_HALF_UP)
+
+        total_hours_sum += total_hours
+        total_salary_sum += salary
+
+        # float() only at the very edge, AFTER Decimal rounding: xlsxwriter
+        # writes numbers, and a float of an already-quantized value is exact.
+        data.append(
+            {
+                "Працівник": worker_names[w_id],
+                "Спеціалізація": spec,
+                "Всього год": float(total_hours.quantize(kop, rounding=ROUND_HALF_UP)),
+                "Ставка (грн)": float(rate),
+                "Зароблено (грн)": float(salary),
+            }
+        )
+
+    return data, total_hours_sum, total_salary_sum
+
+
+async def generate_salary_report(
+    db: AsyncSession, start_date: date, end_date: date, rate_high: Decimal, rate_low: Decimal
+) -> io.BytesIO:
     # The dates arrive already parsed: FastAPI validates the format at the boundary.
     s_date, e_date = start_date, end_date
 
     res_shifts = await db.execute(
         select(Shift).where(
-            Shift.date >= s_date, Shift.date <= e_date,
-            Shift.status.in_(['closed', 'exported'])
+            Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(["closed", "exported"])
         )
     )
     shifts = res_shifts.scalars().all()
@@ -447,64 +655,29 @@ async def generate_salary_report(db: AsyncSession, start_date: date, end_date: d
     res_att = await db.execute(
         select(Attendance, Worker)
         .join(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present == True)
+        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
     )
     attendances = res_att.all()
 
-    worker_hours = {}
-    worker_specs = {}
-    worker_names = {}
-    # Look a shift up by id through a dict rather than scanning linearly in a loop.
-    shift_by_id = {s.id: s for s in shifts}
-    shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
-    daily_records = {}
-
-    for att, w in attendances:
-        shift = shift_by_id.get(att.shift_id)
-        if not shift: continue
-
-        key = f"{w.id}_{shift.date}"
-        if key not in daily_records: daily_records[key] = []
-
-        daily_records[key].append({
-            "worker_id": w.id, "hours": att.hours, "minutes": getattr(att, "minutes", 0), "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
-            "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization) if w.specialization else "Різноробочий",
-            "name": w.full_name
-        })
-
-    for key, records in daily_records.items():
-        records.sort(key=lambda x: x["submitted_at"], reverse=True)
-        wid = records[0]["worker_id"]
-        min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
-        hours_today = min_record["hours"] + (min_record["minutes"] / 60.0)
-
-        worker_hours[wid] = worker_hours.get(wid, 0.0) + hours_today
-        worker_specs[wid] = records[0]["spec"]
-        worker_names[wid] = records[0]["name"]
-
-    data = []
-    total_hours_sum = 0
-    total_salary_sum = 0
-
-    for w_id, total_hours in worker_hours.items():
-        spec = worker_specs[w_id]
-        rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
-        salary = round(total_hours * rate, 2)
-
-        total_hours_sum += total_hours
-        total_salary_sum += salary
-
-        data.append({
-            "Працівник": worker_names[w_id],
-            "Спеціалізація": spec,
-            "Всього год": round(total_hours, 2),
-            "Ставка (грн)": rate,
-            "Зароблено (грн)": salary
-        })
+    daily_records = _daily_attendance_records(shifts, attendances)
+    worker_hours, worker_specs, worker_names = _sum_worker_hours(daily_records)
+    data, total_hours_sum, total_salary_sum = _salary_rows(
+        worker_hours, worker_specs, worker_names, rate_high, rate_low
+    )
+    kop = Decimal("0.01")
 
     df = pd.DataFrame(data)
-    df['Пріоритет'] = df['Спеціалізація'].map(lambda x: ROLE_PRIORITY.get(x, 99))
-    df = df.sort_values(by=['Пріоритет', 'Працівник']).drop(columns=['Пріоритет'])
+    df["Пріоритет"] = df["Спеціалізація"].map(lambda x: ROLE_PRIORITY.get(x, 99))
+    df = df.sort_values(by=["Пріоритет", "Працівник"]).drop(columns=["Пріоритет"])
 
-    output = await asyncio.to_thread(_generate_salary_excel, df, start_date, end_date, total_hours_sum, total_salary_sum)
+    output = await asyncio.to_thread(
+        _generate_salary_excel,
+        df,
+        start_date,
+        end_date,
+        # Quantized Decimals converted at the edge — the Excel layer writes
+        # plain numbers, the arithmetic above never touched float.
+        float(total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP)),
+        float(total_salary_sum),
+    )
     return output

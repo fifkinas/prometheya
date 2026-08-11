@@ -19,13 +19,13 @@ export function useProtectedRoute(allowedRoles?: string[]) {
 
             // If the user is signed out, just send them to the login screen (WITHOUT clearAuth!)
             if (!workerCode) {
-                navigate('/', { replace: true });
+                void navigate('/', { replace: true });
                 return;
             }
 
             // If the post does not qualify
             if (allowedRoles && role && !allowedRoles.includes(role)) {
-                navigate('/', { replace: true });
+                void navigate('/', { replace: true });
             }
         }
     }, [isLoading, isError, workerCode, role, allowedRoles, navigate, clearAuth]);

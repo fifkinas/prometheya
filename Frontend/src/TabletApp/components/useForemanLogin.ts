@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
+import { log } from '@/lib/log';
 
 interface UseForemanLoginProps {
     onLogin: (code: string) => void;
@@ -46,7 +47,7 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                     return;
                 }
                 // The network may have blinked -- that is no reason to abandon the wait.
-                console.error('Помилка перевірки статусу:', error);
+                log.warn('[auth] status poll failed:', error);
             }
         }, 2000);
 
@@ -73,12 +74,11 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             setPollToken(data.poll_token);
             setStep('WAITING');
         } catch (error) {
-            const errText = error instanceof Error && error.message
-                ? error.message
-                : 'Помилка авторизації';
+            const errText =
+                error instanceof Error && error.message ? error.message : 'Помилка авторизації';
             setErrorMsg(errText);
 
-            if (errText.includes("Telegram не прив'язано") || errText.includes('Telegram не привязан')) {
+            if (errText.includes("Telegram не прив'язано")) {
                 setShowTgBinding(true);
             }
         } finally {
@@ -98,6 +98,6 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
 
     return {
         state: { localCode, pinCode, step, errorMsg, isLoading, showTgBinding, isChecking: false },
-        actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding }
+        actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding },
     };
 }

@@ -15,10 +15,13 @@ Verified on this image: bcrypt 5.0.0 + passlib 1.7.4 -> exception.
 import hashlib
 import hmac
 import logging
+from typing import Any
 
 import bcrypt
 
-logger = logging.getLogger("passwords")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.passwords")
 
 # 12 rounds is a sensible balance for the plant's server (~0.25 s per check).
 # That is enough to make brute-forcing a 4-digit PIN impractical even after a
@@ -51,7 +54,7 @@ def verify_secret(plain: str, hashed: str | None) -> bool:
 
 
 def looks_like_bcrypt(stored: str | None) -> bool:
-    return bool(stored) and stored.startswith(("$2a$", "$2b$", "$2y$"))
+    return stored is not None and stored.startswith(("$2a$", "$2b$", "$2y$"))
 
 
 def legacy_secret_matches(plain: str, stored: str | None) -> bool:
@@ -75,10 +78,13 @@ def legacy_secret_matches(plain: str, stored: str | None) -> bool:
 
     # Constant-time comparison even for plaintext: otherwise the difference in
     # response time reveals how many leading characters were guessed correctly.
-    return hmac.compare_digest(plain, stored)
+    # Compared as UTF-8 bytes: compare_digest on `str` accepts ASCII only and
+    # raises TypeError otherwise, so a Cyrillic password attempt against a
+    # legacy plaintext pin answered 500 instead of False.
+    return hmac.compare_digest(plain.encode("utf-8"), stored.encode("utf-8"))
 
 
-async def verify_and_upgrade_secret(db, worker, plain: str) -> bool:
+async def verify_and_upgrade_secret(db: Any, worker: Any, plain: str) -> bool:
     """
     The single point where a management password is verified.
 

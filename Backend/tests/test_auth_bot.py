@@ -1,0 +1,296 @@
+"""
+The Telegram bot's handlers, exercised without Telegram.
+
+auth_bot.py is the factory's second factor: it links a manager's Telegram to
+their account (payroll ID + PIN), lets the top roles send a closed report back
+to draft, and lets a foreman confirm receiving material. None of it had a
+test — the process only ever ran against the live bot.
+
+Two substitutions make it safe:
+- `bot` is replaced with a recorder, so nothing can reach api.telegram.org
+  (the container's AUTH_BOT_TOKEN is the factory's LIVE bot);
+- the handlers open their own sessions and commit, so AsyncSessionLocal is
+  rebound to the test's connection — every write rolls back with the test.
+"""
+
+import os
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace
+
+import bcrypt
+import pytest
+
+# auth_bot refuses to import without a token; in the container the real one is
+# in the environment already and setdefault leaves it alone. The fake bot below
+# guarantees it is never used either way.
+os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+import auth_bot
+from database.models import Material, MaterialTransaction
+
+pytestmark = pytest.mark.db
+
+# The cost factor lives inside the hash, so verification honours it too;
+# 4 rounds keeps three wrong-PIN attempts from costing a second each.
+_CHEAP_ROUNDS = 4
+
+
+def _hash(pin: str) -> str:
+    return bcrypt.hashpw(pin.encode(), bcrypt.gensalt(rounds=_CHEAP_ROUNDS)).decode()
+
+
+def _chat_id() -> int:
+    # Distinct per test: handlers look workers up by tg_chat_id with
+    # scalar_one_or_none, and the dev database already holds real people.
+    return 2_000_000_000 + uuid.uuid4().int % 1_000_000_000
+
+
+def _message(chat_id: int, text: str) -> SimpleNamespace:
+    return SimpleNamespace(chat=SimpleNamespace(id=chat_id), text=text)
+
+
+def _callback(chat_id: int, data: str, text: str = "Звіт зміни") -> SimpleNamespace:
+    return SimpleNamespace(
+        id="cb-test",
+        data=data,
+        message=SimpleNamespace(
+            chat=SimpleNamespace(id=chat_id), message_id=77, html_text=text, text=text
+        ),
+    )
+
+
+class FakeBot:
+    """Records everything auth_bot would have sent to Telegram."""
+
+    def __init__(self):
+        self.sent: list[tuple[str, str]] = []  # (chat_id, text)
+        self.answered: list[str | None] = []
+        self.edited: list[str | None] = []
+        self.next_steps: list = []
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self.sent.append((str(chat_id), text))
+        return SimpleNamespace(chat=SimpleNamespace(id=chat_id), message_id=1)
+
+    async def answer_callback_query(self, callback_id, text=None, show_alert=False):
+        self.answered.append(text)
+
+    async def edit_message_text(self, chat_id=None, message_id=None, text=None, **kwargs):
+        self.edited.append(text)
+
+    async def edit_message_reply_markup(self, chat_id, message_id, reply_markup=None):
+        self.edited.append(reply_markup)
+
+    def register_next_step_handler(self, msg, handler):
+        self.next_steps.append(handler)
+
+    def texts_for(self, chat_id) -> str:
+        return "\n".join(text for cid, text in self.sent if cid == str(chat_id))
+
+
+@pytest.fixture(autouse=True)
+def fake_bot(monkeypatch):
+    fake = FakeBot()
+    monkeypatch.setattr(auth_bot, "bot", fake)
+    auth_bot.user_states.clear()
+    yield fake
+    auth_bot.user_states.clear()
+
+
+@pytest.fixture(autouse=True)
+def bot_sessions(db, monkeypatch):
+    def factory() -> AsyncSession:
+        return AsyncSession(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+
+    monkeypatch.setattr(auth_bot, "AsyncSessionLocal", factory)
+
+
+# --------------------------------------------------------------------------
+# Linking flow: /start -> payroll ID -> PIN
+# --------------------------------------------------------------------------
+
+
+async def test_start_asks_for_the_payroll_id(fake_bot):
+    chat = _chat_id()
+
+    await auth_bot.handle_start(_message(chat, "/start"))
+
+    assert "табельний номер" in fake_bot.texts_for(chat)
+    assert fake_bot.next_steps == [auth_bot.process_id_step]
+    assert auth_bot.user_states[chat] == {"attempts": 0}
+
+
+async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
+    # The bot is the second factor for management logins; letting a worker link
+    # a chat would hand them the approve button for someone else's login.
+    worker = await make_worker("worker")
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"attempts": 0}
+
+    await auth_bot.process_id_step(_message(chat, worker.unique_code))
+
+    assert "Доступ заборонено" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
+
+
+async def test_id_step_gives_exactly_three_attempts(fake_bot):
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"attempts": 0}
+
+    for _ in range(3):
+        await auth_bot.process_id_step(_message(chat, f"NOPE-{uuid.uuid4().hex[:6]}"))
+
+    assert "вичерпали 3 спроби" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
+
+
+async def test_correct_pin_links_the_telegram_chat(db, fake_bot, make_worker):
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"unique_code": worker.unique_code, "attempts": 0}
+
+    await auth_bot.process_pin_step(_message(chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id == str(chat)
+    assert "Успішно прив'язано" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
+
+
+async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"unique_code": worker.unique_code, "attempts": 0}
+
+    for _ in range(3):
+        await auth_bot.process_pin_step(_message(chat, "0000"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id is None, "a failed link must leave the account untouched"
+    assert "Невірний PIN-код 3 рази" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
+
+
+# --------------------------------------------------------------------------
+# Report rejection button
+# --------------------------------------------------------------------------
+
+
+async def test_reject_shift_requires_a_top_role(db, fake_bot, make_worker, make_shift):
+    foreman = await make_worker("sub_admin")
+    shift = await make_shift(foreman, status="closed")
+    presser_chat = _chat_id()
+    # A foreman (sub_admin) is management, but rejecting reports belongs to the
+    # director and the shift supervisor only.
+    await make_worker("sub_admin", tg_chat_id=str(presser_chat))
+
+    await auth_bot.callback_reject_shift(_callback(presser_chat, f"reject_shift_{shift.id}"))
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    assert any("Тільки Директор" in (t or "") for t in fake_bot.answered)
+
+
+async def test_reject_returns_a_closed_shift_to_draft_and_tells_the_foreman(
+    db, fake_bot, make_worker, make_shift
+):
+    foreman_chat = _chat_id()
+    foreman = await make_worker("sub_admin", tg_chat_id=str(foreman_chat))
+    shift = await make_shift(foreman, status="closed")
+    admin_chat = _chat_id()
+    await make_worker("super_admin", tg_chat_id=str(admin_chat))
+
+    await auth_bot.callback_reject_shift(_callback(admin_chat, f"reject_shift_{shift.id}"))
+
+    await db.refresh(shift)
+    assert shift.status == "draft"
+    assert any("ВІДХИЛЕНО" in (t or "") for t in fake_bot.edited)
+    assert "відхилило ваш звіт" in fake_bot.texts_for(foreman_chat)
+
+
+async def test_reject_refuses_an_exported_shift(db, fake_bot, make_worker, make_shift):
+    # An exported shift is already a report on Drive; the bot button must not
+    # become a back door around exported-shift immutability.
+    foreman = await make_worker("sub_admin")
+    shift = await make_shift(foreman, status="exported")
+    admin_chat = _chat_id()
+    await make_worker("super_admin", tg_chat_id=str(admin_chat))
+
+    await auth_bot.callback_reject_shift(_callback(admin_chat, f"reject_shift_{shift.id}"))
+
+    await db.refresh(shift)
+    assert shift.status == "exported"
+    assert any("вже оброблено" in (t or "") for t in fake_bot.answered)
+
+
+# --------------------------------------------------------------------------
+# Material receipt confirmation
+# --------------------------------------------------------------------------
+
+
+async def test_confirm_tx_stamps_the_receipt_exactly_once(db, fake_bot):
+    mat = Material(name=f"Мідь {uuid.uuid4().hex[:6]}", unit="кг", current_stock=Decimal("10"))
+    db.add(mat)
+    await db.flush()
+    tx = MaterialTransaction(
+        material_id=mat.id, amount=Decimal("-2"), tx_type="OUT", comment="Видано бригадиру"
+    )
+    db.add(tx)
+    await db.flush()
+    chat = _chat_id()
+
+    await auth_bot.callback_confirm_tx(_callback(chat, f"confirm_tx_{tx.id}"))
+    await auth_bot.callback_confirm_tx(_callback(chat, f"confirm_tx_{tx.id}"))
+
+    await db.refresh(tx)
+    assert tx.comment.count("[ПІДТВЕРДЖЕНО]") == 1, "a second press must not stamp twice"
+
+
+# --------------------------------------------------------------------------
+# Appeals and the factory loudspeaker
+# --------------------------------------------------------------------------
+
+
+async def test_appeal_reaches_the_management(fake_bot, make_worker):
+    sender_chat = _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(sender_chat))
+    admin_chat = _chat_id()
+    await make_worker("super_admin", tg_chat_id=str(admin_chat))
+    auth_bot.user_states[sender_chat] = {"action": "appeal", "shift_id": "123"}
+
+    await auth_bot.process_appeal_step(_message(sender_chat, "Незгоден із виробітком"))
+
+    assert "АПЕЛЯЦІЯ ВІД" in fake_bot.texts_for(admin_chat)
+    assert "успішно надіслано" in fake_bot.texts_for(sender_chat)
+    assert sender_chat not in auth_bot.user_states
+
+
+async def test_shout_denies_a_worker(fake_bot, make_worker):
+    chat = _chat_id()
+    await make_worker("worker", tg_chat_id=str(chat))
+
+    await auth_bot.handle_shout(_message(chat, "/shout Перерва"))
+
+    assert "Відмова в доступі" in fake_bot.texts_for(chat)
+
+
+async def test_shout_reaches_the_speakers_for_management(fake_bot, make_worker, monkeypatch):
+    chat = _chat_id()
+    await make_worker("shift_supervisor", tg_chat_id=str(chat))
+    spawned = []
+
+    def record(coro):
+        spawned.append(coro)
+        coro.close()  # never started, close() silences the un-awaited warning
+
+    monkeypatch.setattr(auth_bot, "_spawn_background", record)
+
+    await auth_bot.handle_shout(_message(chat, "/shout Збір на складі"))
+
+    assert "Відправлено на колонки" in fake_bot.texts_for(chat)
+    assert len(spawned) == 1, "speech synthesis must be scheduled exactly once"

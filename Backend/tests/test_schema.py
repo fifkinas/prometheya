@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The database schema against the models.
 
@@ -7,6 +6,7 @@ declared `attendances`. Base.metadata.create_all quietly created the second one
 alongside, and the migrated one stood empty: the data went to one table and the
 migrations to the other. Six further tables were not in the migrations at all.
 """
+
 import pytest
 from sqlalchemy import inspect, text
 

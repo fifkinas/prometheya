@@ -1,13 +1,16 @@
 # core/crud.py
 import logging
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
+
 from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
 
-from database.models import Worker, PrintLog
+from database.models import PrintLog, Worker
 
-logger = logging.getLogger("db_crud")
+# A child of "prometheya": a bare name propagates to the handler-less root
+# and every INFO line silently vanishes from app.log.
+logger = logging.getLogger("prometheya.db_crud")
 
 # get_next_worker_code lived here and is gone. It read every unique_code in the
 # table into Python on each registration, and it took no lock, so two people
@@ -53,12 +56,8 @@ async def create_print_log(
         logger.error(f"[БАЗА ДАНИХ] Помилка при збереженні логу: {e}")
         return None, None
 
+
 async def get_worker_by_contact(db: AsyncSession, contact_info: str) -> Worker | None:
-    stmt = select(Worker).where(
-        or_(
-            Worker.phone == contact_info,
-            Worker.email == contact_info
-        )
-    )
+    stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
     res = await db.execute(stmt)
     return res.scalar_one_or_none()

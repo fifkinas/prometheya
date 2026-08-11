@@ -48,12 +48,20 @@ export function useMobilePrint(onSuccess: () => void) {
     };
 
     return {
-        isPrintModalOpen, setIsPrintModalOpen,
-        printStep, setPrintStep,
-        printRole, setPrintRole,
-        printAmount, setPrintAmount,
-        printStartFrom, setPrintStartFrom,
-        printResultMsg, targetWorkerCode, setTargetWorkerCode,
-        executePrint, resetAndClose
+        isPrintModalOpen,
+        setIsPrintModalOpen,
+        printStep,
+        setPrintStep,
+        printRole,
+        setPrintRole,
+        printAmount,
+        setPrintAmount,
+        printStartFrom,
+        setPrintStartFrom,
+        printResultMsg,
+        targetWorkerCode,
+        setTargetWorkerCode,
+        executePrint,
+        resetAndClose,
     };
 }

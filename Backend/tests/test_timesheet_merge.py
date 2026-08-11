@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The consolidation rule that decides how many hours a worker is paid for.
 
@@ -12,6 +11,7 @@ admin's on-demand export -- so the same day could have been reported two
 different ways. The last test here is the one that keeps the two documents
 agreeing.
 """
+
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -68,32 +68,40 @@ class TestTwoForemenDisagreeing:
         favour and raised with a person, rather than quietly paying the higher
         claim.
         """
-        paid = consolidate_attendance([
-            record(True, 9, 0, at=EARLY),
-            record(True, 4, 30, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(True, 4, 30, at=LATE),
+            ]
+        )
         assert (paid["hours"], paid["minutes"]) == (4, 30)
 
     def test_the_lower_hours_win_regardless_of_who_submitted_last(self):
-        paid = consolidate_attendance([
-            record(True, 4, 30, at=EARLY),
-            record(True, 9, 0, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, 4, 30, at=EARLY),
+                record(True, 9, 0, at=LATE),
+            ]
+        )
         assert (paid["hours"], paid["minutes"]) == (4, 30)
 
     def test_minutes_break_the_tie_on_equal_hours(self):
-        paid = consolidate_attendance([
-            record(True, 8, 45, at=EARLY),
-            record(True, 8, 15, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, 8, 45, at=EARLY),
+                record(True, 8, 15, at=LATE),
+            ]
+        )
         assert (paid["hours"], paid["minutes"]) == (8, 15)
 
     def test_the_latest_submission_decides_presence(self):
         """Whoever closes last has seen more of the day -- someone sent home at noon."""
-        paid = consolidate_attendance([
-            record(True, 9, 0, at=EARLY),
-            record(False, reason="personal", at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(False, reason="personal", at=LATE),
+            ]
+        )
         assert paid["is_present"] is False
         assert paid["absence_reason"] == "personal"
         assert (paid["hours"], paid["minutes"]) == (0, 0)
@@ -108,19 +116,23 @@ class TestTwoForemenDisagreeing:
         the timesheet would show a full day present and pay nothing for it, with
         no error anywhere.
         """
-        paid = consolidate_attendance([
-            record(False, 0, 0, reason="sick", at=EARLY),
-            record(True, 9, 0, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(False, 0, 0, reason="sick", at=EARLY),
+                record(True, 9, 0, at=LATE),
+            ]
+        )
         assert paid["is_present"] is True
         assert (paid["hours"], paid["minutes"]) == (9, 0)
 
     def test_three_foremen_take_the_lowest_present_figure(self):
-        paid = consolidate_attendance([
-            record(True, 9, 0, at=EARLY),
-            record(False, reason="truancy", at=EARLY + timedelta(minutes=5)),
-            record(True, 6, 15, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(False, reason="truancy", at=EARLY + timedelta(minutes=5)),
+                record(True, 6, 15, at=LATE),
+            ]
+        )
         assert paid["is_present"] is True
         assert (paid["hours"], paid["minutes"]) == (6, 15)
 
@@ -130,42 +142,64 @@ class TestTwoForemenDisagreeing:
         which on this path takes down the whole 17:40 export for everybody, not
         just the one worker.
         """
-        paid = consolidate_attendance([
-            record(True, None, None, at=EARLY),
-            record(True, 8, 0, at=LATE),
-        ])
+        paid = consolidate_attendance(
+            [
+                record(True, None, None, at=EARLY),
+                record(True, 8, 0, at=LATE),
+            ]
+        )
         assert (paid["hours"], paid["minutes"]) == (0, 0)
 
 
 class TestConflictFlag:
     def test_two_identical_records_are_not_a_conflict(self):
         """Two foremen who both entered 8h00 agree; flagging that is noise."""
-        assert records_disagree([
-            record(True, 8, 0, at=EARLY),
-            record(True, 8, 0, at=LATE),
-        ]) is False
+        assert (
+            records_disagree(
+                [
+                    record(True, 8, 0, at=EARLY),
+                    record(True, 8, 0, at=LATE),
+                ]
+            )
+            is False
+        )
 
     def test_different_hours_are_a_conflict(self):
-        assert records_disagree([
-            record(True, 8, 0, at=EARLY),
-            record(True, 4, 0, at=LATE),
-        ]) is True
+        assert (
+            records_disagree(
+                [
+                    record(True, 8, 0, at=EARLY),
+                    record(True, 4, 0, at=LATE),
+                ]
+            )
+            is True
+        )
 
     def test_present_against_absent_is_a_conflict(self):
-        assert records_disagree([
-            record(True, 8, 0, at=EARLY),
-            record(False, reason="sick", at=LATE),
-        ]) is True
+        assert (
+            records_disagree(
+                [
+                    record(True, 8, 0, at=EARLY),
+                    record(False, reason="sick", at=LATE),
+                ]
+            )
+            is True
+        )
 
     def test_two_absences_for_different_reasons_are_a_conflict(self):
         """
         Sick leave is paid and unauthorised absence is not, so which one it was
         matters as much as whether they were there.
         """
-        assert records_disagree([
-            record(False, reason="sick", at=EARLY),
-            record(False, reason="truancy", at=LATE),
-        ]) is True
+        assert (
+            records_disagree(
+                [
+                    record(False, reason="sick", at=EARLY),
+                    record(False, reason="truancy", at=LATE),
+                ]
+            )
+            is True
+        )
 
     def test_a_single_record_cannot_conflict(self):
         assert records_disagree([record(True, 8, 0)]) is False
@@ -182,11 +216,11 @@ class TestBothExportsAgree:
     def test_neither_export_carries_its_own_copy_of_the_rule(self):
         import inspect
 
-        from services import admin_service, scheduler_service
+        from services import admin_service, export_job
 
-        for module in (admin_service, scheduler_service):
+        for module in (admin_service, export_job):
             source = inspect.getsource(module)
-            assert "key=lambda x: (x[\"hours\"]" not in source, (
+            assert 'key=lambda x: (x["hours"]' not in source, (
                 f"{module.__name__} has grown its own copy of the payroll rule "
                 "again -- it belongs in core.timesheet, used by both exports"
             )
@@ -199,9 +233,9 @@ class TestBothExportsAgree:
         End to end, through both code paths, on the same rows: one worker, two
         foremen, 9h against 4h30.
         """
+        from core.timeutils import today_kyiv
         from database.models import Attendance
         from services.admin_service import get_daily_shift_data
-        from core.timeutils import today_kyiv
 
         worker = await make_worker(role="worker", full_name="Спірний Працівник")
         first = await make_shift(await make_worker("sub_admin"), status="closed")
@@ -209,10 +243,16 @@ class TestBothExportsAgree:
         first.submitted_at = EARLY
         second.submitted_at = LATE
 
-        db.add_all([
-            Attendance(shift_id=first.id, worker_id=worker.id, is_present=True, hours=9, minutes=0),
-            Attendance(shift_id=second.id, worker_id=worker.id, is_present=True, hours=4, minutes=30),
-        ])
+        db.add_all(
+            [
+                Attendance(
+                    shift_id=first.id, worker_id=worker.id, is_present=True, hours=9, minutes=0
+                ),
+                Attendance(
+                    shift_id=second.id, worker_id=worker.id, is_present=True, hours=4, minutes=30
+                ),
+            ]
+        )
         await db.flush()
 
         attendance_rows, _logs = await get_daily_shift_data(db, today_kyiv())

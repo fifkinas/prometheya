@@ -1,0 +1,160 @@
+"""
+The 04:00 backup job's orchestration: how it fails matters more than how it works.
+
+The full dump→encrypt→decrypt→restore chain is proven by
+scripts/check_backup_restore.py against real postgres tools; these tests pin
+the decisions around that chain — refusing to run without the encryption key,
+raising (never quietly returning) when pg_dump or the upload fails, deleting
+the plaintext, and pruning old copies only after the new one is safely up.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from services import backup_job
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+
+class _Handle:
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def pipeline(db, monkeypatch):
+    """
+    Stub every external arm of the job — pg_dump, crypto, Drive, Telegram —
+    and record what the orchestrator did with them, in order.
+    """
+    state = {"calls": [], "notified": []}
+
+    async def fake_run(args, env):
+        state["calls"].append(("run", args[0]))
+        if args[0] == "pg_dump":
+            # A believable dump: bigger than the 1 KiB suspicion threshold.
+            Path(args[args.index("-f") + 1]).write_bytes(b"-- dump --\n" * 200)
+        return 0, "", ""
+
+    def fake_encrypt(src, dst, key):
+        state["calls"].append(("encrypt", src))
+        Path(dst).write_bytes(b"ciphertext")
+        return len(b"ciphertext")
+
+    def fake_upload(fileobj, name, folder):
+        state["calls"].append(("upload", name))
+        # The plaintext must already be gone when the bytes leave the process.
+        state["plaintext_gone_at_upload"] = not any(
+            p.name.endswith(".sql") for p in Path("/tmp").glob("prometheya_db_backup_*")
+        )
+        return "https://drive.example/backup"
+
+    def fake_prune(folder, keep_days, keep_minimum):
+        state["calls"].append(("prune", keep_days))
+        return 3
+
+    async def fake_verify(parsed, env, enc_path):
+        state["calls"].append(("verify", enc_path))
+        return "✅ Копію перевірено відновленням: 20 таблиць, 999 рядків."
+
+    async def capture(chat_ids, text, document=None):
+        state["notified"].append((set(chat_ids), text))
+
+    import core.backup_crypto as crypto
+    import services.gdrive_service as gdrive
+
+    monkeypatch.setattr(backup_job, "_run", fake_run)
+    monkeypatch.setattr(backup_job, "_verify_backup_restores", fake_verify)
+    monkeypatch.setattr(backup_job, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(backup_job, "notify_chats", capture)
+    monkeypatch.setattr(backup_job, "BACKUP_ENCRYPTION_KEY", "test-passphrase")
+    monkeypatch.setattr(crypto, "encrypt_file", fake_encrypt)
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", fake_upload)
+    monkeypatch.setattr(gdrive, "prune_old_backups", fake_prune)
+    return state
+
+
+async def test_no_encryption_key_refuses_before_dumping(pipeline, monkeypatch):
+    # Without the key the dump would ship the personnel file in the clear;
+    # the job must refuse before pg_dump even runs, and refuse loudly.
+    monkeypatch.setattr(backup_job, "BACKUP_ENCRYPTION_KEY", None)
+
+    with pytest.raises(RuntimeError, match="BACKUP_ENCRYPTION_KEY"):
+        await backup_job.auto_backup_database()
+
+    assert pipeline["calls"] == [], "nothing may run without the encryption key"
+
+
+async def test_pg_dump_failure_raises_instead_of_returning(pipeline, monkeypatch):
+    async def failing_run(args, env):
+        return 1, "", "connection refused"
+
+    monkeypatch.setattr(backup_job, "_run", failing_run)
+
+    # A quiet return here once made a failing backup indistinguishable from
+    # success; the raise is what lets job_guard reach the director.
+    with pytest.raises(RuntimeError, match="pg_dump"):
+        await backup_job.auto_backup_database()
+
+    assert all(step != "upload" for step, _ in pipeline["calls"])
+
+
+async def test_a_suspiciously_small_dump_is_treated_as_broken(pipeline, monkeypatch):
+    async def tiny_dump_run(args, env):
+        if args[0] == "pg_dump":
+            Path(args[args.index("-f") + 1]).write_bytes(b"almost nothing")
+        return 0, "", ""
+
+    monkeypatch.setattr(backup_job, "_run", tiny_dump_run)
+
+    with pytest.raises(RuntimeError, match="малий"):
+        await backup_job.auto_backup_database()
+
+    assert all(step != "upload" for step, _ in pipeline["calls"])
+
+
+async def test_upload_failure_raises_and_never_prunes(pipeline, monkeypatch):
+    import services.gdrive_service as gdrive
+
+    def no_link(fileobj, name, folder):
+        return None
+
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", no_link)
+
+    with pytest.raises(RuntimeError, match="Google"):
+        await backup_job.auto_backup_database()
+
+    # Pruning old copies with no new copy on Drive would eat the safety margin.
+    assert all(step != "prune" for step, _ in pipeline["calls"])
+
+
+async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, make_worker):
+    await make_worker(role="super_admin", tg_chat_id="777")
+
+    await backup_job.auto_backup_database()
+
+    steps = [step for step, _ in pipeline["calls"]]
+    assert steps == ["run", "encrypt", "upload", "verify", "prune"], (
+        "verify comes after upload (an unverified copy beats no copy), prune last"
+    )
+    assert pipeline["plaintext_gone_at_upload"], (
+        "the plaintext dump must be deleted before anything leaves the process"
+    )
+
+    assert len(pipeline["notified"]) == 1
+    chat_ids, text = pipeline["notified"][0]
+    assert chat_ids == {"777"}
+    assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
+    assert "Копію перевірено відновленням" in text, "the message must carry the restore proof"
+    assert "Прибрано застарілих копій: 3" in text
+
+    # Nothing of the backup may linger in /tmp after the job.
+    leftovers = list(Path("/tmp").glob("prometheya_db_backup_*"))
+    assert leftovers == []

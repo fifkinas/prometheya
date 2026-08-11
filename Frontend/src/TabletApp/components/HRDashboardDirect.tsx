@@ -4,6 +4,7 @@ import { useDirectorData } from '@/TabletApp/components/director/useDirectorData
 import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import { Button, FullScreenLoader } from '@/components/ui';
+import { todayLocalISO } from '@/lib/date';
 
 export default function HRDashboardDirect() {
     // 1. All the protection in one line: pass the roles allowed in here.
@@ -12,8 +13,12 @@ export default function HRDashboardDirect() {
     // 2. Take the new sign-out function from the store
     const { clearAuth } = useAuthStore();
 
-    const [attDate] = useState<string>(new Date().toISOString().split('T')[0]);
-    const { data: dashboardData, isLoading: isDataLoading, isError } = useDirectorData(workerCode, attDate);
+    const [attDate] = useState<string>(todayLocalISO());
+    const {
+        data: dashboardData,
+        isLoading: isDataLoading,
+        isError,
+    } = useDirectorData(workerCode, attDate);
 
     // While authorisation is being checked or data is loading, show the loader
     if (isAuthChecking || (isDataLoading && !dashboardData)) {
@@ -27,11 +32,17 @@ export default function HRDashboardDirect() {
                     HR-ПАНЕЛЬ
                 </h1>
                 <div className="flex flex-wrap gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => clearAuth()}>🚪 Вийти</Button>
+                    <Button variant="secondary" size="sm" onClick={() => clearAuth()}>
+                        🚪 Вийти
+                    </Button>
                 </div>
             </header>
 
-            {isError && <div className="text-danger text-center mb-5 font-bold">⚠️ Втрачено зв'язок із сервером.</div>}
+            {isError && (
+                <div className="text-danger text-center mb-5 font-bold">
+                    ⚠️ Втрачено зв'язок із сервером.
+                </div>
+            )}
 
             {dashboardData && <HRTab data={dashboardData} />}
         </div>

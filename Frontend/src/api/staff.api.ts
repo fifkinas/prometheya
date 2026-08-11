@@ -1,4 +1,7 @@
+import { z } from 'zod';
+
 import { api } from '@/api/client';
+import { validate } from '@/api/validate';
 
 /**
  * Staff registration and label printing straight from a management dashboard.
@@ -8,17 +11,29 @@ import { api } from '@/api/client';
  * window, and label printing needed the worker to be standing at the kiosk.
  */
 
-export interface Specialization {
-    value: string;
-    label: string;
-}
+export const SpecializationSchema = z.object({
+    value: z.string(),
+    label: z.string(),
+});
+export type Specialization = z.infer<typeof SpecializationSchema>;
 
-export interface CreatedWorker {
-    id: number;
-    unique_code: string;
-    full_name: string;
-    specialization: string | null;
-}
+const SpecializationsResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(SpecializationSchema),
+});
+
+export const CreatedWorkerSchema = z.object({
+    id: z.number(),
+    unique_code: z.string(),
+    full_name: z.string(),
+    specialization: z.string().nullable(),
+});
+export type CreatedWorker = z.infer<typeof CreatedWorkerSchema>;
+
+const CreateWorkerResponseSchema = z.object({
+    status: z.string(),
+    worker: CreatedWorkerSchema,
+});
 
 export interface WorkerCreatePayload {
     full_name: string;
@@ -31,28 +46,31 @@ export type PrintRole = 'welder' | 'solderer';
 
 export const staffApi = {
     getSpecializations: async (): Promise<Specialization[]> => {
-        const res = await api.get<{ status: string; data: Specialization[] }>(
-            '/api/v1/admin/specializations',
-        );
+        const data = await api.get<unknown>('/api/v1/admin/specializations');
+        const res = validate(SpecializationsResponseSchema, data, 'admin/specializations');
+        // On contract drift the raw payload passes through — `data` may then
+        // genuinely be missing, and the dropdown degrades to empty.
         return res.data || [];
     },
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
-        const res = await api.post<{ status: string; worker: CreatedWorker }>(
-            '/api/v1/admin/workers',
-            {
-                full_name: payload.full_name,
-                specialization: payload.specialization,
-                phone: payload.phone || null,
-                email: payload.email || null,
-            },
-        );
-        return res.worker;
+        const data = await api.post<unknown>('/api/v1/admin/workers', {
+            full_name: payload.full_name,
+            specialization: payload.specialization,
+            phone: payload.phone || null,
+            email: payload.email || null,
+        });
+        return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
     },
 
     // `targetWorkerCode: null` means "print for myself" — the backend falls
     // back to the code in the session cookie.
-    printWorkerLabels: (targetWorkerCode: string | null, role: PrintRole, amount: number, startFrom: number) =>
+    printWorkerLabels: (
+        targetWorkerCode: string | null,
+        role: PrintRole,
+        amount: number,
+        startFrom: number,
+    ) =>
         api.post<{ status: string; message: string }>('/api/v1/print/mobile', {
             role,
             amount,

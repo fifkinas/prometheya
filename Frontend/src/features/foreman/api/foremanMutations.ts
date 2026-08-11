@@ -4,20 +4,58 @@ import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
 
 export const useUpdateAttendanceMutation = () => {
+    const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ shiftId, workerId, isPresent, hours, minutes, absenceReason }: { shiftId: number, workerId: number, isPresent: boolean, hours: number | string, minutes: number, absenceReason?: string | null }) =>
-            foremanApi.updateAttendance(shiftId, workerId, isPresent, hours, minutes, absenceReason)
+        mutationFn: ({
+            shiftId,
+            workerId,
+            isPresent,
+            hours,
+            minutes,
+            absenceReason,
+        }: {
+            shiftId: number;
+            workerId: number;
+            isPresent: boolean;
+            hours: number | string;
+            minutes: number;
+            absenceReason?: string | null;
+        }) =>
+            foremanApi.updateAttendance(
+                shiftId,
+                workerId,
+                isPresent,
+                hours,
+                minutes,
+                absenceReason,
+            ),
+        // The dashboard applies this change optimistically before the server
+        // answers. On success that is exactly right (no refetch churn), but a
+        // rejection — a 409 after the supervisor closed the shift — used to
+        // leave the tablet showing marks the server never accepted, with no
+        // poll to ever correct it. Refetching restores the server's truth.
+        onError: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
     });
 };
 
 export const useAddWorkLogMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: ({ shiftId, workerId, orderId, taskType, amount, timePeriod }: { shiftId: number, workerId: number, orderId: number | null, taskType: TaskType, amount: number, timePeriod: string }) =>
-            foremanApi.addWorkLog(shiftId, workerId, orderId, taskType, amount, timePeriod),
+        mutationFn: (params: {
+            shiftId: number;
+            workerId: number;
+            orderId: number | null;
+            batteryName: string;
+            taskType: TaskType;
+            amount: number;
+            timePeriod: string;
+            isDefect?: boolean;
+        }) => foremanApi.addWorkLog(params),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
     });
 };
 
@@ -26,8 +64,8 @@ export const useDeleteWorkLogMutation = () => {
     return useMutation({
         mutationFn: (logId: number) => foremanApi.deleteWorkLog(logId),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
     });
 };
 
@@ -38,8 +76,8 @@ export const useSyncShiftMutation = () => {
         mutationFn: (payload: SyncShiftPayload) => foremanApi.syncShift(payload),
         onSuccess: () => {
             // On a successful close, refresh the shift status in the UI automatically
-            queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
-        }
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
     });
 };
 
@@ -50,7 +88,7 @@ export const useDeleteWorkerMutation = () => {
         mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId),
         onSuccess: () => {
             // Refresh the worker list automatically
-            queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-        }
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+        },
     });
 };

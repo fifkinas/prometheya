@@ -1,15 +1,16 @@
 # services/printer_service.py
 import asyncio
 import os
-import traceback
 import time
+from pathlib import Path
+
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Worker
 from core.crud import create_print_log
-from core.security import Permission, ROLE_PERMISSIONS
 from core.logger import logger
+from core.security import ROLE_PERMISSIONS, Permission
+from database.models import Worker
 
 print_queue = asyncio.Queue()
 
@@ -18,70 +19,84 @@ SERIAL_BATTERIES = "254607DA"
 PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
 PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
 
+
 # ... (get_printer_port_by_serial, generate_ezpl_command and generate_battery_ezpl_command are unchanged) ...
 def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
-    if default_mock == "MOCK": return "MOCK"
+    if default_mock == "MOCK":
+        return "MOCK"
     for i in range(10):
-        sys_path = f"/sys/class/usbmisc/lp{i}/device/serial"
+        sys_path = Path(f"/sys/class/usbmisc/lp{i}/device/serial")
         lp_path = f"/dev/usb/lp{i}"
-        if os.path.exists(sys_path) and os.path.exists(lp_path):
+        if sys_path.exists() and Path(lp_path).exists():
             try:
-                with open(sys_path, "r") as f:
-                    if f.read().strip() == target_serial: return lp_path
-            except Exception: continue
+                if sys_path.read_text().strip() == target_serial:
+                    return lp_path
+            except Exception:
+                continue
     return default_mock
 
-def generate_ezpl_command(unique_code: str, role: str, amount: int, start_from: int = 1) -> tuple[bytes, str]:
-    is_it_welder = (role == "welder")
-    short_name = 'Св' if is_it_welder else 'П'
+
+def generate_ezpl_command(
+    unique_code: str, role: str, amount: int, start_from: int = 1
+) -> tuple[bytes, str]:
+    is_it_welder = role == "welder"
+    short_name = "Св" if is_it_welder else "П"
     final_text = f"{short_name}_{unique_code}"
     specific_x = 7 if is_it_welder else 26
-    setup_commands = f"^G1\r\n^Q20,2,0\r\n^W30\r\n^H12\r\n^P1\r\n^S5\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
+    setup_commands = "^G1\r\n^Q20,2,0\r\n^W30\r\n^H12\r\n^P1\r\n^S5\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
     labels_commands = ""
     for i in range(start_from, amount + start_from):
         counter_text = str(i)
         counter_x = 230 - (len(counter_text) * 20)
         labels_commands += f"^L\r\nAG,{specific_x},33,1,1,0,0,{final_text}\r\nAD,{counter_x},111,1,1,0,0,{counter_text}\r\nE\r\n"
     labels_commands += "^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
-    return (setup_commands + labels_commands).encode('cp1251'), final_text
+    return (setup_commands + labels_commands).encode("cp1251"), final_text
+
 
 def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
     full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
-    if battery_type.lower() == "6s3p": weight_text = "Вага: 1,32 кг"
-    elif battery_type.lower() == "3s9p": weight_text = "Вага: 1,95 кг"
-    else: weight_text = "Вага: --- кг"
+    if battery_type.lower() == "6s3p":
+        weight_text = "Вага: 1,32 кг"
+    elif battery_type.lower() == "3s9p":
+        weight_text = "Вага: 1,95 кг"
+    else:
+        weight_text = "Вага: --- кг"
 
-    setup_str = "^G1\r\n^Q20,3,0\r\n^W65\r\n^H12\r\n^P1\r\n^S4\r\n^I8\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
-    command_bytes = bytearray(setup_str.encode('ascii'))
-    ua_bytes = "Дата виробництва: ".encode('cp1251')
-    weight_bytes = weight_text.encode('cp1251')
+    setup_str = (
+        "^G1\r\n^Q20,3,0\r\n^W65\r\n^H12\r\n^P1\r\n^S4\r\n^I8\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
+    )
+    command_bytes = bytearray(setup_str.encode("ascii"))
+    ua_bytes = "Дата виробництва: ".encode("cp1251")
+    weight_bytes = weight_text.encode("cp1251")
 
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
-        command_bytes.extend(f"AD,40,20,1,1,0,0,{full_text}\r\n".encode('ascii'))
+        command_bytes.extend(f"AD,40,20,1,1,0,0,{full_text}\r\n".encode("ascii"))
         command_bytes.extend(b"AD,40,60,1,1,0,0,")
         command_bytes.extend(weight_bytes)
         command_bytes.extend(b"\r\n")
         command_bytes.extend(b"AD,40,100,1,1,0,0,")
         command_bytes.extend(ua_bytes)
-        command_bytes.extend(date_str.encode('ascii'))
+        command_bytes.extend(date_str.encode("ascii"))
         command_bytes.extend(b"\r\nE\r\n")
     command_bytes.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
     return bytes(command_bytes)
+
 
 def send_to_hardware(device_path: str, data: bytes):
     if device_path == "MOCK":
         logger.info(f"[ПРИНТЕР] Відправлено {len(data)} байт. Емуляція...")
         time.sleep(1.5)
         return
-    if not os.path.exists(device_path):
+    if not Path(device_path).exists():
         raise FileNotFoundError(f"USB-принтер не знайдено: {device_path}")
-    with open(device_path, "wb") as f:
+    with Path(device_path).open("wb") as f:
         chunk_size = 512
         for i in range(0, len(data), chunk_size):
-            f.write(data[i:i + chunk_size])
+            f.write(data[i : i + chunk_size])
             f.flush()
             time.sleep(0.01)
+
 
 async def _notify(websocket, payload: dict) -> None:
     """
@@ -100,21 +115,32 @@ async def _notify(websocket, payload: dict) -> None:
         logger.debug(f"[ДРУК] Планшет не отримав '{payload.get('type')}': {e}")
 
 
-async def _attempt_print(ezpl_bytes: bytes, target_serial: str, target_mock: str, fallback_serial: str, fallback_mock: str, websocket, task_name: str):
+async def _attempt_print(
+    ezpl_bytes: bytes,
+    target_serial: str,
+    target_mock: str,
+    fallback_serial: str,
+    fallback_mock: str,
+    websocket,
+    task_name: str,
+):
     actual_port = get_printer_port_by_serial(target_serial, target_mock)
     try:
         await asyncio.to_thread(send_to_hardware, actual_port, ezpl_bytes)
         return "success"
-    except (FileNotFoundError, OSError) as e:
+    except (FileNotFoundError, OSError):
         logger.warning(f"[FAILOVER] Принтер {task_name} недоступний. Шукаємо резервний...")
         fallback_port = get_printer_port_by_serial(fallback_serial, fallback_mock)
         try:
             await asyncio.to_thread(send_to_hardware, fallback_port, ezpl_bytes)
-            await _notify(websocket, {"type": "print_warning", "message": "⚠️ Друкуємо на резервному!"})
+            await _notify(
+                websocket, {"type": "print_warning", "message": "⚠️ Друкуємо на резервному!"}
+            )
             return "failover_success"
         except (FileNotFoundError, OSError) as double_fault:
-            logger.critical(f"[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні!")
+            logger.critical("[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні!")
             raise double_fault
+
 
 # ==========================================
 # QUEUING JOBS (THE HTTP PATH)
@@ -155,15 +181,17 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
     if not new_log:
         raise HTTPException(status_code=500, detail="Не вдалося зберегти журнал друку")
 
-    await print_queue.put({
-        "job_type": "workers",
-        "worker_name": worker.full_name,
-        "unique_code": worker.unique_code,
-        "role": request.role,
-        "amount": request.amount,
-        "start_from": request.start_from,
-        "log_id": new_log.id,
-    })
+    await print_queue.put(
+        {
+            "job_type": "workers",
+            "worker_name": worker.full_name,
+            "unique_code": worker.unique_code,
+            "role": request.role,
+            "amount": request.amount,
+            "start_from": request.start_from,
+            "log_id": new_log.id,
+        }
+    )
 
     logger.info(
         f"[ДРУК] {current_user.full_name} поставив у чергу {request.amount} етикеток "
@@ -174,37 +202,68 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
 
 async def submit_battery_print_job(request) -> None:
     """Queues label printing for batteries (a separate printer)."""
-    await print_queue.put({
-        "job_type": "batteries",
-        "battery_type": request.battery_type,
-        "date_str": request.date_str,
-        "amount": request.amount,
-    })
+    await print_queue.put(
+        {
+            "job_type": "batteries",
+            "battery_type": request.battery_type,
+            "date_str": request.date_str,
+            "amount": request.amount,
+        }
+    )
     logger.info(f"[ДРУК] Черга батарей {request.battery_type} — {request.amount} шт.")
 
 
 # 🔥 FULLY ASYNCHRONOUS WORKER
 async def print_worker():
-    logger.info(f"[СИСТЕМА] Воркер друку запущено.")
+    logger.info("[СИСТЕМА] Воркер друку запущено.")
     while True:
         job = await print_queue.get()
         job_type = job.get("job_type", "workers")
         websocket = job.get("websocket")
 
         try:
-            await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
+            await _notify(
+                websocket, {"type": "print_processing", "message": "Відправка на принтер..."}
+            )
 
             if job_type == "batteries":
-                ezpl_bytes = generate_battery_ezpl_command(job.get("battery_type"), job.get("date_str"), job.get("amount"))
-                status = await _attempt_print(ezpl_bytes, SERIAL_BATTERIES, PRINTER_BATTERIES, SERIAL_PEOPLE, PRINTER_DEVICE, websocket, "БАТАРЕЇ")
+                ezpl_bytes = generate_battery_ezpl_command(
+                    job.get("battery_type"), job.get("date_str"), job.get("amount")
+                )
+                status = await _attempt_print(
+                    ezpl_bytes,
+                    SERIAL_BATTERIES,
+                    PRINTER_BATTERIES,
+                    SERIAL_PEOPLE,
+                    PRINTER_DEVICE,
+                    websocket,
+                    "БАТАРЕЇ",
+                )
                 if status == "success":
-                    await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
+                    await _notify(
+                        websocket, {"type": "print_success", "message": "Готово: Батареї"}
+                    )
             else:
-                ezpl_bytes, final_text = generate_ezpl_command(job.get("unique_code"), job.get("role"), job.get("amount"), job.get("start_from", 1))
-                status = await _attempt_print(ezpl_bytes, SERIAL_PEOPLE, PRINTER_DEVICE, SERIAL_BATTERIES, PRINTER_BATTERIES, websocket, "ЛЮДИ")
+                ezpl_bytes, final_text = generate_ezpl_command(
+                    job.get("unique_code"),
+                    job.get("role"),
+                    job.get("amount"),
+                    job.get("start_from", 1),
+                )
+                status = await _attempt_print(
+                    ezpl_bytes,
+                    SERIAL_PEOPLE,
+                    PRINTER_DEVICE,
+                    SERIAL_BATTERIES,
+                    PRINTER_BATTERIES,
+                    websocket,
+                    "ЛЮДИ",
+                )
 
                 if status == "success":
-                    await _notify(websocket, {"type": "print_success", "message": f"Готово: {final_text}"})
+                    await _notify(
+                        websocket, {"type": "print_success", "message": f"Готово: {final_text}"}
+                    )
 
         except asyncio.CancelledError:
             # A server shutdown is not a printing error. Re-raise it, or the worker never
@@ -216,6 +275,8 @@ async def print_worker():
             # carrying the same numbers. The failure is surfaced to a person, who
             # decides whether to print again.
             logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({job_type}): {e}", exc_info=True)
-            await _notify(websocket, {"type": "print_error", "message": "Системна помилка принтера."})
+            await _notify(
+                websocket, {"type": "print_error", "message": "Системна помилка принтера."}
+            )
         finally:
             print_queue.task_done()

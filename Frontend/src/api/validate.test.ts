@@ -13,7 +13,7 @@ const Worker = z.object({
 });
 
 beforeEach(() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 describe('validate', () => {
@@ -41,7 +41,7 @@ describe('validate', () => {
     it('logs the field path, not just that something is wrong', () => {
         validate(Worker, { id: 'нi', full_name: 'Іван' }, 'worker');
 
-        const [, issues] = vi.mocked(console.error).mock.calls[0];
+        const [, issues] = vi.mocked(console.warn).mock.calls[0]!;
         expect(String(issues)).toContain('id');
     });
 
@@ -54,7 +54,10 @@ describe('validate', () => {
 
 describe('validateList', () => {
     it('returns the items when the array is valid', () => {
-        const rows = [{ id: 1, full_name: 'А' }, { id: 2, full_name: 'Б' }];
+        const rows = [
+            { id: 1, full_name: 'А' },
+            { id: 2, full_name: 'Б' },
+        ];
         expect(validateList(Worker, rows, 'workers')).toEqual(rows);
     });
 
@@ -65,7 +68,10 @@ describe('validateList', () => {
     });
 
     it('does not drop rows where only some fields are malformed', () => {
-        const rows = [{ id: 1, full_name: 'А' }, { id: 'два', full_name: 'Б' }];
+        const rows = [
+            { id: 1, full_name: 'А' },
+            { id: 'два', full_name: 'Б' },
+        ];
         expect(validateList(Worker, rows, 'workers')).toHaveLength(2);
     });
 

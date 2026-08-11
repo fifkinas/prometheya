@@ -34,7 +34,7 @@ export default function ForemanDashboardDirect() {
         if (isError) {
             handledRef.current = true;
             toast.error("Помилка зв'язку з сервером", 6000);
-            navigate('/');
+            void navigate('/');
             return;
         }
 
@@ -50,7 +50,8 @@ export default function ForemanDashboardDirect() {
             if (data.detail?.includes('Telegram')) {
                 const openBot = await confirm({
                     title: "Прив'яжіть Telegram",
-                    message: 'Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив\'язку.',
+                    message:
+                        "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
                     confirmLabel: 'Відкрити бота',
                 });
                 if (openBot) {
@@ -62,20 +63,17 @@ export default function ForemanDashboardDirect() {
                 // rather than a generic "no access".
                 toast.error(data.detail || 'Недостатньо прав', 6000);
             }
-            navigate('/');
+            void navigate('/');
         };
 
         void reject();
     }, [data, isLoading, isError, confirm, toast, navigate]);
 
-    if (isLoading || data?.status !== 'success') {
+    // A success answer always carries worker_id; the extra check narrows the
+    // honest optional type instead of asserting it away.
+    if (isLoading || data?.status !== 'success' || !data.worker_id) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 
-    return (
-        <ForemanDashboard
-            foremanCode={data.worker_id}
-            onLogout={() => navigate(-1)}
-        />
-    );
+    return <ForemanDashboard foremanCode={data.worker_id} onLogout={() => navigate(-1)} />;
 }

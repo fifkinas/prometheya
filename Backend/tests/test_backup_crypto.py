@@ -40,8 +40,8 @@ def split_chunks(blob: bytes) -> tuple[bytes, list[bytes]]:
     header, body = blob[:HEADER_LEN], blob[HEADER_LEN:]
     chunks, i = [], 0
     while i < len(body):
-        (n,) = struct.unpack(">I", body[i:i + 4])
-        chunks.append(body[i:i + 4 + n])
+        (n,) = struct.unpack(">I", body[i : i + 4])
+        chunks.append(body[i : i + 4 + n])
         i += 4 + n
     return header, chunks
 
@@ -62,7 +62,7 @@ def test_round_trip(payload):
 
 def test_output_does_not_contain_the_plaintext():
     # The whole point. A dump full of full names must not be greppable on Drive.
-    secret = "Іваненко Іван Іванович;+380971234567;hourly_rate=95.50".encode("utf-8")
+    secret = "Іваненко Іван Іванович;+380971234567;hourly_rate=95.50".encode()
     assert secret not in seal(secret)
 
 
@@ -73,7 +73,7 @@ def test_header_is_self_describing():
 
 def test_wrong_passphrase_is_rejected():
     blob = seal(b"payroll")
-    with pytest.raises(BackupCryptoError, match="passphrase|authentication"):
+    with pytest.raises(BackupCryptoError, match=r"passphrase|authentication"):
         open_(blob, OTHER_KEY)
 
 

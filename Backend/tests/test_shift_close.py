@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Closing a shift, and re-sending the same close.
 
@@ -7,10 +6,10 @@ it is also the endpoint the tablet's offline queue replays. Both facts matter:
 the payload it sends carries attendance and an *empty* `work_logs` list, and it
 can arrive more than once for the same shift.
 """
+
 from decimal import Decimal
 
 import pytest
-
 from sqlalchemy import select
 
 from database.models import Attendance, Material, MaterialTransaction, Shift, WorkLog
@@ -68,8 +67,8 @@ async def test_closing_a_shift_keeps_the_output_recorded_during_it(
     assert response.status_code == 200, response.text
 
     surviving = (
-        await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    ).scalars().all()
+        (await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))).scalars().all()
+    )
     assert len(surviving) == 1, "closing the shift deleted the output recorded during it"
     assert surviving[0].amount == 40
 
@@ -129,8 +128,8 @@ async def test_a_payload_carrying_output_replaces_the_shifts_output(
     assert second.status_code == 200, second.text
 
     surviving = (
-        await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
-    ).scalars().all()
+        (await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))).scalars().all()
+    )
     assert len(surviving) == 1, "the replay duplicated the shift's output"
     assert surviving[0].amount == 40
 
@@ -158,9 +157,7 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     db.add(material)
     await db.flush()
     db.add(
-        BatterySpec(
-            battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2")
-        )
+        BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
     )
     await db.flush()
 
@@ -188,12 +185,14 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     )
 
     spends = (
-        await db.execute(
-            select(MaterialTransaction).where(
-                MaterialTransaction.material_id == material.id
+        (
+            await db.execute(
+                select(MaterialTransaction).where(MaterialTransaction.material_id == material.id)
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert sum(t.amount for t in spends) == Decimal("-20")
 
 
@@ -222,31 +221,50 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
     material = Material(name=f"Свинець дефіцит {shift.id}", unit="кг", current_stock=Decimal("5"))
     db.add(material)
     await db.flush()
-    db.add(BatterySpec(
-        battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2")
-    ))
+    db.add(
+        BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
+    )
     await db.flush()
 
-    response = await _close_via_sync(client, auth_cookie(foreman), shift, worker, work_logs=[{
-        "worker_id": worker.id, "battery_name": "6СТ-190",
-        "task_type": "Збірка", "amount": 10, "time_period": "MORNING",
-    }])
+    response = await _close_via_sync(
+        client,
+        auth_cookie(foreman),
+        shift,
+        worker,
+        work_logs=[
+            {
+                "worker_id": worker.id,
+                "battery_name": "6СТ-190",
+                "task_type": "Збірка",
+                "amount": 10,
+                "time_period": "MORNING",
+            }
+        ],
+    )
     assert response.status_code == 200, response.text
 
     await db.refresh(shift)
     assert shift.status == "closed", "the shift did not close"
 
-    attendance = (await db.execute(
-        select(Attendance).where(Attendance.shift_id == shift.id)
-    )).scalars().all()
+    attendance = (
+        (await db.execute(select(Attendance).where(Attendance.shift_id == shift.id)))
+        .scalars()
+        .all()
+    )
     assert len(attendance) == 1 and attendance[0].hours == 8, "the timesheet was lost"
 
     await db.refresh(material)
     assert material.current_stock == Decimal("5"), "stock moved when it could not cover the output"
 
-    spends = (await db.execute(
-        select(MaterialTransaction).where(MaterialTransaction.material_id == material.id)
-    )).scalars().all()
+    spends = (
+        (
+            await db.execute(
+                select(MaterialTransaction).where(MaterialTransaction.material_id == material.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     assert spends == [], "a write-off was recorded that never happened"
 
 
@@ -270,10 +288,12 @@ async def test_a_foreman_cannot_close_another_foremans_shift(
     assert their_shift.status == "draft", "someone else's shift was closed"
 
     my_shifts = (
-        await db.execute(
-            select(Shift).where(
-                Shift.foreman_id == mine.id, Shift.date == their_shift.date
+        (
+            await db.execute(
+                select(Shift).where(Shift.foreman_id == mine.id, Shift.date == their_shift.date)
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert len(my_shifts) == 1 and my_shifts[0].status == "closed"

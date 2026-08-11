@@ -73,7 +73,7 @@ def _major(text: str) -> str:
 
 async def main() -> int:
     from core.backup_crypto import encrypt_file
-    from services import scheduler_service as sched
+    from services import backup_job as sched
 
     db_url = os.getenv("DATABASE_URL")
     if not db_url:
@@ -136,7 +136,7 @@ async def main() -> int:
         try:
             note = await sched._verify_backup_restores(parsed, env, enc_path)
             check(True, f"the encrypted backup restores into an empty database — {note}")
-        except Exception as exc:  # noqa: BLE001 -- the message is the finding
+        except Exception as exc:
             check(False, f"the encrypted backup restores into an empty database: {exc}")
 
         print("\n the check itself can fail")

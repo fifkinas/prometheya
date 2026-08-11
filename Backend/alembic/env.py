@@ -1,19 +1,19 @@
-import sys
 import os
+import sys
 from logging.config import fileConfig
+from pathlib import Path
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool
+
 from alembic import context
 
 # 1. Bulletproof path to the project root
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from database.config import Base
+sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 # Import the MODULE as a whole rather than individual models. This used to list
 # 6 models out of 11, so --autogenerate could not see the rest and tried to DROP them.
-import database.models  # noqa: F401  (needed so the tables register themselves in Base.metadata)
+import database.models
+from database.config import Base
 
 config = context.config
 
@@ -28,6 +28,7 @@ if config.config_file_name is not None:
 # 4. Metadata for autogeneration
 target_metadata = Base.metadata
 
+
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
@@ -39,6 +40,7 @@ def run_migrations_offline() -> None:
     with context.begin_transaction():
         context.run_migrations()
 
+
 def run_migrations_online() -> None:
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
@@ -46,11 +48,10 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
+
 
 if context.is_offline_mode():
     run_migrations_offline()

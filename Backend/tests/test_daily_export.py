@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 The project's central regression test: the "Виробіток" sheet in the daily report.
 
@@ -10,6 +9,7 @@ out of the report. There was no error -- there was an empty sheet.
 Which is why this test checks not "the function did not crash" but "the rows
 are there and the totals add up".
 """
+
 import pytest
 
 from database.models import Attendance, WorkLog
@@ -26,15 +26,38 @@ async def closed_shift_with_output(db, make_worker, make_shift):
     shift = await make_shift(foreman, status="closed")
 
     db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
-    db.add_all([
-        # Both rows have NO order_id -- exactly as the foreman panel creates them.
-        WorkLog(shift_id=shift.id, worker_id=worker.id, battery_name="PRO-6S3P",
-                task_type="Пайка", amount=7, time_period="MORNING", is_defect=False),
-        WorkLog(shift_id=shift.id, worker_id=worker.id, battery_name="PRO-6S3P",
-                task_type="Пайка", amount=3, time_period="EVENING", is_defect=False),
-        WorkLog(shift_id=shift.id, worker_id=worker.id, battery_name="PRO-13S4P",
-                task_type="Зварювання", amount=4, time_period="MORNING", is_defect=False),
-    ])
+    db.add_all(
+        [
+            # Both rows have NO order_id -- exactly as the foreman panel creates them.
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="PRO-6S3P",
+                task_type="Пайка",
+                amount=7,
+                time_period="MORNING",
+                is_defect=False,
+            ),
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="PRO-6S3P",
+                task_type="Пайка",
+                amount=3,
+                time_period="EVENING",
+                is_defect=False,
+            ),
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="PRO-13S4P",
+                task_type="Зварювання",
+                amount=4,
+                time_period="MORNING",
+                is_defect=False,
+            ),
+        ]
+    )
     await db.flush()
     return shift, worker
 
@@ -86,9 +109,7 @@ async def test_attendance_sheet_matches_the_shift(db, closed_shift_with_output):
     assert "9 год" in row["Відпрацьовані години"]
 
 
-async def test_output_of_a_deleted_worker_still_reaches_the_report(
-    db, make_worker, make_shift
-):
+async def test_output_of_a_deleted_worker_still_reaches_the_report(db, make_worker, make_shift):
     """
     A worker leaves and is deleted, but their output for the shift remains and must
     reach the report: they were paid for it. An inner join with Worker removed
@@ -98,8 +119,17 @@ async def test_output_of_a_deleted_worker_still_reaches_the_report(
     shift = await make_shift(foreman, status="closed")
 
     # worker_id = NULL -- precisely the state ondelete="SET NULL" leaves behind.
-    db.add(WorkLog(shift_id=shift.id, worker_id=None, battery_name="PRO-ГОСТ",
-                   task_type="Пайка", amount=6, time_period="MORNING", is_defect=False))
+    db.add(
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=None,
+            battery_name="PRO-ГОСТ",
+            task_type="Пайка",
+            amount=6,
+            time_period="MORNING",
+            is_defect=False,
+        )
+    )
     await db.flush()
 
     _attendance, logs = await get_daily_shift_data(db, shift.date)

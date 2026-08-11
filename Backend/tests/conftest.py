@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Shared fixtures.
 
@@ -13,6 +12,7 @@ The application is free to call `db.commit()` inside a request -- thanks to
 join_transaction_mode="create_savepoint" that releases a SAVEPOINT rather than
 committing the outer transaction.
 """
+
 import os
 import uuid
 from datetime import timedelta
@@ -28,11 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
-from database.config import engine, get_db  # noqa: E402
-from database.models import Worker  # noqa: E402
-from core.security import create_access_token  # noqa: E402
-from core.timeutils import today_kyiv  # noqa: E402
-from main import app  # noqa: E402
+from core.security import create_access_token
+from core.timeutils import today_kyiv
+from database.config import engine, get_db
+from database.models import Worker
+from main import app
 
 
 @pytest.fixture(autouse=True)
@@ -98,6 +98,7 @@ async def client(db: AsyncSession) -> AsyncClient:
     ASGITransport deliberately does not run the lifespan: otherwise every test
     would start the nightly job scheduler and the print queue worker.
     """
+
     async def override_get_db():
         yield db
 
@@ -116,6 +117,7 @@ async def client(db: AsyncSession) -> AsyncClient:
 # Factories
 # --------------------------------------------------------------------------
 
+
 @pytest_asyncio.fixture
 def make_worker(db: AsyncSession):
     """
@@ -125,6 +127,7 @@ def make_worker(db: AsyncSession):
     403 for a manager with no Telegram link (the second factor), so without this
     field every management test would fail on a 403 instead of testing anything.
     """
+
     async def _make(role: str = "worker", **kwargs) -> Worker:
         suffix = uuid.uuid4().hex[:8]
         management = role in ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
@@ -152,11 +155,13 @@ def auth_cookie():
     deprecated in httpx, and they cannot be kept on the client either, because one
     test acts as several different people.
     """
+
     def _headers(worker: Worker) -> dict:
         token = create_access_token(
             {"sub": worker.unique_code}, expires_delta=timedelta(minutes=30)
         )
         return {"Cookie": f"worker_code={token}"}
+
     return _headers
 
 

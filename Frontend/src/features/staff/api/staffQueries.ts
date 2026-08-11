@@ -13,7 +13,7 @@ import { staffKeys } from '@/api/queryKeys';
  * `foremen_list` query key — two definitions racing to fill one cache entry.
  */
 
-export const useStaffQuery = (enabled: boolean = true) =>
+export const useStaffQuery = (enabled = true) =>
     useQuery<StaffMember[]>({
         queryKey: staffKeys.roster(),
         queryFn: () => adminApi.getStaff(),
@@ -28,7 +28,7 @@ export const useStaffQuery = (enabled: boolean = true) =>
  * own: `select` runs on the shared roster, so opening the warehouse next to
  * the director's panel costs one request, not two.
  */
-export const useForemenQuery = (enabled: boolean = true) =>
+export const useForemenQuery = (enabled = true) =>
     useQuery<StaffMember[], Error, StaffMember[]>({
         queryKey: staffKeys.roster(),
         queryFn: () => adminApi.getStaff(),

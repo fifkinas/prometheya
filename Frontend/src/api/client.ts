@@ -1,7 +1,12 @@
+import { log } from '@/lib/log';
+
 // 🔥 STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
-export type FetchOptions = RequestInit & {
+// `headers` is narrowed to a plain record: HeadersInit also admits arrays,
+// and spreading an array into an object yields numeric indices, not headers.
+export type FetchOptions = Omit<RequestInit, 'headers'> & {
+    headers?: Record<string, string>;
     params?: Record<string, string | number | boolean>;
 };
 
@@ -16,15 +21,16 @@ export class ApiError extends Error {
         const detail = body.detail;
 
         // If detail is an array (a Pydantic validation error), take the first message
-        const firstIssue = Array.isArray(detail) && detail.length > 0
-            ? (detail[0] as { msg?: string })?.msg
-            : undefined;
+        const firstIssue =
+            Array.isArray(detail) && detail.length > 0
+                ? (detail[0] as { msg?: string })?.msg
+                : undefined;
 
         const errorMessage =
-            firstIssue
-            ?? (typeof detail === 'string' ? detail : undefined)
-            ?? (typeof body.message === 'string' ? body.message : undefined)
-            ?? `API Error: ${status}`;
+            firstIssue ??
+            (typeof detail === 'string' ? detail : undefined) ??
+            (typeof body.message === 'string' ? body.message : undefined) ??
+            `API Error: ${status}`;
 
         super(errorMessage);
         this.name = 'ApiError';
@@ -64,7 +70,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
             return {} as T;
         }
 
-        const data = await response.json().catch(() => ({}));
+        const data: unknown = await response.json().catch(() => ({}));
 
         if (!response.ok) {
             throw new ApiError(response.status, data);
@@ -74,7 +80,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     } catch (error) {
         if (error instanceof ApiError) throw error;
 
-        console.error('[Network Error]:', error);
+        log.warn('[network] request failed:', error);
         throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
     }
 }
@@ -92,7 +98,11 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
  * Errors surface as the same `ApiError` as every other route, so a caller can
  * show `error.message` without caring which shape the answer had.
  */
-async function downloadFile(endpoint: string, filename: string, options: FetchOptions = {}): Promise<void> {
+async function downloadFile(
+    endpoint: string,
+    filename: string,
+    options: FetchOptions = {},
+): Promise<void> {
     const { params, headers, ...customOptions } = options;
 
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -106,16 +116,20 @@ async function downloadFile(endpoint: string, filename: string, options: FetchOp
 
     let response: Response;
     try {
-        response = await fetch(url, { credentials: 'include', headers, ...customOptions });
+        response = await fetch(url, {
+            credentials: 'include',
+            ...(headers ? { headers } : {}),
+            ...customOptions,
+        });
     } catch (error) {
-        console.error('[Network Error]:', error);
+        log.warn('[network] download failed:', error);
         throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
     }
 
     if (!response.ok) {
         // A failed download still answers in JSON — that is where FastAPI puts
         // the Ukrainian `detail` explaining why there is no report.
-        const data = await response.json().catch(() => ({}));
+        const data: unknown = await response.json().catch(() => ({}));
         throw new ApiError(response.status, data);
     }
 
@@ -141,10 +155,18 @@ export const api = {
         fetchClient<T>(url, { ...options, method: 'GET' }),
 
     post: <T>(url: string, body?: unknown, options?: FetchOptions) =>
-        fetchClient<T>(url, { ...options, method: 'POST', body: body ? JSON.stringify(body) : undefined }),
+        fetchClient<T>(url, {
+            ...options,
+            method: 'POST',
+            ...(body ? { body: JSON.stringify(body) } : {}),
+        }),
 
     put: <T>(url: string, body?: unknown, options?: FetchOptions) =>
-        fetchClient<T>(url, { ...options, method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
+        fetchClient<T>(url, {
+            ...options,
+            method: 'PUT',
+            ...(body ? { body: JSON.stringify(body) } : {}),
+        }),
 
     delete: <T>(url: string, options?: FetchOptions) =>
         fetchClient<T>(url, { ...options, method: 'DELETE' }),

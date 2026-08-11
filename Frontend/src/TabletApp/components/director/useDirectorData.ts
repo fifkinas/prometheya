@@ -53,15 +53,16 @@ export const useDirectorData = (workerCode: string | null, attDate: string) => {
 
             // Each request falls back to an empty result on its own, so one
             // dead panel cannot blank the other six.
-            const [shifts, analytics, attendance, workers, phases, materials, specs] = await Promise.all([
-                directorApi.getLiveShifts().catch(() => [] as ShiftLiveStatus[]),
-                directorApi.getAnalytics().catch(() => null),
-                directorApi.getLiveAttendance(attDate).catch(() => [] as LiveAttendanceRow[]),
-                adminApi.getStaff().catch(() => [] as StaffMember[]),
-                directorApi.getPhasesAnalytics().catch(() => [] as PhasePoint[]),
-                directorApi.getMaterials().catch(() => [] as Material[]),
-                directorApi.getSpecs().catch(() => [] as BatterySpec[]),
-            ]);
+            const [shifts, analytics, attendance, workers, phases, materials, specs] =
+                await Promise.all([
+                    directorApi.getLiveShifts().catch(() => [] as ShiftLiveStatus[]),
+                    directorApi.getAnalytics().catch(() => null),
+                    directorApi.getLiveAttendance(attDate).catch(() => [] as LiveAttendanceRow[]),
+                    adminApi.getStaff().catch(() => [] as StaffMember[]),
+                    directorApi.getPhasesAnalytics().catch(() => [] as PhasePoint[]),
+                    directorApi.getMaterials().catch(() => [] as Material[]),
+                    directorApi.getSpecs().catch(() => [] as BatterySpec[]),
+                ]);
 
             return {
                 liveShifts: shifts,

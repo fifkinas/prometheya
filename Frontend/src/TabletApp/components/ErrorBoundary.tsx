@@ -2,6 +2,8 @@ import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import * as Sentry from '@sentry/react';
 
+import { log } from '@/lib/log';
+
 interface Props {
     children: ReactNode;
 }
@@ -31,7 +33,7 @@ interface State {
  * is the useful half.
  */
 export class ErrorBoundary extends Component<Props, State> {
-    public state: State = {
+    public override state: State = {
         hasError: false,
         eventId: null,
     };
@@ -40,8 +42,8 @@ export class ErrorBoundary extends Component<Props, State> {
         return { hasError: true };
     }
 
-    public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-        console.error('Uncaught error:', error, errorInfo);
+    public override componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+        log.warn('Uncaught error:', error, errorInfo);
 
         // Sentry is a no-op without VITE_SENTRY_DSN (see main.tsx), and
         // captureException still returns an id in that case. It is only ever
@@ -53,7 +55,7 @@ export class ErrorBoundary extends Component<Props, State> {
         this.setState({ eventId });
     }
 
-    public render() {
+    public override render() {
         if (this.state.hasError) {
             return (
                 <div
@@ -61,8 +63,12 @@ export class ErrorBoundary extends Component<Props, State> {
                     className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink"
                 >
                     <div className="max-w-md rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
-                        <div className="mb-4 text-6xl" aria-hidden="true">🔥</div>
-                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">Системний збій</h1>
+                        <div className="mb-4 text-6xl" aria-hidden="true">
+                            🔥
+                        </div>
+                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">
+                            Системний збій
+                        </h1>
                         <p className="mb-6 text-ink-muted">
                             Щось пішло не так. Натисніть кнопку, щоб продовжити роботу.
                         </p>

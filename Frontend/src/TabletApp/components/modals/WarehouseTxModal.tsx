@@ -20,9 +20,20 @@ interface WarehouseTxModalProps {
 }
 
 export default function WarehouseTxModal({
-                                             isOpen, material, txType, amount, setAmount, comment, setComment,
-                                             targetForemanId, setTargetForemanId, foremenList, isSubmitting, onClose, onSubmit
-                                         }: WarehouseTxModalProps) {
+    isOpen,
+    material,
+    txType,
+    amount,
+    setAmount,
+    comment,
+    setComment,
+    targetForemanId,
+    setTargetForemanId,
+    foremenList,
+    isSubmitting,
+    onClose,
+    onSubmit,
+}: WarehouseTxModalProps) {
     if (!material) return null;
 
     const isIncoming = txType === 'IN';

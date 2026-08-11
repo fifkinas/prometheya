@@ -1,26 +1,27 @@
-import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { registerSW } from 'virtual:pwa-register'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import * as Sentry from '@sentry/react'
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import * as Sentry from '@sentry/react';
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
-import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui'
-import { useAppUpdate } from '@/hooks/useAppUpdate'
-import { applyThemeEarly } from '@/theme/useTheme'
+import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui';
+import { useAppUpdate } from '@/hooks/useAppUpdate';
+import { applyThemeEarly } from '@/theme/useTheme';
+import { log } from '@/lib/log';
 
-import '@/index.css'
-import App from '@/App/App.tsx'
+import '@/index.css';
+import App from '@/App/App.tsx';
 
 // The theme is applied before the first paint, otherwise every load
 // flashes a dark screen before the light one.
-applyThemeEarly()
+applyThemeEarly();
 
 // The @sentry/react package and the sourcemap upload plugin were wired up long
 // ago, but Sentry.init() was never called anywhere -- so the build dutifully
 // uploaded the maps while not a single error ever arrived from the shop.
 // Enabled only when VITE_SENTRY_DSN is present: without it we do nothing
 // and send no request outward at all.
-const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN
+const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN;
 
 if (SENTRY_DSN) {
     Sentry.init({
@@ -32,11 +33,11 @@ if (SENTRY_DSN) {
         sendDefaultPii: false,
         beforeSend(event) {
             // The session cookie must not leave the plant, not even in an error report.
-            if (event.request?.cookies) delete event.request.cookies
-            if (event.request?.headers) delete event.request.headers.cookie
-            return event
+            if (event.request?.cookies) delete event.request.cookies;
+            if (event.request?.headers) delete event.request.headers.cookie;
+            return event;
         },
-    })
+    });
 }
 
 // Create the client with sensible caching
@@ -47,23 +48,25 @@ const queryClient = new QueryClient({
             staleTime: 1000 * 30, // Data is treated as fresh for 30 seconds
         },
     },
-})
+});
 
 const updateSW = registerSW({
     onNeedRefresh() {
         // This used to be a native confirm() -- a browser dialog that blocks the page
         // and can surface in the middle of a print job on the tablet.
         // It is now an ordinary in-app panel (see UpdateBanner).
-        useAppUpdate.getState().announce(() => updateSW(true))
+        useAppUpdate.getState().announce(() => {
+            void updateSW(true);
+        });
     },
     onOfflineReady() {
-        console.log('Система готова до роботи в ОФЛАЙН-режимі!')
+        log.info('[pwa] offline mode ready');
     },
-})
+});
 
-const rootElement = document.getElementById('root')
+const rootElement = document.getElementById('root');
 
-if(rootElement) {
+if (rootElement) {
     createRoot(rootElement).render(
         <StrictMode>
             <ErrorBoundary>
@@ -77,5 +80,5 @@ if(rootElement) {
                 </QueryClientProvider>
             </ErrorBoundary>
         </StrictMode>,
-    )
+    );
 }

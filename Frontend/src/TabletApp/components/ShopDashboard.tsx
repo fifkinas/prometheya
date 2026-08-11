@@ -37,7 +37,11 @@ const STATUS_LABELS = Object.values(STATUS).map((s) => s.label);
  * for measurement and still leaves the text out of the accessibility tree. It
  * also means adding a fourth status cannot reintroduce the shift.
  */
-function ReservedLabel({ options, active, className }: {
+function ReservedLabel({
+    options,
+    active,
+    className,
+}: {
     options: readonly string[];
     active: string;
     className?: string;
@@ -78,7 +82,11 @@ function ShopClock() {
 
     return (
         <span className="text-7xl font-black text-accent-text tracking-tighter tabular-nums">
-            {now.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            {now.toLocaleTimeString('uk-UA', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            })}
         </span>
     );
 }
@@ -169,8 +177,8 @@ export default function ShopDashboard() {
     const status = shiftsPending
         ? STATUS.loading
         : activeShifts.length > 0
-            ? STATUS.active
-            : STATUS.closed;
+          ? STATUS.active
+          : STATUS.closed;
 
     return (
         // h-screen with min-h-0 on the flex children, not min-h-screen.
@@ -180,7 +188,6 @@ export default function ShopDashboard() {
         // content -- the page scrolled and the "Кінець зміни через" panel sat
         // permanently half off the bottom of a screen nobody can scroll.
         <div className="flex h-screen flex-col overflow-hidden bg-canvas p-8 font-sans text-ink">
-
             {/* HEADER: clock and status banner */}
             <header className="mb-8 flex shrink-0 items-center justify-between gap-8 rounded-3xl border border-surface bg-canvas p-6 shadow-2xl">
                 <div className="flex min-w-0 flex-col">
@@ -190,10 +197,14 @@ export default function ShopDashboard() {
                     <ShopClock />
                 </div>
 
-                <div className={`flex shrink-0 items-center gap-6 rounded-2xl px-10 py-6 ${status.surface}`}>
+                <div
+                    className={`flex shrink-0 items-center gap-6 rounded-2xl px-10 py-6 ${status.surface}`}
+                >
                     {/* bg-current so the dot takes the foreground colour: it used to
                         take the same token as the pill and was invisible too. */}
-                    <div className={`h-12 w-12 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`} />
+                    <div
+                        className={`h-12 w-12 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`}
+                    />
                     <h1 className={`text-4xl font-black tracking-widest ${status.ink}`}>
                         <ReservedLabel options={STATUS_LABELS} active={status.label} />
                     </h1>
@@ -201,7 +212,6 @@ export default function ShopDashboard() {
             </header>
 
             <div className="flex min-h-0 flex-1 gap-8">
-
                 {/* LEFT COLUMN: leaderboard */}
                 <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
                     <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-black uppercase tracking-wider text-ink">
@@ -210,24 +220,24 @@ export default function ShopDashboard() {
 
                     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden">
                         {leaderboardPending
-                            // Placeholder rows rather than "no data": the same
-                            // geometry, and it does not claim anything untrue
-                            // while the first request is still in flight.
-                            ? Array.from({ length: LEADER_SLOTS }, (_, i) => (
-                                <LeaderRow key={`slot-${i}`} rank={i + 1} />
-                            ))
+                            ? // Placeholder rows rather than "no data": the same
+                              // geometry, and it does not claim anything untrue
+                              // while the first request is still in flight.
+                              Array.from({ length: LEADER_SLOTS }, (_, i) => (
+                                  <LeaderRow key={`slot-${i}`} rank={i + 1} />
+                              ))
                             : topWorkers.map((worker, index) => (
-                                // Keyed by name: the public leaderboard row deliberately
-                                // carries no id -- it is the one payload the TV in the
-                                // shop can read without a session -- so `worker.id` was
-                                // always undefined and React fell back to the index.
-                                <LeaderRow
-                                    key={worker.full_name}
-                                    rank={index + 1}
-                                    name={worker.full_name}
-                                    total={worker.today_total}
-                                />
-                            ))}
+                                  // Keyed by name: the public leaderboard row deliberately
+                                  // carries no id -- it is the one payload the TV in the
+                                  // shop can read without a session -- so `worker.id` was
+                                  // always undefined and React fell back to the index.
+                                  <LeaderRow
+                                      key={worker.full_name}
+                                      rank={index + 1}
+                                      name={worker.full_name}
+                                      total={worker.today_total}
+                                  />
+                              ))}
                         {!leaderboardPending && topWorkers.length === 0 && (
                             <p className="mt-5 text-center text-2xl font-bold text-ink-subtle">
                                 Немає даних за сьогодні
@@ -238,7 +248,6 @@ export default function ShopDashboard() {
 
                 {/* RIGHT COLUMN: crew status and plan */}
                 <div className="flex w-1/3 min-h-0 shrink-0 flex-col gap-8">
-
                     <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
                         <h2 className="mb-6 shrink-0 text-3xl font-black uppercase tracking-wider text-ink">
                             👷 На зміні
@@ -264,7 +273,9 @@ export default function ShopDashboard() {
                                     </div>
                                 ))
                             ) : (
-                                <p className="text-xl font-bold text-ink-subtle">Всі зміни закриті</p>
+                                <p className="text-xl font-bold text-ink-subtle">
+                                    Всі зміни закриті
+                                </p>
                             )}
                         </div>
                     </section>
@@ -278,7 +289,6 @@ export default function ShopDashboard() {
                             <ShiftCountdown />
                         </div>
                     </section>
-
                 </div>
             </div>
         </div>

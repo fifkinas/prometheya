@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Badge, Card, Input, type BadgeTone } from '@/components/ui';
-import { shortenName, getRoleLabel } from './director.utils';
+import { shortenName } from './director.utils';
+import { getRoleLabel } from '@/lib/roles';
 import type { DashboardData } from './useDirectorData';
 
 interface HRTabProps {
@@ -11,7 +12,9 @@ interface HRTabProps {
 function Metric({ title, value, tone }: { title: string; value: number; tone: string }) {
     return (
         <Card padding="sm" className="flex flex-col items-center justify-center gap-1">
-            <span className={`text-xs font-extrabold uppercase tracking-wide ${tone}`}>{title}</span>
+            <span className={`text-xs font-extrabold uppercase tracking-wide ${tone}`}>
+                {title}
+            </span>
             <strong className={`text-3xl font-black leading-none ${tone}`}>{value}</strong>
         </Card>
     );
@@ -38,41 +41,42 @@ export default function HRTab({ data }: HRTabProps) {
 
     // Was a linear `workers.find(...)` inside a loop over attendance —
     // O(workers × attendance) on every keystroke in the search box.
-    const specByName = useMemo(() => {
-        const map = new Map<string, string>();
-        for (const w of workers) map.set(w.full_name, w.specialization);
+    // Keyed by id, not full_name: two same-named workers used to share
+    // whichever specialization the map kept last.
+    const specById = useMemo(() => {
+        const map = new Map<number, string>();
+        for (const w of workers) map.set(w.id, w.specialization);
         return map;
     }, [workers]);
 
     const absentees = useMemo(() => {
         let result: Absentee[] = [];
         for (const record of liveAttendance) {
-            if (!record.marks || record.marks.length === 0) continue;
             const latestMark = record.marks[0];
-            if (latestMark.is_present) continue;
+            if (!latestMark || latestMark.is_present) continue;
 
             result.push({
                 name: record.worker_name,
-                role: specByName.get(record.worker_name) || 'Різноробочий',
+                role: specById.get(record.worker_id) || 'Різноробочий',
                 reason: latestMark.absence_reason || 'truancy',
                 foreman: latestMark.foreman,
             });
         }
 
         if (searchQuery) {
-            result = result.filter(r => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
+            result = result.filter((r) => r.name.toLowerCase().includes(searchQuery.toLowerCase()));
         }
 
         return result;
-    }, [liveAttendance, specByName, searchQuery]);
+    }, [liveAttendance, specById, searchQuery]);
 
     const stats = useMemo(() => {
         return {
-            sick: absentees.filter(a => a.reason === 'sick').length,
-            vacation: absentees.filter(a => a.reason === 'vacation').length,
-            personal: absentees.filter(a => a.reason === 'personal').length,
-            truancy: absentees.filter(a => a.reason === 'truancy').length,
-            total: absentees.length
+            sick: absentees.filter((a) => a.reason === 'sick').length,
+            vacation: absentees.filter((a) => a.reason === 'vacation').length,
+            personal: absentees.filter((a) => a.reason === 'personal').length,
+            truancy: absentees.filter((a) => a.reason === 'truancy').length,
+            total: absentees.length,
         };
     }, [absentees]);
 
@@ -98,7 +102,7 @@ export default function HRTab({ data }: HRTabProps) {
                             aria-label="Пошук за прізвищем"
                             placeholder="🔍 Пошук..."
                             value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
+                            onChange={(e) => setSearchQuery(e.target.value)}
                         />
                     </div>
                 </div>
@@ -115,7 +119,10 @@ export default function HRTab({ data }: HRTabProps) {
                         // list recomputed — losing focus and restarting animations.
                         // Attendance is one row per worker, so the name is unique here.
                         absentees.map((person) => {
-                            const reason = REASONS[person.reason] ?? { label: 'Невідомо', tone: 'danger' as const };
+                            const reason = REASONS[person.reason] ?? {
+                                label: 'Невідомо',
+                                tone: 'danger' as const,
+                            };
                             return (
                                 <Card
                                     key={person.name}
@@ -127,14 +134,19 @@ export default function HRTab({ data }: HRTabProps) {
                                         <span className="min-w-0 flex-1 truncate text-base font-black leading-tight text-ink">
                                             {person.name}
                                         </span>
-                                        <Badge tone={reason.tone} size="sm" className="shrink-0">{reason.label}</Badge>
+                                        <Badge tone={reason.tone} size="sm" className="shrink-0">
+                                            {reason.label}
+                                        </Badge>
                                     </div>
                                     <div className="mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden">
                                         <span className="block w-full truncate text-xs font-bold uppercase text-ink-muted">
                                             {getRoleLabel(person.role)}
                                         </span>
                                         <span className="block w-full truncate text-[0.7rem] text-ink-subtle">
-                                            Відмітив: <span className="text-ink">{shortenName(person.foreman)}</span>
+                                            Відмітив:{' '}
+                                            <span className="text-ink">
+                                                {shortenName(person.foreman)}
+                                            </span>
                                         </span>
                                     </div>
                                 </Card>

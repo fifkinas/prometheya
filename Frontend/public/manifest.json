@@ -1,17 +1,17 @@
 {
-  "short_name": "Prometheya",
-  "name": "Prometheya Factory Hub",
-  "description": "Система управління виробництвом",
-  "icons": [
-    {
-      "src": "favicon.svg",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    }
-  ],
-  "start_url": ".",
-  "display": "standalone",
-  "theme_color": "#09090b",
-  "background_color": "#09090b"
+    "short_name": "Prometheya",
+    "name": "Prometheya Factory Hub",
+    "description": "Система управління виробництвом",
+    "icons": [
+        {
+            "src": "favicon.svg",
+            "sizes": "192x192 512x512",
+            "type": "image/svg+xml",
+            "purpose": "any maskable"
+        }
+    ],
+    "start_url": ".",
+    "display": "standalone",
+    "theme_color": "#09090b",
+    "background_color": "#09090b"
 }

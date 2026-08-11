@@ -2,12 +2,14 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 
-import { Button, Input, Select, useConfirm, useToast } from '@/components/ui';
+import { Button, Input, useConfirm, useToast } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
+import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
 interface AdminDashboardProps {
     workerName: string;
@@ -15,30 +17,6 @@ interface AdminDashboardProps {
     role: string;
     onPrintClick: (targetCode?: string) => void;
 }
-
-const SPECIALIZATIONS = [
-    { value: '', label: '-- Без спеціальності --' },
-    { value: 'handyman', label: 'Різноробочий' },
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Сварщик' },
-    { value: 'packer', label: 'Упаковщик' },
-    { value: 'preparator', label: 'Препаратор' },
-    { value: 'feeder', label: 'Фідер' },
-    { value: 'assembler', label: 'Оператор позиції комплектування' },
-    { value: 'student', label: 'Студент' },
-    { value: 'trainee', label: 'Стажер' },
-];
-
-/** Editable numeric pay rates, in the order they appear on the card. */
-const RATE_FIELDS = [
-    { field: 'hourly_rate', label: 'Погодинна (1 год)' },
-    { field: 'rate_solder', label: 'Пайка (1 шт)' },
-    { field: 'rate_weld', label: 'Сварка (1 шт)' },
-    { field: 'rate_assemble', label: 'Збірка (1 шт)' },
-] as const;
-
-type RateField = (typeof RATE_FIELDS)[number]['field'];
-type EditableField = RateField | 'specialization';
 
 /** Unsaved edits, keyed by worker id, merged over the server's copy. */
 type Draft = Partial<Record<EditableField, string | number>>;
@@ -49,7 +27,12 @@ type Draft = Partial<Record<EditableField, string | number>>;
  */
 const estimateCardHeight = (isSuperAdmin: boolean) => (isSuperAdmin ? 420 : 220);
 
-export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }: AdminDashboardProps) {
+export function AdminDashboard({
+    workerName,
+    workerNumber,
+    role,
+    onPrintClick,
+}: AdminDashboardProps) {
     const { clearAuth } = useAuthStore();
     const toast = useToast();
     const confirm = useConfirm();
@@ -58,7 +41,7 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
     const isSuperAdmin = role === 'super_admin';
 
     const [search, setSearch] = useState('');
-    const [reportDate, setReportDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [reportDate, setReportDate] = useState<string>(todayLocalISO());
     const [drafts, setDrafts] = useState<Record<number, Draft>>({});
 
     const { data: staff = [], isLoading } = useStaffQuery();
@@ -67,8 +50,8 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         const safeSearch = search.trim().toLowerCase();
         if (!safeSearch) return staff;
         return staff.filter((w) => {
-            const safeName = String(w.full_name || '').toLowerCase();
-            const safeCode = String(w.unique_code || '').toLowerCase();
+            const safeName = (w.full_name || '').toLowerCase();
+            const safeCode = (w.unique_code || '').toLowerCase();
             return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
         });
     }, [staff, search]);
@@ -126,10 +109,11 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
             // is what makes a failed save visible instead of silently lost.
             setDrafts((prev) => {
                 const next = { ...prev };
+                // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- dropping one draft from a local copy keyed by worker id
                 delete next[worker.id];
                 return next;
             });
-            queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
         },
         onError: (error: Error) => {
             // Was `console.error` — the rate looked saved and was not.
@@ -166,8 +150,12 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">
             {/* Header */}
             <div className="text-center mb-10">
-                <p className="text-sm text-ink-muted font-black uppercase tracking-widest mb-3">Панель керування</p>
-                <h1 className="text-4xl font-black text-ink uppercase mb-4 leading-tight">{workerName}</h1>
+                <p className="text-sm text-ink-muted font-black uppercase tracking-widest mb-3">
+                    Панель керування
+                </p>
+                <h1 className="text-4xl font-black text-ink uppercase mb-4 leading-tight">
+                    {workerName}
+                </h1>
                 <div className="inline-flex items-center bg-surface border-2 border-line-strong px-5 py-2.5 rounded-full">
                     <span className="text-danger font-black text-sm tracking-widest uppercase">
                         {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
@@ -198,70 +186,32 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
                     // Only the cards near the viewport exist in the DOM. The whole
                     // roster used to render at once — with four number inputs per
                     // person for a super admin, that is thousands of nodes on a phone.
-                    <div ref={listRef} style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
+                    <div
+                        ref={listRef}
+                        style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
+                    >
                         {virtualRows.map((virtualRow) => {
                             const w = filtered[virtualRow.index];
+                            if (!w) return null;
                             return (
                                 <div
                                     key={w.id}
                                     data-index={virtualRow.index}
                                     ref={virtualizer.measureElement}
                                     className="absolute left-0 top-0 w-full pb-5"
-                                    style={{ transform: `translateY(${virtualRow.start - listOffset}px)` }}
+                                    style={{
+                                        transform: `translateY(${virtualRow.start - listOffset}px)`,
+                                    }}
                                 >
-                                    <div className="bg-surface p-6 rounded-[24px] border border-line-strong flex flex-col gap-5 shadow-lg w-full">
-                                        <div className="flex flex-col gap-1.5">
-                                            <h2 className="text-ink font-black text-xl uppercase tracking-wide leading-tight">
-                                                {w.full_name}
-                                            </h2>
-                                            <div className="text-ink-muted text-sm font-bold flex items-center gap-2">
-                                                <span>ID: {w.unique_code}</span>
-                                                <span className="text-ink-subtle">|</span>
-                                                <span>Друк: <span className="text-accent-text">{w.today_total} шт.</span></span>
-                                            </div>
-                                        </div>
-
-                                        <div className="flex gap-3 items-end w-full">
-                                            <Select
-                                                aria-label={`Посада: ${w.full_name}`}
-                                                value={String(valueOf(w, 'specialization') || '')}
-                                                onChange={(e) => {
-                                                    setDraft(w.id, 'specialization', e.target.value);
-                                                    saveMutation.mutate({ worker: w });
-                                                }}
-                                                options={SPECIALIZATIONS}
-                                                className={valueOf(w, 'specialization') ? 'text-success' : ''}
-                                            />
-
-                                            <Button size="md" className="shrink-0" onClick={() => onPrintClick(w.unique_code)}>
-                                                🖨️ Друк
-                                            </Button>
-                                        </div>
-
-                                        {/* Financial Block (Super Admin Only) */}
-                                        {isSuperAdmin && (
-                                            <div className="bg-canvas rounded-2xl p-5 border border-line mt-2">
-                                                <div className="text-success text-xs font-black uppercase tracking-widest mb-4">
-                                                    💳 Персональні ставки (грн)
-                                                </div>
-                                                <div className="grid grid-cols-2 gap-4">
-                                                    {RATE_FIELDS.map((item) => (
-                                                        <Input
-                                                            key={item.field}
-                                                            label={item.label}
-                                                            inputSize="sm"
-                                                            type="number"
-                                                            value={valueOf(w, item.field)}
-                                                            onChange={(e) => setDraft(w.id, item.field, e.target.value)}
-                                                            onBlur={() => {
-                                                                if (drafts[w.id]) saveMutation.mutate({ worker: w });
-                                                            }}
-                                                        />
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
+                                    <StaffCard
+                                        worker={w}
+                                        isSuperAdmin={isSuperAdmin}
+                                        valueOf={valueOf}
+                                        setDraft={setDraft}
+                                        hasDraft={Boolean(drafts[w.id])}
+                                        onSave={(worker) => saveMutation.mutate({ worker })}
+                                        onPrint={(code) => onPrintClick(code)}
+                                    />
                                 </div>
                             );
                         })}
@@ -302,7 +252,11 @@ export function AdminDashboard({ workerName, workerNumber, role, onPrintClick }:
 
             {/* Footer Buttons */}
             <div className="flex flex-col items-center w-full gap-4 pt-4 pb-2 mt-auto">
-                <Button variant="outline" className="border-line-strong text-accent-text hover:border-accent" onClick={() => onPrintClick()}>
+                <Button
+                    variant="outline"
+                    className="border-line-strong text-accent-text hover:border-accent"
+                    onClick={() => onPrintClick()}
+                >
                     🖨️ Друкувати для себе
                 </Button>
 

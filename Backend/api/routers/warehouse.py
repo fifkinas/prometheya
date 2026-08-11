@@ -1,51 +1,83 @@
-from fastapi import APIRouter, Depends, BackgroundTasks
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, BackgroundTasks, Depends
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
+from core.security import Permission, RequirePermission
 from database.config import get_db
 from database.models import Worker
-from core.schemas import MaterialCreate, MaterialTxCreate, BatterySpecCreate
-from core.security import RequirePermission, Permission
 from services import warehouse_service
 from services.ws_manager import manager
 
 router = APIRouter(tags=["Warehouse"])
 
+
 class MaterialUpdate(BaseModel):
     name: str
     unit: str
 
+
 @router.get("/materials")
-async def get_materials(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def get_materials(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
     return await warehouse_service.get_all_materials(db)
+
 
 # Every WRITE operation requires MANAGE_WAREHOUSE.
 # They used to be protected by a READ permission (VIEW_ALL_LOGS), which the shift
 # supervisor also holds -- meaning they could edit warehouse stock.
 
+
 @router.post("/materials")
-async def create_material(data: MaterialCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
+async def create_material(
+    data: MaterialCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
     new_mat = await warehouse_service.create_new_material(db, data)
     return {"status": "success", "data": new_mat}
 
+
 @router.post("/transaction")
-async def add_transaction(data: MaterialTxCreate, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
+async def add_transaction(
+    data: MaterialTxCreate,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
     new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
     # Stock levels are visible on the director's dashboard -- let it refresh without waiting.
     await manager.notify_dashboard("warehouse")
     return {"status": "success", "new_stock": new_stock}
 
+
 @router.get("/specs")
-async def get_specs(db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS))):
+async def get_specs(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
     data = await warehouse_service.get_all_specs(db)
     return {"status": "success", "data": data}
 
+
 @router.post("/specs")
-async def add_spec(data: BatterySpecCreate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
+async def add_spec(
+    data: BatterySpecCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
     await warehouse_service.create_or_update_spec(db, data)
     return {"status": "success"}
 
+
 @router.put("/materials/{material_id}")
-async def update_material(material_id: int, data: MaterialUpdate, db: AsyncSession = Depends(get_db), current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE))):
+async def update_material(
+    material_id: int,
+    data: MaterialUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
     await warehouse_service.update_material_info(db, material_id, data)
     return {"status": "success"}

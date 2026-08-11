@@ -7,7 +7,7 @@ query windows by 2-3 hours, and datetime.min next to an aware value crashed
 sorted() with a TypeError. All new time arithmetic must go through these.
 """
 
-from datetime import datetime, date, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -70,4 +70,6 @@ def content_disposition(filename: str) -> dict[str, str]:
         stripped = f"report.{suffix}"
 
     quoted = quote(filename, safe="")
-    return {"Content-Disposition": f"attachment; filename=\"{stripped}\"; filename*=UTF-8''{quoted}"}
+    return {
+        "Content-Disposition": f"attachment; filename=\"{stripped}\"; filename*=UTF-8''{quoted}"
+    }

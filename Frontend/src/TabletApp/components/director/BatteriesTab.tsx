@@ -40,13 +40,14 @@ export default function BatteriesTab() {
         },
         onSuccess: () => {
             setModalOpen(false);
-            queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
+            void queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
             // Foremen pick from this list, so their cached copy is stale now too.
-            queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
         },
         // The old handler awaited the response and ignored it entirely: a
         // duplicate name closed the modal and looked like a success.
-        onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти батарею', 6000),
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося зберегти батарею', 6000),
     });
 
     const openEdit = (battery: BatteryConfig) => {
@@ -57,14 +58,23 @@ export default function BatteriesTab() {
     return (
         <div className="animate-fade-in">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="m-0 text-xl font-black uppercase tracking-tight text-accent-text">🔋 База Батарей</h2>
-                <Button variant="success" size="sm" onClick={() => { setEditData(emptyDraft()); setModalOpen(true); }}>
+                <h2 className="m-0 text-xl font-black uppercase tracking-tight text-accent-text">
+                    🔋 База Батарей
+                </h2>
+                <Button
+                    variant="success"
+                    size="sm"
+                    onClick={() => {
+                        setEditData(emptyDraft());
+                        setModalOpen(true);
+                    }}
+                >
                     + Нова Батарея
                 </Button>
             </div>
 
             <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
-                {batteries.map(b => (
+                {batteries.map((b) => (
                     // A real <button>, not a <div onClick>: the card opens the
                     // editor, so it has to be reachable with Tab and activated
                     // with Enter -- previously that was possible with a mouse only.
@@ -74,7 +84,9 @@ export default function BatteriesTab() {
                         onClick={() => openEdit(b)}
                         className={`flex min-h-[110px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-3xl border border-line bg-surface-raised p-4 text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
                     >
-                        <span className="w-full truncate text-base font-black leading-tight text-ink">{b.name}</span>
+                        <span className="w-full truncate text-base font-black leading-tight text-ink">
+                            {b.name}
+                        </span>
                         <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
                             <span className="truncate text-xs font-bold uppercase text-ink-muted">
                                 Норма: <b className="text-accent-text">{b.norm} шт.</b>
@@ -109,7 +121,7 @@ export default function BatteriesTab() {
                     <Input
                         label="Назва (PRO-6S3P…)"
                         value={editData.name}
-                        onChange={e => setEditData({ ...editData, name: e.target.value })}
+                        onChange={(e) => setEditData({ ...editData, name: e.target.value })}
                     />
 
                     <div className="flex gap-3">
@@ -117,18 +129,20 @@ export default function BatteriesTab() {
                             label="Норма (шт)"
                             type="number"
                             value={editData.norm}
-                            onChange={e => setEditData({ ...editData, norm: Number(e.target.value) })}
+                            onChange={(e) =>
+                                setEditData({ ...editData, norm: Number(e.target.value) })
+                            }
                         />
                         <Input
                             label="Вага (необов'язково)"
                             value={editData.weight ?? ''}
-                            onChange={e => setEditData({ ...editData, weight: e.target.value })}
+                            onChange={(e) => setEditData({ ...editData, weight: e.target.value })}
                         />
                     </div>
 
                     <Switch
                         checked={editData.is_active}
-                        onChange={checked => setEditData({ ...editData, is_active: checked })}
+                        onChange={(checked) => setEditData({ ...editData, is_active: checked })}
                         label="Відображати у Бригадирів"
                     />
                 </div>

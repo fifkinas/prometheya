@@ -35,7 +35,9 @@ def _parse_networks(raw: str) -> list:
         try:
             nets.append(ipaddress.ip_network(chunk, strict=False))
         except ValueError:
-            logger.warning("[RATE LIMIT] Ігнорую некоректну підмережу в TRUSTED_PROXY_CIDRS: %s", chunk)
+            logger.warning(
+                "[RATE LIMIT] Ігнорую некоректну підмережу в TRUSTED_PROXY_CIDRS: %s", chunk
+            )
     return nets
 
 
@@ -115,7 +117,10 @@ class RateLimit:
         if hits > self.limit:
             logger.warning(
                 "[RATE LIMIT] %s: адреса %s перевищила ліміт (%s за %s с)",
-                self.bucket, ip, self.limit, self.window,
+                self.bucket,
+                ip,
+                self.limit,
+                self.window,
             )
             raise HTTPException(
                 status_code=429,

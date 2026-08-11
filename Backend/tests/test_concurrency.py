@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Two requests at the same moment.
 
@@ -23,20 +22,26 @@ What each of these looked like in production:
 * and the "is there enough" check tested a number that was already stale, so
   both of two issues could pass it and overdraw the shelf.
 """
+
 import asyncio
 from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
+from core.errors import InsufficientStockError
 from core.schemas import MaterialTxCreate
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
-    Attendance, Material, MaterialTransaction, Shift, Worker,
+    Attendance,
+    Material,
+    MaterialTransaction,
+    Shift,
+    Worker,
 )
 from services.foreman_service import _get_or_insert_shift
 from services.warehouse_service import process_transaction
@@ -80,8 +85,9 @@ class Scratch:
             materials = self._rows.get(Material)
             if materials:
                 await cleaner.execute(
-                    delete(MaterialTransaction)
-                    .where(MaterialTransaction.material_id.in_(materials))
+                    delete(MaterialTransaction).where(
+                        MaterialTransaction.material_id.in_(materials)
+                    )
                 )
             shifts = self._rows.get(Shift)
             if shifts:
@@ -127,7 +133,8 @@ async def committed_material(scratch):
     async def _make(stock: str) -> Material:
         async with AsyncSessionLocal() as session:
             material = Material(
-                name=f"Свинець {uuid.uuid4().hex[:6]}", unit="кг",
+                name=f"Свинець {uuid.uuid4().hex[:6]}",
+                unit="кг",
                 current_stock=Decimal(stock),
             )
             session.add(material)
@@ -140,22 +147,30 @@ async def committed_material(scratch):
 
 async def _stock(material_id: int) -> Decimal:
     async with AsyncSessionLocal() as session:
-        return (await session.execute(
-            select(Material.current_stock).where(Material.id == material_id)
-        )).scalar_one()
+        return (
+            await session.execute(select(Material.current_stock).where(Material.id == material_id))
+        ).scalar_one()
 
 
 async def _ledger(material_id: int) -> list:
     async with AsyncSessionLocal() as session:
-        return list((await session.execute(
-            select(MaterialTransaction.amount)
-            .where(MaterialTransaction.material_id == material_id)
-        )).scalars().all())
+        return list(
+            (
+                await session.execute(
+                    select(MaterialTransaction.amount).where(
+                        MaterialTransaction.material_id == material_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
 
 
 # --------------------------------------------------------------------------
 # One shift per foreman per day
 # --------------------------------------------------------------------------
+
 
 async def test_two_panels_opening_at_once_create_one_shift(scratch, committed_foreman):
     """
@@ -184,11 +199,15 @@ async def test_two_panels_opening_at_once_create_one_shift(scratch, committed_fo
     assert theirs.id == mine.id, "the second request created a second shift"
 
     async with AsyncSessionLocal() as session:
-        rows = (await session.execute(
-            select(Shift).where(
-                Shift.foreman_id == committed_foreman.id, Shift.date == day
+        rows = (
+            (
+                await session.execute(
+                    select(Shift).where(Shift.foreman_id == committed_foreman.id, Shift.date == day)
+                )
             )
-        )).scalars().all()
+            .scalars()
+            .all()
+        )
     assert len(rows) == 1
 
 
@@ -220,24 +239,35 @@ async def test_one_timesheet_row_per_worker_per_shift(scratch, committed_foreman
         await session.refresh(shift)
         scratch.track(shift)
 
-        session.add(Attendance(
-            shift_id=shift.id, worker_id=committed_foreman.id,
-            is_present=True, hours=9, minutes=0,
-        ))
+        session.add(
+            Attendance(
+                shift_id=shift.id,
+                worker_id=committed_foreman.id,
+                is_present=True,
+                hours=9,
+                minutes=0,
+            )
+        )
         await session.commit()
 
     with pytest.raises(IntegrityError):
         async with AsyncSessionLocal() as session:
-            session.add(Attendance(
-                shift_id=shift.id, worker_id=committed_foreman.id,
-                is_present=True, hours=4, minutes=0,
-            ))
+            session.add(
+                Attendance(
+                    shift_id=shift.id,
+                    worker_id=committed_foreman.id,
+                    is_present=True,
+                    hours=4,
+                    minutes=0,
+                )
+            )
             await session.commit()
 
 
 # --------------------------------------------------------------------------
 # The warehouse
 # --------------------------------------------------------------------------
+
 
 async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material):
     """
@@ -251,15 +281,15 @@ async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material):
 
     # Hold the row so the second movement is provably still in flight when the
     # first one changes the value it is working from.
-    await holder.execute(
-        select(Material).where(Material.id == material.id).with_for_update()
-    )
+    await holder.execute(select(Material).where(Material.id == material.id).with_for_update())
 
-    racer = asyncio.create_task(process_transaction(
-        racer_session,
-        MaterialTxCreate(material_id=material.id, amount=Decimal("50"), tx_type="IN"),
-        BackgroundTasks(),
-    ))
+    racer = asyncio.create_task(
+        process_transaction(
+            racer_session,
+            MaterialTxCreate(material_id=material.id, amount=Decimal("50"), tx_type="IN"),
+            BackgroundTasks(),
+        )
+    )
     await asyncio.sleep(BLOCKED)
     assert not racer.done(), "the second movement never had to wait"
 
@@ -285,15 +315,15 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
     material = await committed_material("100")
     holder, racer_session = scratch.session(), scratch.session()
 
-    await holder.execute(
-        select(Material).where(Material.id == material.id).with_for_update()
-    )
+    await holder.execute(select(Material).where(Material.id == material.id).with_for_update())
 
-    racer = asyncio.create_task(process_transaction(
-        racer_session,
-        MaterialTxCreate(material_id=material.id, amount=Decimal("60"), tx_type="OUT"),
-        BackgroundTasks(),
-    ))
+    racer = asyncio.create_task(
+        process_transaction(
+            racer_session,
+            MaterialTxCreate(material_id=material.id, amount=Decimal("60"), tx_type="OUT"),
+            BackgroundTasks(),
+        )
+    )
     await asyncio.sleep(BLOCKED)
     assert not racer.done()
 
@@ -303,12 +333,14 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
         BackgroundTasks(),
     )
 
-    with pytest.raises(HTTPException) as refused:
+    with pytest.raises(InsufficientStockError) as refused:
         await racer
     assert refused.value.status_code == 409
 
     assert await _stock(material.id) == Decimal("40")
-    assert await _ledger(material.id) == [Decimal("-60")], "the refused issue still wrote to the ledger"
+    assert await _ledger(material.id) == [Decimal("-60")], (
+        "the refused issue still wrote to the ledger"
+    )
 
 
 async def test_the_database_refuses_negative_stock_whoever_asks(scratch, committed_material):

@@ -1,0 +1,50 @@
+# Database: constraints, migrations, indexes
+
+## The database enforces the rules, not only the code
+
+Until migration `d3f1a70c9e42` this schema had two unique constraints — both incidental, from `unique=True` on a column — and **no CHECK constraints at all**. One shift per foreman per day, one timesheet row per worker, stock is not negative, hours are hours: every one of those lived only in Python, on one code path, and none of them held when two requests raced.
+
+So: **a rule about what the data may be belongs in the schema.** The service layer still checks it — that is what produces a Ukrainian 422 a person can act on — but the constraint is what makes it true.
+
+- **Natural keys**: `shifts(foreman_id, date)`, `attendances(shift_id, worker_id)`, `battery_specs(battery_name, material_id)`. Insert against these with `INSERT … ON CONFLICT` (`pg_insert` from `sqlalchemy.dialects.postgresql`), never select-then-insert. Two shifts for one foreman did not merely duplicate: both call sites read the shift with `scalar_one_or_none()`, so from that moment the panel answered **500 to every open and every close** of that day.
+- **Anything that violates a constraint reaches the user through `CONSTRAINT_MESSAGES` in `main.py`** as a Ukrainian sentence and a 409/422, not the generic 500. `tests/test_schema_contract.py` fails if a constraint is added without a message.
+- Value CHECKs cover `shifts.status`, `workers.system_role` and `material_transactions.tx_type` — closed sets, every writer of which is in this repository. **`work_logs.task_type` is deliberately not constrained**: today's code always writes a `TaskType` value, but the column has years of history written by code that did not, and a repair step would have to guess at content nobody here can see.
+- `default=` in a model is **client-side** — SQLAlchemy fills it in as the ORM builds the INSERT, and it does not exist in the database. Columns that matter carry `server_default` as well.
+
+## Migrations
+
+Alembic is the sole source of truth for schema. `Base.metadata.create_all` has been removed from `main.py`; `Backend/prestart.sh` runs `alembic upgrade head` as the container ENTRYPOINT before uvicorn starts. On a pre-existing database with no `alembic_version` **row**, prestart stamps the baseline (`c5e4c87f84ab`) first, so the factory DB adopts migrations without manual steps.
+
+**A migration that fails is the factory not starting.** `prestart.sh` is the ENTRYPOINT, so `alembic upgrade head` runs before uvicorn does — at six in the morning, on a shift day, against data nobody here can inspect. Two rules follow:
+
+1. **Repair, then constrain, in the same migration.** Backfill the NULLs, clamp the out-of-range values, map the unknown enum values, merge the duplicates — and only then add the constraint. Never delete a row that carries information: `d3f1a70c9e42` merges duplicate shifts by moving their output and timesheets onto the survivor, and re-parents the audit trail before dropping a duplicate timesheet row. Every repair prints how many rows it touched.
+2. **Prove it on a broken database.** `alembic upgrade head` from empty proves nothing — an empty database satisfies every constraint ever written. `scripts/check_migration_repairs.py` builds a scratch database at the previous revision, damages it every way the constraints would reject (duplicate shifts with output on both, a NULL presence flag, a 99-hour day, `NaN` stock, an `AUTO_SPENT` typo), migrates it, and checks the repairs preserved the data. It runs in CI.
+
+To run the repair check against the container:
+
+```bash
+docker compose cp scripts/check_migration_repairs.py backend:/app/
+docker compose exec -T -w /app backend python check_migration_repairs.py
+```
+
+Known false positive: `alembic check` always wants to drop `ix_workers_full_name_lower` — a functional index on `lower(full_name)`, created with raw SQL in migration `ac819c646915` because a model cannot declare it in a form autogenerate recognises. Everything else it reports is real.
+
+## Transaction ownership
+
+**Routers never commit.** A service function owns exactly one transaction — it commits, and on failure rolls back and re-raises. A route therefore reads as authorization + service call + dashboard notification, and a partial commit cannot hide inside handler code. `api/routers/foreman.py` was the last holdout (4 commits) until Phase C moved them into `foreman_service`.
+
+## `is_hidden`
+
+`is_hidden` is `NOT NULL DEFAULT false` (migration `7cb62549afdc`, which backfills first). Still filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. That is what emptied the director's foreman list, and old code elsewhere may still hold NULLs.
+
+## Indexes and performance
+
+Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.
+
+Exports must stay bounded. `print_logs` gains a row per printed label and is the one table that grows without limit: `/export/logs` defaults to the last `DEFAULT_EXPORT_DAYS` (90) and refuses more than `MAX_EXPORT_ROWS` with a 413, while `/export/stats` aggregates in SQL and never materialises the table. Do not reintroduce an unfiltered `select(PrintLog)` into pandas.
+
+Anything synchronous and slow (pandas, xlsxwriter, `pg_dump` reads, serial-port writes) must go through `asyncio.to_thread`. The 17:40 export used to build Excel inline in an `async def`, freezing every request — including tablet label printing — at exactly the busiest minute of the shift.
+
+## Timezones
+
+The container runs `TZ=Europe/Kyiv` and columns are `timestamptz`. Never use bare `datetime.now()`, `date.today()`, or `datetime.min` — use `core/timeutils.py` (`now_kyiv`, `today_kyiv`, `start_of_day_kyiv`, `as_aware`). Naive values silently shift query windows by 2–3 hours, and `datetime.min` next to an aware value crashes `sorted()`.

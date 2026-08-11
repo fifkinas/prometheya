@@ -7,7 +7,16 @@ import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
 import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
 
-import { Button, Card, FullScreenLoader, Input, Modal, TabPanel, Tabs, useConfirm } from '@/components/ui';
+import {
+    Button,
+    Card,
+    FullScreenLoader,
+    Input,
+    Modal,
+    TabPanel,
+    Tabs,
+    useConfirm,
+} from '@/components/ui';
 
 import MainTab from '@/TabletApp/components/director/widgets/MainTab.tsx';
 import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
@@ -17,6 +26,7 @@ import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 import { directorKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
 
 type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
@@ -46,7 +56,10 @@ function AuditTab() {
             ) : (
                 <div className="flex flex-col gap-2">
                     {logs.map((log) => (
-                        <div key={log.id} className={`bg-canvas p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}>
+                        <div
+                            key={log.id}
+                            className={`bg-canvas p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
+                        >
                             <div className="flex justify-between mb-1">
                                 <span className="text-ink font-bold">👤 {log.admin}</span>
                                 <span className="text-ink-muted text-xs">{log.time}</span>
@@ -68,9 +81,14 @@ export default function DirectorDashboard() {
     const confirm = useConfirm();
 
     const [activeTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
-    const [attDate, setAttDate] = useState<string>(new Date().toISOString().split('T')[0]);
+    const [attDate, setAttDate] = useState<string>(todayLocalISO());
 
-    const { data: dashboardData, isLoading: isDataLoading, isError, refetch: loadData } = useDirectorData(adminCode || '', attDate);
+    const {
+        data: dashboardData,
+        isLoading: isDataLoading,
+        isError,
+        refetch: loadData,
+    } = useDirectorData(adminCode || '', attDate);
 
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
@@ -80,7 +98,11 @@ export default function DirectorDashboard() {
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
 
     const handleLogout = async () => {
-        const ok = await confirm({ title: 'Вийти з профілю?', confirmLabel: 'Вийти', danger: true });
+        const ok = await confirm({
+            title: 'Вийти з профілю?',
+            confirmLabel: 'Вийти',
+            danger: true,
+        });
         if (ok) clearAuth();
     };
 
@@ -126,7 +148,10 @@ export default function DirectorDashboard() {
                 }
             >
                 {salaryError && (
-                    <div role="alert" className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger">
+                    <div
+                        role="alert"
+                        className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger"
+                    >
                         {salaryError}
                     </div>
                 )}
@@ -136,13 +161,19 @@ export default function DirectorDashboard() {
                         label="ВІД:"
                         type="date"
                         value={salaryStart}
-                        onChange={e => { setSalaryStart(e.target.value); setSalaryError(null); }}
+                        onChange={(e) => {
+                            setSalaryStart(e.target.value);
+                            setSalaryError(null);
+                        }}
                     />
                     <Input
                         label="ДО:"
                         type="date"
                         value={salaryEnd}
-                        onChange={e => { setSalaryEnd(e.target.value); setSalaryError(null); }}
+                        onChange={(e) => {
+                            setSalaryEnd(e.target.value);
+                            setSalaryError(null);
+                        }}
                     />
                 </div>
             </Modal>
@@ -152,9 +183,25 @@ export default function DirectorDashboard() {
                     КОМАНДНИЙ ЦЕНТР
                 </h1>
                 <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => navigate('/foreman-dashboard')} className="border-info text-info hover:border-info">👷 Бригадир</Button>
-                    <Button variant="outline" size="sm" onClick={() => setShowSalaryModal(true)} className="border-success text-success hover:border-success">💰 Зарплата</Button>
-                    <Button variant="secondary" size="sm" onClick={handleLogout}>🚪 Вийти</Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigate('/foreman-dashboard')}
+                        className="border-info text-info hover:border-info"
+                    >
+                        👷 Бригадир
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowSalaryModal(true)}
+                        className="border-success text-success hover:border-success"
+                    >
+                        💰 Зарплата
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={handleLogout}>
+                        🚪 Вийти
+                    </Button>
                 </div>
             </header>
 
@@ -168,23 +215,52 @@ export default function DirectorDashboard() {
                 tabs={TABS}
             />
 
-            {isError && <div className="text-danger text-center mb-5 font-bold">⚠️ Втрачено зв'язок із сервером.</div>}
+            {isError && (
+                <div className="text-danger text-center mb-5 font-bold">
+                    ⚠️ Втрачено зв'язок із сервером.
+                </div>
+            )}
 
             <TabPanel id="main" active={activeTab}>
-                {dashboardData && <MainTab data={dashboardData} loadData={loadData} attDate={attDate} setAttDate={setAttDate} rateHigh={rateHigh} setRateHigh={setRateHigh} rateLow={rateLow} setRateLow={setRateLow} />}
+                {dashboardData && (
+                    <MainTab
+                        data={dashboardData}
+                        loadData={loadData}
+                        attDate={attDate}
+                        setAttDate={setAttDate}
+                        rateHigh={rateHigh}
+                        setRateHigh={setRateHigh}
+                        rateLow={rateLow}
+                        setRateLow={setRateLow}
+                    />
+                )}
             </TabPanel>
             <TabPanel id="warehouse" active={activeTab}>
-                {dashboardData && <WarehouseTab materials={dashboardData.materials} specs={dashboardData.specs} loadData={loadData} />}
+                {dashboardData && (
+                    <WarehouseTab
+                        materials={dashboardData.materials}
+                        specs={dashboardData.specs}
+                        loadData={loadData}
+                    />
+                )}
             </TabPanel>
             <TabPanel id="hr" active={activeTab}>
                 {dashboardData && <HRTab data={dashboardData} />}
             </TabPanel>
-            <TabPanel id="batteries" active={activeTab}><BatteriesTab /></TabPanel>
-            <TabPanel id="staff" active={activeTab}><RegisterWorkerPanel /></TabPanel>
+            <TabPanel id="batteries" active={activeTab}>
+                <BatteriesTab />
+            </TabPanel>
+            <TabPanel id="staff" active={activeTab}>
+                <RegisterWorkerPanel />
+            </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}
-            <TabPanel id="print" active={activeTab}><PrintPanel foremanCode={adminCode || ''} /></TabPanel>
-            <TabPanel id="audit" active={activeTab}><AuditTab /></TabPanel>
+            <TabPanel id="print" active={activeTab}>
+                <PrintPanel foremanCode={adminCode || ''} />
+            </TabPanel>
+            <TabPanel id="audit" active={activeTab}>
+                <AuditTab />
+            </TabPanel>
         </div>
     );
 }

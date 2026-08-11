@@ -39,11 +39,11 @@ export const Card: React.FC<CardProps> = ({
     </div>
 );
 
-export const CardHeader: React.FC<{ title: React.ReactNode; subtitle?: React.ReactNode; action?: React.ReactNode }> = ({
-    title,
-    subtitle,
-    action,
-}) => (
+export const CardHeader: React.FC<{
+    title: React.ReactNode;
+    subtitle?: React.ReactNode;
+    action?: React.ReactNode;
+}> = ({ title, subtitle, action }) => (
     <div className="mb-4 flex items-start justify-between gap-4">
         <div className="min-w-0">
             <h3 className="truncate text-base font-black tracking-tight text-ink">{title}</h3>

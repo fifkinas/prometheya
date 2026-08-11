@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Warehouse: the sign of an operation, and the ban on negative stock.
 
@@ -7,13 +6,16 @@ Warehouse: the sign of an operation, and the ban on negative stock.
 sent a minus sign even once -- so every issue from the warehouse topped it up
 instead. The sign is now decided by the server.
 """
+
 import uuid
 from decimal import Decimal
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks
 from pydantic import ValidationError
 
+from core.errors import InsufficientStockError
+from core.errors import ValidationError as DomainValidationError
 from core.schemas import MaterialTxCreate
 from database.models import Material
 from services.warehouse_service import process_transaction
@@ -74,7 +76,7 @@ async def test_a_negative_amount_on_an_incoming_transaction_still_adds(db, mater
 
 
 async def test_stock_cannot_go_negative(db, material):
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(InsufficientStockError) as exc:
         await process_transaction(
             db,
             MaterialTxCreate(material_id=material.id, amount=500, tx_type="OUT", comment="тест"),
@@ -87,7 +89,7 @@ async def test_stock_cannot_go_negative(db, material):
 
 
 async def test_zero_amount_is_rejected(db, material):
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(DomainValidationError) as exc:
         await process_transaction(
             db,
             MaterialTxCreate(material_id=material.id, amount=0, tx_type="IN", comment="тест"),

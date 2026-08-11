@@ -57,7 +57,11 @@ describe('Button', () => {
 
     it('ignores clicks while loading', async () => {
         const onClick = vi.fn();
-        render(<Button isLoading onClick={onClick}>Зберегти</Button>);
+        render(
+            <Button isLoading onClick={onClick}>
+                Зберегти
+            </Button>,
+        );
 
         await userEvent.setup().click(screen.getByRole('button'));
         expect(onClick).not.toHaveBeenCalled();
