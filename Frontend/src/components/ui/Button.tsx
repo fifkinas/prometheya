@@ -24,7 +24,7 @@ export function Button({
     // which made keyboard navigation invisible. Removed; the visible focus
     // ring now comes from :focus-visible in index.css.
     const baseStyles =
-        'inline-flex items-center justify-center gap-2 font-black uppercase tracking-wider transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+        'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
 
     // Colours go through semantic tokens, so both themes work
     // without separate dark: classes.
@@ -32,20 +32,19 @@ export function Button({
         primary: 'bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98]',
         success: 'bg-success text-on-accent hover:opacity-90 active:scale-[0.98]',
         danger: 'bg-danger-solid text-white hover:opacity-90 active:scale-[0.98]',
-        secondary:
-            'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98]',
+        secondary: 'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98]',
         outline:
-            'bg-transparent text-ink-muted border border-line hover:border-accent hover:text-accent-text active:scale-[0.98]',
+            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98]',
         ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-[0.98]',
     };
 
     const sizes = {
-        sm: 'px-4 h-9 text-sm rounded-xl',
-        md: 'px-6 h-11 text-base rounded-2xl',
-        lg: 'px-8 h-14 text-lg rounded-[20px] w-full',
+        sm: 'px-4 h-9 text-sm rounded-md',
+        md: 'px-6 h-11 text-sm rounded-md',
+        lg: 'px-8 h-14 text-base rounded-lg w-full',
         // Kiosk buttons: a gloved finger has to hit them without aiming.
-        xl: 'px-10 h-[72px] text-xl rounded-[24px] w-full',
-        icon: 'w-11 h-11 rounded-full text-xl',
+        xl: 'px-10 h-[72px] text-lg rounded-lg w-full',
+        icon: 'w-11 h-11 rounded-full text-lg',
     };
 
     return (

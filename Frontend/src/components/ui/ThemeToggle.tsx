@@ -21,7 +21,7 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
         <div
             role="radiogroup"
             aria-label="Тема оформлення"
-            className={`inline-flex gap-1 rounded-2xl border border-line bg-surface p-1 ${className}`}
+            className={`inline-flex gap-1 rounded-md border border-line bg-surface p-1 ${className}`}
         >
             {OPTIONS.map((option) => {
                 const selected = choice === option.value;
@@ -33,7 +33,7 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
                         aria-checked={selected}
                         onClick={() => setTheme(option.value)}
                         className={[
-                            'flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors',
+                            'flex items-center gap-2 rounded-sm px-4 py-2 text-sm font-semibold transition-colors',
                             selected
                                 ? 'bg-accent text-on-accent'
                                 : 'text-ink-muted hover:bg-surface-hover hover:text-ink',

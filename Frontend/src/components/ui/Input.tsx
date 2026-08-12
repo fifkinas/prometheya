@@ -25,10 +25,10 @@ export function Input({
     const hintId = `${inputId}-hint`;
 
     const sizes = {
-        sm: 'px-4 py-2.5 text-sm rounded-xl',
-        md: 'px-5 py-3.5 text-base rounded-2xl',
-        lg: 'px-6 py-4 text-[17px] rounded-[20px]',
-        xl: 'px-8 py-5 text-[19px] rounded-[24px]',
+        sm: 'px-4 py-2.5 text-sm rounded-md',
+        md: 'px-5 py-3.5 text-base rounded-md',
+        lg: 'px-6 py-4 text-lg rounded-lg',
+        xl: 'px-8 py-5 text-lg rounded-lg',
     };
 
     return (
@@ -36,7 +36,7 @@ export function Input({
             {label && (
                 <label
                     htmlFor={inputId}
-                    className="pl-2 text-xs font-black uppercase tracking-wider text-ink-muted"
+                    className="pl-2 overline"
                 >
                     {label}
                 </label>

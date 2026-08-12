@@ -1,9 +1,9 @@
-import React, { useRef } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface TabItem {
     id: string;
-    label: React.ReactNode;
-    badge?: React.ReactNode;
+    label: ReactNode;
+    badge?: ReactNode;
 }
 
 export interface TabsProps {
@@ -14,32 +14,43 @@ export interface TabsProps {
 }
 
 /**
- * Tabs with keyboard navigation.
- *
- * Left/right arrows switch, Home/End jump to either end -- exactly how tabs
- * behave under the WAI-ARIA specification. Tabs on every screen used to be
- * just a row of <div>s with onClick: no focus, no keyboard, nothing announced.
- *
+ * One sliding thumb instead of per-tab background swaps: the active pill is a
+ * single absolutely positioned element translated to the active tab's box.
+ * Width/left are measured, not animated as layout properties — the element
+ * moves with transform only, so the animation runs on the compositor.
  */
-export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = '' }) => {
-    const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+export function Tabs({ tabs, active, onChange, className = '' }: TabsProps) {
+    const listRef = useRef<HTMLDivElement>(null);
+    const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
-    const handleKeyDown = (e: React.KeyboardEvent) => {
-        const index = tabs.findIndex((t) => t.id === active);
-        if (index === -1) return;
+    useLayoutEffect(() => {
+        const list = listRef.current;
+        if (!list) return;
 
-        let next = index;
-        if (e.key === 'ArrowRight') next = (index + 1) % tabs.length;
-        else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+        const measure = () => {
+            const el = list.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(active)}`);
+            if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+        };
+
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(list);
+        return () => ro.disconnect();
+    }, [active, tabs.length]);
+
+    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        const idx = tabs.findIndex((t) => t.id === active);
+        let next = -1;
+        if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
         else if (e.key === 'Home') next = 0;
         else if (e.key === 'End') next = tabs.length - 1;
-        else return;
-
+        if (next === -1) return;
         e.preventDefault();
         const tab = tabs[next];
         if (!tab) return;
         onChange(tab.id);
-        refs.current[tab.id]?.focus();
+        listRef.current?.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(tab.id)}`)?.focus();
     };
 
     return (
@@ -48,32 +59,32 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
         // bubbles up here from it. The rule does not know about this case.
         // eslint-disable-next-line jsx-a11y/interactive-supports-focus
         <div
+            ref={listRef}
             role="tablist"
-            onKeyDown={handleKeyDown}
-            className={`flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1 ${className}`}
+            onKeyDown={onKeyDown}
+            className={`relative flex gap-1 overflow-x-auto scrollbar-hide rounded-md border border-line bg-surface p-1 ${className}`}
         >
+            {thumb && (
+                <span
+                    aria-hidden="true"
+                    className="absolute top-1 bottom-1 left-0 rounded-sm bg-surface-raised shadow-1 transition-transform duration-200 ease-swift"
+                    style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }}
+                />
+            )}
             {tabs.map((tab) => {
                 const selected = tab.id === active;
                 return (
                     <button
                         key={tab.id}
-                        ref={(el) => {
-                            refs.current[tab.id] = el;
-                        }}
                         role="tab"
-                        type="button"
                         id={`tab-${tab.id}`}
                         aria-selected={selected}
                         aria-controls={`panel-${tab.id}`}
-                        // Only the active tab is reachable by Tab; the rest by arrow keys.
                         tabIndex={selected ? 0 : -1}
                         onClick={() => onChange(tab.id)}
-                        className={[
-                            'flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold whitespace-nowrap transition-colors',
-                            selected
-                                ? 'bg-accent text-on-accent'
-                                : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
-                        ].join(' ')}
+                        className={`relative z-[1] flex shrink-0 items-center gap-2 rounded-sm px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                            selected ? 'text-ink' : 'text-ink-muted hover:text-ink'
+                        }`}
                     >
                         {tab.label}
                         {tab.badge}
@@ -82,15 +93,13 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, active, onChange, className = 
             })}
         </div>
     );
-};
+}
 
-export const TabPanel: React.FC<{ id: string; active: string; children: React.ReactNode }> = ({
-    id,
-    active,
-    children,
-}) =>
-    id === active ? (
+export function TabPanel({ id, active, children }: { id: string; active: string; children: ReactNode }) {
+    if (id !== active) return null;
+    return (
         <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>
             {children}
         </div>
-    ) : null;
+    );
+}

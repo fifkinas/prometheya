@@ -27,8 +27,8 @@ export const Badge: React.FC<BadgeProps> = ({
 }) => (
     <span
         className={[
-            'inline-flex items-center gap-1.5 rounded-full border font-bold uppercase tracking-wide whitespace-nowrap',
-            size === 'sm' ? 'px-2 py-0.5 text-[10px]' : 'px-3 py-1 text-xs',
+            'inline-flex items-center gap-1.5 rounded-full border font-semibold whitespace-nowrap',
+            size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-3 py-1 text-xs',
             tones[tone],
             className,
         ].join(' ')}

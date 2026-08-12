@@ -1,5 +1,18 @@
 @import "tailwindcss";
 
+/* Self-hosted variable Inter. Before this @font-face existed, 'Inter' in the
+   font stack silently fell back to the device font (Segoe UI / Roboto), so
+   the app looked different on every screen in the plant. The PWA workbox
+   glob already precaches woff2, so this loads from the service worker after
+   the first visit. */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* =============================================================
    ЄДИНИЙ ШАР ТОКЕНІВ
    =============================================================
@@ -59,6 +72,20 @@
   --color-warning: var(--p-warning);
   --color-info: var(--p-info);
 
+  /* Radius scale — the only three radii components may use (+ rounded-full).
+     Overrides Tailwind's defaults for these names on purpose. */
+  --radius-sm: 8px;   /* chips, badges, small inner elements */
+  --radius-md: 12px;  /* buttons, inputs, segmented controls */
+  --radius-lg: 16px;  /* cards, modals, sheets */
+
+  /* House easing (ease-swift utility). Same curve the entry animations use. */
+  --ease-swift: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Elevation, themed via --p-* (parity-checked by theme.test.ts). */
+  --shadow-1: var(--p-shadow-1);
+  --shadow-2: var(--p-shadow-2);
+  --shadow-3: var(--p-shadow-3);
+
   /* Шрифт */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
@@ -95,6 +122,10 @@
   --p-warning: #f59e0b;
   --p-info: #3b82f6;
 
+  --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --p-shadow-2: 0 4px 16px rgb(0 0 0 / 0.35);
+  --p-shadow-3: 0 16px 48px rgb(0 0 0 / 0.5);
+
   --p-overlay: rgb(0 0 0 / 0.78);
   --p-shadow: rgb(0 0 0 / 0.45);
 }
@@ -130,6 +161,10 @@
                                  surface behind it here is white */
   --p-warning: #d97706;
   --p-info: #2563eb;
+
+  --p-shadow-1: 0 1px 2px rgb(24 24 27 / 0.06);
+  --p-shadow-2: 0 4px 16px rgb(24 24 27 / 0.08);
+  --p-shadow-3: 0 16px 48px rgb(24 24 27 / 0.16);
 
   --p-overlay: rgb(24 24 27 / 0.45);
   --p-shadow: rgb(24 24 27 / 0.12);
@@ -233,6 +268,21 @@
   }
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
+  }
+
+  /* Overline: the only sanctioned uppercase. Write sentence case in JSX —
+     CSS uppercases it. Grep-enforced: no new ALL-CAPS string literals. */
+  .overline {
+    font-size: 11px;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--p-ink-subtle);
+  }
+
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
 }
 

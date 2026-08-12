@@ -174,7 +174,7 @@ export const Modal: React.FC<ModalProps> = ({
                     'animate-fade-in-up w-full outline-none',
                     sizes[size],
                     chrome
-                        ? 'max-h-[90vh] overflow-y-auto rounded-3xl border border-line bg-surface shadow-2xl'
+                        ? 'max-h-[90vh] overflow-y-auto rounded-lg border border-line bg-surface shadow-3'
                         : '',
                     className,
                 ]
@@ -191,7 +191,7 @@ export const Modal: React.FC<ModalProps> = ({
                                     {title && (
                                         <h2
                                             id={titleId}
-                                            className="text-lg font-black tracking-tight text-ink"
+                                            className="text-lg font-semibold tracking-tight text-ink"
                                         >
                                             {title}
                                         </h2>

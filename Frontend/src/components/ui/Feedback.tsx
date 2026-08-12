@@ -37,7 +37,7 @@ export const Spinner: React.FC<SpinnerProps> = ({
 export const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Завантаження...' }) => (
     <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-canvas">
         <Spinner size="lg" label={label} />
-        <p className="text-sm font-semibold uppercase tracking-widest text-ink-muted">{label}</p>
+        <p className="overline">{label}</p>
     </div>
 );
 
@@ -52,7 +52,7 @@ export const Skeleton: React.FC<SkeletonProps> = ({ className = '', lines = 1 })
         {Array.from({ length: lines }).map((_, i) => (
             <span
                 key={i}
-                className={`block animate-pulse rounded-lg bg-surface-hover ${className || 'h-4 w-full'}`}
+                className={`block animate-pulse rounded-md bg-surface-hover ${className || 'h-4 w-full'}`}
             />
         ))}
     </span>
@@ -66,13 +66,13 @@ export interface EmptyStateProps {
 }
 
 export const EmptyState: React.FC<EmptyStateProps> = ({ icon, title, description, action }) => (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-3xl border border-dashed border-line px-6 py-12 text-center">
+    <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line px-6 py-12 text-center">
         {icon && (
             <span aria-hidden="true" className="text-4xl opacity-60">
                 {icon}
             </span>
         )}
-        <h3 className="text-base font-black tracking-tight text-ink">{title}</h3>
+        <h3 className="text-base font-semibold tracking-tight text-ink">{title}</h3>
         {description && (
             <p className="max-w-sm text-sm leading-relaxed text-ink-muted">{description}</p>
         )}
