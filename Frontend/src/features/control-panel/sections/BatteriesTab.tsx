@@ -3,7 +3,7 @@ import { Save } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type BatteryConfig, type BatteryConfigPayload } from '@/api/director.api';
-import { Badge, Button, Input, Modal, Switch, useToast } from '@/components/ui';
+import { Badge, Button, Card, Input, Modal, Switch, useToast } from '@/components/ui';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 
 /** A blank battery, pre-filled with the prefix every model here starts with. */
@@ -83,19 +83,26 @@ export default function BatteriesTab() {
                         key={b.id}
                         type="button"
                         onClick={() => openEdit(b)}
-                        className={`flex min-h-[110px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-line bg-surface-raised p-4 text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
+                        className={`min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
                     >
-                        <span className="w-full truncate text-base font-semibold leading-tight text-ink">
-                            {b.name}
-                        </span>
-                        <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
-                            <span className="truncate overline">
-                                Норма: <b className="text-accent-text">{b.norm} шт.</b>
+                        <Card
+                            interactive
+                            surface="raised"
+                            padding="sm"
+                            className="flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden"
+                        >
+                            <span className="w-full truncate text-base font-semibold leading-tight text-ink">
+                                {b.name}
                             </span>
-                            <Badge tone={b.is_active ? 'success' : 'danger'} size="sm">
-                                {b.is_active ? 'Активна' : 'Архів'}
-                            </Badge>
-                        </span>
+                            <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
+                                <span className="truncate overline">
+                                    Норма: <b className="text-accent-text">{b.norm} шт.</b>
+                                </span>
+                                <Badge tone={b.is_active ? 'success' : 'danger'} size="sm">
+                                    {b.is_active ? 'Активна' : 'Архів'}
+                                </Badge>
+                            </span>
+                        </Card>
                     </button>
                 ))}
             </div>

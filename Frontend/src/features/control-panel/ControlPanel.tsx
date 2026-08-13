@@ -21,6 +21,7 @@ import {
     Button,
     Card,
     ConnectionBadge,
+    EmptyState,
     FullScreenLoader,
     Input,
     Modal,
@@ -68,17 +69,20 @@ function AuditTab() {
                 Журнал дій (Останні 50)
             </h2>
             {logs.length === 0 ? (
-                <div className="text-ink-subtle p-5 text-center">Історія порожня</div>
+                <EmptyState
+                    icon={<ShieldCheck size={20} aria-hidden="true" />}
+                    title="Журнал порожній"
+                />
             ) : (
                 <div className="flex flex-col gap-2">
                     {logs.map((log) => (
                         <div
                             key={log.id}
-                            className={`bg-canvas p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
+                            className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
                         >
                             <div className="flex justify-between mb-1">
                                 <span className="text-ink inline-flex items-center gap-1.5 font-semibold">
-                                    <User size={16} aria-hidden="true" />
+                                    <User size={14} aria-hidden="true" />
                                     {log.admin}
                                 </span>
                                 <span className="text-ink-muted text-xs">{log.time}</span>
@@ -253,6 +257,7 @@ export default function ControlPanel() {
                 {dashboardData && (
                     <MainTab
                         data={dashboardData}
+                        live={isLive}
                         canGrantElite={permissions.includes('manage_system')}
                         loadData={loadData}
                         attDate={attDate}
@@ -270,6 +275,7 @@ export default function ControlPanel() {
                         materials={dashboardData.materials}
                         specs={dashboardData.specs}
                         loadData={loadData}
+                        permissions={permissions}
                     />
                 )}
             </TabPanel>

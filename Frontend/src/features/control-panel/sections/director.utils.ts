@@ -3,10 +3,10 @@
 // screens' presentation helpers.
 
 export const REASON_LABELS: Record<string, string> = {
-    sick: '🏥 Лікарняний',
-    vacation: '🌴 Відпустка',
+    sick: 'Лікарняний',
+    vacation: 'Відпустка',
     personal: 'Відгул',
-    truancy: '🚫 Прогул',
+    truancy: 'Прогул',
 };
 
 export const formatTime = (h: number, m: number) => {
@@ -16,7 +16,7 @@ export const formatTime = (h: number, m: number) => {
     return '0г';
 };
 
-// 🔥 AGGRESSIVE NAME SHORTENING ("Бражник Станіслав" -> "Бражник С.")
+// Aggressive name shortening ("Бражник Станіслав" -> "Бражник С.")
 export const shortenName = (fullName: string) => {
     const [first, second, third] = fullName.trim().split(/\s+/);
     if (!first) return '';

@@ -1,6 +1,35 @@
+import { Eye } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+
+import { Button, Card, CardHeader } from '@/components/ui';
 import { shortenName } from '../director.utils';
 import type { ShiftLiveStatus } from '@/api/director.api';
+
+/** Status chip = dot + label; the dot carries the status token color. */
+function StatusChip({ status }: { status: ShiftLiveStatus['status'] }) {
+    if (status === 'closed' || status === 'exported') {
+        return (
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-success">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
+                Збережено
+            </span>
+        );
+    }
+    if (status === 'draft') {
+        return (
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-accent-text">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
+                Відкрито
+            </span>
+        );
+    }
+    return (
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
+            Не починав
+        </span>
+    );
+}
 
 export default function LiveShiftsPanel({
     visibleLiveShifts,
@@ -10,66 +39,42 @@ export default function LiveShiftsPanel({
     const navigate = useNavigate();
 
     return (
-        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg flex flex-col max-h-[450px]">
-            <h2 className="text-lg font-semibold text-ink mb-6 pb-4 border-b border-surface-raised">
-                Статуси Бригадирів
-            </h2>
-            <div className="flex flex-col gap-3 overflow-y-auto pr-2 scrollbar-hide">
+        <Card padding="md" className="flex max-h-[450px] min-w-0 flex-col">
+            <CardHeader title="Статуси бригадирів" />
+            <div className="scrollbar-hide flex flex-col gap-2 overflow-y-auto pr-1">
                 {visibleLiveShifts.map((shift) => (
                     <div
                         key={shift.foreman_id}
-                        className="flex justify-between items-center bg-surface-raised/40 p-4 rounded-lg border border-line-strong"
+                        className="flex min-h-[56px] items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-2"
                     >
-                        <div className="flex flex-col min-w-0 pr-3">
-                            <div className="text-base font-semibold text-ink truncate">
+                        <div className="flex min-w-0 flex-col">
+                            <span className="truncate text-sm font-semibold text-ink">
                                 {shortenName(shift.foreman_name)}
-                            </div>
-                            <div className="text-sm font-semibold text-ink-muted mt-1 tracking-wide">
+                            </span>
+                            <span className="text-xs text-ink-subtle">
                                 {shift.submitted_at !== '-'
                                     ? `Оновлено: ${shift.submitted_at}`
                                     : 'Оновлень немає'}
-                            </div>
+                            </span>
                         </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                            {/* Text-only chips; the status dots arrive with Phase 3's chip primitive. */}
-                            {shift.status === 'closed' || shift.status === 'exported' ? (
-                                <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-success/50 bg-success/10 text-success">
-                                    Збережено
-                                </span>
-                            ) : shift.status === 'draft' ? (
-                                <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-accent/50 bg-accent/10 text-accent-text">
-                                    Відкрито
-                                </span>
-                            ) : (
-                                <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
-                                    Не починав
-                                </span>
-                            )}
+                        <div className="flex shrink-0 items-center gap-2">
+                            <StatusChip status={shift.status} />
                             {shift.shift_id && shift.status !== 'not_started' && (
-                                <button
-                                    className="w-10 h-10 flex items-center justify-center bg-line-strong hover:opacity-90 text-info border-none rounded-full cursor-pointer transition-colors"
-                                    onClick={() => navigate(`/read-only-shift/${shift.shift_id}`)}
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="Переглянути звіт"
+                                    onClick={() =>
+                                        void navigate(`/read-only-shift/${shift.shift_id}`)
+                                    }
                                 >
-                                    <svg
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        width="18"
-                                        height="18"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2.5"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                    >
-                                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                                        <circle cx="12" cy="12" r="3"></circle>
-                                    </svg>
-                                </button>
+                                    <Eye size={20} aria-hidden="true" />
+                                </Button>
                             )}
                         </div>
                     </div>
                 ))}
             </div>
-        </div>
+        </Card>
     );
 }

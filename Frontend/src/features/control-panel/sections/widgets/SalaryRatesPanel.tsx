@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Wallet } from 'lucide-react';
 
+import { Card, CardHeader } from '@/components/ui';
+
 interface SalaryRatesPanelProps {
     rateHigh: number;
     setRateHigh: (rate: number) => void;
@@ -20,44 +22,48 @@ export default function SalaryRatesPanel({
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
     return (
-        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 pb-4 border-b border-surface-raised gap-4">
-                <h2 className="flex items-center gap-2 text-xl font-semibold text-ink m-0">
-                    <Wallet size={16} aria-hidden="true" />
-                    Ставки Зарплати
-                </h2>
-                {!editRates ? (
-                    <button
-                        className="bg-surface-raised hover:bg-line-strong text-ink text-sm font-semibold px-6 py-3 rounded-md transition-colors shadow-sm"
-                        onClick={() => setEditRates(true)}
-                    >
-                        Змінити
-                    </button>
-                ) : (
-                    <div className="flex gap-3">
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <Wallet size={16} aria-hidden="true" />
+                        Ставки зарплати
+                    </span>
+                }
+                action={
+                    !editRates ? (
                         <button
-                            className="bg-success hover:opacity-90 text-on-accent text-sm font-semibold px-6 py-3 rounded-md transition-colors shadow-md"
-                            onClick={() => {
-                                setRateHigh(tempRateHigh);
-                                setRateLow(tempRateLow);
-                                setEditRates(false);
-                            }}
+                            className="bg-surface-raised hover:bg-line-strong text-ink text-sm font-semibold px-6 py-3 rounded-md transition-colors"
+                            onClick={() => setEditRates(true)}
                         >
-                            Зберегти
+                            Змінити
                         </button>
-                        <button
-                            className="bg-danger/15 hover:bg-danger/15 border border-danger/30 text-danger text-sm font-semibold px-6 py-3 rounded-md transition-colors"
-                            onClick={() => {
-                                setEditRates(false);
-                                setTempRateHigh(rateHigh);
-                                setTempRateLow(rateLow);
-                            }}
-                        >
-                            Скасувати
-                        </button>
-                    </div>
-                )}
-            </div>
+                    ) : (
+                        <div className="flex gap-3">
+                            <button
+                                className="bg-success hover:opacity-90 text-on-accent text-sm font-semibold px-6 py-3 rounded-md transition-colors"
+                                onClick={() => {
+                                    setRateHigh(tempRateHigh);
+                                    setRateLow(tempRateLow);
+                                    setEditRates(false);
+                                }}
+                            >
+                                Зберегти
+                            </button>
+                            <button
+                                className="bg-danger/15 hover:bg-danger/15 border border-danger/30 text-danger text-sm font-semibold px-6 py-3 rounded-md transition-colors"
+                                onClick={() => {
+                                    setEditRates(false);
+                                    setTempRateHigh(rateHigh);
+                                    setTempRateLow(rateLow);
+                                }}
+                            >
+                                Скасувати
+                            </button>
+                        </div>
+                    )
+                }
+            />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 <div className="bg-surface-raised/40 p-6 rounded-lg border border-accent/50 flex justify-between items-center shadow-inner">
                     <div className="text-accent-text font-semibold text-sm">
@@ -104,6 +110,6 @@ export default function SalaryRatesPanel({
                     </div>
                 </div>
             </div>
-        </div>
+        </Card>
     );
 }

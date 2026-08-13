@@ -1,6 +1,8 @@
 import { useState, useMemo, lazy, Suspense } from 'react';
 import { TrendingUp } from 'lucide-react';
 
+import { Card, CardHeader } from '@/components/ui';
+
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
 // the metrics or the worker cards. Loading it separately lets the dashboard
 // shell appear first; the chart drops into a box whose height is already fixed.
@@ -19,6 +21,8 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
 
 interface MainTabProps {
     data: DashboardData;
+    /** The push channel is up — StatsRow shows the live dot. */
+    live: boolean;
     /** Passed to the dossier: only a manage_system holder may grant elite access. */
     canGrantElite: boolean;
     loadData: () => void;
@@ -32,6 +36,7 @@ interface MainTabProps {
 
 export default function MainTab({
     data,
+    live,
     canGrantElite,
     loadData,
     attDate,
@@ -67,13 +72,25 @@ export default function MainTab({
                 />
             )}
 
-            <StatsRow analytics={analytics} />
+            <StatsRow data={data} live={live} />
 
-            <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
-                <h2 className="flex items-center gap-2 text-xl font-semibold text-accent-text mb-8">
-                    <TrendingUp size={16} aria-hidden="true" />
-                    Динаміка по фазах (Сьогодні)
-                </h2>
+            <Card padding="lg">
+                <CardHeader
+                    title={
+                        <span className="flex items-center gap-2">
+                            <TrendingUp size={16} aria-hidden="true" />
+                            Динаміка по фазах (сьогодні)
+                        </span>
+                    }
+                    action={
+                        // The old top-level trend cards, demoted to two quiet
+                        // figures — still visible, no longer competing for space.
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm text-ink-muted">
+                            <span>Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0} шт.</span>
+                            <span>За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.</span>
+                        </div>
+                    }
+                />
                 {/* Fixed height, so the lazily-loaded chart lands in a box that
                     already exists and nothing below it moves. */}
                 <div className="w-full h-[280px]">
@@ -85,7 +102,7 @@ export default function MainTab({
                         <PhasesChart data={phasesData} />
                     </Suspense>
                 </div>
-            </div>
+            </Card>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                 <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />

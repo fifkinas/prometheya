@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowDownToLine, ArrowUpFromLine, Pencil } from 'lucide-react';
 import { directorApi, type Material } from '@/api/director.api';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
-import { useToast } from '@/components/ui';
+import { Button, useToast } from '@/components/ui';
 
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
@@ -12,9 +12,12 @@ interface WarehouseTabProps {
     materials: Material[];
     specs: unknown[];
     loadData: () => void;
+    /** Session permissions — write actions render for manage_warehouse only. */
+    permissions: string[];
 }
 
-export default function WarehouseTab({ materials, loadData }: WarehouseTabProps) {
+export default function WarehouseTab({ materials, loadData, permissions }: WarehouseTabProps) {
+    const canWrite = permissions.includes('manage_warehouse');
     const toast = useToast();
     const navigate = useNavigate();
     const [txModalOpen, setTxModalOpen] = useState(false);
@@ -161,18 +164,22 @@ export default function WarehouseTab({ materials, loadData }: WarehouseTabProps)
                     </span>
                 </div>
                 <div className="flex flex-wrap gap-3 w-full sm:w-auto">
-                    <button
-                        className="flex-1 sm:flex-none bg-success hover:opacity-90 border-none text-on-accent px-5 py-2.5 rounded-md font-semibold text-xs transition-transform active:scale-95 cursor-pointer"
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        className="flex-1 sm:flex-none"
                         onClick={openCreateModal}
                     >
-                        + Додати матеріал
-                    </button>
-                    <button
-                        className="flex-1 sm:flex-none bg-transparent border border-line-strong hover:border-line text-ink-muted hover:text-ink px-5 py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                        onClick={() => navigate('/warehouse')}
+                        Додати матеріал
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="flex-1 sm:flex-none"
+                        onClick={() => void navigate('/warehouse')}
                     >
-                        Перейти у WMS →
-                    </button>
+                        Перейти у WMS
+                    </Button>
                 </div>
             </div>
 
@@ -185,45 +192,57 @@ export default function WarehouseTab({ materials, loadData }: WarehouseTabProps)
                     {materials.map((mat) => {
                         const isOut = mat.current_stock <= 0;
                         return (
+                            // Low stock is the value in danger plus a dot —
+                            // never a full red card.
                             <div
                                 key={mat.id}
-                                className={`bg-canvas border rounded-lg p-5 flex flex-col gap-4 transition-colors ${isOut ? 'border-danger/30' : 'border-surface-hover'}`}
+                                className="bg-canvas border border-line rounded-lg p-5 flex flex-col gap-4 transition-colors"
                             >
                                 <div className="flex justify-between items-start">
                                     <h3 className="m-0 text-base text-ink font-semibold">{mat.name}</h3>
-                                    <button
-                                        onClick={() => openEditModal(mat)}
-                                        aria-label={`Редагувати матеріал ${mat.name}`}
-                                        className="bg-transparent border-none text-ink-subtle hover:text-ink cursor-pointer transition-colors"
-                                    >
-                                        <Pencil size={16} aria-hidden="true" />
-                                    </button>
+                                    {canWrite && (
+                                        <button
+                                            onClick={() => openEditModal(mat)}
+                                            aria-label={`Редагувати матеріал ${mat.name}`}
+                                            className="bg-transparent border-none text-ink-subtle hover:text-ink cursor-pointer transition-colors"
+                                        >
+                                            <Pencil size={16} aria-hidden="true" />
+                                        </button>
+                                    )}
                                 </div>
                                 <div className="flex items-baseline gap-2">
+                                    {isOut && (
+                                        <span
+                                            aria-hidden="true"
+                                            className="h-1.5 w-1.5 self-center rounded-full bg-danger"
+                                        />
+                                    )}
                                     <span
-                                        className={`text-4xl font-semibold ${isOut ? 'text-danger' : 'text-ink'}`}
+                                        className={`text-3xl font-semibold tnum ${isOut ? 'text-danger' : 'text-ink'}`}
                                     >
                                         {mat.current_stock.toFixed(1)}
                                     </span>
                                     <span className="text-ink-subtle font-semibold">{mat.unit}</span>
                                 </div>
-                                <div className="flex gap-2 mt-auto">
-                                    <button
-                                        onClick={() => openTxModal(mat, 'IN')}
-                                        className="flex-1 inline-flex items-center justify-center gap-2 bg-surface text-success hover:bg-surface-hover border border-surface-raised py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                                    >
-                                        <ArrowDownToLine size={16} aria-hidden="true" />
-                                        Прийом
-                                    </button>
-                                    <button
-                                        onClick={() => openTxModal(mat, 'OUT')}
-                                        disabled={isOut}
-                                        className={`flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-md font-semibold text-xs transition-colors border border-surface-raised cursor-pointer disabled:opacity-50 ${isOut ? 'bg-surface text-ink-muted' : 'bg-surface text-danger hover:bg-surface-hover'}`}
-                                    >
-                                        <ArrowUpFromLine size={16} aria-hidden="true" />
-                                        Видача
-                                    </button>
-                                </div>
+                                {canWrite && (
+                                    <div className="flex gap-2 mt-auto">
+                                        <button
+                                            onClick={() => openTxModal(mat, 'IN')}
+                                            className="flex-1 inline-flex items-center justify-center gap-2 bg-surface text-success hover:bg-surface-hover border border-surface-raised py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
+                                        >
+                                            <ArrowDownToLine size={16} aria-hidden="true" />
+                                            Прийом
+                                        </button>
+                                        <button
+                                            onClick={() => openTxModal(mat, 'OUT')}
+                                            disabled={isOut}
+                                            className={`flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-md font-semibold text-xs transition-colors border border-surface-raised cursor-pointer disabled:opacity-50 ${isOut ? 'bg-surface text-ink-muted' : 'bg-surface text-danger hover:bg-surface-hover'}`}
+                                        >
+                                            <ArrowUpFromLine size={16} aria-hidden="true" />
+                                            Видача
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         );
                     })}

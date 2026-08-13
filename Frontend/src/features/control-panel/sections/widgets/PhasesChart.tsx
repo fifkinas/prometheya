@@ -5,6 +5,13 @@ export interface PhasePoint {
     Кількість: number;
 }
 
+// Computed once at module load, not in render: the bar animation is a
+// JS-driven recharts feature, so it must honor reduced motion itself
+// (the global CSS kill switch cannot reach it).
+const REDUCED_MOTION =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /**
  * Split out purely so recharts can be code-split away from the dashboard shell.
  *
@@ -55,8 +62,10 @@ export default function PhasesChart({ data }: { data: PhasePoint[] }) {
                 <Bar
                     dataKey="Кількість"
                     fill="var(--p-accent)"
-                    radius={[12, 12, 0, 0]}
+                    radius={[6, 6, 0, 0]}
                     maxBarSize={70}
+                    animationDuration={400}
+                    isAnimationActive={!REDUCED_MOTION}
                 />
             </BarChart>
         </ResponsiveContainer>

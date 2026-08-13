@@ -1,24 +1,12 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
-import { Badge, Card, Input, type BadgeTone } from '@/components/ui';
+import { Badge, Card, EmptyState, Input, StatCard, type BadgeTone } from '@/components/ui';
 import { shortenName } from './director.utils';
 import { getRoleLabel } from '@/lib/roles';
 import type { DashboardData } from './useDirectorData';
 
 interface HRTabProps {
     data: DashboardData;
-}
-
-/** One summary cell at the top. */
-function Metric({ title, value, tone }: { title: string; value: number; tone: string }) {
-    return (
-        <Card padding="sm" className="flex flex-col items-center justify-center gap-1">
-            <span className="overline">
-                {title}
-            </span>
-            <strong className={`text-3xl font-semibold leading-none ${tone}`}>{value}</strong>
-        </Card>
-    );
 }
 
 /** Absence reason -> badge label and colour. */
@@ -83,12 +71,19 @@ export default function HRTab({ data }: HRTabProps) {
 
     return (
         <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+            {/* StatCard's tone set is default/success/danger — the old info
+                (Лікарняні) and accent (Свій рахунок) values render default;
+                the reason Badge on each absentee card still carries the tone. */}
             <div className="grid grid-cols-2 gap-3 md:gap-4 md:[grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
-                <Metric title="Всього" value={stats.total} tone="text-ink" />
-                <Metric title="Лікарняні" value={stats.sick} tone="text-info" />
-                <Metric title="Відпустки" value={stats.vacation} tone="text-success" />
-                <Metric title="Свій рахунок" value={stats.personal} tone="text-accent-text" />
-                <Metric title="Прогули" value={stats.truancy} tone="text-danger" />
+                <StatCard label="Всього" value={stats.total} />
+                <StatCard label="Лікарняні" value={stats.sick} />
+                <StatCard label="Відпустки" value={stats.vacation} tone="success" />
+                <StatCard label="Свій рахунок" value={stats.personal} />
+                <StatCard
+                    label="Прогули"
+                    value={stats.truancy}
+                    tone={stats.truancy > 0 ? 'danger' : 'default'}
+                />
             </div>
 
             <Card padding="md" className="min-w-0">
@@ -111,8 +106,8 @@ export default function HRTab({ data }: HRTabProps) {
 
                 <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                     {absentees.length === 0 ? (
-                        <div className="col-span-full w-full p-5 text-center font-semibold text-ink-subtle">
-                            Сьогодні відсутніх немає. Усі на заводі!
+                        <div className="col-span-full">
+                            <EmptyState title="Сьогодні відсутніх немає" />
                         </div>
                     ) : (
                         // Keyed by name, not by `workerObj?.id || Math.random()`:

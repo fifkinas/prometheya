@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
 import { AlertTriangle, EyeOff, Users } from 'lucide-react';
+import { Card, CardHeader } from '@/components/ui';
 import { shortenName, formatTime } from '@/features/control-panel/sections/director.utils';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel } from '@/lib/roles';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -20,6 +21,7 @@ const ABSENCE_FILTERS = [
         color: 'text-info',
         bg: 'bg-info/10',
         border: 'border-info/30',
+        dot: 'bg-info',
     },
     {
         id: 'vacation',
@@ -27,6 +29,7 @@ const ABSENCE_FILTERS = [
         color: 'text-success',
         bg: 'bg-success/10',
         border: 'border-success/30',
+        dot: 'bg-success',
     },
     {
         id: 'personal',
@@ -34,6 +37,7 @@ const ABSENCE_FILTERS = [
         color: 'text-accent-text',
         bg: 'bg-accent/10',
         border: 'border-accent/30',
+        dot: 'bg-accent',
     },
     {
         id: 'truancy',
@@ -41,6 +45,7 @@ const ABSENCE_FILTERS = [
         color: 'text-danger',
         bg: 'bg-danger/15',
         border: 'border-danger/30',
+        dot: 'bg-danger',
     },
 ];
 
@@ -149,28 +154,20 @@ export default function RosterPanel({
         [workers],
     );
 
+    // Status chips are dot + label (icons.md): the dot carries the tone token.
+    const noMarkChip = (
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
+            Не починав
+        </span>
+    );
+
     const getAttendanceStatus = (workerId: number) => {
         const record = attendanceById.get(workerId);
-        if (!record || record.marks.length === 0)
-            return {
-                badge: (
-                    <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
-                        Не починав
-                    </span>
-                ),
-                marker: null,
-            };
+        if (!record || record.marks.length === 0) return { badge: noMarkChip, marker: null };
 
         const mark = record.marks[0];
-        if (!mark)
-            return {
-                badge: (
-                    <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
-                        Не починав
-                    </span>
-                ),
-                marker: null,
-            };
+        if (!mark) return { badge: noMarkChip, marker: null };
         const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
         const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
         const isStandard = mark.hours >= 9;
@@ -183,8 +180,12 @@ export default function RosterPanel({
             return {
                 badge: (
                     <span
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${reasonData?.border} ${reasonData?.bg} ${reasonData?.color}`}
+                        className={`flex items-center gap-1.5 text-xs font-semibold ${reasonData?.color ?? 'text-danger'}`}
                     >
+                        <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${reasonData?.dot ?? 'bg-danger'}`}
+                        />
                         {labelText}
                     </span>
                 ),
@@ -195,8 +196,12 @@ export default function RosterPanel({
         return {
             badge: (
                 <span
-                    className={`px-3 py-1.5 text-sm font-semibold rounded-lg border ${isStandard ? 'border-success/50 bg-success/10 text-success' : 'border-accent/50 bg-accent/10 text-accent-text'}`}
+                    className={`flex items-center gap-1.5 text-xs font-semibold ${isStandard ? 'text-success' : 'text-accent-text'}`}
                 >
+                    <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${isStandard ? 'bg-success' : 'bg-accent'}`}
+                    />
                     {formatTime(displayHours, displayMinutes)}
                 </span>
             ),
@@ -205,13 +210,17 @@ export default function RosterPanel({
     };
 
     return (
-        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
-            <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-5 border-b border-surface-raised pb-6">
-                <h2 className="flex items-center gap-2 text-xl font-semibold text-ink m-0 shrink-0">
-                    <Users size={16} aria-hidden="true" />
-                    Персонал та Явка
-                </h2>
-                <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <Users size={16} aria-hidden="true" />
+                        Персонал та явка
+                    </span>
+                }
+            />
+            <div className="mb-6">
+                <div className="flex flex-wrap items-center gap-3 w-full">
                     <input
                         type="date"
                         value={attDate}
@@ -240,10 +249,11 @@ export default function RosterPanel({
                 </div>
             </div>
 
-            <div className="flex flex-wrap gap-2.5 mb-8 p-2.5 bg-surface-raised/30 rounded-lg border border-line-strong/50">
+            <div className="mb-6 flex flex-wrap gap-2">
                 <button
                     onClick={() => setActiveAbsenceFilter(null)}
-                    className={`px-5 py-2.5 rounded-md text-sm font-semibold transition-colors ${activeAbsenceFilter === null ? 'bg-line-strong text-ink shadow-md' : 'bg-transparent text-ink-muted hover:text-ink hover:bg-line-strong'}`}
+                    aria-pressed={activeAbsenceFilter === null}
+                    className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${activeAbsenceFilter === null ? 'border-line-strong bg-surface-hover text-ink' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                 >
                     Всі відсутні
                 </button>
@@ -251,7 +261,8 @@ export default function RosterPanel({
                     <button
                         key={f.id}
                         onClick={() => setActiveAbsenceFilter(f.id)}
-                        className={`px-5 py-2.5 rounded-md text-sm font-semibold transition-colors border ${activeAbsenceFilter === f.id ? `${f.bg} ${f.color} ${f.border} shadow-md` : 'border-transparent text-ink-muted bg-transparent hover:text-ink hover:bg-line-strong/50'}`}
+                        aria-pressed={activeAbsenceFilter === f.id}
+                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${activeAbsenceFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                     >
                         {f.label}
                     </button>
@@ -280,14 +291,16 @@ export default function RosterPanel({
                                 type="button"
                                 onClick={() => onSelectWorker(w)}
                                 aria-label={`Відкрити досьє: ${w.full_name}`}
-                                className={`flex cursor-pointer flex-col rounded-lg border p-5 text-left transition-[background-color,border-color,color,transform] duration-100 hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15 shadow-[0_0_20px_rgba(239,68,68,0.2)]' : 'border-line-strong bg-surface-raised/40 shadow-sm hover:border-accent/50'}`}
+                                // The Card-interactive treatment, kept on a real
+                                // <button> so the card stays keyboard-reachable.
+                                className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
                             >
                                 <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                    <span className="truncate text-base font-semibold leading-tight text-ink">
+                                    <span className="truncate text-sm font-semibold leading-tight text-ink">
                                         {w.full_name}
                                         {hasConflict && (
-                                            <span className="mt-2 flex items-center gap-1 animate-pulse text-xs text-danger">
-                                                <AlertTriangle size={16} aria-hidden="true" />
+                                            <span className="mt-2 flex items-center gap-1 text-xs text-danger">
+                                                <AlertTriangle size={14} aria-hidden="true" />
                                                 Конфлікт даних
                                             </span>
                                         )}
@@ -299,7 +312,7 @@ export default function RosterPanel({
                                         {getRoleLabel(w.specialization)}
                                     </span>
                                     <span
-                                        className={`truncate overline ${marker ? 'visible' : 'invisible'}`}
+                                        className={`truncate text-xs text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
                                     >
                                         Відмітив:{' '}
                                         <span className="text-ink">
@@ -317,7 +330,7 @@ export default function RosterPanel({
                 <div className="mt-10 pt-8 border-t border-line-strong">
                     <h3 className="text-xl font-semibold text-accent-text mb-6 flex items-center gap-3">
                         <EyeOff size={16} aria-hidden="true" />
-                        Стелс Відділ
+                        Стелс-відділ
                         <span className="text-sm bg-accent/20 border border-accent/30 text-accent-text px-3 py-1 rounded-lg">
                             {filteredStealthWorkers.length}
                         </span>
@@ -334,14 +347,14 @@ export default function RosterPanel({
                                     type="button"
                                     onClick={() => onSelectWorker(w)}
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
-                                    className={`flex cursor-pointer flex-col rounded-lg border p-5 text-left transition-[background-color,border-color,color,transform] duration-100 hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15' : 'border-accent/40 bg-surface-raised/20 hover:border-accent'}`}
+                                    className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
                                     <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                        <span className="truncate text-base font-semibold leading-tight text-accent-text">
+                                        <span className="truncate text-sm font-semibold leading-tight text-accent-text">
                                             {w.full_name}
                                             {hasConflict && (
-                                                <span className="mt-2 flex items-center gap-1 animate-pulse text-xs text-danger">
-                                                    <AlertTriangle size={16} aria-hidden="true" />
+                                                <span className="mt-2 flex items-center gap-1 text-xs text-danger">
+                                                    <AlertTriangle size={14} aria-hidden="true" />
                                                     Конфлікт
                                                 </span>
                                             )}
@@ -359,6 +372,6 @@ export default function RosterPanel({
                     </div>
                 </div>
             )}
-        </div>
+        </Card>
     );
 }

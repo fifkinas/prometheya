@@ -10,6 +10,7 @@ export { EmptyState, FullScreenLoader, Skeleton, Spinner } from './Feedback';
 export { Input, type InputProps } from './Input';
 export { Modal, type ModalProps } from './Modal';
 export { Select, type SelectOption, type SelectProps } from './Select';
+export { StatCard, type StatCardProps } from './StatCard';
 export { Switch, type SwitchProps } from './Switch';
 export { TabPanel, Tabs, type TabItem, type TabsProps } from './Tabs';
 export { ThemeToggle, ThemeToggleButton } from './ThemeToggle';

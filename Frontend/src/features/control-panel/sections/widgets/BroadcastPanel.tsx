@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Megaphone, Volume2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
-import { useConfirm, useToast } from '@/components/ui';
+import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
 
 /** Shop-wide announcements: Telegram broadcast or the floor speakers. */
 export default function BroadcastPanel() {
@@ -37,38 +37,45 @@ export default function BroadcastPanel() {
     };
 
     return (
-        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink-muted m-0 mb-5">
-                <Megaphone size={16} aria-hidden="true" />
-                Гучномовець цеху / Telegram-розсилка
-            </h2>
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <Megaphone size={16} aria-hidden="true" />
+                        Розсилка цеху
+                    </span>
+                }
+            />
             <div className="flex flex-col lg:flex-row gap-5 items-stretch lg:items-center">
                 <textarea
-                    className="flex-1 h-[60px] px-5 py-4 rounded-lg bg-surface-raised/50 text-ink border border-line-strong text-base font-medium resize-none outline-none focus:border-accent transition-colors shadow-inner"
+                    aria-label="Текст оголошення"
+                    className="flex-1 h-[60px] px-5 py-4 rounded-lg bg-surface-raised/50 text-ink border border-line text-base font-medium resize-none outline-none focus:border-accent transition-colors"
                     placeholder="Введіть текст оголошення..."
                     value={broadcastText}
                     onChange={(e) => setBroadcastText(e.target.value)}
                     disabled={isBroadcasting}
                 />
                 <div className="flex gap-3 shrink-0">
-                    <button
-                        className="flex-1 lg:flex-none inline-flex items-center justify-center gap-2 bg-info hover:opacity-90 text-white px-6 py-4 rounded-lg font-semibold text-sm transition-colors disabled:opacity-50 shadow-md"
-                        onClick={() => handleBroadcast('telegram')}
+                    <Button
+                        variant="secondary"
+                        className="flex-1 lg:flex-none"
+                        onClick={() => void handleBroadcast('telegram')}
                         disabled={isBroadcasting}
                     >
                         <Megaphone size={16} aria-hidden="true" />
                         Telegram
-                    </button>
-                    <button
-                        className="flex-1 lg:flex-none inline-flex items-center justify-center gap-2 bg-accent hover:opacity-90 text-on-accent px-6 py-4 rounded-lg font-semibold text-sm transition-colors disabled:opacity-50 shadow-md"
-                        onClick={() => handleBroadcast('audio')}
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        className="flex-1 lg:flex-none"
+                        onClick={() => void handleBroadcast('audio')}
                         disabled={isBroadcasting}
                     >
                         <Volume2 size={16} aria-hidden="true" />
                         Колонки
-                    </button>
+                    </Button>
                 </div>
             </div>
-        </div>
+        </Card>
     );
 }

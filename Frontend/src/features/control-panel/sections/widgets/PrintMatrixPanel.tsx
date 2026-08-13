@@ -1,5 +1,6 @@
 import { Printer } from 'lucide-react';
 
+import { Card, CardHeader } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
@@ -10,11 +11,15 @@ interface PrintMatrixPanelProps {
 /** Who printed labels today and for whom. */
 export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
     return (
-        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg flex flex-col max-h-[450px]">
-            <h2 className="flex items-center gap-2 text-lg font-semibold text-ink mb-6 pb-4 border-b border-surface-raised">
-                <Printer size={16} aria-hidden="true" />
-                Матриця Друку
-            </h2>
+        <Card padding="md" className="flex max-h-[450px] min-w-0 flex-col">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <Printer size={16} aria-hidden="true" />
+                        Матриця друку
+                    </span>
+                }
+            />
             <div className="flex flex-col gap-4 overflow-y-auto pr-2 scrollbar-hide">
                 {analytics?.print_matrix && analytics.print_matrix.length > 0 ? (
                     analytics.print_matrix.map((item) => (
@@ -54,6 +59,6 @@ export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
                     </div>
                 )}
             </div>
-        </div>
+        </Card>
     );
 }

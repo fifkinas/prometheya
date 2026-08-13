@@ -6,7 +6,7 @@ import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
-import { Modal, Spinner, Switch, useConfirm, useToast } from '@/components/ui';
+import { Button, Input, Modal, Select, Switch, useConfirm, useToast } from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
@@ -23,6 +23,12 @@ interface WorkerDossierModalProps {
     liveAttendance: LiveAttendanceRow[];
     liveShifts: ShiftLiveStatus[];
 }
+
+/** The absence-reason options, from the de-emoji'd REASON_LABELS. */
+const REASON_OPTIONS = (['sick', 'vacation', 'personal', 'truancy'] as const).map((value) => ({
+    value,
+    label: REASON_LABELS[value] ?? value,
+}));
 
 /** The attendance mark being rewritten by the director. */
 interface OverrideDraft {
@@ -199,18 +205,14 @@ export default function WorkerDossierModal({
 
     const footer = (
         <div className="flex w-full gap-3">
-            <button
-                type="button"
-                className="flex-[2] inline-flex items-center justify-center gap-2 rounded-md bg-success py-4 font-semibold text-on-accent transition-transform hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success active:scale-95"
-                onClick={handleSaveWorker}
-            >
+            <Button variant="primary" className="flex-[2]" onClick={handleSaveWorker}>
                 <Save size={16} aria-hidden="true" />
-                Зберегти дані
-            </button>
-            <button
-                type="button"
+                Зберегти
+            </Button>
+            <Button
+                variant="danger"
+                className="flex-1"
                 disabled={worker.system_role === 'super_admin'}
-                className={`flex-1 inline-flex items-center justify-center gap-2 rounded-md py-4 font-semibold transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-line-strong text-ink-subtle' : 'bg-danger-solid text-white hover:opacity-90'}`}
                 onClick={handleDeleteWorker}
             >
                 {worker.system_role === 'super_admin' ? (
@@ -221,7 +223,7 @@ export default function WorkerDossierModal({
                         Видалити
                     </>
                 )}
-            </button>
+            </Button>
         </div>
     );
 
@@ -250,34 +252,21 @@ export default function WorkerDossierModal({
             )}
 
             <div className="grid grid-cols-2 gap-4 mb-6">
-                <div className="flex flex-col gap-1.5">
-                    <span className="overline">
-                        ID-код
-                    </span>
-                    <input
-                        className="w-full bg-canvas text-accent-text border border-accent/50 rounded-md px-4 py-3 font-semibold outline-none focus:border-accent transition-colors"
-                        value={editData.unique_code}
-                        onChange={(e) => setEditData({ ...editData, unique_code: e.target.value })}
-                    />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                    <span className="overline">
-                        Посада
-                    </span>
-                    <select
-                        className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent transition-colors cursor-pointer"
-                        value={editData.specialization || ''}
-                        onChange={(e) =>
-                            setEditData({ ...editData, specialization: e.target.value })
-                        }
-                    >
-                        {specOptions.map((s) => (
-                            <option key={s.value} value={s.value}>
-                                {s.label}
-                            </option>
-                        ))}
-                    </select>
-                </div>
+                <Input
+                    label="ID-код"
+                    inputSize="sm"
+                    className="font-semibold"
+                    value={editData.unique_code}
+                    onChange={(e) => setEditData({ ...editData, unique_code: e.target.value })}
+                />
+                <Select
+                    label="Посада"
+                    selectSize="sm"
+                    className="font-semibold"
+                    options={specOptions}
+                    value={editData.specialization || ''}
+                    onChange={(e) => setEditData({ ...editData, specialization: e.target.value })}
+                />
             </div>
 
             {/* ATTENDANCE HISTORY */}
@@ -332,8 +321,11 @@ export default function WorkerDossierModal({
                     </span>
 
                     <div className="flex gap-3 mb-4">
-                        <button
-                            className={`flex-1 py-3 rounded-md font-semibold text-sm transition-colors ${overrideData.is_present ? 'bg-success text-on-accent' : 'bg-surface-hover text-ink-muted'}`}
+                        <Button
+                            variant={overrideData.is_present ? 'success' : 'secondary'}
+                            size="sm"
+                            className="flex-1"
+                            aria-pressed={overrideData.is_present}
                             onClick={() =>
                                 setOverrideData({
                                     ...overrideData,
@@ -343,9 +335,12 @@ export default function WorkerDossierModal({
                             }
                         >
                             Присутній
-                        </button>
-                        <button
-                            className={`flex-1 py-3 rounded-md font-semibold text-sm transition-colors ${!overrideData.is_present ? 'bg-danger-solid text-white' : 'bg-surface-hover text-ink-muted'}`}
+                        </Button>
+                        <Button
+                            variant={!overrideData.is_present ? 'danger' : 'secondary'}
+                            size="sm"
+                            className="flex-1"
+                            aria-pressed={!overrideData.is_present}
                             onClick={() =>
                                 setOverrideData({
                                     ...overrideData,
@@ -356,51 +351,45 @@ export default function WorkerDossierModal({
                             }
                         >
                             Відсутній
-                        </button>
+                        </Button>
                     </div>
 
                     {overrideData.is_present ? (
                         <div className="flex gap-3">
-                            <div className="flex-1">
-                                <small className="text-xs text-ink-muted font-semibold block mb-1">
-                                    Годин:
-                                </small>
-                                <input
-                                    type="number"
-                                    className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
-                                    value={overrideData.hours === 0 ? '' : overrideData.hours}
-                                    onChange={(e) =>
-                                        setOverrideData({
-                                            ...overrideData,
-                                            hours: Number(e.target.value),
-                                        })
-                                    }
-                                />
-                            </div>
-                            <div className="flex-1">
-                                <small className="text-xs text-ink-muted font-semibold block mb-1">
-                                    Хвилин:
-                                </small>
-                                <input
-                                    type="number"
-                                    className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
-                                    value={overrideData.minutes === 0 ? '' : overrideData.minutes}
-                                    onChange={(e) =>
-                                        setOverrideData({
-                                            ...overrideData,
-                                            minutes: Number(e.target.value),
-                                        })
-                                    }
-                                />
-                            </div>
+                            <Input
+                                label="Годин:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={overrideData.hours === 0 ? '' : overrideData.hours}
+                                onChange={(e) =>
+                                    setOverrideData({
+                                        ...overrideData,
+                                        hours: Number(e.target.value),
+                                    })
+                                }
+                            />
+                            <Input
+                                label="Хвилин:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={overrideData.minutes === 0 ? '' : overrideData.minutes}
+                                onChange={(e) =>
+                                    setOverrideData({
+                                        ...overrideData,
+                                        minutes: Number(e.target.value),
+                                    })
+                                }
+                            />
                         </div>
                     ) : (
                         <div className="mt-2">
-                            <small className="text-xs text-ink-muted font-semibold block mb-1">
-                                Причина відсутності:
-                            </small>
-                            <select
-                                className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
+                            <Select
+                                label="Причина відсутності:"
+                                selectSize="sm"
+                                className="font-semibold"
+                                options={REASON_OPTIONS}
                                 value={overrideData.absence_reason || 'sick'}
                                 onChange={(e) =>
                                     setOverrideData({
@@ -408,29 +397,18 @@ export default function WorkerDossierModal({
                                         absence_reason: e.target.value,
                                     })
                                 }
-                            >
-                                <option value="sick">{REASON_LABELS.sick}</option>
-                                <option value="vacation">{REASON_LABELS.vacation}</option>
-                                <option value="personal">{REASON_LABELS.personal}</option>
-                                <option value="truancy">{REASON_LABELS.truancy}</option>
-                            </select>
+                            />
                         </div>
                     )}
 
-                    <button
-                        className="w-full mt-5 inline-flex items-center justify-center gap-2 bg-transparent border-2 border-accent text-accent-text hover:bg-accent hover:text-on-accent py-3 rounded-md font-semibold transition-colors disabled:opacity-50"
+                    <Button
+                        variant="outline"
+                        className="mt-5 w-full"
                         onClick={handleOverrideSubmit}
-                        disabled={isOverriding}
+                        isLoading={isOverriding}
                     >
-                        {isOverriding ? (
-                            <>
-                                <Spinner size="sm" />
-                                Запис...
-                            </>
-                        ) : (
-                            'Перезаписати табель'
-                        )}
-                    </button>
+                        Перезаписати табель
+                    </Button>
                 </div>
             )}
 
@@ -455,67 +433,55 @@ export default function WorkerDossierModal({
                 </button>
                 {showPersonalRates && (
                     <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">
-                        <div>
-                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
-                                Годинна ставка:
-                            </small>
-                            <input
-                                type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
-                                value={editData.hourly_rate ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        hourly_rate: Number(e.target.value),
-                                    })
-                                }
-                            />
-                        </div>
-                        <div>
-                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
-                                За 1 Пайку:
-                            </small>
-                            <input
-                                type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
-                                value={editData.rate_solder ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        rate_solder: Number(e.target.value),
-                                    })
-                                }
-                            />
-                        </div>
-                        <div>
-                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
-                                За 1 Сварку:
-                            </small>
-                            <input
-                                type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
-                                value={editData.rate_weld ?? 0}
-                                onChange={(e) =>
-                                    setEditData({ ...editData, rate_weld: Number(e.target.value) })
-                                }
-                            />
-                        </div>
-                        <div>
-                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
-                                За 1 Збірку:
-                            </small>
-                            <input
-                                type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
-                                value={editData.rate_assemble ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        rate_assemble: Number(e.target.value),
-                                    })
-                                }
-                            />
-                        </div>
+                        <Input
+                            label="Годинна ставка:"
+                            type="number"
+                            inputSize="sm"
+                            className="font-semibold"
+                            value={editData.hourly_rate ?? 0}
+                            onChange={(e) =>
+                                setEditData({
+                                    ...editData,
+                                    hourly_rate: Number(e.target.value),
+                                })
+                            }
+                        />
+                        <Input
+                            label="За 1 Пайку:"
+                            type="number"
+                            inputSize="sm"
+                            className="font-semibold"
+                            value={editData.rate_solder ?? 0}
+                            onChange={(e) =>
+                                setEditData({
+                                    ...editData,
+                                    rate_solder: Number(e.target.value),
+                                })
+                            }
+                        />
+                        <Input
+                            label="За 1 Сварку:"
+                            type="number"
+                            inputSize="sm"
+                            className="font-semibold"
+                            value={editData.rate_weld ?? 0}
+                            onChange={(e) =>
+                                setEditData({ ...editData, rate_weld: Number(e.target.value) })
+                            }
+                        />
+                        <Input
+                            label="За 1 Збірку:"
+                            type="number"
+                            inputSize="sm"
+                            className="font-semibold"
+                            value={editData.rate_assemble ?? 0}
+                            onChange={(e) =>
+                                setEditData({
+                                    ...editData,
+                                    rate_assemble: Number(e.target.value),
+                                })
+                            }
+                        />
                     </div>
                 )}
             </div>
