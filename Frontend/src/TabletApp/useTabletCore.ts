@@ -5,7 +5,7 @@ import { applyKioskViewport, requestZoomReset } from './kioskViewport';
 import { useKioskSocket } from './useKioskSocket';
 import { useOfflineShiftSync } from './useOfflineShiftSync';
 
-// 🔥 GAMIFICATION: vibration for haptic feedback on the tablet
+// GAMIFICATION: vibration for haptic feedback on the tablet
 export const vibrate = (pattern: number | number[] = 50) => {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate(pattern);
@@ -43,7 +43,7 @@ export function useTabletCore() {
 
     // System state (not persisted to localStorage)
     const [statusMessage, setStatusMessage] = useState<string>('');
-    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 TODAY'S STATISTICS
+    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // TODAY'S STATISTICS
 
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -77,7 +77,7 @@ export function useTabletCore() {
             setWorkerId(data.worker_id);
             setWorkerFullName(data.worker_full_name);
             setPrintToken(data.print_token || '');
-            setTodayPrints(data.today_prints || {}); // 🔥 Store the statistics from the backend
+            setTodayPrints(data.today_prints || {}); // Store the statistics from the backend
             setCurrentStep('ROLE_SELECT');
         },
         onPrintProcessing: () => {
@@ -151,7 +151,7 @@ export function useTabletCore() {
                 setCurrentStep(step);
             },
 
-            // 🔥 SMART PRINTING: sets the role and works out the next number automatically
+            // SMART PRINTING: sets the role and works out the next number automatically
             setRole: (r: Role) => {
                 vibrate(30);
                 setRole(r);

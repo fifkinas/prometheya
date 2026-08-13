@@ -1,6 +1,6 @@
 import { Printer, Wallet } from 'lucide-react';
 
-import { Button, Input, Select } from '@/components/ui';
+import { Button, Card, Input, Select } from '@/components/ui';
 import type { StaffMember } from '@/api/admin.api';
 import { ASSIGNABLE_SPECIALIZATIONS } from '@/lib/roles';
 
@@ -38,7 +38,7 @@ export default function StaffCard({
     onPrint,
 }: StaffCardProps) {
     return (
-        <div className="bg-surface p-6 rounded-lg border border-line-strong flex flex-col gap-5 shadow-lg w-full">
+        <Card padding="md" className="flex w-full flex-col gap-5">
             <div className="flex flex-col gap-1.5">
                 <h2 className="text-ink font-semibold text-xl leading-tight">
                     {w.full_name}
@@ -94,6 +94,6 @@ export default function StaffCard({
                     </div>
                 </div>
             )}
-        </div>
+        </Card>
     );
 }

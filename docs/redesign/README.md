@@ -96,7 +96,7 @@ VERIFY & CLOSE
 - [x] Phase 2 — App shell
 - [x] Phase 3 — Control Panel content
 - [x] Phase 4 — Foreman panel
-- [ ] Phase 5 — Worker / kiosk / TV
+- [x] Phase 5 — Worker / kiosk / TV
 - [ ] Phase 6 — Motion & polish *(re-baseline docs)*
 - [ ] Phase 7 — Language data migration *(backend + migration, payroll check)*
 

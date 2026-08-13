@@ -99,12 +99,7 @@ export default function ForemanConfirm() {
                             <Button variant="success" size="lg" onClick={handleConfirm}>
                                 Так, це я — дозволити
                             </Button>
-                            <Button
-                                variant="secondary"
-                                size="lg"
-                                className="text-danger"
-                                onClick={handleDeny}
-                            >
+                            <Button variant="danger" size="lg" onClick={handleDeny}>
                                 Ні, заблокувати
                             </Button>
                         </div>

@@ -6,10 +6,12 @@ import { useCountUp } from '@/hooks/useCountUp';
 export interface StatCardProps {
     label: string; // sentence case; .overline uppercases
     value: number | string; // numbers animate; strings render as-is
-    hint?: string;
+    hint?: ReactNode; // plain text, or a trend Badge (worker cabinet)
     live?: boolean;
     tone?: 'default' | 'success' | 'danger';
     icon?: ReactNode; // 16px lucide, optional
+    /** lg — the worker cabinet's hero stat. */
+    size?: 'md' | 'lg';
 }
 
 const toneClass = {
@@ -25,6 +27,7 @@ export function StatCard({
     live = false,
     tone = 'default',
     icon,
+    size = 'md',
 }: StatCardProps) {
     const numeric = typeof value === 'number';
     const animated = useCountUp(numeric ? value : 0);
@@ -41,7 +44,9 @@ export function StatCard({
                 )}
                 {icon}
             </div>
-            <span className={`text-3xl font-semibold tracking-tight tnum ${toneClass[tone]}`}>
+            <span
+                className={`${size === 'lg' ? 'text-5xl' : 'text-3xl'} font-semibold tracking-tight tnum ${toneClass[tone]}`}
+            >
                 {numeric ? animated.toLocaleString('uk-UA') : value}
             </span>
             {hint && <span className="text-sm text-ink-muted">{hint}</span>}

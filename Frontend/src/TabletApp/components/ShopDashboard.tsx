@@ -18,9 +18,9 @@ const LEADER_SLOTS = 5;
  * passed it, so nothing caught it but a screenshot.
  */
 const STATUS = {
-    loading: { label: 'ОНОВЛЕННЯ ДАНИХ', surface: 'bg-line-strong', ink: 'text-ink' },
-    active: { label: 'ВИРОБНИЦТВО АКТИВНЕ', surface: 'bg-success', ink: 'text-on-accent' },
-    closed: { label: 'ЗМІНУ ЗАКРИТО', surface: 'bg-danger-solid', ink: 'text-white' },
+    loading: { label: 'Оновлення даних…', surface: 'bg-line-strong', ink: 'text-ink' },
+    active: { label: 'Виробництво активне', surface: 'bg-success', ink: 'text-on-accent' },
+    closed: { label: 'Зміну закрито', surface: 'bg-danger-solid', ink: 'text-white' },
 } as const;
 
 const STATUS_LABELS = Object.values(STATUS).map((s) => s.label);
@@ -82,7 +82,7 @@ function ShopClock() {
     }, []);
 
     return (
-        <span className="text-7xl font-semibold text-accent-text tracking-tighter tabular-nums">
+        <span className="text-7xl font-semibold text-accent-text tracking-tighter tnum">
             {now.toLocaleTimeString('uk-UA', {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -125,7 +125,9 @@ function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?:
     return (
         <div className="flex shrink-0 items-center justify-between gap-4 rounded-2xl border border-line-strong bg-surface p-6">
             <div className="flex min-w-0 items-center gap-6">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-line-strong text-3xl font-semibold text-accent-text tabular-nums">
+                <div
+                    className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-surface-raised text-3xl font-semibold tnum ${rank <= 3 ? 'text-accent-text' : 'text-ink-muted'}`}
+                >
                     #{rank}
                 </div>
                 {pending ? (
@@ -137,7 +139,7 @@ function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?:
             {pending ? (
                 <div className="h-12 w-28 shrink-0 animate-pulse rounded-lg bg-line-strong" />
             ) : (
-                <div className="shrink-0 text-6xl font-semibold text-accent-text tabular-nums">
+                <div className="shrink-0 text-6xl font-semibold text-accent-text tnum">
                     {total} <span className="text-2xl text-ink-subtle">шт</span>
                 </div>
             )}
@@ -188,12 +190,15 @@ export default function ShopDashboard() {
         // default to min-height:auto so they refuse to shrink below their
         // content -- the page scrolled and the "Кінець зміни через" panel sat
         // permanently half off the bottom of a screen nobody can scroll.
-        <div className="flex h-screen flex-col overflow-hidden bg-canvas p-8 font-sans text-ink">
+        <div
+            data-screen="tv"
+            className="flex h-screen flex-col overflow-hidden bg-canvas p-8 font-sans text-ink"
+        >
             {/* HEADER: clock and status banner */}
             <header className="mb-8 flex shrink-0 items-center justify-between gap-8 rounded-3xl border border-surface bg-canvas p-6 shadow-2xl">
                 <div className="flex min-w-0 flex-col">
-                    <span className="text-2xl font-semibold text-ink-muted">
-                        Prometheya | Дашборд цеху
+                    <span className="text-2xl font-semibold tracking-tight text-ink-muted">
+                        Прометея — дашборд цеху
                     </span>
                     <ShopClock />
                 </div>
@@ -204,9 +209,9 @@ export default function ShopDashboard() {
                     {/* bg-current so the dot takes the foreground colour: it used to
                         take the same token as the pill and was invisible too. */}
                     <div
-                        className={`h-12 w-12 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`}
+                        className={`h-3 w-3 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`}
                     />
-                    <h1 className={`text-4xl font-semibold tracking-widest ${status.ink}`}>
+                    <h1 className={`text-3xl font-semibold ${status.ink}`}>
                         <ReservedLabel options={STATUS_LABELS} active={status.label} />
                     </h1>
                 </div>
@@ -215,12 +220,19 @@ export default function ShopDashboard() {
             <div className="flex min-h-0 flex-1 gap-8">
                 {/* LEFT COLUMN: leaderboard */}
                 <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
-                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-semibold text-ink">
-                        <Trophy size={20} aria-hidden="true" />
+                    {/* .overline is 11 px — unreadable from across the shop, so the
+                        overline treatment is written out at TV scale literally. */}
+                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
+                        <Trophy size={28} aria-hidden="true" />
                         Лідери дня (друк)
                     </h2>
 
-                    <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden">
+                    {/* The key crossfades the list when a poll changes any total —
+                        overlay-level fade, the page painted long ago. */}
+                    <div
+                        key={topWorkers.map((l) => `${l.full_name}${l.today_total}`).join('|')}
+                        className="animate-fade-in-up flex min-h-0 flex-1 flex-col gap-6 overflow-hidden"
+                    >
                         {leaderboardPending
                             ? // Placeholder rows rather than "no data": the same
                               // geometry, and it does not claim anything untrue
@@ -251,8 +263,8 @@ export default function ShopDashboard() {
                 {/* RIGHT COLUMN: crew status and plan */}
                 <div className="flex w-1/3 min-h-0 shrink-0 flex-col gap-8">
                     <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
-                        <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-semibold text-ink">
-                            <User size={20} aria-hidden="true" />
+                        <h2 className="mb-6 flex shrink-0 items-center gap-4 text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
+                            <User size={28} aria-hidden="true" />
                             На зміні
                         </h2>
                         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
@@ -270,8 +282,12 @@ export default function ShopDashboard() {
                                         <span className="truncate text-2xl font-semibold text-ink">
                                             {shift.foreman_name}
                                         </span>
-                                        <span className="shrink-0 rounded-lg bg-success/20 px-4 py-2 font-semibold tracking-wider text-success">
-                                            ПРАЦЮЄ
+                                        <span className="flex shrink-0 items-center gap-2 rounded-full bg-success/20 px-4 py-2 font-semibold text-success">
+                                            <span
+                                                aria-hidden="true"
+                                                className="h-1.5 w-1.5 rounded-full bg-success"
+                                            />
+                                            Працює
                                         </span>
                                     </div>
                                 ))
@@ -284,7 +300,7 @@ export default function ShopDashboard() {
                     </section>
 
                     {/* Time left in the shift */}
-                    <section className="flex shrink-0 flex-col items-center justify-center rounded-3xl bg-gradient-to-br from-accent-hover to-accent p-8 text-center shadow-2xl shadow-accent/20">
+                    <section className="flex shrink-0 flex-col items-center justify-center rounded-lg bg-gradient-to-br from-accent-hover to-accent p-8 text-center shadow-2xl shadow-accent/20">
                         <span className="mb-2 text-2xl font-semibold text-on-accent">
                             Кінець зміни через
                         </span>

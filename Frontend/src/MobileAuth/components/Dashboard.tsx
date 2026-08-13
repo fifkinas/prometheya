@@ -3,7 +3,7 @@ import { Printer } from 'lucide-react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api/authService';
 import type { WorkerStats } from '@/api/stats.api';
-import { Badge, Button, Card, ThemeToggleButton, useConfirm } from '@/components/ui';
+import { Badge, Button, StatCard, ThemeToggleButton, useConfirm } from '@/components/ui';
 
 interface DashboardProps {
     workerName: string;
@@ -21,8 +21,7 @@ interface DashboardProps {
  * primitives and semantic tokens, so it follows the theme like everything else.
  */
 
-function Trend({ value }: { value: number | null | undefined }) {
-    if (value == null) return null;
+function Trend({ value }: { value: number }) {
     const up = value > 0;
     return (
         <Badge tone={up ? 'success' : 'danger'} size="sm">
@@ -31,31 +30,12 @@ function Trend({ value }: { value: number | null | undefined }) {
     );
 }
 
-function Stat({
-    label,
-    value,
-    trend,
-    large = false,
-}: {
-    label: string;
-    value: React.ReactNode;
-    trend?: number | null | undefined;
-    large?: boolean;
-}) {
-    return (
-        <Card padding={large ? 'lg' : 'md'} className="flex-1">
-            <span className="block overline">{label}</span>
-            <div className="mt-2 flex flex-wrap items-baseline gap-2">
-                <span
-                    className={`font-semibold tnum leading-none text-ink ${large ? 'text-6xl' : 'text-3xl'}`}
-                >
-                    {value}
-                </span>
-                <Trend value={trend} />
-            </div>
-        </Card>
-    );
-}
+const trendBadge = (value: number | null | undefined) =>
+    value == null ? undefined : <Trend value={value} />;
+
+/** The backend substitutes the string "-" for a zero count — render it as a dash. */
+const displayCount = (value: number | string | undefined): number | string =>
+    value === undefined || value === '-' ? '—' : value;
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
     const clearAuth = useAuthStore((state) => state.clearAuth);
@@ -86,7 +66,7 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
             <header className="flex items-start justify-between gap-3 pt-2">
                 <div className="min-w-0">
                     <p className="overline">З поверненням,</p>
-                    <h1 className="mt-1 truncate text-3xl font-semibold tracking-tight text-ink">
+                    <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight text-ink">
                         {workerName}
                     </h1>
                     <Badge tone="accent" className="mt-3">
@@ -96,19 +76,19 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 <ThemeToggleButton />
             </header>
 
-            <Stat
+            <StatCard
                 label="Етикеток за сьогодні"
-                value={stats?.today ?? '—'}
-                trend={stats?.trends?.vs_last_active}
-                large
+                value={displayCount(stats?.today)}
+                size="lg"
+                hint={trendBadge(stats?.trends?.vs_last_active)}
             />
 
-            <div className="flex gap-4">
-                <Stat label="Минула зміна" value={stats?.last_active ?? '—'} />
-                <Stat
+            <div className="grid grid-cols-2 gap-4">
+                <StatCard label="Минула зміна" value={displayCount(stats?.last_active)} />
+                <StatCard
                     label="Середнє (7 днів)"
-                    value={stats?.week_avg ?? '—'}
-                    trend={stats?.trends?.vs_week_avg}
+                    value={displayCount(stats?.week_avg)}
+                    hint={trendBadge(stats?.trends?.vs_week_avg)}
                 />
             </div>
 
@@ -116,7 +96,7 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 to the bottom, where a hand holding a phone actually reaches. */}
             <div className="mt-auto flex flex-col items-center gap-3 pt-6">
                 <Button size="xl" onClick={onPrintClick}>
-                    <Printer size={16} aria-hidden="true" />
+                    <Printer size={20} aria-hidden="true" />
                     Друк етикетки
                 </Button>
                 <Button variant="ghost" size="sm" onClick={handleLogout}>

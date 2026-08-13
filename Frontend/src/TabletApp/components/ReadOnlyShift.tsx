@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
-import { AlertTriangle, ClipboardCheck, Hammer, X } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, FileText, Hammer, X } from 'lucide-react';
 
 import { foremanApi } from '@/api/foreman.api';
-import { Modal, Spinner, useToast } from '@/components/ui';
+import { Button, Card, Modal, Spinner, useToast } from '@/components/ui';
+import PageHeader from '@/components/layout/PageHeader';
 import { foremanKeys } from '@/api/queryKeys';
 import { getRoleLabel } from '@/lib/roles';
 
@@ -117,7 +118,7 @@ export default function ReadOnlyShift() {
 
                         <textarea
                             id="complaint-text"
-                            className="mb-5 h-[120px] w-full resize-none rounded-lg border border-line-strong bg-canvas p-4 text-base font-medium text-ink outline-none transition-colors focus:border-danger/30"
+                            className="mb-5 h-[120px] resize-none text-ink w-full rounded-md border border-line bg-surface-raised p-3 text-base"
                             placeholder="Наприклад: Артем вказав 8 годин замість 9..."
                             value={complaintText}
                             onChange={(e) => setComplaintText(e.target.value)}
@@ -126,44 +127,49 @@ export default function ReadOnlyShift() {
                         />
 
                         <div className="flex flex-col gap-3">
-                            <button
-                                type="button"
-                                className="w-full rounded-lg border border-danger/30 bg-danger/15 py-4 font-semibold text-danger transition-[background-color,border-color,color,transform] duration-100 hover:bg-danger hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+                            <Button
+                                variant="danger"
+                                size="lg"
                                 onClick={handleComplain}
                                 disabled={isSubmitting || !complaintText.trim()}
+                                isLoading={isSubmitting}
                             >
-                                {isSubmitting ? 'Відправка...' : 'Відправити скаргу'}
-                            </button>
-                            <button
-                                type="button"
-                                className="w-full rounded-lg bg-transparent py-4 font-semibold text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                Відправити скаргу
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="lg"
                                 onClick={() => setShowComplaint(false)}
                                 disabled={isSubmitting}
                             >
                                 Скасувати
-                            </button>
+                            </Button>
                         </div>
                     </div>
                 </Modal>
 
                 {/* HEADER */}
-                <div className="flex justify-between items-center mb-6">
-                    <h1 className="text-3xl font-semibold text-ink m-0 tracking-tight">
-                        Звіт #{shiftId}
-                    </h1>
-                    <button
-                        className="inline-flex items-center gap-1.5 bg-transparent border-none text-ink-muted text-sm font-semibold cursor-pointer hover:text-ink transition-colors"
-                        onClick={handleClose}
-                    >
-                        <X size={16} aria-hidden="true" />
-                        Закрити
-                    </button>
-                </div>
+                <PageHeader
+                    title={`Звіт № ${shiftId}`}
+                    actions={
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Закрити"
+                            onClick={handleClose}
+                        >
+                            <X size={20} aria-hidden="true" />
+                        </Button>
+                    }
+                />
 
                 {/* AUTHOR INFO */}
-                <div className="flex justify-between items-center bg-info/10 border border-info/30 p-5 rounded-lg mb-8">
+                <Card padding="md" className="mb-8 flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-1">
-                        <span className="overline text-info">Автор звіту</span>
+                        <span className="overline flex items-center gap-1.5">
+                            <FileText size={16} aria-hidden="true" />
+                            Автор звіту
+                        </span>
                         <span className="text-lg text-ink font-semibold">
                             {data.foreman_name} о {timeString}
                         </span>
@@ -172,15 +178,15 @@ export default function ReadOnlyShift() {
                         onClick={() => setShowComplaint(true)}
                         title="Поскаржитись на звіт"
                         aria-label="Поскаржитись на звіт"
-                        className="bg-danger/15 text-danger border border-danger/30 w-12 h-12 rounded-lg flex justify-center items-center cursor-pointer transition-[background-color,color,transform] duration-100 hover:bg-danger/15 active:scale-90"
+                        className="bg-danger/15 text-danger border border-danger/30 w-12 h-12 rounded-lg flex justify-center items-center cursor-pointer transition-[background-color,color,transform] duration-100 hover:bg-danger/15 active:scale-90 shrink-0"
                     >
                         <AlertTriangle size={16} aria-hidden="true" />
                     </button>
-                </div>
+                </Card>
 
                 {/* ATTENDANCE */}
                 <div className="w-full mb-8">
-                    <h2 className="flex items-center gap-2 text-ink-muted border-b border-surface-hover pb-3 text-sm font-semibold">
+                    <h2 className="overline flex items-center gap-2 border-b border-surface-hover pb-3">
                         <ClipboardCheck size={16} aria-hidden="true" />
                         Явка
                     </h2>
@@ -188,7 +194,7 @@ export default function ReadOnlyShift() {
                         {data.attendances.map((a) => (
                             <div
                                 key={a.id}
-                                className={`flex justify-between items-center bg-surface p-4 sm:px-6 rounded-lg border-l-4 ${a.is_present ? 'border-success' : 'border-danger'}`}
+                                className={`flex justify-between items-center bg-surface p-4 sm:px-6 rounded-md border-l-4 ${a.is_present ? 'border-success' : 'border-danger'}`}
                             >
                                 <div className="flex flex-col">
                                     <span className="text-base text-ink font-semibold tracking-tight">
@@ -210,7 +216,7 @@ export default function ReadOnlyShift() {
 
                 {/* OUTPUT */}
                 <div className="w-full pb-10">
-                    <h2 className="flex items-center gap-2 text-ink-muted border-b border-surface-hover pb-3 text-sm font-semibold">
+                    <h2 className="overline flex items-center gap-2 border-b border-surface-hover pb-3">
                         <Hammer size={16} aria-hidden="true" />
                         Виробіток
                     </h2>

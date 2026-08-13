@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
-import { Button, Input, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { authApi } from '@/api/authService';
@@ -157,11 +157,9 @@ export function AdminDashboard({
                 <h1 className="text-4xl font-semibold text-ink mb-4 leading-tight">
                     {workerName}
                 </h1>
-                <div className="inline-flex items-center bg-surface border-2 border-line-strong px-5 py-2.5 rounded-full">
-                    <span className="text-danger font-semibold text-sm">
-                        {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
-                    </span>
-                </div>
+                <Badge tone="accent">
+                    {role === 'sub_admin' ? `Бригадир · ID ${workerNumber}` : 'Керівник'}
+                </Badge>
             </div>
 
             {/* Search */}
@@ -222,16 +220,16 @@ export function AdminDashboard({
 
             {/* Global Analytics Section */}
             {isSuperAdmin && (
-                <div className="bg-surface p-8 rounded-lg border border-accent/50 shadow-lg w-full mb-10 flex flex-col gap-6">
-                    <div className="text-center">
-                        <h2 className="inline-flex items-center gap-2 text-xl text-accent-text font-semibold mb-2">
-                            <TrendingUp size={16} aria-hidden="true" />
-                            Глобальна Аналітика
-                        </h2>
-                        <p className="text-ink-muted text-sm font-semibold">
-                            Вивантаження зведеного звіту.
-                        </p>
-                    </div>
+                <Card padding="lg" className="mb-10 w-full">
+                    <CardHeader
+                        title={
+                            <span className="inline-flex items-center gap-2">
+                                <TrendingUp size={16} aria-hidden="true" />
+                                Глобальна Аналітика
+                            </span>
+                        }
+                        subtitle="Вивантаження зведеного звіту."
+                    />
 
                     <div className="flex flex-col gap-4">
                         <Input
@@ -242,14 +240,14 @@ export function AdminDashboard({
                             onChange={(e) => setReportDate(e.target.value)}
                         />
                         <Button
-                            variant="success"
+                            variant="primary"
                             onClick={() => exportMutation.mutate()}
                             isLoading={exportMutation.isPending}
                         >
                             Завантажити Excel
                         </Button>
                     </div>
-                </div>
+                </Card>
             )}
 
             {/* Footer Buttons */}
