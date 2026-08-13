@@ -221,7 +221,7 @@ export default function WorkLogsTab() {
                 {/* 3. QUANTITY AND ACTION */}
                 <div className="flex flex-col gap-4 pt-2">
                     <span className="overline border-b border-surface-hover pb-2">
-                        3. Процес та Кількість
+                        3 · Процес та кількість
                     </span>
                     <div className="grid grid-cols-3 gap-2">
                         {TASK_TYPES.map((t) => (
@@ -243,13 +243,13 @@ export default function WorkLogsTab() {
                                 inputMode="numeric"
                                 value={amount}
                                 onChange={(e) => setInputAmount(e.target.value)}
-                                className="w-full h-[64px] bg-transparent text-center text-4xl font-semibold text-ink outline-none placeholder:text-ink-muted"
+                                className="tnum w-full h-[64px] bg-transparent text-center text-3xl font-semibold text-ink outline-none placeholder:text-ink-muted"
                                 placeholder="0"
                             />
                         </div>
                         <Button
-                            size="xl"
-                            variant="success"
+                            size="lg"
+                            variant="primary"
                             onClick={handleAdd}
                             disabled={
                                 addWorkLogMut.isPending ||

@@ -1,4 +1,5 @@
 import type { TaskType, WorkLogItem } from '@/types';
+import { Card, CardHeader, EmptyState } from '@/components/ui';
 
 /** Output entries collapsed into one row per worker x battery x phase. */
 export interface AggregatedLog {
@@ -20,14 +21,10 @@ interface HistoryListProps {
 /** Today's aggregated output; each row opens the entry-history modal. */
 export default function HistoryList({ logs, onOpen }: HistoryListProps) {
     return (
-        <div className="bg-surface rounded-lg p-5 sm:p-8 shadow-xl border border-surface-hover">
-            <h3 className="text-lg text-ink font-semibold border-b border-surface-hover pb-4 mb-5 mt-0">
-                Історія (Сьогодні)
-            </h3>
+        <Card padding="lg">
+            <CardHeader title="Історія (Сьогодні)" />
             {logs.length === 0 ? (
-                <div className="text-center py-8 text-ink-subtle font-semibold text-sm bg-canvas rounded-lg border border-dashed border-surface-hover">
-                    Пусто
-                </div>
+                <EmptyState title="Записів ще немає" />
             ) : (
                 <div className="flex flex-col gap-3">
                     {logs.map((aggLog) => (
@@ -49,13 +46,13 @@ export default function HistoryList({ logs, onOpen }: HistoryListProps) {
                                     • {aggLog.task_type}
                                 </span>
                             </span>
-                            <span className="shrink-0 rounded-md bg-success/15 px-4 py-2.5 text-lg font-semibold text-success">
+                            <span className="tnum shrink-0 rounded-md bg-success/15 px-4 py-2.5 text-lg font-semibold text-success">
                                 {aggLog.total_good}
                             </span>
                         </button>
                     ))}
                 </div>
             )}
-        </div>
+        </Card>
     );
 }

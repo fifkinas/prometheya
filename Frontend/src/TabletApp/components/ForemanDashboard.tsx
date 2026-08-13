@@ -1,8 +1,17 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Save, SlidersHorizontal } from 'lucide-react';
+import {
+    ClipboardCheck,
+    Hammer,
+    LogOut,
+    Printer,
+    Save,
+    SlidersHorizontal,
+    Users,
+} from 'lucide-react';
 import type { WorkerInfo } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, TabPanel, Tabs } from '@/components/ui';
+import PageHeader from '@/components/layout/PageHeader';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
@@ -14,11 +23,11 @@ import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
-const TABS: { id: ForemanStep; label: string }[] = [
-    { id: 'ATTENDANCE', label: 'Явка' },
-    { id: 'WORK_LOGS', label: 'Виробіток' },
-    { id: 'PRINT', label: 'Друк' },
-    { id: 'STAFF', label: 'Штат' },
+const TABS = [
+    { id: 'ATTENDANCE', label: <><ClipboardCheck size={16} aria-hidden="true" />Явка</> },
+    { id: 'WORK_LOGS', label: <><Hammer size={16} aria-hidden="true" />Виробіток</> },
+    { id: 'PRINT', label: <><Printer size={16} aria-hidden="true" />Друк</> },
+    { id: 'STAFF', label: <><Users size={16} aria-hidden="true" />Штат</> },
 ];
 
 export default function ForemanDashboard({
@@ -47,9 +56,8 @@ export default function ForemanDashboard({
     };
 
     return (
-        <div className="flex justify-center w-full min-h-screen bg-canvas font-sans overflow-x-hidden pb-12 sm:pb-24">
-            {/* Container width and inner padding reduced for compactness */}
-            <div className="w-full max-w-[900px] px-3 sm:px-6 pt-4 sm:pt-6 flex flex-col gap-4 animate-fade-in box-border">
+        <div className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans">
+            <div className="box-border flex w-full max-w-[900px] flex-col gap-4 px-3 pt-4 sm:px-6 sm:pt-6 animate-rise pb-24">
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -63,99 +71,91 @@ export default function ForemanDashboard({
                     onSelect={handleAbsenceReasonSelect}
                 />
 
-                {/* Dashboard header (Apple-style minimalism) */}
-                <div className="flex justify-between items-center mb-1">
-                    <h1 className="text-xl sm:text-2xl m-0 text-ink font-semibold tracking-tight">
-                        Панель бригадира
-                    </h1>
-                    <div className="flex gap-2">
-                        {/* Non-elite foremen see no button at all — the panel
-                            must not tease a 403. */}
-                        {permissions.includes('access_control_panel') && (
+                <PageHeader
+                    title="Панель бригадира"
+                    actions={
+                        <>
+                            {/* Non-elite foremen see no button at all — the panel
+                                must not tease a 403. */}
+                            {permissions.includes('access_control_panel') && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => navigate('/control-panel')}
+                                >
+                                    <SlidersHorizontal size={16} aria-hidden="true" />
+                                    Панель керування
+                                </Button>
+                            )}
                             <Button
                                 variant="ghost"
-                                size="sm"
-                                onClick={() => navigate('/control-panel')}
+                                size="icon"
+                                aria-label="Вийти"
+                                onClick={onLogout}
                             >
-                                <SlidersHorizontal size={16} aria-hidden="true" />
-                                Панель керування
+                                <LogOut size={20} aria-hidden="true" />
                             </Button>
-                        )}
-                        <button
-                            onClick={onLogout}
-                            className="px-3.5 py-1.5 bg-danger/15 text-danger border border-danger/30 rounded-full text-xs font-semibold transition-colors hover:bg-danger/25 cursor-pointer"
-                        >
-                            Вийти
-                        </button>
-                    </div>
-                </div>
-
-                {/* Accent save button */}
-                <button
-                    className={`inline-flex w-full items-center justify-center gap-2 h-[52px] rounded-md text-base font-semibold transition-transform active:scale-95 border-none cursor-pointer shadow-sm ${state.shiftStatus === 'closed' ? 'bg-danger-solid text-white hover:opacity-90' : 'bg-success text-on-accent hover:opacity-90'}`}
-                    onClick={() =>
-                        setModalConfig({
-                            show: true,
-                            type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
-                        })
-                    }
-                >
-                    {state.shiftStatus === 'closed' ? (
-                        'Перезаписати зміну'
-                    ) : (
-                        <>
-                            <Save size={16} aria-hidden="true" />
-                            Зберегти зміну
                         </>
-                    )}
-                </button>
+                    }
+                />
 
-                {/* Tab switcher (iOS segmented control) */}
-                <div
-                    role="tablist"
-                    aria-label="Розділи панелі"
-                    className="flex bg-surface rounded-md p-1 border border-line shadow-inner mt-1"
-                >
-                    {TABS.map((tab) => (
-                        <button
-                            key={tab.id}
-                            role="tab"
-                            id={`foreman-tab-${tab.id}`}
-                            aria-selected={foremanStep === tab.id}
-                            aria-controls={`foreman-panel-${tab.id}`}
-                            onClick={() => setForemanStep(tab.id)}
-                            className={`flex-1 h-[40px] text-sm font-semibold rounded-md transition-colors duration-100 border-none cursor-pointer ${foremanStep === tab.id ? 'bg-surface-raised text-ink shadow-sm' : 'bg-transparent text-ink-muted hover:text-ink'}`}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
-                </div>
+                <Tabs
+                    tabs={TABS}
+                    active={foremanStep}
+                    onChange={(id) => setForemanStep(id as ForemanStep)}
+                />
 
-                <div
-                    id={`foreman-panel-${foremanStep}`}
-                    role="tabpanel"
-                    aria-labelledby={`foreman-tab-${foremanStep}`}
-                    className="flex-grow flex flex-col w-full mt-2"
-                >
-                    {foremanStep === 'ATTENDANCE' && (
-                        <AttendanceTab
-                            attendance={state.attendance}
-                            filteredWorkers={computed.filteredWorkers}
-                            availableSpecs={computed.availableSpecs}
-                            toggleAttendance={actions.toggleAttendance}
-                            handleHoursChange={actions.handleHoursChange}
-                            handleHoursBlur={actions.handleHoursBlur}
-                            handleMinutesChange={actions.handleMinutesChange}
-                            deleteWorker={actions.deleteWorker}
-                            onRequireAbsenceReason={(worker: WorkerInfo) => {
-                                setSelectedWorkerForAbsence(worker);
-                                setAbsenceModalOpen(true);
-                            }}
+                <TabPanel id="ATTENDANCE" active={foremanStep}>
+                    <AttendanceTab
+                        attendance={state.attendance}
+                        filteredWorkers={computed.filteredWorkers}
+                        availableSpecs={computed.availableSpecs}
+                        toggleAttendance={actions.toggleAttendance}
+                        handleHoursChange={actions.handleHoursChange}
+                        handleHoursBlur={actions.handleHoursBlur}
+                        handleMinutesChange={actions.handleMinutesChange}
+                        deleteWorker={actions.deleteWorker}
+                        onRequireAbsenceReason={(worker: WorkerInfo) => {
+                            setSelectedWorkerForAbsence(worker);
+                            setAbsenceModalOpen(true);
+                        }}
+                    />
+                </TabPanel>
+                <TabPanel id="WORK_LOGS" active={foremanStep}>
+                    <WorkLogsTab />
+                </TabPanel>
+                <TabPanel id="PRINT" active={foremanStep}>
+                    <PrintPanel foremanCode={foremanCode} />
+                </TabPanel>
+                <TabPanel id="STAFF" active={foremanStep}>
+                    <RegisterWorkerPanel />
+                </TabPanel>
+            </div>
+
+            {/* Sticky action bar — state + action as one unit, in thumb reach. */}
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur pb-[env(safe-area-inset-bottom)]">
+                <div className="mx-auto flex h-16 w-full max-w-[900px] items-center justify-between gap-3 px-3 sm:px-6">
+                    <span className="flex items-center gap-1.5 text-sm font-semibold text-ink-muted">
+                        <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${state.shiftStatus === 'closed' ? 'bg-success' : 'bg-accent'}`}
                         />
-                    )}
-                    {foremanStep === 'WORK_LOGS' && <WorkLogsTab />}
-                    {foremanStep === 'PRINT' && <PrintPanel foremanCode={foremanCode} />}
-                    {foremanStep === 'STAFF' && <RegisterWorkerPanel />}
+                        {state.shiftStatus === 'closed' ? 'Зміна: закрита' : 'Зміна: чернетка'}
+                    </span>
+                    <Button
+                        variant={state.shiftStatus === 'closed' ? 'danger' : 'primary'}
+                        size="sm"
+                        className="px-6"
+                        onClick={() =>
+                            setModalConfig({
+                                show: true,
+                                type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
+                            })
+                        }
+                    >
+                        <Save size={16} aria-hidden="true" />
+                        {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : 'Зберегти зміну'}
+                    </Button>
                 </div>
             </div>
         </div>

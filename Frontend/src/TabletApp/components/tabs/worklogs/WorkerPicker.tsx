@@ -32,7 +32,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
     return (
         <div className="flex flex-col gap-3">
             <span className="overline border-b border-surface-hover pb-2">
-                1. Працівник
+                1 · Працівник
             </span>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                 {WORKER_TAGS.map((tag) => (

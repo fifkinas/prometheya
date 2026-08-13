@@ -22,15 +22,11 @@ export default function AdvancedFiltersModal({
             onClose={onClose}
             title="Розширені фільтри"
             size="md"
+            placement="bottom"
             className="max-w-[460px]"
             footer={
-                <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={onClose}
-                    className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong"
-                >
-                    ГОТОВО
+                <Button variant="secondary" size="lg" onClick={onClose}>
+                    Готово
                 </Button>
             }
         >

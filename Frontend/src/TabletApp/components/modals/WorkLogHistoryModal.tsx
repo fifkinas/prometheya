@@ -65,7 +65,7 @@ export default function WorkLogHistoryModal({
                             </span>
                             {log.is_defect && (
                                 <Badge tone="danger" size="sm">
-                                    БРАК
+                                    Брак
                                 </Badge>
                             )}
                         </div>

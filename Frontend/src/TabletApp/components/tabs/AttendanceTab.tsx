@@ -3,6 +3,7 @@ import { Info, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
+import { Button, Input, Select, Switch, Tabs } from '@/components/ui';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
@@ -17,11 +18,23 @@ import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
  * source text at build time and never sees a class assembled at runtime, so
  * even a correct expression would have emitted nothing.
  */
-const ABSENCE_FILTERS = [
-    { id: 'sick', label: 'Лікарняний', chip: 'border border-info text-info' },
-    { id: 'vacation', label: 'Відпустка', chip: 'border border-success text-success' },
-    { id: 'personal', label: 'За свій рах.', chip: 'border border-warning text-warning' },
-    { id: 'truancy', label: 'Прогул', chip: 'border border-danger text-danger' },
+const ABSENCE_CHIPS = [
+    { id: 'sick', label: 'Лікарняний', chip: 'bg-info/15 text-info' },
+    { id: 'vacation', label: 'Відпустка', chip: 'bg-success/15 text-success' },
+    { id: 'personal', label: 'Відгул', chip: 'bg-accent/10 text-accent-text' },
+    { id: 'truancy', label: 'Прогул', chip: 'bg-danger/15 text-danger' },
+];
+
+const PRESENCE_TABS = [
+    { id: 'present', label: 'Присутні' },
+    { id: 'absent', label: 'Відсутні' },
+];
+
+const MINUTE_OPTIONS = [
+    { value: 0, label: '00' },
+    { value: 15, label: '15' },
+    { value: 30, label: '30' },
+    { value: 45, label: '45' },
 ];
 
 const MACRO_CATS = [
@@ -41,6 +54,11 @@ const getMacroCategory = (spec: string) => {
     }
     return 'WORKERS';
 };
+
+const chipBase =
+    'shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors duration-100';
+const chipSelected = 'border-accent/30 bg-accent/10 text-accent-text';
+const chipIdle = 'border-line text-ink-muted hover:text-ink';
 
 export interface AttendanceRecord {
     isPresent: boolean;
@@ -75,7 +93,6 @@ export default function AttendanceTab({
     const {
         showPresent,
         setShowPresent,
-        showAbsent,
         setShowAbsent,
         activeFilters,
         toggleFilter,
@@ -142,22 +159,14 @@ export default function AttendanceTab({
                     <span className="overline pl-1">
                         Статус
                     </span>
-                    <div className="flex bg-canvas p-1.5 rounded-md border border-line">
-                        <button
-                            aria-pressed={showPresent}
-                            onClick={() => setShowPresent(!showPresent)}
-                            className={`flex-1 py-3 rounded-md text-base font-semibold transition-colors duration-100 border-none cursor-pointer ${showPresent ? 'bg-success text-on-accent shadow-md' : 'bg-transparent text-ink-muted'}`}
-                        >
-                            Присутні
-                        </button>
-                        <button
-                            aria-pressed={showAbsent}
-                            onClick={() => setShowAbsent(!showAbsent)}
-                            className={`flex-1 py-3 rounded-md text-base font-semibold transition-colors duration-100 border-none cursor-pointer ${showAbsent ? 'bg-danger-solid text-white shadow-md' : 'bg-transparent text-ink-muted'}`}
-                        >
-                            Відсутні
-                        </button>
-                    </div>
+                    <Tabs
+                        tabs={PRESENCE_TABS}
+                        active={showPresent ? 'present' : 'absent'}
+                        onChange={(id) => {
+                            setShowPresent(id === 'present');
+                            setShowAbsent(id === 'absent');
+                        }}
+                    />
                 </div>
 
                 {/* Groups */}
@@ -173,17 +182,17 @@ export default function AttendanceTab({
                                     key={cat.key}
                                     aria-pressed={isActive}
                                     onClick={() => toggleCategory(cat.key)}
-                                    className={`shrink-0 flex items-center justify-between gap-2 px-4 py-2 rounded-full lg:rounded-md font-semibold text-sm transition-colors duration-100 cursor-pointer border ${isActive ? 'bg-info/15 border-info/50 text-info' : 'bg-surface border-line text-ink-muted hover:text-ink'}`}
+                                    className={`${chipBase} ${isActive ? chipSelected : chipIdle}`}
                                 >
-                                    <span>{cat.label}</span>
+                                    {cat.label}
                                 </button>
                             );
                         })}
                         <button
                             onClick={() => setShowAdvancedFilters(true)}
-                            className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full lg:rounded-md font-semibold text-sm text-accent-text bg-accent/10 border border-accent/30 transition-colors cursor-pointer"
+                            className={`${chipBase} ${chipIdle} inline-flex items-center gap-1.5`}
                         >
-                            <SlidersHorizontal size={16} aria-hidden="true" />
+                            <SlidersHorizontal size={14} aria-hidden="true" />
                             Всі фільтри
                         </button>
                     </div>
@@ -195,15 +204,15 @@ export default function AttendanceTab({
                 {/* SEARCH */}
                 <div className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">
-                        <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
+                        <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
                             <Search size={16} aria-hidden="true" className="text-ink-muted" />
                         </div>
-                        <input
+                        <Input
                             aria-label="Пошук працівника"
                             placeholder="Пошук працівника (напр. Іван)..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full bg-surface border border-line focus:border-accent rounded-md pl-11 pr-4 py-3.5 text-base text-ink font-medium transition-colors shadow-sm"
+                            className="pl-11"
                         />
                     </div>
                 </div>
@@ -225,51 +234,38 @@ export default function AttendanceTab({
                             absence_reason: null,
                         };
                         const specLabel = getWorkerSpec(w);
-
-                        let statusText = att.isPresent ? 'Присутній' : 'Відсутній';
-                        let chipClasses = att.isPresent
-                            ? 'bg-success text-on-accent'
-                            : 'bg-transparent border border-danger text-danger';
-
-                        if (!att.isPresent) {
-                            const reasonData = ABSENCE_FILTERS.find(
-                                (f) => f.id === (att.absence_reason || 'truancy'),
-                            );
-                            if (reasonData) {
-                                statusText = reasonData.label;
-                                chipClasses = `bg-transparent ${reasonData.chip}`;
-                            }
-                        }
+                        const reason = ABSENCE_CHIPS.find(
+                            (f) => f.id === (att.absence_reason || 'truancy'),
+                        );
 
                         return (
                             <div
                                 key={w.id}
-                                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:px-4 rounded-md transition-colors duration-100 border shadow-sm ${att.isPresent ? 'bg-surface border-line' : 'bg-surface/40 border-danger/20'}`}
+                                className="flex min-h-[56px] items-center gap-3 rounded-md border border-line bg-surface px-3"
                             >
-                                <div className="flex items-center gap-3 w-full sm:w-auto">
-                                    <button
-                                        aria-label={`Картка працівника: ${w.full_name}`}
-                                        onClick={() => setInfoModalWorker(w)}
-                                        className="w-8 h-8 rounded-full bg-surface-hover hover:bg-line text-ink-muted flex items-center justify-center shrink-0 border-none cursor-pointer transition-colors"
-                                    >
-                                        <Info size={16} aria-hidden="true" />
-                                    </button>
-                                    <div className="flex flex-col min-w-0">
-                                        <span
-                                            className={`text-base font-semibold tracking-tight truncate ${att.isPresent ? 'text-ink' : 'text-ink-muted'}`}
-                                        >
-                                            {w.full_name}
-                                        </span>
-                                        <span className="text-sm font-medium text-ink-muted mt-0.5">
-                                            {specLabel}
-                                        </span>
-                                    </div>
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Картка працівника: ${w.full_name}`}
+                                    onClick={() => setInfoModalWorker(w)}
+                                >
+                                    <Info size={16} aria-hidden="true" />
+                                </Button>
+
+                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
+                                    <span className="truncate text-base font-semibold text-ink">
+                                        {w.full_name}
+                                    </span>
+                                    <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs text-ink-muted">
+                                        {specLabel}
+                                    </span>
                                 </div>
 
-                                <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-3 sm:mt-0 pl-11 sm:pl-0">
-                                    {att.isPresent && (
-                                        <div className="flex items-center justify-center bg-canvas rounded-md px-2.5 h-[36px] border border-line focus-within:border-success transition-colors">
-                                            <input
+                                {att.isPresent ? (
+                                    <div className="flex shrink-0 items-center gap-1">
+                                        <div className="w-16">
+                                            <Input
+                                                inputSize="sm"
                                                 aria-label={`Годин: ${w.full_name}`}
                                                 type="text"
                                                 inputMode="numeric"
@@ -279,15 +275,18 @@ export default function AttendanceTab({
                                                     handleHoursChange(w.id, e.target.value)
                                                 }
                                                 onBlur={() => handleHoursBlur(w.id)}
-                                                className="w-6 bg-transparent text-center text-base font-semibold text-ink outline-none"
+                                                className="tnum px-2 text-center"
                                             />
-                                            <span
-                                                aria-hidden="true"
-                                                className="text-ink-muted font-semibold text-base mx-0.5"
-                                            >
-                                                :
-                                            </span>
-                                            <select
+                                        </div>
+                                        <span
+                                            aria-hidden="true"
+                                            className="text-sm font-semibold text-ink-muted"
+                                        >
+                                            :
+                                        </span>
+                                        <div className="w-[4.75rem]">
+                                            <Select
+                                                selectSize="sm"
                                                 aria-label={`Хвилин: ${w.full_name}`}
                                                 value={att.minutes}
                                                 onChange={(e) =>
@@ -296,26 +295,31 @@ export default function AttendanceTab({
                                                         parseInt(e.target.value),
                                                     )
                                                 }
-                                                className="w-10 bg-transparent text-center text-base font-semibold text-ink outline-none appearance-none cursor-pointer"
-                                            >
-                                                <option value={0}>00</option>
-                                                <option value={15}>15</option>
-                                                <option value={30}>30</option>
-                                                <option value={45}>45</option>
-                                            </select>
+                                                options={MINUTE_OPTIONS}
+                                                className="tnum pl-2 pr-7 text-center"
+                                            />
                                         </div>
-                                    )}
-                                    <button
-                                        onClick={() => {
-                                            if (att.isPresent && onRequireAbsenceReason)
-                                                onRequireAbsenceReason(w);
-                                            else toggleAttendance(w.id);
-                                        }}
-                                        className={`w-[110px] h-[36px] rounded-md text-sm font-semibold transition-transform active:scale-95 cursor-pointer ${chipClasses}`}
+                                    </div>
+                                ) : (
+                                    <span
+                                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
                                     >
-                                        {statusText}
-                                    </button>
-                                </div>
+                                        {reason?.label ?? 'Відсутній'}
+                                    </span>
+                                )}
+
+                                <Switch
+                                    className="shrink-0"
+                                    label={
+                                        <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
+                                    }
+                                    checked={att.isPresent}
+                                    onChange={() => {
+                                        if (att.isPresent && onRequireAbsenceReason)
+                                            onRequireAbsenceReason(w);
+                                        else toggleAttendance(w.id);
+                                    }}
+                                />
                             </div>
                         );
                     })}
