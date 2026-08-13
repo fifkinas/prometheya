@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { AlertTriangle, LogOut } from 'lucide-react';
 import { useAuthStore } from '@/store/useAuthStore';
-import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
+import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
-import HRTab from '@/TabletApp/components/director/HRTab';
+import HRTab from '@/features/control-panel/sections/HRTab';
 import { Button, FullScreenLoader } from '@/components/ui';
 import { todayLocalISO } from '@/lib/date';
 

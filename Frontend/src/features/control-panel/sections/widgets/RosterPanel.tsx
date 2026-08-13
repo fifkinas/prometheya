@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
 import { AlertTriangle, EyeOff, Users } from 'lucide-react';
-import { shortenName, formatTime } from '@/TabletApp/components/director/director.utils';
+import { shortenName, formatTime } from '@/features/control-panel/sections/director.utils';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel } from '@/lib/roles';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';

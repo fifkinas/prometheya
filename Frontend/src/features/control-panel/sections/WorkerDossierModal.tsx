@@ -11,7 +11,7 @@ import {
     REASON_LABELS,
     formatTime,
     shortenName,
-} from '@/TabletApp/components/director/director.utils';
+} from '@/features/control-panel/sections/director.utils';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 
 interface WorkerDossierModalProps {

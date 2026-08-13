@@ -1,7 +1,7 @@
 import { Printer } from 'lucide-react';
 
-import { shortenName } from '@/TabletApp/components/director/director.utils';
-import type { DashboardData } from '@/TabletApp/components/director/useDirectorData';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
+import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 interface PrintMatrixPanelProps {
     analytics: DashboardData['analytics'];

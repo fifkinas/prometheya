@@ -24,7 +24,7 @@ const ReadOnlyShift = lazy(() => import('@/TabletApp/components/ReadOnlyShift.ts
 const ForemanDashboardDirect = lazy(
     () => import('@/TabletApp/components/ForemanDashboardDirect.tsx'),
 );
-const DirectorDashboard = lazy(() => import('@/TabletApp/components/DirectorDashboard.tsx'));
+const ControlPanel = lazy(() => import('@/features/control-panel/ControlPanel.tsx'));
 const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
 const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));
 const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
@@ -68,7 +68,7 @@ export default function App() {
                         <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                         <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
-                        <Route path="/control-panel" element={<DirectorDashboard />} />
+                        <Route path="/control-panel" element={<ControlPanel />} />
                         {/* Old bookmarks and muscle memory: the директор URL lives on as a redirect. */}
                         <Route path="/director" element={<Navigate to="/control-panel" replace />} />
                         <Route path="/warehouse" element={<WarehouseApp />} />

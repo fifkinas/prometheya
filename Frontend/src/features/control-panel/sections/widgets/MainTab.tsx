@@ -4,18 +4,18 @@ import { TrendingUp } from 'lucide-react';
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
 // the metrics or the worker cards. Loading it separately lets the dashboard
 // shell appear first; the chart drops into a box whose height is already fixed.
-const PhasesChart = lazy(() => import('@/TabletApp/components/director/widgets/PhasesChart'));
-import WorkerDossierModal from '@/TabletApp/components/director/WorkerDossierModal';
+const PhasesChart = lazy(() => import('@/features/control-panel/sections/widgets/PhasesChart'));
+import WorkerDossierModal from '@/features/control-panel/sections/WorkerDossierModal';
 import type { StaffMember } from '@/api/admin.api';
-import type { DashboardData } from '@/TabletApp/components/director/useDirectorData';
+import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
-import StatsRow from '@/TabletApp/components/director/widgets/StatsRow';
-import LiveShiftsPanel from '@/TabletApp/components/director/widgets/LiveShiftsPanel';
-import PrintMatrixPanel from '@/TabletApp/components/director/widgets/PrintMatrixPanel';
-import RosterPanel from '@/TabletApp/components/director/widgets/RosterPanel';
-import SalaryRatesPanel from '@/TabletApp/components/director/widgets/SalaryRatesPanel';
-import SpecializationsPanel from '@/TabletApp/components/director/widgets/SpecializationsPanel';
-import BroadcastPanel from '@/TabletApp/components/director/widgets/BroadcastPanel';
+import StatsRow from '@/features/control-panel/sections/widgets/StatsRow';
+import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShiftsPanel';
+import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
+import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
+import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
+import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
+import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
 
 interface MainTabProps {
     data: DashboardData;

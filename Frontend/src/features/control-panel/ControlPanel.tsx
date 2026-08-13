@@ -5,7 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useAuthStore } from '@/store/useAuthStore';
 import { directorApi } from '@/api/director.api';
-import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
+import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 
 import {
@@ -19,10 +19,10 @@ import {
     useConfirm,
 } from '@/components/ui';
 
-import MainTab from '@/TabletApp/components/director/widgets/MainTab.tsx';
-import WarehouseTab from '@/TabletApp/components/director/WarehouseTab';
-import HRTab from '@/TabletApp/components/director/HRTab';
-import BatteriesTab from '@/TabletApp/components/director/BatteriesTab';
+import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
+import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
+import HRTab from '@/features/control-panel/sections/HRTab';
+import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
@@ -80,7 +80,7 @@ function AuditTab() {
     );
 }
 
-export default function DirectorDashboard() {
+export default function ControlPanel() {
     const navigate = useNavigate();
 
     // Gate on the permission, not a role list: re-listing roles here is the
