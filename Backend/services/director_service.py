@@ -38,18 +38,22 @@ ROLE_PRIORITY = {
     "Груп лідер": 5,
     "Продукт інженер": 6,
     "Індастріал інженер": 7,
-    "Старший пайщик": 8,
-    "Старший сварщик": 9,
-    "Пайщик": 10,
-    "Сварщик": 11,
+    "Старший паяльщик": 8,
+    "Старший зварник": 9,
+    "Паяльщик": 10,
+    "Зварник": 11,
     "Оператор позиції комплектування": 12,
     "Препаратор": 13,
     "Фідер": 14,
-    "Упаковщик": 15,
+    "Пакувальник": 15,
     "Різноробочий": 16,
     "Стажер": 17,
     "Студент": 18,
 }
+
+# High-rate specializations, matched on the translated label. Substrings so
+# that «Старший …» variants qualify too — exactly the old behavior.
+HIGH_RATE_MARKERS = ("паяльщик", "зварник")
 
 
 def _to_kyiv_time(dt: datetime) -> datetime:
@@ -297,7 +301,7 @@ async def get_print_analytics(db: AsyncSession) -> dict:
 
 
 async def get_phases_analytics(db: AsyncSession) -> list[dict]:
-    """How many units of output were made today, broken down by phase ("Пайка"/"Сварка"/"Збірка")."""
+    """How many units of output were made today, broken down by phase ("Паяння"/"Зварювання"/"Збірка")."""
     target_date = datetime.now(KYIV_TZ).date()
 
     res = await db.execute(
@@ -624,7 +628,7 @@ def _salary_rows(
 
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
-        rate = rate_high if "пайщик" in spec.lower() or "сварщик" in spec.lower() else rate_low
+        rate = rate_high if any(m in spec.lower() for m in HIGH_RATE_MARKERS) else rate_low
         salary = (total_hours * rate).quantize(kop, rounding=ROUND_HALF_UP)
 
         total_hours_sum += total_hours

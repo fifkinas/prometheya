@@ -33,7 +33,7 @@ async def crew_shift(db, make_worker, make_shift):
             shift_id=shift.id,
             worker_id=crew.id,
             battery_name="PRO-6S3P",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=5,
             time_period="MORNING",
             is_defect=False,

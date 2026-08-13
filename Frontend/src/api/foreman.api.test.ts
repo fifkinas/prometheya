@@ -29,7 +29,7 @@ describe('addWorkLog', () => {
             workerId: 12,
             orderId: null,
             batteryName: 'PRO-6S3P',
-            taskType: 'Пайка',
+            taskType: 'Паяння',
             amount: 40,
             timePeriod: 'MORNING',
         });
@@ -40,7 +40,7 @@ describe('addWorkLog', () => {
             worker_id: 12,
             order_id: null,
             battery_name: 'PRO-6S3P',
-            task_type: 'Пайка',
+            task_type: 'Паяння',
             amount: 40,
             time_period: 'MORNING',
         });
@@ -55,7 +55,7 @@ describe('addWorkLog', () => {
             workerId: 12,
             orderId: null,
             batteryName: 'PRO-6S3P',
-            taskType: 'Пайка',
+            taskType: 'Паяння',
             amount: 2,
             timePeriod: 'EVENING',
             isDefect: true,

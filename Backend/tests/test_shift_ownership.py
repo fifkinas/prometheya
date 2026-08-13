@@ -56,7 +56,7 @@ async def test_foreman_cannot_add_output_to_someone_elses_shift(
         json={
             "worker_id": worker.id,
             "battery_name": "PRO-TEST",
-            "task_type": "Пайка",
+            "task_type": "Паяння",
             "amount": 5,
             "time_period": "MORNING",
             "is_defect": False,

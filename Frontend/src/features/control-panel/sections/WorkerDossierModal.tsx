@@ -447,7 +447,7 @@ export default function WorkerDossierModal({
                             }
                         />
                         <Input
-                            label="За 1 Пайку:"
+                            label="За 1 паяння:"
                             type="number"
                             inputSize="sm"
                             className="font-semibold"
@@ -460,7 +460,7 @@ export default function WorkerDossierModal({
                             }
                         />
                         <Input
-                            label="За 1 Сварку:"
+                            label="За 1 зварювання:"
                             type="number"
                             inputSize="sm"
                             className="font-semibold"

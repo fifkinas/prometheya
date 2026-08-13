@@ -23,7 +23,7 @@ describe('getSpecializationDictionary', () => {
         vi.mocked(api.get).mockResolvedValue({
             status: 'success',
             data: [
-                { id: 1, value: 'solderer', label: 'Пайщик', is_retired: false },
+                { id: 1, value: 'solderer', label: 'Паяльщик', is_retired: false },
                 { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true },
             ],
         });

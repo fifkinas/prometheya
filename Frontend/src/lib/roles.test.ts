@@ -48,7 +48,7 @@ describe('role dictionaries', () => {
 describe('normalizeRoleKey', () => {
     it('accepts the key, the Ukrainian label, and mixed case', () => {
         expect(normalizeRoleKey('solderer')).toBe('solderer');
-        expect(normalizeRoleKey('Пайщик')).toBe('solderer');
+        expect(normalizeRoleKey('Паяльщик')).toBe('solderer');
         expect(normalizeRoleKey('  SOLDERER ')).toBe('solderer');
     });
 
@@ -61,7 +61,7 @@ describe('normalizeRoleKey', () => {
 describe('getRoleLabel', () => {
     it('returns the full label for a key or a stored label', () => {
         expect(getRoleLabel('assembler')).toBe('Оператор позиції комплектування');
-        expect(getRoleLabel('Пайщик')).toBe('Пайщик');
+        expect(getRoleLabel('Паяльщик')).toBe('Паяльщик');
     });
 
     it('shows raw input for unknown roles and a placeholder for none', () => {

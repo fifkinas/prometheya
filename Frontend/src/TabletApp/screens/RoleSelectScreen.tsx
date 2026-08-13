@@ -24,7 +24,7 @@ export default function RoleSelectScreen({ workerFullName, actions }: RoleSelect
                         actions.setCurrentStep('AMOUNT_INPUT');
                     }}
                 >
-                    Пайщик
+                    Паяльщик
                 </button>
                 <button
                     className={`${SQUARE_BASE} aspect-square max-w-[300px] border-accent bg-surface text-accent-text`}
@@ -33,7 +33,7 @@ export default function RoleSelectScreen({ workerFullName, actions }: RoleSelect
                         actions.setCurrentStep('AMOUNT_INPUT');
                     }}
                 >
-                    Зварщик
+                    Зварник
                 </button>
             </div>
 

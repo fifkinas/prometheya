@@ -31,7 +31,7 @@ function renderPanel() {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
-        { id: 1, value: 'solderer', label: 'Пайщик', is_retired: false },
+        { id: 1, value: 'solderer', label: 'Паяльщик', is_retired: false },
         { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true },
     ]);
 });
@@ -40,7 +40,7 @@ describe('SpecializationsPanel', () => {
     it('shows every dictionary row with its state', async () => {
         renderPanel();
 
-        expect(await screen.findByText('Пайщик')).toBeInTheDocument();
+        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
         expect(screen.getByText('мотальник')).toBeInTheDocument();
         // The retired row offers restore, the active one offers retire.
         expect(screen.getByRole('button', { name: 'Повернути' })).toBeInTheDocument();
@@ -80,7 +80,7 @@ describe('SpecializationsPanel', () => {
     it('refuses a blank name without calling the API', async () => {
         renderPanel();
 
-        await screen.findByText('Пайщик');
+        await screen.findByText('Паяльщик');
         await userEvent.click(screen.getByRole('button', { name: /Додати/ }));
 
         expect(staffApi.createSpecialization).not.toHaveBeenCalled();

@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { Button } from '@/components/ui';
 
-const WORKER_TAGS = ['УСІ', 'ПАЙКА', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
+const WORKER_TAGS = ['УСІ', 'ПАЯННЯ', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
 
 interface WorkerPickerProps {
     workers: WorkerInfo[];
@@ -18,7 +18,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
         let res = workers;
         if (activeTag !== 'УСІ') {
             const map: Record<string, string> = {
-                ПАЙКА: 'solderer',
+                ПАЯННЯ: 'solderer',
                 ЗВАРЮВАННЯ: 'welder',
                 ЗБІРКА: 'assembler',
                 ІНШІ: 'handyman',

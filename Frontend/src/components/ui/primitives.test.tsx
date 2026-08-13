@@ -81,13 +81,13 @@ describe('Button', () => {
 
 describe('Select', () => {
     it('the label is associated with the select', () => {
-        render(<Select label="Посада" options={[{ value: 'a', label: 'Пайщик' }]} />);
+        render(<Select label="Посада" options={[{ value: 'a', label: 'Паяльщик' }]} />);
         expect(screen.getByLabelText('Посада')).toBeInTheDocument();
     });
 
     it('has no accessibility violations', async () => {
         const { container } = render(
-            <Select label="Посада" options={[{ value: 'a', label: 'Пайщик' }]} />,
+            <Select label="Посада" options={[{ value: 'a', label: 'Паяльщик' }]} />,
         );
         await expectNoA11yViolations(container);
     });

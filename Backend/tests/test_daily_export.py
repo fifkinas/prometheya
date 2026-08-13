@@ -23,7 +23,7 @@ pytestmark = pytest.mark.db
 async def closed_shift_with_output(db, make_worker, make_shift):
     """A closed shift: one worker, two batches of output and one defect."""
     foreman = await make_worker(role="sub_admin", full_name="Бригадир Тестовий")
-    worker = await make_worker(role="worker", full_name="Пайщик Тестовий")
+    worker = await make_worker(role="worker", full_name="Паяльщик Тестовий")
     shift = await make_shift(foreman, status="closed")
 
     db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
@@ -34,7 +34,7 @@ async def closed_shift_with_output(db, make_worker, make_shift):
                 shift_id=shift.id,
                 worker_id=worker.id,
                 battery_name="PRO-6S3P",
-                task_type="Пайка",
+                task_type="Паяння",
                 amount=7,
                 time_period="MORNING",
                 is_defect=False,
@@ -43,7 +43,7 @@ async def closed_shift_with_output(db, make_worker, make_shift):
                 shift_id=shift.id,
                 worker_id=worker.id,
                 battery_name="PRO-6S3P",
-                task_type="Пайка",
+                task_type="Паяння",
                 amount=3,
                 time_period="EVENING",
                 is_defect=False,
@@ -92,7 +92,7 @@ async def test_identical_rows_are_summed_not_duplicated(db, closed_shift_with_ou
     shift, _ = closed_shift_with_output
 
     _attendance, logs = await get_daily_shift_data(db, shift.date)
-    solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Пайка"]
+    solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Паяння"]
 
     assert len(solder) == 1, "однакові записи мали злитися в один рядок"
     assert solder[0]["Кількість (шт)"] == 10, "7 + 3 має дати 10"
@@ -125,7 +125,7 @@ async def test_output_of_a_deleted_worker_still_reaches_the_report(db, make_work
             shift_id=shift.id,
             worker_id=None,
             battery_name="PRO-ГОСТ",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=6,
             time_period="MORNING",
             is_defect=False,

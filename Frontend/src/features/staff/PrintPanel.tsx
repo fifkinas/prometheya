@@ -17,8 +17,8 @@ import type { WorkerInfo } from '@/types';
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Зварщик' },
+    { value: 'solderer', label: 'Паяльщик' },
+    { value: 'welder', label: 'Зварник' },
 ];
 
 const BATTERY_TYPES = ['6s3p', '3s9p'];

@@ -15,9 +15,10 @@ from decimal import Decimal
 
 import pytest
 
+from core.schemas import ROLE_TRANSLATIONS
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import Attendance, Shift
-from services.director_service import generate_salary_report
+from services.director_service import HIGH_RATE_MARKERS, generate_salary_report
 
 pytestmark = pytest.mark.db
 
@@ -48,3 +49,13 @@ async def test_half_kopiyka_rounds_up_like_an_accountant(db, make_worker):
     numbers = _sheet_numbers(buffer)
     assert "2.68" in numbers, f"expected the half-kopiyka to round UP, got {numbers}"
     assert "2.67" not in numbers
+
+
+def test_salary_rate_classification_ukrainian_labels():
+    # Solderers/welders (incl. seniors) get rate_high; everyone else rate_low.
+    assert all(m in ROLE_TRANSLATIONS["solderer"].lower() for m in ["паяльщик"])
+    for slug, expect_high in [("solderer", True), ("welder", True),
+                              ("senior_solderer", True), ("senior_welder", True),
+                              ("packer", False), ("handyman", False)]:
+        label = ROLE_TRANSLATIONS[slug].lower()
+        assert any(m in label for m in HIGH_RATE_MARKERS) is expect_high

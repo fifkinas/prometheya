@@ -67,8 +67,8 @@ export default function WorkLogsTab() {
     const selectWorker = (worker: WorkerInfo) => {
         setWorkerId(worker.id);
         const spec = worker.specialization || '';
-        if (spec.includes('solderer')) setTaskType('Пайка');
-        else if (spec.includes('welder')) setTaskType('Сварка');
+        if (spec.includes('solderer')) setTaskType('Паяння');
+        else if (spec.includes('welder')) setTaskType('Зварювання');
         else if (spec.includes('assembler')) setTaskType('Збірка');
     };
 

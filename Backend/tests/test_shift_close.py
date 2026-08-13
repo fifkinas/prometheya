@@ -56,7 +56,7 @@ async def test_closing_a_shift_keeps_the_output_recorded_during_it(
         json={
             "worker_id": worker.id,
             "battery_name": "6СТ-190",
-            "task_type": "Пайка",
+            "task_type": "Паяння",
             "amount": 40,
             "time_period": "MORNING",
         },
@@ -116,7 +116,7 @@ async def test_a_payload_carrying_output_replaces_the_shifts_output(
         {
             "worker_id": worker.id,
             "battery_name": "6СТ-190",
-            "task_type": "Пайка",
+            "task_type": "Паяння",
             "amount": 40,
             "time_period": "MORNING",
         }

@@ -21,9 +21,9 @@ export type AppStep = 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 
 export type Role = 'solderer' | 'welder' | 'assembler' | null;
 
 // MODERN PATTERN: build an array of the real values (this survives into JS)
-export const TASK_TYPES = ['Пайка', 'Сварка', 'Збірка'] as const;
+export const TASK_TYPES = ['Паяння', 'Зварювання', 'Збірка'] as const;
 
-// Derive the type from the array: 'Пайка' | 'Сварка' | 'Збірка' (erased at build time)
+// Derive the type from the array: 'Паяння' | 'Зварювання' | 'Збірка' (erased at build time)
 export type TaskType = (typeof TASK_TYPES)[number];
 
 export interface WorkerInfo {

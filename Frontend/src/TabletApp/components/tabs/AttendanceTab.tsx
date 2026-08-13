@@ -43,8 +43,8 @@ const MACRO_CATS = [
         label: 'Керівництво',
         specs: ['director', 'super_admin', 'shift_supervisor', 'sub_admin', 'group_leader', 'hr'],
     },
-    { key: 'SOLDERERS', label: 'Пайщики', specs: ['senior_solderer', 'solderer'] },
-    { key: 'WELDERS', label: 'Сварщики', specs: ['senior_welder', 'welder'] },
+    { key: 'SOLDERERS', label: 'Паяльщики', specs: ['senior_solderer', 'solderer'] },
+    { key: 'WELDERS', label: 'Зварники', specs: ['senior_welder', 'welder'] },
     { key: 'WORKERS', label: 'Інші', specs: [] },
 ];
 

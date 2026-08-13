@@ -48,8 +48,8 @@ from database.config import Base
 
 
 class TaskType(str, enum.Enum):
-    SOLDERING = "Пайка"
-    WELDING = "Сварка"
+    SOLDERING = "Паяння"
+    WELDING = "Зварювання"
     ASSEMBLY = "Збірка"
 
 

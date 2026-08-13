@@ -7,8 +7,8 @@ import { ASSIGNABLE_SPECIALIZATIONS } from '@/lib/roles';
 /** Editable numeric pay rates, in the order they appear on the card. */
 const RATE_FIELDS = [
     { field: 'hourly_rate', label: 'Погодинна (1 год)' },
-    { field: 'rate_solder', label: 'Пайка (1 шт)' },
-    { field: 'rate_weld', label: 'Сварка (1 шт)' },
+    { field: 'rate_solder', label: 'Паяння (1 шт)' },
+    { field: 'rate_weld', label: 'Зварювання (1 шт)' },
     { field: 'rate_assemble', label: 'Збірка (1 шт)' },
 ] as const;
 

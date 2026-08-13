@@ -72,7 +72,7 @@ export function PrintModal({
                             setPrintStep('AMOUNT');
                         }}
                     >
-                        Пайщик
+                        Паяльщик
                     </Button>
                     <Button
                         size="xl"
@@ -82,7 +82,7 @@ export function PrintModal({
                             setPrintStep('AMOUNT');
                         }}
                     >
-                        Зварщик
+                        Зварник
                     </Button>
                     <Button variant="ghost" size="sm" onClick={onClose}>
                         Скасувати

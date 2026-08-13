@@ -98,7 +98,7 @@ VERIFY & CLOSE
 - [x] Phase 4 — Foreman panel
 - [x] Phase 5 — Worker / kiosk / TV
 - [x] Phase 6 — Motion & polish *(re-baseline docs)*
-- [ ] Phase 7 — Language data migration *(backend + migration, payroll check)*
+- [x] Phase 7 — Language data migration *(backend + migration, payroll check)*
 
 ## Decisions log (deviations from the superseded plan)
 

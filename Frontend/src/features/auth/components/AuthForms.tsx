@@ -139,7 +139,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                         <Input
                             label="ПІБ"
                             type="text"
-                            placeholder="Іванов Іван Іванович"
+                            placeholder="Іваненко Іван"
                             required
                             disabled={isSubmitting}
                             value={formData.full_name}

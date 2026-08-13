@@ -69,7 +69,7 @@ export default function SalaryRatesPanel({
                     <div className="text-accent-text font-semibold text-sm">
                         Висока ставка{' '}
                         <span className="block text-ink-muted text-xs mt-1.5">
-                            (Пайка/Сварка)
+                            (Паяння/Зварювання)
                         </span>
                     </div>
                     <div className="flex items-end gap-2">
