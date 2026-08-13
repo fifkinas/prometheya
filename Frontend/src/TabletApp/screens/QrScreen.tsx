@@ -25,12 +25,12 @@ export default function QrScreen({ isConnected, wsSessionId }: QrScreenProps) {
                             title="QR-код для входу"
                         />
                     </div>
-                    <h2 className="text-center text-4xl font-bold tracking-wide text-ink-muted">
+                    <h2 className="text-center text-4xl font-semibold tracking-wide text-ink-muted">
                         Відскануйте QR-код з телефона
                     </h2>
                 </>
             ) : (
-                <div className="animate-pulse text-center text-6xl font-black uppercase tracking-widest text-danger">
+                <div className="animate-pulse text-center text-6xl font-semibold text-danger">
                     Очікування сервера…
                 </div>
             )}

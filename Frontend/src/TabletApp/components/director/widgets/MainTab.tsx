@@ -1,4 +1,5 @@
 import { useState, useMemo, lazy, Suspense } from 'react';
+import { TrendingUp } from 'lucide-react';
 
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
 // the metrics or the worker cards. Loading it separately lets the dashboard
@@ -64,16 +65,17 @@ export default function MainTab({
 
             <StatsRow analytics={analytics} />
 
-            <div className="bg-surface border border-surface-raised rounded-[32px] p-8 shadow-lg">
-                <h2 className="text-xl font-black text-accent-text uppercase tracking-widest mb-8">
-                    📈 Динаміка по фазах (Сьогодні)
+            <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
+                <h2 className="flex items-center gap-2 text-xl font-semibold text-accent-text mb-8">
+                    <TrendingUp size={16} aria-hidden="true" />
+                    Динаміка по фазах (Сьогодні)
                 </h2>
                 {/* Fixed height, so the lazily-loaded chart lands in a box that
                     already exists and nothing below it moves. */}
                 <div className="w-full h-[280px]">
                     <Suspense
                         fallback={
-                            <div className="h-full w-full animate-pulse rounded-2xl bg-surface-hover" />
+                            <div className="h-full w-full animate-pulse rounded-lg bg-surface-hover" />
                         }
                     >
                         <PhasesChart data={phasesData} />

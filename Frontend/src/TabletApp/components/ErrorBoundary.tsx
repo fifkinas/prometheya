@@ -1,5 +1,6 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
+import { XCircle } from 'lucide-react';
 import * as Sentry from '@sentry/react';
 
 import { log } from '@/lib/log';
@@ -62,11 +63,14 @@ export class ErrorBoundary extends Component<Props, State> {
                     role="alert"
                     className="flex h-screen w-full flex-col items-center justify-center bg-canvas p-6 text-center text-ink"
                 >
-                    <div className="max-w-md rounded-3xl border border-danger/30 bg-surface p-8 shadow-2xl">
-                        <div className="mb-4 text-6xl" aria-hidden="true">
-                            🔥
+                    <div className="max-w-md rounded-lg border border-danger/30 bg-surface p-8 shadow-2xl">
+                        <div
+                            aria-hidden="true"
+                            className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised text-danger"
+                        >
+                            <XCircle size={40} />
                         </div>
-                        <h1 className="mb-2 text-2xl font-black uppercase text-danger">
+                        <h1 className="mb-2 text-2xl font-semibold text-danger">
                             Системний збій
                         </h1>
                         <p className="mb-6 text-ink-muted">
@@ -74,8 +78,8 @@ export class ErrorBoundary extends Component<Props, State> {
                         </p>
 
                         {this.state.eventId && (
-                            <div className="mb-6 rounded-xl bg-canvas p-4">
-                                <p className="mb-1 text-xs uppercase tracking-wide text-ink-subtle">
+                            <div className="mb-6 rounded-md bg-canvas p-4">
+                                <p className="mb-1 overline">
                                     Код помилки для адміністратора
                                 </p>
                                 <code className="select-all break-all font-mono text-sm text-ink">
@@ -86,7 +90,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
                         <button
                             onClick={() => window.location.reload()}
-                            className="rounded-xl bg-accent px-8 py-4 font-black uppercase text-on-accent transition-transform active:scale-95"
+                            className="rounded-md bg-accent px-8 py-4 font-semibold text-on-accent transition-transform active:scale-95"
                         >
                             Перезавантажити систему
                         </button>

@@ -1,3 +1,5 @@
+import { Printer } from 'lucide-react';
+
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api/authService';
 import type { WorkerStats } from '@/api/stats.api';
@@ -42,12 +44,10 @@ function Stat({
 }) {
     return (
         <Card padding={large ? 'lg' : 'md'} className="flex-1">
-            <span className="block text-[11px] font-black uppercase tracking-wider text-ink-muted">
-                {label}
-            </span>
+            <span className="block overline">{label}</span>
             <div className="mt-2 flex flex-wrap items-baseline gap-2">
                 <span
-                    className={`font-black tabular-nums leading-none text-ink ${large ? 'text-6xl' : 'text-3xl'}`}
+                    className={`font-semibold tnum leading-none text-ink ${large ? 'text-6xl' : 'text-3xl'}`}
                 >
                     {value}
                 </span>
@@ -85,10 +85,8 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
         <div className="flex min-h-screen w-full flex-col gap-5 bg-canvas p-5 pb-8">
             <header className="flex items-start justify-between gap-3 pt-2">
                 <div className="min-w-0">
-                    <p className="text-xs font-black uppercase tracking-widest text-ink-muted">
-                        З поверненням,
-                    </p>
-                    <h1 className="mt-1 truncate text-3xl font-black tracking-tight text-ink">
+                    <p className="overline">З поверненням,</p>
+                    <h1 className="mt-1 truncate text-3xl font-semibold tracking-tight text-ink">
                         {workerName}
                     </h1>
                     <Badge tone="accent" className="mt-3">
@@ -118,7 +116,8 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 to the bottom, where a hand holding a phone actually reaches. */}
             <div className="mt-auto flex flex-col items-center gap-3 pt-6">
                 <Button size="xl" onClick={onPrintClick}>
-                    🖨 Друк етикетки
+                    <Printer size={16} aria-hidden="true" />
+                    Друк етикетки
                 </Button>
                 <Button variant="ghost" size="sm" onClick={handleLogout}>
                     Вийти з акаунта

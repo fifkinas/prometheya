@@ -35,7 +35,7 @@ if (typeof window !== 'undefined') {
             observe() {}
             unobserve() {}
             disconnect() {}
-        } as unknown as typeof ResizeObserver;
+        };
     }
 
     // Modal moves focus inward through requestAnimationFrame; jsdom provides it

@@ -1,3 +1,5 @@
+import { User } from 'lucide-react';
+
 import { Button, Modal, useConfirm } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
@@ -15,13 +17,16 @@ export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInf
     return (
         <Modal isOpen={!!worker} onClose={onClose} size="sm" className="max-w-[360px]">
             <div className="text-center">
-                <div className="mb-4 text-6xl" aria-hidden="true">
-                    👤
+                <div
+                    aria-hidden="true"
+                    className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
+                >
+                    <User size={40} />
                 </div>
-                <h2 className="mb-2 text-xl font-black tracking-wide text-ink">
+                <h2 className="mb-2 text-xl font-semibold text-ink">
                     {worker.full_name}
                 </h2>
-                <p className="mb-1 text-sm font-bold uppercase tracking-widest text-accent-text">
+                <p className="mb-1 text-sm font-semibold text-accent-text">
                     {getWorkerSpec(worker)}
                 </p>
                 <p className="mb-8 text-sm font-medium text-ink-muted">ID: {worker.unique_code}</p>
@@ -31,9 +36,9 @@ export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInf
                         variant="secondary"
                         size="lg"
                         onClick={onClose}
-                        className="w-full border-transparent bg-surface-raised hover:bg-line-strong"
+                        className="w-full"
                     >
-                        ЗАКРИТИ
+                        Закрити
                     </Button>
                     <Button
                         variant="danger"
@@ -48,9 +53,9 @@ export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInf
                             });
                             if (ok) onDelete(worker.id);
                         }}
-                        className="w-full border-transparent !bg-danger/15 !text-danger hover:!bg-danger/15"
+                        className="w-full"
                     >
-                        ВИДАЛИТИ ПРАЦІВНИКА
+                        Видалити працівника
                     </Button>
                 </div>
             </div>

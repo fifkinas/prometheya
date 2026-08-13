@@ -271,8 +271,12 @@
   }
 
   /* Overline: the only sanctioned uppercase. Write sentence case in JSX —
-     CSS uppercases it. Grep-enforced: no new ALL-CAPS string literals. */
+     CSS uppercases it. Grep-enforced: no new ALL-CAPS string literals.
+     text-decoration must stay reset: Tailwind's core `overline` utility
+     (text-decoration-line: overline) is generated for the same class name
+     and would draw a line above every label. */
   .overline {
+    text-decoration-line: none;
     font-size: 11px;
     line-height: 1.2;
     font-weight: 600;

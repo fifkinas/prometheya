@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import { Badge, Card, Input, type BadgeTone } from '@/components/ui';
 import { shortenName } from './director.utils';
 import { getRoleLabel } from '@/lib/roles';
@@ -12,10 +13,10 @@ interface HRTabProps {
 function Metric({ title, value, tone }: { title: string; value: number; tone: string }) {
     return (
         <Card padding="sm" className="flex flex-col items-center justify-center gap-1">
-            <span className={`text-xs font-extrabold uppercase tracking-wide ${tone}`}>
+            <span className="overline">
                 {title}
             </span>
-            <strong className={`text-3xl font-black leading-none ${tone}`}>{value}</strong>
+            <strong className={`text-3xl font-semibold leading-none ${tone}`}>{value}</strong>
         </Card>
     );
 }
@@ -92,15 +93,16 @@ export default function HRTab({ data }: HRTabProps) {
 
             <Card padding="md" className="min-w-0">
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                    <h2 className="m-0 text-lg font-black uppercase tracking-tight text-ink">
-                        📅 Календар відсутностей (Сьогодні)
+                    <h2 className="m-0 flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
+                        <CalendarDays size={16} aria-hidden="true" />
+                        Календар відсутностей (Сьогодні)
                     </h2>
                     <div className="w-full max-w-[300px]">
                         <Input
                             type="search"
                             inputSize="sm"
                             aria-label="Пошук за прізвищем"
-                            placeholder="🔍 Пошук..."
+                            placeholder="Пошук..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                         />
@@ -109,8 +111,8 @@ export default function HRTab({ data }: HRTabProps) {
 
                 <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                     {absentees.length === 0 ? (
-                        <div className="col-span-full w-full p-5 text-center font-bold text-ink-subtle">
-                            Сьогодні відсутніх немає. Усі на заводі! 🎉
+                        <div className="col-span-full w-full p-5 text-center font-semibold text-ink-subtle">
+                            Сьогодні відсутніх немає. Усі на заводі!
                         </div>
                     ) : (
                         // Keyed by name, not by `workerObj?.id || Math.random()`:
@@ -131,7 +133,7 @@ export default function HRTab({ data }: HRTabProps) {
                                     className="flex min-h-[110px] min-w-0 flex-col overflow-hidden"
                                 >
                                     <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
-                                        <span className="min-w-0 flex-1 truncate text-base font-black leading-tight text-ink">
+                                        <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
                                             {person.name}
                                         </span>
                                         <Badge tone={reason.tone} size="sm" className="shrink-0">
@@ -139,7 +141,7 @@ export default function HRTab({ data }: HRTabProps) {
                                         </Badge>
                                     </div>
                                     <div className="mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden">
-                                        <span className="block w-full truncate text-xs font-bold uppercase text-ink-muted">
+                                        <span className="block w-full truncate overline">
                                             {getRoleLabel(person.role)}
                                         </span>
                                         <span className="block w-full truncate text-[0.7rem] text-ink-subtle">

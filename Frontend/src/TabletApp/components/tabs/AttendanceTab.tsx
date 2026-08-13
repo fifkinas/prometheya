@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { Info, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
@@ -41,7 +42,6 @@ const getMacroCategory = (spec: string) => {
     return 'WORKERS';
 };
 
-// 🛡️ STRICT TYPING
 export interface AttendanceRecord {
     isPresent: boolean;
     hours: number | string; // A string is needed for when the user clears the input (an empty field)
@@ -139,21 +139,21 @@ export default function AttendanceTab({
             <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
                 {/* Status */}
                 <div className="flex flex-col gap-2">
-                    <span className="text-ink-muted text-[11px] font-bold uppercase tracking-widest pl-1">
+                    <span className="overline pl-1">
                         Статус
                     </span>
-                    <div className="flex bg-canvas p-1.5 rounded-[16px] border border-line">
+                    <div className="flex bg-canvas p-1.5 rounded-md border border-line">
                         <button
                             aria-pressed={showPresent}
                             onClick={() => setShowPresent(!showPresent)}
-                            className={`flex-1 py-3 rounded-[12px] text-[14px] font-semibold transition-all border-none cursor-pointer ${showPresent ? 'bg-success text-on-accent shadow-md' : 'bg-transparent text-ink-muted'}`}
+                            className={`flex-1 py-3 rounded-md text-base font-semibold transition-colors duration-100 border-none cursor-pointer ${showPresent ? 'bg-success text-on-accent shadow-md' : 'bg-transparent text-ink-muted'}`}
                         >
                             Присутні
                         </button>
                         <button
                             aria-pressed={showAbsent}
                             onClick={() => setShowAbsent(!showAbsent)}
-                            className={`flex-1 py-3 rounded-[12px] text-[14px] font-semibold transition-all border-none cursor-pointer ${showAbsent ? 'bg-danger-solid text-white shadow-md' : 'bg-transparent text-ink-muted'}`}
+                            className={`flex-1 py-3 rounded-md text-base font-semibold transition-colors duration-100 border-none cursor-pointer ${showAbsent ? 'bg-danger-solid text-white shadow-md' : 'bg-transparent text-ink-muted'}`}
                         >
                             Відсутні
                         </button>
@@ -162,7 +162,7 @@ export default function AttendanceTab({
 
                 {/* Groups */}
                 <div className="flex flex-col gap-2">
-                    <span className="text-ink-muted text-[11px] font-bold uppercase tracking-widest pl-1">
+                    <span className="overline pl-1">
                         Групи посад
                     </span>
                     <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto pb-1">
@@ -173,18 +173,18 @@ export default function AttendanceTab({
                                     key={cat.key}
                                     aria-pressed={isActive}
                                     onClick={() => toggleCategory(cat.key)}
-                                    className={`shrink-0 flex items-center justify-between gap-2 px-4 py-2 rounded-full lg:rounded-[14px] font-semibold text-[13px] transition-all cursor-pointer border ${isActive ? 'bg-info/15 border-info/50 text-info' : 'bg-surface border-line text-ink-muted hover:text-ink'}`}
+                                    className={`shrink-0 flex items-center justify-between gap-2 px-4 py-2 rounded-full lg:rounded-md font-semibold text-sm transition-colors duration-100 cursor-pointer border ${isActive ? 'bg-info/15 border-info/50 text-info' : 'bg-surface border-line text-ink-muted hover:text-ink'}`}
                                 >
                                     <span>{cat.label}</span>
-                                    {isActive && <span aria-hidden="true">✓</span>}
                                 </button>
                             );
                         })}
                         <button
                             onClick={() => setShowAdvancedFilters(true)}
-                            className="shrink-0 px-4 py-2 rounded-full lg:rounded-[14px] font-bold text-[12px] text-accent-text bg-accent/10 border border-accent/30 transition-colors cursor-pointer"
+                            className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full lg:rounded-md font-semibold text-sm text-accent-text bg-accent/10 border border-accent/30 transition-colors cursor-pointer"
                         >
-                            ⚙️ Всі фільтри
+                            <SlidersHorizontal size={16} aria-hidden="true" />
+                            Всі фільтри
                         </button>
                     </div>
                 </div>
@@ -196,16 +196,14 @@ export default function AttendanceTab({
                 <div className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">
                         <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
-                            <span aria-hidden="true" className="text-ink-muted text-[16px]">
-                                🔍
-                            </span>
+                            <Search size={16} aria-hidden="true" className="text-ink-muted" />
                         </div>
                         <input
                             aria-label="Пошук працівника"
                             placeholder="Пошук працівника (напр. Іван)..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full bg-surface border border-line focus:border-accent rounded-[16px] pl-11 pr-4 py-3.5 text-[15px] text-ink font-medium transition-colors shadow-sm"
+                            className="w-full bg-surface border border-line focus:border-accent rounded-md pl-11 pr-4 py-3.5 text-base text-ink font-medium transition-colors shadow-sm"
                         />
                     </div>
                 </div>
@@ -213,7 +211,7 @@ export default function AttendanceTab({
                 {/* LIST */}
                 <div className="flex flex-col gap-2.5 pb-12">
                     {filteredWorkers.length === 0 && (
-                        <div className="text-center py-10 text-ink-subtle font-bold uppercase tracking-widest text-sm bg-surface rounded-[16px] border border-dashed border-line">
+                        <div className="text-center py-10 text-ink-subtle font-semibold text-sm bg-surface rounded-md border border-dashed border-line">
                             Співробітників не знайдено
                         </div>
                     )}
@@ -228,7 +226,7 @@ export default function AttendanceTab({
                         };
                         const specLabel = getWorkerSpec(w);
 
-                        let statusText = att.isPresent ? 'ПРИСУТНІЙ' : 'ВІДСУТНІЙ';
+                        let statusText = att.isPresent ? 'Присутній' : 'Відсутній';
                         let chipClasses = att.isPresent
                             ? 'bg-success text-on-accent'
                             : 'bg-transparent border border-danger text-danger';
@@ -238,7 +236,7 @@ export default function AttendanceTab({
                                 (f) => f.id === (att.absence_reason || 'truancy'),
                             );
                             if (reasonData) {
-                                statusText = reasonData.label.toUpperCase();
+                                statusText = reasonData.label;
                                 chipClasses = `bg-transparent ${reasonData.chip}`;
                             }
                         }
@@ -246,23 +244,23 @@ export default function AttendanceTab({
                         return (
                             <div
                                 key={w.id}
-                                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:px-4 rounded-[16px] transition-all duration-200 border shadow-sm ${att.isPresent ? 'bg-surface border-line' : 'bg-surface/40 border-danger/20'}`}
+                                className={`flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:px-4 rounded-md transition-colors duration-100 border shadow-sm ${att.isPresent ? 'bg-surface border-line' : 'bg-surface/40 border-danger/20'}`}
                             >
                                 <div className="flex items-center gap-3 w-full sm:w-auto">
                                     <button
                                         aria-label={`Картка працівника: ${w.full_name}`}
                                         onClick={() => setInfoModalWorker(w)}
-                                        className="w-8 h-8 rounded-full bg-surface-hover hover:bg-line text-ink-muted flex items-center justify-center shrink-0 border-none cursor-pointer transition-colors text-[13px]"
+                                        className="w-8 h-8 rounded-full bg-surface-hover hover:bg-line text-ink-muted flex items-center justify-center shrink-0 border-none cursor-pointer transition-colors"
                                     >
-                                        ℹ️
+                                        <Info size={16} aria-hidden="true" />
                                     </button>
                                     <div className="flex flex-col min-w-0">
                                         <span
-                                            className={`text-[16px] font-semibold tracking-tight truncate ${att.isPresent ? 'text-ink' : 'text-ink-muted'}`}
+                                            className={`text-base font-semibold tracking-tight truncate ${att.isPresent ? 'text-ink' : 'text-ink-muted'}`}
                                         >
                                             {w.full_name}
                                         </span>
-                                        <span className="text-[12px] font-medium text-ink-muted mt-0.5">
+                                        <span className="text-sm font-medium text-ink-muted mt-0.5">
                                             {specLabel}
                                         </span>
                                     </div>
@@ -270,7 +268,7 @@ export default function AttendanceTab({
 
                                 <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0 mt-3 sm:mt-0 pl-11 sm:pl-0">
                                     {att.isPresent && (
-                                        <div className="flex items-center justify-center bg-canvas rounded-[12px] px-2.5 h-[36px] border border-line focus-within:border-success transition-colors">
+                                        <div className="flex items-center justify-center bg-canvas rounded-md px-2.5 h-[36px] border border-line focus-within:border-success transition-colors">
                                             <input
                                                 aria-label={`Годин: ${w.full_name}`}
                                                 type="text"
@@ -281,11 +279,11 @@ export default function AttendanceTab({
                                                     handleHoursChange(w.id, e.target.value)
                                                 }
                                                 onBlur={() => handleHoursBlur(w.id)}
-                                                className="w-6 bg-transparent text-center text-[15px] font-semibold text-ink outline-none"
+                                                className="w-6 bg-transparent text-center text-base font-semibold text-ink outline-none"
                                             />
                                             <span
                                                 aria-hidden="true"
-                                                className="text-ink-muted font-semibold text-[14px] mx-0.5"
+                                                className="text-ink-muted font-semibold text-base mx-0.5"
                                             >
                                                 :
                                             </span>
@@ -298,7 +296,7 @@ export default function AttendanceTab({
                                                         parseInt(e.target.value),
                                                     )
                                                 }
-                                                className="w-10 bg-transparent text-center text-[15px] font-semibold text-ink outline-none appearance-none cursor-pointer"
+                                                className="w-10 bg-transparent text-center text-base font-semibold text-ink outline-none appearance-none cursor-pointer"
                                             >
                                                 <option value={0}>00</option>
                                                 <option value={15}>15</option>
@@ -313,7 +311,7 @@ export default function AttendanceTab({
                                                 onRequireAbsenceReason(w);
                                             else toggleAttendance(w.id);
                                         }}
-                                        className={`w-[110px] h-[36px] rounded-[12px] text-[12px] font-bold tracking-wider uppercase transition-transform active:scale-95 cursor-pointer ${chipClasses}`}
+                                        className={`w-[110px] h-[36px] rounded-md text-sm font-semibold transition-transform active:scale-95 cursor-pointer ${chipClasses}`}
                                     >
                                         {statusText}
                                     </button>

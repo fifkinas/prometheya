@@ -167,7 +167,7 @@ export function PrintModal({
 
             {printStep === 'RESULT' && (
                 <div className="flex flex-col items-center gap-4 py-6 text-center">
-                    <p className="text-lg font-bold text-ink">{printResultMsg}</p>
+                    <p className="text-lg font-semibold text-ink">{printResultMsg}</p>
                     <Button variant="ghost" size="sm" onClick={onClose}>
                         Закрити
                     </Button>

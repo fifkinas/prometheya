@@ -1,11 +1,12 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { EyeOff, FileText, Save, Trash2, Wallet } from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Modal, Switch, useConfirm, useToast } from '@/components/ui';
+import { Modal, Spinner, Switch, useConfirm, useToast } from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
@@ -130,14 +131,14 @@ export default function WorkerDossierModal({
             onClose();
             loadData();
         } catch (e) {
-            setModalError(`❌ ${e instanceof Error ? e.message : "Помилка з'єднання з сервером"}`);
+            setModalError(e instanceof Error ? e.message : "Помилка з'єднання з сервером");
         }
     };
 
     const handleDeleteWorker = async () => {
         setModalError(null);
         if (worker.system_role === 'super_admin')
-            return setModalError('🛡️ Неможливо видалити Творця.');
+            return setModalError('Неможливо видалити Творця.');
         const ok = await confirm({
             title: `Видалити ${worker.full_name}?`,
             message:
@@ -153,12 +154,12 @@ export default function WorkerDossierModal({
             onClose();
             loadData();
         } catch (e) {
-            setModalError(`❌ ${e instanceof Error ? e.message : 'Помилка сервера'}`);
+            setModalError(e instanceof Error ? e.message : 'Помилка сервера');
         }
     };
 
     const handleOverrideSubmit = async () => {
-        if (!overrideData?.att_id) return setModalError('❌ Критична помилка: Немає att_id');
+        if (!overrideData?.att_id) return setModalError('Критична помилка: Немає att_id');
         setIsOverriding(true);
         setModalError(null);
 
@@ -175,7 +176,7 @@ export default function WorkerDossierModal({
             loadData();
             onClose();
         } catch (e) {
-            setModalError(`❌ ${e instanceof Error ? e.message : 'Помилка перезапису'}`);
+            setModalError(e instanceof Error ? e.message : 'Помилка перезапису');
         } finally {
             setIsOverriding(false);
         }
@@ -185,18 +186,26 @@ export default function WorkerDossierModal({
         <div className="flex w-full gap-3">
             <button
                 type="button"
-                className="flex-[2] rounded-xl bg-success py-4 font-black uppercase tracking-widest text-on-accent transition-transform hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success active:scale-95"
+                className="flex-[2] inline-flex items-center justify-center gap-2 rounded-md bg-success py-4 font-semibold text-on-accent transition-transform hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success active:scale-95"
                 onClick={handleSaveWorker}
             >
-                💾 ЗБЕРЕГТИ ДАНІ
+                <Save size={16} aria-hidden="true" />
+                Зберегти дані
             </button>
             <button
                 type="button"
                 disabled={worker.system_role === 'super_admin'}
-                className={`flex-1 rounded-xl py-4 font-black uppercase tracking-widest transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-line-strong text-ink-subtle' : 'bg-danger-solid text-white hover:opacity-90'}`}
+                className={`flex-1 inline-flex items-center justify-center gap-2 rounded-md py-4 font-semibold transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-95 ${worker.system_role === 'super_admin' ? 'bg-line-strong text-ink-subtle' : 'bg-danger-solid text-white hover:opacity-90'}`}
                 onClick={handleDeleteWorker}
             >
-                {worker.system_role === 'super_admin' ? '🛡️ ТВОРЕЦЬ' : '🗑️ ВИДАЛИТИ'}
+                {worker.system_role === 'super_admin' ? (
+                    'Творець'
+                ) : (
+                    <>
+                        <Trash2 size={16} aria-hidden="true" />
+                        Видалити
+                    </>
+                )}
             </button>
         </div>
     );
@@ -208,17 +217,18 @@ export default function WorkerDossierModal({
             size="md"
             className="max-w-[500px]"
             title={
-                <>
-                    🕵️‍♂️ ДОСЬЄ:{' '}
+                <span className="inline-flex items-center gap-2">
+                    <FileText size={16} aria-hidden="true" />
+                    Досьє:{' '}
                     <span className="text-accent-text">{shortenName(worker.full_name)}</span>
-                </>
+                </span>
             }
             footer={footer}
         >
             {modalError && (
                 <div
                     role="alert"
-                    className="bg-danger/15 text-danger p-3 rounded-xl mb-4 border border-danger/30 text-sm font-bold"
+                    className="bg-danger/15 text-danger p-3 rounded-md mb-4 border border-danger/30 text-sm font-semibold"
                 >
                     {modalError}
                 </div>
@@ -226,21 +236,21 @@ export default function WorkerDossierModal({
 
             <div className="grid grid-cols-2 gap-4 mb-6">
                 <div className="flex flex-col gap-1.5">
-                    <span className="text-xs text-ink-muted font-black uppercase tracking-widest">
-                        ID-код ✎
+                    <span className="overline">
+                        ID-код
                     </span>
                     <input
-                        className="w-full bg-canvas text-accent-text border border-accent/50 rounded-xl px-4 py-3 font-black outline-none focus:border-accent transition-colors"
+                        className="w-full bg-canvas text-accent-text border border-accent/50 rounded-md px-4 py-3 font-semibold outline-none focus:border-accent transition-colors"
                         value={editData.unique_code}
                         onChange={(e) => setEditData({ ...editData, unique_code: e.target.value })}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                    <span className="text-xs text-ink-muted font-black uppercase tracking-widest">
+                    <span className="overline">
                         Посада
                     </span>
                     <select
-                        className="w-full bg-canvas text-ink border border-line-strong rounded-xl px-4 py-3 font-bold outline-none focus:border-accent transition-colors cursor-pointer"
+                        className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent transition-colors cursor-pointer"
                         value={editData.specialization || ''}
                         onChange={(e) =>
                             setEditData({ ...editData, specialization: e.target.value })
@@ -256,9 +266,9 @@ export default function WorkerDossierModal({
             </div>
 
             {/* ATTENDANCE HISTORY */}
-            <div className="bg-surface p-4 rounded-2xl border border-surface-hover mb-6 shadow-inner">
-                <span className="text-xs text-info font-black uppercase tracking-widest mb-3 block">
-                    📋 Історія відміток (Сьогодні)
+            <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
+                <span className="overline mb-3 block">
+                    Історія відміток (Сьогодні)
                 </span>
                 {activeAttRecord && activeAttRecord.marks.length > 0 ? (
                     <div className="flex flex-col gap-2">
@@ -282,18 +292,18 @@ export default function WorkerDossierModal({
                                 // One attendance row per foreman, so att_id is the stable key.
                                 <div
                                     key={m.att_id}
-                                    className={`flex justify-between items-center bg-canvas px-4 py-2.5 rounded-xl border-l-4 ${b.classes}`}
+                                    className={`flex justify-between items-center bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
                                 >
-                                    <span className="text-ink-muted text-sm font-bold">
+                                    <span className="text-ink-muted text-sm font-semibold">
                                         {shortenName(m.foreman)}
                                     </span>
-                                    <span className="font-black text-sm">{b.text}</span>
+                                    <span className="font-semibold text-sm">{b.text}</span>
                                 </div>
                             );
                         })}
                     </div>
                 ) : (
-                    <div className="text-ink-subtle text-sm font-bold italic text-center py-2">
+                    <div className="text-ink-subtle text-sm font-semibold italic text-center py-2">
                         Ніхто з бригадирів ще не відмітив працівника.
                     </div>
                 )}
@@ -301,14 +311,14 @@ export default function WorkerDossierModal({
 
             {/* ATTENDANCE CORRECTION */}
             {overrideData && (
-                <div className="bg-accent/5 p-5 rounded-2xl border border-accent/30 mb-6">
-                    <span className="text-xs text-accent-text font-black uppercase tracking-widest mb-4 block">
-                        🔧 Корекція явки (Директор)
+                <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
+                    <span className="overline mb-4 block">
+                        Корекція явки (Директор)
                     </span>
 
                     <div className="flex gap-3 mb-4">
                         <button
-                            className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${overrideData.is_present ? 'bg-success text-on-accent' : 'bg-surface-hover text-ink-muted'}`}
+                            className={`flex-1 py-3 rounded-md font-semibold text-sm transition-colors ${overrideData.is_present ? 'bg-success text-on-accent' : 'bg-surface-hover text-ink-muted'}`}
                             onClick={() =>
                                 setOverrideData({
                                     ...overrideData,
@@ -320,7 +330,7 @@ export default function WorkerDossierModal({
                             Присутній
                         </button>
                         <button
-                            className={`flex-1 py-3 rounded-xl font-black uppercase text-sm transition-colors ${!overrideData.is_present ? 'bg-danger-solid text-white' : 'bg-surface-hover text-ink-muted'}`}
+                            className={`flex-1 py-3 rounded-md font-semibold text-sm transition-colors ${!overrideData.is_present ? 'bg-danger-solid text-white' : 'bg-surface-hover text-ink-muted'}`}
                             onClick={() =>
                                 setOverrideData({
                                     ...overrideData,
@@ -337,12 +347,12 @@ export default function WorkerDossierModal({
                     {overrideData.is_present ? (
                         <div className="flex gap-3">
                             <div className="flex-1">
-                                <small className="text-xs text-ink-muted font-bold block mb-1">
+                                <small className="text-xs text-ink-muted font-semibold block mb-1">
                                     Годин:
                                 </small>
                                 <input
                                     type="number"
-                                    className="w-full bg-canvas text-ink border border-line-strong rounded-xl px-4 py-3 font-black outline-none focus:border-accent"
+                                    className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
                                     value={overrideData.hours === 0 ? '' : overrideData.hours}
                                     onChange={(e) =>
                                         setOverrideData({
@@ -353,12 +363,12 @@ export default function WorkerDossierModal({
                                 />
                             </div>
                             <div className="flex-1">
-                                <small className="text-xs text-ink-muted font-bold block mb-1">
+                                <small className="text-xs text-ink-muted font-semibold block mb-1">
                                     Хвилин:
                                 </small>
                                 <input
                                     type="number"
-                                    className="w-full bg-canvas text-ink border border-line-strong rounded-xl px-4 py-3 font-black outline-none focus:border-accent"
+                                    className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
                                     value={overrideData.minutes === 0 ? '' : overrideData.minutes}
                                     onChange={(e) =>
                                         setOverrideData({
@@ -371,11 +381,11 @@ export default function WorkerDossierModal({
                         </div>
                     ) : (
                         <div className="mt-2">
-                            <small className="text-xs text-ink-muted font-bold block mb-1">
+                            <small className="text-xs text-ink-muted font-semibold block mb-1">
                                 Причина відсутності:
                             </small>
                             <select
-                                className="w-full bg-canvas text-ink border border-line-strong rounded-xl px-4 py-3 font-bold outline-none focus:border-accent"
+                                className="w-full bg-canvas text-ink border border-line-strong rounded-md px-4 py-3 font-semibold outline-none focus:border-accent"
                                 value={overrideData.absence_reason || 'sick'}
                                 onChange={(e) =>
                                     setOverrideData({
@@ -393,17 +403,24 @@ export default function WorkerDossierModal({
                     )}
 
                     <button
-                        className="w-full mt-5 bg-transparent border-2 border-accent text-accent-text hover:bg-accent hover:text-on-accent py-3 rounded-xl font-black uppercase tracking-wider transition-colors disabled:opacity-50"
+                        className="w-full mt-5 inline-flex items-center justify-center gap-2 bg-transparent border-2 border-accent text-accent-text hover:bg-accent hover:text-on-accent py-3 rounded-md font-semibold transition-colors disabled:opacity-50"
                         onClick={handleOverrideSubmit}
                         disabled={isOverriding}
                     >
-                        {isOverriding ? '⏳ ЗАПИС...' : 'ПЕРЕЗАПИСАТИ ТАБЕЛЬ'}
+                        {isOverriding ? (
+                            <>
+                                <Spinner size="sm" />
+                                Запис...
+                            </>
+                        ) : (
+                            'Перезаписати табель'
+                        )}
                     </button>
                 </div>
             )}
 
             {/* FINANCES */}
-            <div className="bg-canvas p-4 rounded-2xl border border-surface-hover mb-6">
+            <div className="bg-canvas p-4 rounded-lg border border-surface-hover mb-6">
                 {/* A real button, not a <div onClick>: this is a disclosure block,
                         and without aria-expanded a screen reader does not say whether it
                         is open, while the keyboard cannot reach it at all. */}
@@ -413,8 +430,9 @@ export default function WorkerDossierModal({
                     onClick={() => setShowPersonalRates(!showPersonalRates)}
                     className="flex w-full select-none items-center justify-between rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                    <span className="text-xs text-accent-text font-black uppercase tracking-widest">
-                        💳 Персональні фінанси (грн)
+                    <span className="overline inline-flex items-center gap-2">
+                        <Wallet size={16} aria-hidden="true" />
+                        Персональні фінанси (грн)
                     </span>
                     <span aria-hidden="true" className="text-ink-muted">
                         {showPersonalRates ? '▲' : '▼'}
@@ -423,12 +441,12 @@ export default function WorkerDossierModal({
                 {showPersonalRates && (
                     <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">
                         <div>
-                            <small className="text-xs text-ink-subtle font-bold mb-1 block">
+                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
                                 Годинна ставка:
                             </small>
                             <input
                                 type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-bold outline-none focus:border-info"
+                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
                                 value={editData.hourly_rate ?? 0}
                                 onChange={(e) =>
                                     setEditData({
@@ -439,12 +457,12 @@ export default function WorkerDossierModal({
                             />
                         </div>
                         <div>
-                            <small className="text-xs text-ink-subtle font-bold mb-1 block">
+                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
                                 За 1 Пайку:
                             </small>
                             <input
                                 type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-bold outline-none focus:border-info"
+                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
                                 value={editData.rate_solder ?? 0}
                                 onChange={(e) =>
                                     setEditData({
@@ -455,12 +473,12 @@ export default function WorkerDossierModal({
                             />
                         </div>
                         <div>
-                            <small className="text-xs text-ink-subtle font-bold mb-1 block">
+                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
                                 За 1 Сварку:
                             </small>
                             <input
                                 type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-bold outline-none focus:border-info"
+                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
                                 value={editData.rate_weld ?? 0}
                                 onChange={(e) =>
                                     setEditData({ ...editData, rate_weld: Number(e.target.value) })
@@ -468,12 +486,12 @@ export default function WorkerDossierModal({
                             />
                         </div>
                         <div>
-                            <small className="text-xs text-ink-subtle font-bold mb-1 block">
+                            <small className="text-xs text-ink-subtle font-semibold mb-1 block">
                                 За 1 Збірку:
                             </small>
                             <input
                                 type="number"
-                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-bold outline-none focus:border-info"
+                                className="w-full bg-surface text-ink border border-line-strong rounded-lg px-3 py-2 font-semibold outline-none focus:border-info"
                                 value={editData.rate_assemble ?? 0}
                                 onChange={(e) =>
                                     setEditData({
@@ -491,9 +509,14 @@ export default function WorkerDossierModal({
             <Switch
                 checked={editData.is_hidden}
                 onChange={(checked) => setEditData({ ...editData, is_hidden: checked })}
-                label="👁️‍🗨️ Стелс-режим"
+                label={
+                    <span className="inline-flex items-center gap-2">
+                        <EyeOff size={16} aria-hidden="true" />
+                        Стелс-режим
+                    </span>
+                }
                 description="Сховати людину з табелів бригадирів"
-                className="rounded-2xl border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
+                className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
             />
         </Modal>
     );

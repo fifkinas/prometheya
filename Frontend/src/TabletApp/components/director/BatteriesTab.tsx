@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Save } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type BatteryConfig, type BatteryConfigPayload } from '@/api/director.api';
@@ -58,8 +59,8 @@ export default function BatteriesTab() {
     return (
         <div className="animate-fade-in">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="m-0 text-xl font-black uppercase tracking-tight text-accent-text">
-                    🔋 База Батарей
+                <h2 className="m-0 text-xl font-semibold tracking-tight text-accent-text">
+                    База Батарей
                 </h2>
                 <Button
                     variant="success"
@@ -82,17 +83,17 @@ export default function BatteriesTab() {
                         key={b.id}
                         type="button"
                         onClick={() => openEdit(b)}
-                        className={`flex min-h-[110px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-3xl border border-line bg-surface-raised p-4 text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
+                        className={`flex min-h-[110px] min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border border-line bg-surface-raised p-4 text-left transition-colors hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${b.is_active ? 'opacity-100' : 'opacity-50'}`}
                     >
-                        <span className="w-full truncate text-base font-black leading-tight text-ink">
+                        <span className="w-full truncate text-base font-semibold leading-tight text-ink">
                             {b.name}
                         </span>
                         <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
-                            <span className="truncate text-xs font-bold uppercase text-ink-muted">
+                            <span className="truncate overline">
                                 Норма: <b className="text-accent-text">{b.norm} шт.</b>
                             </span>
                             <Badge tone={b.is_active ? 'success' : 'danger'} size="sm">
-                                {b.is_active ? 'АКТИВНА' : 'АРХІВ'}
+                                {b.is_active ? 'Активна' : 'Архів'}
                             </Badge>
                         </span>
                     </button>
@@ -113,7 +114,8 @@ export default function BatteriesTab() {
                         isLoading={saveMutation.isPending}
                         disabled={!editData.name.trim()}
                     >
-                        💾 Зберегти
+                        <Save size={16} aria-hidden="true" />
+                        Зберегти
                     </Button>
                 }
             >

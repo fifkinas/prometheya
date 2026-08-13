@@ -18,7 +18,7 @@ export function UpdateBanner() {
             role="status"
             className="fixed inset-x-0 bottom-0 z-[999998] flex flex-wrap items-center justify-center gap-3 border-t border-line-strong bg-surface-raised px-5 py-4 shadow-lg"
         >
-            <span className="text-sm font-bold text-ink">Доступне оновлення системи.</span>
+            <span className="text-sm font-semibold text-ink">Доступне оновлення системи.</span>
             <div className="flex gap-2">
                 <Button size="sm" onClick={() => applyUpdate?.()}>
                     Оновити зараз

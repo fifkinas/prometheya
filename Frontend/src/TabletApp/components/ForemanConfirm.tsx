@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Ban, CheckCircle2, ShieldQuestion, XCircle } from 'lucide-react';
 
 import { foremanApi } from '@/api/foreman.api';
 import { Button, Card, Spinner } from '@/components/ui';
@@ -79,15 +80,18 @@ export default function ForemanConfirm() {
             >
                 {status === 'prompt' && (
                     <>
-                        <div aria-hidden="true" className="mb-4 text-7xl">
-                            🔐
+                        <div
+                            aria-hidden="true"
+                            className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
+                        >
+                            <ShieldQuestion size={40} className="text-accent-text" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-black uppercase tracking-wide text-ink">
+                        <h1 className="mb-4 text-3xl font-semibold text-ink">
                             Запит на вхід
                         </h1>
                         <p className="mb-8 text-lg leading-relaxed text-ink-muted">
                             Хтось намагається увійти в{' '}
-                            <span className="font-bold text-accent-text">панель бригадира</span> з
+                            <span className="font-semibold text-accent-text">панель бригадира</span> з
                             планшета на виробництві. Це ви?
                         </p>
 
@@ -110,7 +114,7 @@ export default function ForemanConfirm() {
                 {status === 'loading' && (
                     <div className="flex flex-col items-center gap-5 py-8">
                         <Spinner size="lg" label="Підтверджуємо вхід" />
-                        <h2 className="text-2xl font-black uppercase tracking-widest text-accent-text">
+                        <h2 className="text-2xl font-semibold text-accent-text">
                             Підтвердження…
                         </h2>
                     </div>
@@ -118,34 +122,40 @@ export default function ForemanConfirm() {
 
                 {status === 'success' && (
                     <div aria-live="polite">
-                        <div aria-hidden="true" className="mb-4 text-7xl">
-                            ✅
+                        <div
+                            aria-hidden="true"
+                            className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
+                        >
+                            <CheckCircle2 size={40} className="text-success" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-success">
+                        <h1 className="mb-4 text-3xl font-semibold text-success">
                             Успішно
                         </h1>
                         <p className="text-lg leading-relaxed text-ink-muted">
                             Вхід дозволено, планшет уже розблоковано.
                             <br />
                             <br />
-                            <span className="font-bold text-ink">Можете закрити цю сторінку.</span>
+                            <span className="font-semibold text-ink">Можете закрити цю сторінку.</span>
                         </p>
                     </div>
                 )}
 
                 {status === 'denied' && (
                     <div aria-live="assertive">
-                        <div aria-hidden="true" className="mb-4 text-7xl">
-                            🚫
+                        <div
+                            aria-hidden="true"
+                            className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
+                        >
+                            <Ban size={40} className="text-danger" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-danger">
+                        <h1 className="mb-4 text-3xl font-semibold text-danger">
                             Заблоковано
                         </h1>
                         <p className="text-lg leading-relaxed text-ink-muted">
                             Вхід відхилено, посилання більше не діє.
                             <br />
                             <br />
-                            <span className="font-bold text-ink">
+                            <span className="font-semibold text-ink">
                                 Якщо це були не ви — змініть PIN-код.
                             </span>
                         </p>
@@ -154,13 +164,16 @@ export default function ForemanConfirm() {
 
                 {status === 'error' && (
                     <div aria-live="assertive">
-                        <div aria-hidden="true" className="mb-4 text-7xl">
-                            ❌
+                        <div
+                            aria-hidden="true"
+                            className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
+                        >
+                            <XCircle size={40} className="text-danger" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-black uppercase tracking-widest text-danger">
+                        <h1 className="mb-4 text-3xl font-semibold text-danger">
                             Відмовлено
                         </h1>
-                        <p className="rounded-xl border border-dashed border-danger bg-canvas p-4 text-lg leading-relaxed text-ink-muted">
+                        <p className="rounded-md border border-dashed border-danger bg-canvas p-4 text-lg leading-relaxed text-ink-muted">
                             {errorMessage}
                         </p>
                     </div>

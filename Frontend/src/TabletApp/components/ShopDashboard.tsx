@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { Trophy, User } from 'lucide-react';
 import { publicApi } from '@/api/public.api';
 import { publicKeys } from '@/api/queryKeys';
 
@@ -81,7 +82,7 @@ function ShopClock() {
     }, []);
 
     return (
-        <span className="text-7xl font-black text-accent-text tracking-tighter tabular-nums">
+        <span className="text-7xl font-semibold text-accent-text tracking-tighter tabular-nums">
             {now.toLocaleTimeString('uk-UA', {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -124,19 +125,19 @@ function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?:
     return (
         <div className="flex shrink-0 items-center justify-between gap-4 rounded-2xl border border-line-strong bg-surface p-6">
             <div className="flex min-w-0 items-center gap-6">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-line-strong text-3xl font-black text-accent-text tabular-nums">
+                <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-line-strong text-3xl font-semibold text-accent-text tabular-nums">
                     #{rank}
                 </div>
                 {pending ? (
                     <div className="h-9 w-64 animate-pulse rounded-lg bg-line-strong" />
                 ) : (
-                    <h3 className="truncate text-3xl font-bold uppercase text-ink">{name}</h3>
+                    <h3 className="truncate text-3xl font-semibold text-ink">{name}</h3>
                 )}
             </div>
             {pending ? (
                 <div className="h-12 w-28 shrink-0 animate-pulse rounded-lg bg-line-strong" />
             ) : (
-                <div className="shrink-0 text-6xl font-black text-accent-text tabular-nums">
+                <div className="shrink-0 text-6xl font-semibold text-accent-text tabular-nums">
                     {total} <span className="text-2xl text-ink-subtle">шт</span>
                 </div>
             )}
@@ -191,7 +192,7 @@ export default function ShopDashboard() {
             {/* HEADER: clock and status banner */}
             <header className="mb-8 flex shrink-0 items-center justify-between gap-8 rounded-3xl border border-surface bg-canvas p-6 shadow-2xl">
                 <div className="flex min-w-0 flex-col">
-                    <span className="text-2xl font-bold uppercase tracking-widest text-ink-muted">
+                    <span className="text-2xl font-semibold text-ink-muted">
                         Prometheya | Дашборд цеху
                     </span>
                     <ShopClock />
@@ -205,7 +206,7 @@ export default function ShopDashboard() {
                     <div
                         className={`h-12 w-12 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`}
                     />
-                    <h1 className={`text-4xl font-black tracking-widest ${status.ink}`}>
+                    <h1 className={`text-4xl font-semibold tracking-widest ${status.ink}`}>
                         <ReservedLabel options={STATUS_LABELS} active={status.label} />
                     </h1>
                 </div>
@@ -214,8 +215,9 @@ export default function ShopDashboard() {
             <div className="flex min-h-0 flex-1 gap-8">
                 {/* LEFT COLUMN: leaderboard */}
                 <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
-                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-black uppercase tracking-wider text-ink">
-                        🏆 Лідери дня (друк)
+                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-semibold text-ink">
+                        <Trophy size={20} aria-hidden="true" />
+                        Лідери дня (друк)
                     </h2>
 
                     <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden">
@@ -239,7 +241,7 @@ export default function ShopDashboard() {
                                   />
                               ))}
                         {!leaderboardPending && topWorkers.length === 0 && (
-                            <p className="mt-5 text-center text-2xl font-bold text-ink-subtle">
+                            <p className="mt-5 text-center text-2xl font-semibold text-ink-subtle">
                                 Немає даних за сьогодні
                             </p>
                         )}
@@ -249,8 +251,9 @@ export default function ShopDashboard() {
                 {/* RIGHT COLUMN: crew status and plan */}
                 <div className="flex w-1/3 min-h-0 shrink-0 flex-col gap-8">
                     <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
-                        <h2 className="mb-6 shrink-0 text-3xl font-black uppercase tracking-wider text-ink">
-                            👷 На зміні
+                        <h2 className="mb-6 flex shrink-0 items-center gap-4 text-3xl font-semibold text-ink">
+                            <User size={20} aria-hidden="true" />
+                            На зміні
                         </h2>
                         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
                             {shiftsPending ? (
@@ -264,16 +267,16 @@ export default function ShopDashboard() {
                                         key={shift.foreman_name}
                                         className="flex shrink-0 items-center justify-between gap-4 rounded-2xl border-l-4 border-success bg-surface p-5"
                                     >
-                                        <span className="truncate text-2xl font-bold uppercase text-ink">
+                                        <span className="truncate text-2xl font-semibold text-ink">
                                             {shift.foreman_name}
                                         </span>
-                                        <span className="shrink-0 rounded-lg bg-success/20 px-4 py-2 font-black tracking-wider text-success">
+                                        <span className="shrink-0 rounded-lg bg-success/20 px-4 py-2 font-semibold tracking-wider text-success">
                                             ПРАЦЮЄ
                                         </span>
                                     </div>
                                 ))
                             ) : (
-                                <p className="text-xl font-bold text-ink-subtle">
+                                <p className="text-xl font-semibold text-ink-subtle">
                                     Всі зміни закриті
                                 </p>
                             )}
@@ -282,10 +285,10 @@ export default function ShopDashboard() {
 
                     {/* Time left in the shift */}
                     <section className="flex shrink-0 flex-col items-center justify-center rounded-3xl bg-gradient-to-br from-accent-hover to-accent p-8 text-center shadow-2xl shadow-accent/20">
-                        <span className="mb-2 text-2xl font-black uppercase tracking-widest text-on-accent">
+                        <span className="mb-2 text-2xl font-semibold text-on-accent">
                             Кінець зміни через
                         </span>
-                        <div className="text-7xl font-black tabular-nums text-on-accent">
+                        <div className="text-7xl font-semibold tabular-nums text-on-accent">
                             <ShiftCountdown />
                         </div>
                     </section>

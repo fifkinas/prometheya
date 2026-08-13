@@ -59,8 +59,8 @@ export default function SpecializationsPanel() {
 
     return (
         <Card padding="lg" className="min-w-0">
-            <h2 className="m-0 mb-1 text-xl font-black uppercase tracking-widest text-accent-text">
-                🧰 Довідник посад
+            <h2 className="m-0 mb-1 text-xl font-semibold text-accent-text">
+                Довідник посад
             </h2>
             <p className="mb-5 text-sm text-ink-muted">
                 Виведена з ужитку посада лишається в людей, які її мають, — але призначити її комусь
@@ -78,12 +78,12 @@ export default function SpecializationsPanel() {
                     />
                 </div>
                 <Button type="submit" isLoading={createMut.isPending}>
-                    ➕ Додати
+                    Додати
                 </Button>
             </form>
 
             {isLoading ? (
-                <div className="py-4 text-center text-sm font-bold text-ink-subtle">
+                <div className="py-4 text-center text-sm font-semibold text-ink-subtle">
                     Завантаження…
                 </div>
             ) : (
@@ -91,10 +91,10 @@ export default function SpecializationsPanel() {
                     {dictionary.map((spec) => (
                         <div
                             key={spec.id}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-line-strong bg-canvas px-4 py-2.5"
+                            className="flex items-center justify-between gap-3 rounded-md border border-line-strong bg-canvas px-4 py-2.5"
                         >
                             <span
-                                className={`min-w-0 flex-1 truncate font-bold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+                                className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
                             >
                                 {spec.label}
                             </span>

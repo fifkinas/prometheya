@@ -196,7 +196,7 @@ export default function WorkLogsTab() {
             />
 
             {/* TIME SWITCH */}
-            <div className="grid grid-cols-3 gap-2 bg-surface p-1.5 rounded-2xl border border-surface-hover">
+            <div className="grid grid-cols-3 gap-2 bg-surface p-1.5 rounded-lg border border-surface-hover">
                 {PERIODS.map((p) => (
                     <Button
                         key={p.id}
@@ -209,7 +209,7 @@ export default function WorkLogsTab() {
                 ))}
             </div>
 
-            <div className="bg-surface p-5 sm:p-8 rounded-[24px] shadow-xl flex flex-col gap-8 border border-surface-hover">
+            <div className="bg-surface p-5 sm:p-8 rounded-lg shadow-xl flex flex-col gap-8 border border-surface-hover">
                 <WorkerPicker workers={safeWorkers} selectedId={workerId} onSelect={selectWorker} />
 
                 <BatteryPicker
@@ -220,7 +220,7 @@ export default function WorkLogsTab() {
 
                 {/* 3. QUANTITY AND ACTION */}
                 <div className="flex flex-col gap-4 pt-2">
-                    <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">
+                    <span className="overline border-b border-surface-hover pb-2">
                         3. Процес та Кількість
                     </span>
                     <div className="grid grid-cols-3 gap-2">
@@ -237,13 +237,13 @@ export default function WorkLogsTab() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row gap-3 w-full mt-2">
-                        <div className="flex-1 bg-canvas rounded-[20px] border border-surface-hover overflow-hidden flex items-center">
+                        <div className="flex-1 bg-canvas rounded-lg border border-surface-hover overflow-hidden flex items-center">
                             <input
                                 type="tel"
                                 inputMode="numeric"
                                 value={amount}
                                 onChange={(e) => setInputAmount(e.target.value)}
-                                className="w-full h-[64px] bg-transparent text-center text-4xl font-black text-ink outline-none placeholder:text-ink-muted"
+                                className="w-full h-[64px] bg-transparent text-center text-4xl font-semibold text-ink outline-none placeholder:text-ink-muted"
                                 placeholder="0"
                             />
                         </div>
@@ -259,9 +259,9 @@ export default function WorkLogsTab() {
                                 !amount
                             }
                             isLoading={addWorkLogMut.isPending}
-                            className="w-full sm:w-[200px] text-xl h-[64px] rounded-[20px]"
+                            className="w-full sm:w-[200px] text-xl h-[64px] rounded-lg"
                         >
-                            ДОДАТИ
+                            Додати
                         </Button>
                     </div>
                 </div>

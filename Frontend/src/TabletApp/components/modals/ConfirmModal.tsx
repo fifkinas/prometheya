@@ -32,15 +32,13 @@ export default function ConfirmModal({
         >
             <div className="text-center">
                 <div
-                    className={`mb-2.5 text-[4.5rem] font-black drop-shadow-xl ${colorClass}`}
+                    className={`mb-2.5 text-[4.5rem] font-semibold drop-shadow-xl ${colorClass}`}
                     aria-hidden="true"
                 >
                     ?
                 </div>
 
-                <h2
-                    className={`${colorClass} m-0 mb-4 text-3xl font-black uppercase tracking-wide`}
-                >
+                <h2 className={`${colorClass} m-0 mb-4 text-3xl font-semibold`}>
                     Підтвердження
                 </h2>
 
@@ -57,7 +55,7 @@ export default function ConfirmModal({
                             close();
                             executeCloseShift();
                         }}
-                        className={`rounded-2xl border-none p-4 ${bgClass} cursor-pointer text-lg font-black uppercase text-ink transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-95`}
+                        className={`rounded-lg border-none p-4 ${bgClass} cursor-pointer text-lg font-semibold text-ink transition-transform focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent active:scale-95`}
                     >
                         Так, відправити
                     </button>
@@ -65,7 +63,7 @@ export default function ConfirmModal({
                     <button
                         type="button"
                         onClick={close}
-                        className="cursor-pointer rounded-2xl border-none bg-surface-hover p-4 text-lg font-black uppercase text-ink transition-colors hover:bg-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="cursor-pointer rounded-lg border-none bg-surface-hover p-4 text-lg font-semibold text-ink transition-colors hover:bg-line-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                     >
                         Ні, скасувати
                     </button>

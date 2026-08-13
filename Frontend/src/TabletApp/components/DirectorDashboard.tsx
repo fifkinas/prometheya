@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, Banknote, ClipboardCheck, LogOut, ShieldCheck, User } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -30,14 +31,16 @@ import { todayLocalISO } from '@/lib/date';
 
 type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
+// Emoji dropped in the redesign's mechanical sweep; Phase 2 replaces this
+// strip with the sidebar, where the lucide icons land.
 const TABS = [
-    { id: 'main', label: '📊 Головна' },
-    { id: 'warehouse', label: '📦 Склад' },
-    { id: 'hr', label: '📅 HR-Календар' },
-    { id: 'batteries', label: '🔋 Батареї' },
-    { id: 'staff', label: '➕ Штат' },
-    { id: 'print', label: '🖨 Друк' },
-    { id: 'audit', label: '🛡️ Журнал' },
+    { id: 'main', label: 'Головна' },
+    { id: 'warehouse', label: 'Склад' },
+    { id: 'hr', label: 'HR-Календар' },
+    { id: 'batteries', label: 'Батареї' },
+    { id: 'staff', label: 'Штат' },
+    { id: 'print', label: 'Друк' },
+    { id: 'audit', label: 'Журнал' },
 ];
 
 function AuditTab() {
@@ -48,8 +51,9 @@ function AuditTab() {
 
     return (
         <Card padding="md" className="mx-auto max-w-[800px]">
-            <h2 className="mb-4 border-b border-line pb-2.5 text-lg font-black uppercase text-info">
-                🛡️ Журнал дій (Останні 50)
+            <h2 className="mb-4 flex items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-info">
+                <ShieldCheck size={20} aria-hidden="true" />
+                Журнал дій (Останні 50)
             </h2>
             {logs.length === 0 ? (
                 <div className="text-ink-subtle p-5 text-center">Історія порожня</div>
@@ -61,7 +65,10 @@ function AuditTab() {
                             className={`bg-canvas p-3 rounded-lg border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
                         >
                             <div className="flex justify-between mb-1">
-                                <span className="text-ink font-bold">👤 {log.admin}</span>
+                                <span className="text-ink inline-flex items-center gap-1.5 font-semibold">
+                                    <User size={16} aria-hidden="true" />
+                                    {log.admin}
+                                </span>
                                 <span className="text-ink-muted text-xs">{log.time}</span>
                             </div>
                             <div className="text-ink-muted text-sm leading-relaxed">{log.desc}</div>
@@ -109,7 +116,7 @@ export default function DirectorDashboard() {
     const salaryExport = useMutation({
         mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd, rateHigh, rateLow),
         onSuccess: () => setShowSalaryModal(false),
-        onError: (error: Error) => setSalaryError(`❌ ${error.message || 'Немає закритих змін.'}`),
+        onError: (error: Error) => setSalaryError(error.message || 'Немає закритих змін.'),
     });
 
     const downloadSalaryReport = () => {
@@ -132,7 +139,12 @@ export default function DirectorDashboard() {
             <Modal
                 isOpen={showSalaryModal}
                 onClose={() => setShowSalaryModal(false)}
-                title="💰 Розрахунок ЗП"
+                title={
+                    <span className="inline-flex items-center gap-2">
+                        <Banknote size={16} aria-hidden="true" />
+                        Розрахунок ЗП
+                    </span>
+                }
                 description={`Ставки: ${rateHigh}₴ / ${rateLow}₴`}
                 size="sm"
                 footer={
@@ -143,7 +155,7 @@ export default function DirectorDashboard() {
                         onClick={downloadSalaryReport}
                         isLoading={salaryExport.isPending}
                     >
-                        ЗАВАНТАЖИТИ EXCEL
+                        Завантажити Excel
                     </Button>
                 }
             >
@@ -158,7 +170,7 @@ export default function DirectorDashboard() {
 
                 <div className="flex flex-col gap-4">
                     <Input
-                        label="ВІД:"
+                        label="Від:"
                         type="date"
                         value={salaryStart}
                         onChange={(e) => {
@@ -167,7 +179,7 @@ export default function DirectorDashboard() {
                         }}
                     />
                     <Input
-                        label="ДО:"
+                        label="До:"
                         type="date"
                         value={salaryEnd}
                         onChange={(e) => {
@@ -179,28 +191,29 @@ export default function DirectorDashboard() {
             </Modal>
 
             <header className="mb-4 flex flex-col gap-4 border-b border-line pb-4 md:mb-6 md:flex-row md:items-center md:justify-between">
-                <h1 className="m-0 text-center text-2xl font-black uppercase tracking-tight text-accent-text md:text-left">
-                    КОМАНДНИЙ ЦЕНТР
+                <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-accent-text md:text-left">
+                    Командний центр
                 </h1>
                 <div className="flex flex-wrap gap-2">
                     <Button
                         variant="outline"
                         size="sm"
                         onClick={() => navigate('/foreman-dashboard')}
-                        className="border-info text-info hover:border-info"
                     >
-                        👷 Бригадир
+                        <ClipboardCheck size={16} aria-hidden="true" />
+                        Бригадир
                     </Button>
                     <Button
                         variant="outline"
                         size="sm"
                         onClick={() => setShowSalaryModal(true)}
-                        className="border-success text-success hover:border-success"
                     >
-                        💰 Зарплата
+                        <Banknote size={16} aria-hidden="true" />
+                        Зарплата
                     </Button>
                     <Button variant="secondary" size="sm" onClick={handleLogout}>
-                        🚪 Вийти
+                        <LogOut size={16} aria-hidden="true" />
+                        Вийти
                     </Button>
                 </div>
             </header>
@@ -216,8 +229,9 @@ export default function DirectorDashboard() {
             />
 
             {isError && (
-                <div className="text-danger text-center mb-5 font-bold">
-                    ⚠️ Втрачено зв'язок із сервером.
+                <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
+                    <AlertTriangle size={16} aria-hidden="true" />
+                    Втрачено зв'язок із сервером.
                 </div>
             )}
 

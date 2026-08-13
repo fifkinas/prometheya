@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback } from 'react';
+import { AlertTriangle, EyeOff, Users } from 'lucide-react';
 import { shortenName, formatTime } from '@/TabletApp/components/director/director.utils';
 import { ROLE_PRIORITY, normalizeRoleKey, getRoleLabel } from '@/lib/roles';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -153,8 +154,8 @@ export default function RosterPanel({
         if (!record || record.marks.length === 0)
             return {
                 badge: (
-                    <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
-                        НЕ ПОЧИНАВ
+                    <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
+                        Не починав
                     </span>
                 ),
                 marker: null,
@@ -164,8 +165,8 @@ export default function RosterPanel({
         if (!mark)
             return {
                 badge: (
-                    <span className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
-                        НЕ ПОЧИНАВ
+                    <span className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-line-strong bg-surface-hover text-ink-muted">
+                        Не починав
                     </span>
                 ),
                 marker: null,
@@ -182,7 +183,7 @@ export default function RosterPanel({
             return {
                 badge: (
                     <span
-                        className={`px-3 py-1.5 text-[11px] font-black uppercase tracking-wider rounded-lg border ${reasonData?.border} ${reasonData?.bg} ${reasonData?.color}`}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border ${reasonData?.border} ${reasonData?.bg} ${reasonData?.color}`}
                     >
                         {labelText}
                     </span>
@@ -194,7 +195,7 @@ export default function RosterPanel({
         return {
             badge: (
                 <span
-                    className={`px-3 py-1.5 text-[12px] font-black uppercase tracking-wider rounded-lg border ${isStandard ? 'border-success/50 bg-success/10 text-success' : 'border-accent/50 bg-accent/10 text-accent-text'}`}
+                    className={`px-3 py-1.5 text-sm font-semibold rounded-lg border ${isStandard ? 'border-success/50 bg-success/10 text-success' : 'border-accent/50 bg-accent/10 text-accent-text'}`}
                 >
                     {formatTime(displayHours, displayMinutes)}
                 </span>
@@ -204,22 +205,23 @@ export default function RosterPanel({
     };
 
     return (
-        <div className="bg-surface border border-surface-raised rounded-[32px] p-8 shadow-lg">
+        <div className="bg-surface border border-surface-raised rounded-lg p-8 shadow-lg">
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-8 gap-5 border-b border-surface-raised pb-6">
-                <h2 className="text-xl font-black text-ink uppercase tracking-widest m-0 shrink-0">
-                    👥 Персонал та Явка
+                <h2 className="flex items-center gap-2 text-xl font-semibold text-ink m-0 shrink-0">
+                    <Users size={16} aria-hidden="true" />
+                    Персонал та Явка
                 </h2>
                 <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
                     <input
                         type="date"
                         value={attDate}
                         onChange={(e) => setAttDate(e.target.value)}
-                        className="px-4 py-3 rounded-2xl bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-[15px] font-bold transition-colors shadow-sm"
+                        className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
                     />
                     <select
                         value={selectedSpec}
                         onChange={(e) => setSelectedSpec(e.target.value)}
-                        className="px-4 py-3 rounded-2xl bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-[15px] font-bold transition-colors appearance-none cursor-pointer shadow-sm"
+                        className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
                     >
                         <option value="">Всі посади</option>
                         {uniqueSpecsRaw.map((s) => (
@@ -233,15 +235,15 @@ export default function RosterPanel({
                         placeholder="Пошук (Ім'я, ID)..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="flex-1 min-w-[200px] px-4 py-3 rounded-2xl bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-[15px] font-bold transition-colors shadow-sm"
+                        className="flex-1 min-w-[200px] px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
                     />
                 </div>
             </div>
 
-            <div className="flex flex-wrap gap-2.5 mb-8 p-2.5 bg-surface-raised/30 rounded-[20px] border border-line-strong/50">
+            <div className="flex flex-wrap gap-2.5 mb-8 p-2.5 bg-surface-raised/30 rounded-lg border border-line-strong/50">
                 <button
                     onClick={() => setActiveAbsenceFilter(null)}
-                    className={`px-5 py-2.5 rounded-[14px] text-[13px] font-black uppercase tracking-wider transition-colors ${activeAbsenceFilter === null ? 'bg-line-strong text-ink shadow-md' : 'bg-transparent text-ink-muted hover:text-ink hover:bg-line-strong'}`}
+                    className={`px-5 py-2.5 rounded-md text-sm font-semibold transition-colors ${activeAbsenceFilter === null ? 'bg-line-strong text-ink shadow-md' : 'bg-transparent text-ink-muted hover:text-ink hover:bg-line-strong'}`}
                 >
                     Всі відсутні
                 </button>
@@ -249,7 +251,7 @@ export default function RosterPanel({
                     <button
                         key={f.id}
                         onClick={() => setActiveAbsenceFilter(f.id)}
-                        className={`px-5 py-2.5 rounded-[14px] text-[13px] font-black uppercase tracking-wider transition-colors border ${activeAbsenceFilter === f.id ? `${f.bg} ${f.color} ${f.border} shadow-md` : 'border-transparent text-ink-muted bg-transparent hover:text-ink hover:bg-line-strong/50'}`}
+                        className={`px-5 py-2.5 rounded-md text-sm font-semibold transition-colors border ${activeAbsenceFilter === f.id ? `${f.bg} ${f.color} ${f.border} shadow-md` : 'border-transparent text-ink-muted bg-transparent hover:text-ink hover:bg-line-strong/50'}`}
                     >
                         {f.label}
                     </button>
@@ -258,7 +260,7 @@ export default function RosterPanel({
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredActiveWorkers.length === 0 ? (
-                    <div className="col-span-full text-ink-subtle text-center p-10 font-black text-sm uppercase tracking-widest">
+                    <div className="col-span-full text-ink-subtle text-center p-10 font-semibold text-sm">
                         Співробітників не знайдено
                     </div>
                 ) : (
@@ -278,25 +280,26 @@ export default function RosterPanel({
                                 type="button"
                                 onClick={() => onSelectWorker(w)}
                                 aria-label={`Відкрити досьє: ${w.full_name}`}
-                                className={`flex cursor-pointer flex-col rounded-[24px] border p-5 text-left transition-all hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15 shadow-[0_0_20px_rgba(239,68,68,0.2)]' : 'border-line-strong bg-surface-raised/40 shadow-sm hover:border-accent/50'}`}
+                                className={`flex cursor-pointer flex-col rounded-lg border p-5 text-left transition-[background-color,border-color,color,transform] duration-100 hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15 shadow-[0_0_20px_rgba(239,68,68,0.2)]' : 'border-line-strong bg-surface-raised/40 shadow-sm hover:border-accent/50'}`}
                             >
                                 <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                    <span className="truncate text-[17px] font-black leading-tight text-ink">
+                                    <span className="truncate text-base font-semibold leading-tight text-ink">
                                         {w.full_name}
                                         {hasConflict && (
-                                            <span className="mt-2 block animate-pulse text-[10px] uppercase tracking-widest text-danger">
-                                                ⚠️ Конфлікт даних
+                                            <span className="mt-2 flex items-center gap-1 animate-pulse text-xs text-danger">
+                                                <AlertTriangle size={16} aria-hidden="true" />
+                                                Конфлікт даних
                                             </span>
                                         )}
                                     </span>
                                     <span className="shrink-0">{badge}</span>
                                 </span>
                                 <span className="mt-auto flex w-full flex-col gap-1.5">
-                                    <span className="truncate text-[12px] font-bold uppercase tracking-widest text-accent-text">
+                                    <span className="truncate overline">
                                         {getRoleLabel(w.specialization)}
                                     </span>
                                     <span
-                                        className={`truncate text-[11px] font-bold uppercase tracking-wider text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
+                                        className={`truncate overline ${marker ? 'visible' : 'invisible'}`}
                                     >
                                         Відмітив:{' '}
                                         <span className="text-ink">
@@ -312,9 +315,10 @@ export default function RosterPanel({
 
             {filteredStealthWorkers.length > 0 && (
                 <div className="mt-10 pt-8 border-t border-line-strong">
-                    <h3 className="text-xl font-black text-accent-text uppercase tracking-widest mb-6 flex items-center gap-3">
-                        🕵️‍♂️ Стелс Відділ
-                        <span className="text-[12px] bg-accent/20 border border-accent/30 text-accent-text px-3 py-1 rounded-lg">
+                    <h3 className="text-xl font-semibold text-accent-text mb-6 flex items-center gap-3">
+                        <EyeOff size={16} aria-hidden="true" />
+                        Стелс Відділ
+                        <span className="text-sm bg-accent/20 border border-accent/30 text-accent-text px-3 py-1 rounded-lg">
                             {filteredStealthWorkers.length}
                         </span>
                     </h3>
@@ -330,21 +334,22 @@ export default function RosterPanel({
                                     type="button"
                                     onClick={() => onSelectWorker(w)}
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
-                                    className={`flex cursor-pointer flex-col rounded-[24px] border p-5 text-left transition-all hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15' : 'border-accent/40 bg-surface-raised/20 hover:border-accent'}`}
+                                    className={`flex cursor-pointer flex-col rounded-lg border p-5 text-left transition-[background-color,border-color,color,transform] duration-100 hover:-translate-y-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30 bg-danger/15' : 'border-accent/40 bg-surface-raised/20 hover:border-accent'}`}
                                 >
                                     <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                        <span className="truncate text-[17px] font-black leading-tight text-accent-text">
+                                        <span className="truncate text-base font-semibold leading-tight text-accent-text">
                                             {w.full_name}
                                             {hasConflict && (
-                                                <span className="mt-2 block animate-pulse text-[10px] uppercase tracking-widest text-danger">
-                                                    ⚠️ Конфлікт
+                                                <span className="mt-2 flex items-center gap-1 animate-pulse text-xs text-danger">
+                                                    <AlertTriangle size={16} aria-hidden="true" />
+                                                    Конфлікт
                                                 </span>
                                             )}
                                         </span>
                                         <span className="shrink-0">{badge}</span>
                                     </span>
                                     <span className="mt-auto flex w-full flex-col gap-1.5">
-                                        <span className="truncate text-[12px] font-bold uppercase tracking-widest text-ink-muted">
+                                        <span className="truncate overline">
                                             {getRoleLabel(w.specialization)}
                                         </span>
                                     </span>

@@ -91,7 +91,7 @@ VERIFY & CLOSE
 
 ## Status
 
-- [ ] Phase 0 — Foundation
+- [x] Phase 0 — Foundation
 - [ ] Phase 1 — Access model *(backend + migration)*
 - [ ] Phase 2 — App shell
 - [ ] Phase 3 — Control Panel content

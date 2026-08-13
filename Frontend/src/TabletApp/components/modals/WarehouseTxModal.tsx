@@ -1,3 +1,5 @@
+import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+
 import { Button, Input, Modal, Select } from '@/components/ui';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -43,7 +45,16 @@ export default function WarehouseTxModal({
             isOpen={isOpen}
             onClose={onClose}
             size="sm"
-            title={isIncoming ? '📥 Оприбуткування' : '📤 Видача зі складу'}
+            title={
+                <span className="inline-flex items-center gap-2">
+                    {isIncoming ? (
+                        <ArrowDownToLine size={16} aria-hidden="true" />
+                    ) : (
+                        <ArrowUpFromLine size={16} aria-hidden="true" />
+                    )}
+                    {isIncoming ? 'Оприбуткування' : 'Видача зі складу'}
+                </span>
+            }
             description={material.name}
             // The border colour is the only cue about the direction of the operation, which
             // is exactly why it is here: writing off instead of receiving corrupts the stock.
@@ -74,7 +85,7 @@ export default function WarehouseTxModal({
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     placeholder="Наприклад: 100"
-                    className="text-center text-2xl font-black"
+                    className="text-center text-2xl font-semibold"
                     autoFocus
                 />
 

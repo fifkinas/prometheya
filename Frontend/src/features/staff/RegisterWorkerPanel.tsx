@@ -82,7 +82,7 @@ export default function RegisterWorkerPanel() {
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Новий працівник</h2>
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">Новий працівник</h2>
                 <p className="mb-5 text-sm text-ink-muted">
                     Табельний номер система призначить сама. QR-код не потрібен.
                 </p>
@@ -159,14 +159,12 @@ export default function RegisterWorkerPanel() {
 
             {justAdded.length > 0 && (
                 <Card padding="md" surface="raised">
-                    <h3 className="mb-3 text-xs font-black uppercase tracking-wider text-ink-muted">
-                        Додані щойно
-                    </h3>
+                    <h3 className="mb-3 overline">Додані щойно</h3>
                     <ul className="flex flex-col gap-2">
                         {justAdded.map((w) => (
                             <li
                                 key={w.id}
-                                className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3"
+                                className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3"
                             >
                                 <span className="min-w-0 truncate text-sm font-semibold text-ink">
                                     {w.full_name}

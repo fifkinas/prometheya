@@ -58,7 +58,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
         <div className="w-full flex justify-center animate-fade-in">
             {view === 'login_phone' && (
                 <div className="w-full max-w-[380px] flex flex-col gap-8">
-                    <h2 className="text-[1.7rem] font-black text-ink uppercase tracking-widest text-center mb-2">
+                    <h2 className="text-2xl font-semibold text-ink text-center mb-2">
                         Вхід у систему
                     </h2>
 
@@ -82,7 +82,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onClick={() => changeView('login_email')}
                             className="text-sm"
                         >
-                            УВІЙТИ ЗА ДОПОМОГОЮ EMAIL
+                            Увійти за допомогою email
                         </Button>
                         <div className="w-12 h-[2px] bg-line rounded-full"></div>
                         <Button
@@ -90,7 +90,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onClick={() => changeView('register')}
                             className="text-sm"
                         >
-                            НОВИЙ СПІВРОБІТНИК? РЕЄСТРАЦІЯ
+                            Новий співробітник? Реєстрація
                         </Button>
                     </div>
                 </div>
@@ -98,7 +98,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
 
             {view === 'login_email' && (
                 <div className="w-full max-w-[380px] flex flex-col gap-8">
-                    <h2 className="text-[1.7rem] font-black text-ink uppercase tracking-widest text-center mb-2">
+                    <h2 className="text-2xl font-semibold text-ink text-center mb-2">
                         Вхід через Email
                     </h2>
 
@@ -123,7 +123,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onClick={() => changeView('login_phone')}
                             className="text-sm"
                         >
-                            ПОВЕРНУТИСЯ ДО ТЕЛЕФОНУ
+                            Повернутися до телефону
                         </Button>
                     </div>
                 </div>
@@ -131,7 +131,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
 
             {view === 'register' && (
                 <div className="w-full max-w-[380px] flex flex-col gap-8">
-                    <h2 className="text-[1.7rem] font-black text-ink uppercase tracking-widest text-center mb-2">
+                    <h2 className="text-2xl font-semibold text-ink text-center mb-2">
                         Новий співробітник
                     </h2>
 
@@ -186,7 +186,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             onClick={() => changeView('login_phone')}
                             className="text-sm"
                         >
-                            ВЖЕ РЕЄСТРУВАЛИСЬ? ВХІД
+                            Вже реєструвались? Вхід
                         </Button>
                     </div>
                 </div>

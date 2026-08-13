@@ -12,7 +12,7 @@ interface RoleSelectScreenProps {
 export default function RoleSelectScreen({ workerFullName, actions }: RoleSelectScreenProps) {
     return (
         <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
-            <h1 className="mb-14 text-center text-5xl font-black uppercase tracking-wider text-ink">
+            <h1 className="mb-14 text-center text-5xl font-semibold text-ink">
                 {workerFullName ? `Хто ви сьогодні, ${workerFullName}?` : 'Хто ви сьогодні?'}
             </h1>
 
