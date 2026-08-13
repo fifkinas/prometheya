@@ -4,3 +4,6 @@
 # had none, so a compiled copy of the language guard was committed.
 __pycache__/
 *.py[cod]
+
+# Personal Claude Code overrides stay local; .claude/settings.json is shared.
+.claude/settings.local.json
