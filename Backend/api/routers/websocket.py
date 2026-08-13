@@ -10,7 +10,7 @@ from sqlalchemy.future import select
 from core.crud import create_print_log
 from core.log_context import log_context
 from core.schemas import PrintRequest
-from core.security import ROLE_PERMISSIONS, Permission, verify_token_safe
+from core.security import Permission, permissions_for, verify_token_safe
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.ws_manager import manager
@@ -40,7 +40,7 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
     if not worker:
         return False
 
-    return Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS.get(worker.system_role, [])
+    return Permission.VIEW_ALL_LOGS in permissions_for(worker)
 
 
 async def _handle_get_qr(websocket: WebSocket) -> None:

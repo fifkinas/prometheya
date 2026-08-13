@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.crud import create_print_log
 from core.logger import logger
-from core.security import ROLE_PERMISSIONS, Permission
+from core.security import Permission, permissions_for
 from database.models import Worker
 
 print_queue = asyncio.Queue()
@@ -165,7 +165,7 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
     target_code = request.target_worker_code or current_user.unique_code
 
     if target_code != current_user.unique_code:
-        allowed = ROLE_PERMISSIONS.get(current_user.system_role, [])
+        allowed = permissions_for(current_user)
         if Permission.VIEW_ALL_LOGS not in allowed:
             raise HTTPException(
                 status_code=403,

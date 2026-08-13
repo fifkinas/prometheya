@@ -2,14 +2,19 @@ import { useState } from 'react';
 import { AlertTriangle, LogOut } from 'lucide-react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
-import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/TabletApp/components/director/HRTab';
 import { Button, FullScreenLoader } from '@/components/ui';
 import { todayLocalISO } from '@/lib/date';
 
 export default function HRDashboardDirect() {
-    // 1. All the protection in one line: pass the roles allowed in here.
-    const { isLoading: isAuthChecking, workerCode } = useProtectedRoute(['hr', 'super_admin']);
+    // Gate on the permission the screen actually needs, not a role list —
+    // the backend's session answer decides who gets in.
+    const {
+        isLoading: isAuthChecking,
+        isReady,
+        workerId: workerCode,
+    } = useManagementSession('view_all_logs');
 
     // 2. Take the new sign-out function from the store
     const { clearAuth } = useAuthStore();
@@ -19,10 +24,10 @@ export default function HRDashboardDirect() {
         data: dashboardData,
         isLoading: isDataLoading,
         isError,
-    } = useDirectorData(workerCode, attDate);
+    } = useDirectorData(workerCode ?? null, attDate);
 
     // While authorisation is being checked or data is loading, show the loader
-    if (isAuthChecking || (isDataLoading && !dashboardData)) {
+    if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
 

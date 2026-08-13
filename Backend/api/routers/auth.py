@@ -12,6 +12,7 @@ from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_PARAMS,
     create_access_token,
+    permissions_for,
     verify_token_safe,
 )
 from database.config import get_db
@@ -139,6 +140,7 @@ async def check_session(
             "worker_id": worker.unique_code,
             "role": worker.system_role,
             "has_tg": bool(worker.tg_chat_id),
+            "permissions": [p.value for p in permissions_for(worker)],
         }
     else:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)

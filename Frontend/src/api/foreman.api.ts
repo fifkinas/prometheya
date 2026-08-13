@@ -72,6 +72,7 @@ export const SessionCheckSchema = z.object({
     // Present only on success; the error answer carries `detail` instead.
     worker_id: z.string().optional(),
     role: z.string().optional(),
+    permissions: z.array(z.string()).optional(),
     detail: z.string().optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;

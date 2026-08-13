@@ -68,7 +68,9 @@ export default function App() {
                         <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                         <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
-                        <Route path="/director" element={<DirectorDashboard />} />
+                        <Route path="/control-panel" element={<DirectorDashboard />} />
+                        {/* Old bookmarks and muscle memory: the директор URL lives on as a redirect. */}
+                        <Route path="/director" element={<Navigate to="/control-panel" replace />} />
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route path="/tv" element={<ShopDashboard />} />
                         <Route path="/hr-dashboard" element={<HRDashboardDirect />} />

@@ -1,11 +1,11 @@
 import { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { EyeOff, FileText, Save, Trash2, Wallet } from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
-import { staffKeys } from '@/api/queryKeys';
+import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { Modal, Spinner, Switch, useConfirm, useToast } from '@/components/ui';
 import {
     REASON_LABELS,
@@ -16,6 +16,8 @@ import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
+    /** Whether the viewer holds manage_system — only they may flip the elite switch. */
+    canGrantElite: boolean;
     onClose: () => void;
     loadData: () => void;
     liveAttendance: LiveAttendanceRow[];
@@ -51,12 +53,14 @@ function draftFromRecord(record: LiveAttendanceRow | undefined): OverrideDraft |
 
 export default function WorkerDossierModal({
     worker,
+    canGrantElite,
     onClose,
     loadData,
     liveAttendance,
 }: WorkerDossierModalProps) {
     const toast = useToast();
     const confirm = useConfirm();
+    const queryClient = useQueryClient();
     const [editData, setEditData] = useState({
         ...worker,
         specialization: normalizeRoleKey(worker.specialization),
@@ -115,6 +119,17 @@ export default function WorkerDossierModal({
         setSeededFrom(activeAttRecord);
         setOverrideData(draftFromRecord(activeAttRecord));
     }
+
+    const eliteMutation = useMutation({
+        mutationFn: (next: boolean) => adminApi.setWorkerElite(worker.id, next),
+        onSuccess: () => {
+            // The dashboard key carries a date this modal does not know, so the
+            // `all` prefix covers every date's copy of it.
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+        },
+        onError: (error: Error) => toast.error(error.message),
+    });
 
     const handleSaveWorker = async () => {
         setModalError(null);
@@ -518,6 +533,21 @@ export default function WorkerDossierModal({
                 description="Сховати людину з табелів бригадирів"
                 className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
             />
+
+            {/* ELITE ACCESS — only management roles can carry the permission,
+                and only a manage_system holder may flip it. */}
+            {canGrantElite &&
+                ['sub_admin', 'shift_supervisor', 'hr', 'director', 'super_admin'].includes(
+                    worker.system_role,
+                ) && (
+                    <Switch
+                        checked={Boolean(worker.is_elite)}
+                        onChange={(next) => eliteMutation.mutate(next)}
+                        label="Доступ до Панелі керування"
+                        description="Елітний бригадир бачить панель, але не журнал дій і не системні налаштування"
+                        className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
+                    />
+                )}
         </Modal>
     );
 }

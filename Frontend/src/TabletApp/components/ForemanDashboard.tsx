@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Save } from 'lucide-react';
+import { Save, SlidersHorizontal } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
+import { Button } from '@/components/ui';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
@@ -22,9 +23,11 @@ const TABS: { id: ForemanStep; label: string }[] = [
 
 export default function ForemanDashboard({
     foremanCode,
+    permissions,
     onLogout,
 }: {
     foremanCode: string;
+    permissions: string[];
     onLogout: () => void;
 }) {
     const navigate = useNavigate();
@@ -66,12 +69,18 @@ export default function ForemanDashboard({
                         Панель бригадира
                     </h1>
                     <div className="flex gap-2">
-                        <button
-                            onClick={() => navigate('/director')}
-                            className="px-3.5 py-1.5 bg-accent/15 text-accent-text border border-accent/30 rounded-full text-xs font-semibold transition-colors hover:bg-accent/25 cursor-pointer"
-                        >
-                            Адмін
-                        </button>
+                        {/* Non-elite foremen see no button at all — the panel
+                            must not tease a 403. */}
+                        {permissions.includes('access_control_panel') && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => navigate('/control-panel')}
+                            >
+                                <SlidersHorizontal size={16} aria-hidden="true" />
+                                Панель керування
+                            </Button>
+                        )}
                         <button
                             onClick={onLogout}
                             className="px-3.5 py-1.5 bg-danger/15 text-danger border border-danger/30 rounded-full text-xs font-semibold transition-colors hover:bg-danger/25 cursor-pointer"

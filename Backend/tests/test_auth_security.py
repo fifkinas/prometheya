@@ -105,6 +105,74 @@ async def test_management_without_telegram_is_locked_out(client, make_worker, au
 
 
 # ---------------------------------------------------------------------------
+# Elite access: the per-person Control Panel override («елітний бригадир»)
+
+
+async def test_non_elite_sub_admin_cannot_grant_elite(client, make_worker, auth_cookie):
+    """The toggle needs MANAGE_SYSTEM, which a plain foreman never holds."""
+    foreman = await make_worker(role="sub_admin")
+    target = await make_worker(role="sub_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(foreman),
+    )
+    assert resp.status_code == 403
+
+
+async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth_cookie, db):
+    from sqlalchemy.future import select
+
+    from database.models import AdminActionLog
+
+    director = await make_worker(role="director")
+    target = await make_worker(role="sub_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 200
+
+    await db.refresh(target)
+    assert target.is_elite is True
+
+    logs_res = await db.execute(
+        select(AdminActionLog).where(AdminActionLog.action_type == "Доступ")
+    )
+    logs = logs_res.scalars().all()
+    assert any(target.full_name in log.description for log in logs), (
+        "перемикання доступу не залишило запису в журналі дій"
+    )
+
+
+async def test_elite_toggle_on_plain_worker_is_refused(client, make_worker, auth_cookie):
+    """A worker has no management session to carry the permission — no dead flags."""
+    director = await make_worker(role="director")
+    target = await make_worker(role="worker")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 422
+
+
+async def test_check_session_carries_elite_permission(client, make_worker, auth_cookie):
+    foreman = await make_worker(role="sub_admin", is_elite=True)
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(foreman))
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["status"] == "success"
+    assert "access_control_panel" in body["permissions"]
+
+
+# ---------------------------------------------------------------------------
 # Legacy password comparison must answer False, never crash
 
 

@@ -89,6 +89,13 @@ class Worker(Base):
     # silently vanished from lists (the director's panel came up empty).
     is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
 
+    # Per-person Control Panel access override («елітний бригадир»).
+    # Role-based access lives in ROLE_PERMISSIONS; this is the exception
+    # switch a director flips in the worker dossier. Same NOT NULL +
+    # server_default pattern as is_hidden — a nullable boolean here would
+    # resurrect the NULL-rows bug documented above.
+    is_elite = Column(Boolean, default=False, server_default="false", nullable=False)
+
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
         # (get_allowed_workers, the director's panel, management broadcasts).

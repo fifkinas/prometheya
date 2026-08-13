@@ -92,7 +92,7 @@ VERIFY & CLOSE
 ## Status
 
 - [x] Phase 0 — Foundation
-- [ ] Phase 1 — Access model *(backend + migration)*
+- [x] Phase 1 — Access model *(backend + migration)*
 - [ ] Phase 2 — App shell
 - [ ] Phase 3 — Control Panel content
 - [ ] Phase 4 — Foreman panel

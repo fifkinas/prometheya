@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Banknote, ClipboardCheck, LogOut, ShieldCheck, User } from 'lucide-react';
+import { AlertTriangle, Banknote, LogOut, ShieldCheck, User } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useAuthStore } from '@/store/useAuthStore';
 import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/TabletApp/components/director/useDirectorData';
-import { useProtectedRoute } from '@/features/auth/hooks/useProtectedRoute';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 
 import {
     Button,
@@ -83,7 +83,14 @@ function AuditTab() {
 export default function DirectorDashboard() {
     const navigate = useNavigate();
 
-    const { isLoading: isAuthChecking, workerCode: adminCode } = useProtectedRoute(['super_admin']);
+    // Gate on the permission, not a role list: re-listing roles here is the
+    // documented bug that once locked the actual director out of this screen.
+    const {
+        isLoading: isAuthChecking,
+        isReady,
+        workerId: adminCode,
+        permissions,
+    } = useManagementSession('access_control_panel');
     const { clearAuth } = useAuthStore();
     const confirm = useConfirm();
 
@@ -128,7 +135,7 @@ export default function DirectorDashboard() {
         salaryExport.mutate();
     };
 
-    if (isAuthChecking || (isDataLoading && !dashboardData)) {
+    if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
 
@@ -192,16 +199,11 @@ export default function DirectorDashboard() {
 
             <header className="mb-4 flex flex-col gap-4 border-b border-line pb-4 md:mb-6 md:flex-row md:items-center md:justify-between">
                 <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-accent-text md:text-left">
-                    Командний центр
+                    Панель керування
                 </h1>
                 <div className="flex flex-wrap gap-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => navigate('/foreman-dashboard')}
-                    >
-                        <ClipboardCheck size={16} aria-hidden="true" />
-                        Бригадир
+                    <Button variant="ghost" size="sm" onClick={() => navigate('/foreman-dashboard')}>
+                        Панель бригадира
                     </Button>
                     <Button
                         variant="outline"
@@ -239,6 +241,7 @@ export default function DirectorDashboard() {
                 {dashboardData && (
                     <MainTab
                         data={dashboardData}
+                        canGrantElite={permissions.includes('manage_system')}
                         loadData={loadData}
                         attDate={attDate}
                         setAttDate={setAttDate}

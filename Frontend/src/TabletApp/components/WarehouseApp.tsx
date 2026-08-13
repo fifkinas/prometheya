@@ -4,7 +4,7 @@ import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
 import { useWarehouseStore } from '@/store/useWarehouseStore';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
 import { FullScreenLoader, useToast } from '@/components/ui';
@@ -13,7 +13,9 @@ import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 export default function WarehouseApp() {
     const queryClient = useQueryClient();
     const toast = useToast();
-    const { workerCode } = useAuthStore(); // Kept for `enabled` in useQuery
+    // Cookie-session gate; write buttons stay visible this phase —
+    // permission-driven hiding lands with Phase 2's nav config.
+    const { isLoading: isAuthChecking, isReady } = useManagementSession('view_all_logs');
 
     const {
         searchQuery,
@@ -32,11 +34,11 @@ export default function WarehouseApp() {
     const { data: materials, isLoading: isMaterialsLoading } = useQuery<Material[]>({
         queryKey: directorKeys.materials(),
         queryFn: () => directorApi.getMaterials(),
-        enabled: !!workerCode,
+        enabled: isReady,
     });
 
     // Same hook the director's warehouse tab uses — see staffQueries.
-    const { data: foremenList } = useForemenQuery(!!workerCode);
+    const { data: foremenList } = useForemenQuery(isReady);
 
     const handleCloseModal = () => {
         closeModal();
@@ -80,7 +82,7 @@ export default function WarehouseApp() {
     // itself (it has more to show than the name -- units of measure, for instance).
     const selectedMaterial = materials?.find((m) => m.id === selectedMaterialId) ?? null;
 
-    if (isMaterialsLoading) {
+    if (isAuthChecking || !isReady || isMaterialsLoading) {
         return <FullScreenLoader />;
     }
 

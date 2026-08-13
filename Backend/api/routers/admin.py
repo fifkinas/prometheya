@@ -44,6 +44,10 @@ class SpecializationRetire(BaseModel):
     is_retired: bool
 
 
+class EliteUpdate(BaseModel):
+    is_elite: bool
+
+
 def _spec_label(code: str) -> str:
     """Seeded English codes translate; director-created Ukrainian ones ARE the label."""
     return ROLE_TRANSLATIONS.get(code, code)
@@ -152,6 +156,17 @@ async def update_worker_specialization(
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     await admin_service.update_worker_profile(db, worker_id, data, current_user)
+    return {"status": "success"}
+
+
+@router.put("/worker/{worker_id}/elite")
+async def update_worker_elite(
+    worker_id: int,
+    data: EliteUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    await admin_service.set_worker_elite(db, worker_id, data.is_elite, current_user)
     return {"status": "success"}
 
 

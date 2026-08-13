@@ -15,6 +15,7 @@ from core.security import (
     RequirePermission,
     create_access_token,
     get_current_user,
+    permissions_for,
     verify_token_safe,
 )
 from database.config import get_db
@@ -110,7 +111,12 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}
 
-    return {"status": "success", "worker_id": worker.unique_code, "role": worker.system_role}
+    return {
+        "status": "success",
+        "worker_id": worker.unique_code,
+        "role": worker.system_role,
+        "permissions": [p.value for p in permissions_for(worker)],
+    }
 
 
 @router.post(

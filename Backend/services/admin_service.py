@@ -11,6 +11,7 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
+from core.security import MANAGEMENT_ROLES
 from core.timesheet import consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -77,6 +78,7 @@ async def get_leaderboard_data(db: AsyncSession):
                 "specialization": w.specialization if w.specialization else "",
                 "system_role": w.system_role,
                 "is_hidden": getattr(w, "is_hidden", False),
+                "is_elite": getattr(w, "is_elite", False),
                 "hourly_rate": getattr(w, "hourly_rate", 0),
                 "rate_solder": getattr(w, "rate_solder", 0),
                 "rate_weld": getattr(w, "rate_weld", 0),
@@ -380,6 +382,33 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
         )
     )
     await db.delete(worker)
+    await db.commit()
+
+
+async def set_worker_elite(
+    db: AsyncSession, worker_id: int, is_elite: bool, current_user: Worker
+) -> None:
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise NotFoundError("Співробітника не знайдено")
+    if worker.system_role not in MANAGEMENT_ROLES:
+        # A plain worker has no management session to carry the permission —
+        # the switch is only offered for management roles in the UI, and the
+        # backend refuses it outright rather than storing a dead flag.
+        raise ValidationError("Доступ до Панелі керування можна надати лише керівному складу")
+    if worker.is_elite == is_elite:
+        return
+
+    worker.is_elite = is_elite
+    verb = "Надав" if is_elite else "Відкликав"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Доступ",
+            description=f"{verb} доступ до Панелі керування: {worker.full_name}",
+        )
+    )
     await db.commit()
 
 

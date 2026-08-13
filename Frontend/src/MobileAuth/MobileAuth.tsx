@@ -44,7 +44,7 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
-        if (role === 'super_admin') return <Navigate to="/director" replace />;
+        if (role === 'super_admin') return <Navigate to="/control-panel" replace />;
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
 
         return (

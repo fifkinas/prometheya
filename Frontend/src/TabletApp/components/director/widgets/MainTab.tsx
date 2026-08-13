@@ -19,6 +19,8 @@ import BroadcastPanel from '@/TabletApp/components/director/widgets/BroadcastPan
 
 interface MainTabProps {
     data: DashboardData;
+    /** Passed to the dossier: only a manage_system holder may grant elite access. */
+    canGrantElite: boolean;
     loadData: () => void;
     attDate: string;
     setAttDate: (date: string) => void;
@@ -30,6 +32,7 @@ interface MainTabProps {
 
 export default function MainTab({
     data,
+    canGrantElite,
     loadData,
     attDate,
     setAttDate,
@@ -56,6 +59,7 @@ export default function MainTab({
             {selectedWorker && (
                 <WorkerDossierModal
                     worker={selectedWorker}
+                    canGrantElite={canGrantElite}
                     onClose={() => setSelectedWorker(null)}
                     loadData={loadData}
                     liveAttendance={liveAttendance}

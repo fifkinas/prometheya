@@ -21,6 +21,7 @@ export const StaffMemberSchema = z.object({
     specialization: z.string(),
     system_role: z.string(),
     is_hidden: z.boolean(),
+    is_elite: z.boolean().optional(),
     hourly_rate: z.number(),
     rate_solder: z.number(),
     rate_weld: z.number(),
@@ -59,6 +60,12 @@ export const adminApi = {
 
     updateWorkerProfile: (workerId: number, payload: WorkerProfileUpdate) =>
         api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/specialization`, payload),
+
+    /** Grants or revokes the per-person Control Panel access («елітний бригадир»). */
+    setWorkerElite: (workerId: number, isElite: boolean) =>
+        api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/elite`, {
+            is_elite: isElite,
+        }),
 
     exportDailyShift: (targetDate: string) =>
         api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {

@@ -8,7 +8,18 @@ edit to a dictionary brings straight back.
 
 import pytest
 
-from core.security import MANAGEMENT_ROLES, ROLE_PERMISSIONS, Permission
+from core.security import MANAGEMENT_ROLES, ROLE_PERMISSIONS, Permission, permissions_for
+from database.models import Worker
+
+
+@pytest.fixture
+def make_worker_obj():
+    """A plain, unsaved Worker instance — enough for pure permission math."""
+
+    def _make(system_role: str = "worker", **kwargs) -> Worker:
+        return Worker(system_role=system_role, **kwargs)
+
+    return _make
 
 
 def test_director_and_hr_have_permissions():
@@ -48,6 +59,18 @@ def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
     assert holders == {"super_admin", "director"}
+
+
+def test_access_control_panel_holders():
+    holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
+    assert holders == {"super_admin", "director"}
+
+
+def test_permissions_for_elite_override(make_worker_obj):
+    foreman = make_worker_obj(system_role="sub_admin", is_elite=False)
+    assert Permission.ACCESS_CONTROL_PANEL not in permissions_for(foreman)
+    foreman.is_elite = True
+    assert Permission.ACCESS_CONTROL_PANEL in permissions_for(foreman)
 
 
 def test_management_roles_are_all_known():

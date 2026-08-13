@@ -59,6 +59,12 @@ class Permission(str, Enum):
     # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
     MANAGE_WAREHOUSE = "manage_warehouse"
     MANAGE_SYSTEM = "manage_system"
+    # Opens the Control Panel («Панель керування») route. Granted by role to
+    # super_admin/director and per-person via workers.is_elite — the "elite
+    # foreman" mechanism. Deliberately NOT bundled into MANAGE_SYSTEM: an
+    # elite foreman may open the panel yet still cannot touch the audit log
+    # or system settings.
+    ACCESS_CONTROL_PANEL = "access_control_panel"
 
 
 # Roles for which a linked Telegram account is mandatory (the second factor).
@@ -85,6 +91,7 @@ ROLE_PERMISSIONS = {
         Permission.SUBMIT_REPORTS,
         Permission.MANAGE_WAREHOUSE,
         Permission.MANAGE_SYSTEM,
+        Permission.ACCESS_CONTROL_PANEL,
     ],
     # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
     # shift's attendance, so denying them the ability to add the person they
@@ -111,6 +118,7 @@ ROLE_PERMISSIONS = {
         Permission.SUBMIT_REPORTS,
         Permission.MANAGE_WAREHOUSE,
         Permission.MANAGE_SYSTEM,
+        Permission.ACCESS_CONTROL_PANEL,
     ],
     "hr": [
         Permission.VIEW_OWN_LOGS,
@@ -119,6 +127,20 @@ ROLE_PERMISSIONS = {
         Permission.REGISTER_WORKERS,
     ],
 }
+
+
+def permissions_for(user: "Worker") -> list[Permission]:
+    """The single place effective permissions are computed.
+
+    Role grants + the per-person elite override. Every consumer — route
+    guards, the WebSocket subscribe check, session responses — must call
+    this rather than reading ROLE_PERMISSIONS, or the is_elite override
+    silently stops applying there.
+    """
+    perms = list(ROLE_PERMISSIONS.get(user.system_role, []))
+    if getattr(user, "is_elite", False) and Permission.ACCESS_CONTROL_PANEL not in perms:
+        perms.append(Permission.ACCESS_CONTROL_PANEL)
+    return perms
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -207,7 +229,7 @@ class RequirePermission:
         self.required_permission = required_permission
 
     async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
-        user_permissions = ROLE_PERMISSIONS.get(str(user.system_role), [])
+        user_permissions = permissions_for(user)
         if self.required_permission not in user_permissions:
             raise HTTPException(
                 status_code=403,

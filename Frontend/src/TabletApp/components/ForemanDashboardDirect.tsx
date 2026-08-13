@@ -14,6 +14,9 @@ export default function ForemanDashboardDirect() {
     const confirm = useConfirm();
     const queryClient = useQueryClient();
 
+    // Deliberately NOT useManagementSession: that hook redirects to `/` on any
+    // failed check, and this route must render the sign-in form instead — it is
+    // the only management login in the app (owner decision D-2).
     const { data, isLoading, isError } = useQuery({
         queryKey: foremanKeys.session(),
         queryFn: () => foremanApi.checkSession(),
@@ -94,5 +97,11 @@ export default function ForemanDashboardDirect() {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 
-    return <ForemanDashboard foremanCode={data.worker_id} onLogout={() => navigate(-1)} />;
+    return (
+        <ForemanDashboard
+            foremanCode={data.worker_id}
+            permissions={data.permissions ?? []}
+            onLogout={() => navigate(-1)}
+        />
+    );
 }
