@@ -55,13 +55,13 @@ export default function App() {
             <main>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes>
-                        {/* 📱 Home page (phone/desktop) -- profile or registration */}
+                        {/* Home page (phone/desktop) -- profile or registration */}
                         <Route path="/" element={<MobileAuth />} />
 
                         {/* Redirect from the old link so existing QR codes keep working. */}
                         <Route path="/auth" element={<Navigate to="/" replace />} />
 
-                        {/* 🖥️ Tablet kiosk with the QR code */}
+                        {/* Tablet kiosk with the QR code */}
                         <Route path="/tablet" element={<TabletApp />} />
 
                         {/* The remaining system screens */}

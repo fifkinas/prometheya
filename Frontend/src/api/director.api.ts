@@ -4,7 +4,7 @@ import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
 
 // ==========================================
-// 🛡️ ZOD SCHEMAS
+// ZOD SCHEMAS
 // ==========================================
 // Everything the director's dashboard renders used to be typed `any[]`, so a
 // renamed backend field showed up as a blank cell rather than an error. The
@@ -125,7 +125,7 @@ export interface BatteryConfigPayload {
 }
 
 // ==========================================
-// 🚀 DIRECTOR API CLIENT
+// DIRECTOR API CLIENT
 // ==========================================
 
 export const directorApi = {
@@ -185,7 +185,7 @@ export const directorApi = {
             },
         }),
 
-    // --- 🔋 BATTERY CATALOGUE ---
+    // --- BATTERY CATALOGUE ---
 
     getBatteries: async (): Promise<BatteryConfig[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/batteries');
@@ -198,7 +198,7 @@ export const directorApi = {
     updateBattery: (batteryId: number, payload: BatteryConfigPayload) =>
         api.put<{ status: string }>(`/api/v1/director/batteries/${batteryId}`, payload),
 
-    // --- 📦 WAREHOUSE 2.0 AND BILLS OF MATERIAL (WMS) ---
+    // --- WAREHOUSE 2.0 AND BILLS OF MATERIAL (WMS) ---
 
     getMaterials: async (): Promise<Material[]> => {
         const rawData = await api.get<unknown>('/api/v1/director/materials');

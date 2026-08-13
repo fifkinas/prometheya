@@ -14,10 +14,10 @@ export type ServerMessage =
     | { type: 'print_success'; message: string }
     | { type: 'print_error'; message: string };
 
-// 🔥 Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
+// Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
 export type AppStep = 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 'RESULT';
 
-// 🔥 Added 'assembler' ('Збірка') for full compatibility
+// Added 'assembler' ('Збірка') for full compatibility
 export type Role = 'solderer' | 'welder' | 'assembler' | null;
 
 // MODERN PATTERN: build an array of the real values (this survives into JS)
@@ -49,14 +49,14 @@ export interface WorkLogItem {
     id?: number; // May be absent until synchronisation
     worker_id: number;
 
-    // 🔥 order_id replaced with battery_name for smart entry
+    // order_id replaced with battery_name for smart entry
     battery_name: string;
     order_id?: number; // Left optional for backwards compatibility with older records
 
     task_type: TaskType;
     amount: number;
 
-    // 🔥 Interval output and defects
+    // Interval output and defects
     time_period: TimePeriod;
     is_defect?: boolean;
 }

@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
 import { shortenName, formatTime } from '@/features/control-panel/sections/director.utils';
@@ -13,6 +13,10 @@ interface RosterPanelProps {
     setAttDate: (date: string) => void;
     onSelectWorker: (worker: StaffMember) => void;
 }
+
+/* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
+   flips after both so removing .stagger-item is visually inert. */
+const ENTRANCE_MS = 500;
 
 const ABSENCE_FILTERS = [
     {
@@ -60,6 +64,15 @@ export default function RosterPanel({
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
     const [activeAbsenceFilter, setActiveAbsenceFilter] = useState<string | null>(null);
+
+    // First-mount gate for the entrance stagger. The flip must be async (the
+    // compiler lint rejects a bare setState in an effect body) and must land
+    // after the animation has finished, or removing the class cancels it.
+    const [entrance, setEntrance] = useState(true);
+    useEffect(() => {
+        const timer = setTimeout(() => setEntrance(false), ENTRANCE_MS);
+        return () => clearTimeout(timer);
+    }, []);
 
     const stealthWorkers = useMemo(() => workers.filter((w) => w.is_hidden), [workers]);
 
@@ -275,7 +288,7 @@ export default function RosterPanel({
                         Співробітників не знайдено
                     </div>
                 ) : (
-                    filteredActiveWorkers.map((w) => {
+                    filteredActiveWorkers.map((w, index) => {
                         const { badge, marker } = getAttendanceStatus(w.id);
                         const record = attendanceById.get(w.id);
                         const hasConflict = record?.has_conflict || false;
@@ -291,9 +304,14 @@ export default function RosterPanel({
                                 type="button"
                                 onClick={() => onSelectWorker(w)}
                                 aria-label={`Відкрити досьє: ${w.full_name}`}
+                                style={
+                                    entrance
+                                        ? { animationDelay: `${Math.min(index, 8) * 25}ms` }
+                                        : undefined
+                                }
                                 // The Card-interactive treatment, kept on a real
                                 // <button> so the card stays keyboard-reachable.
-                                className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
+                                className={`${entrance ? 'stagger-item ' : ''}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
                             >
                                 <span className="mb-5 flex w-full items-start justify-between gap-3">
                                     <span className="truncate text-sm font-semibold leading-tight text-ink">

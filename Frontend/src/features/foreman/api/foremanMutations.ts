@@ -69,7 +69,7 @@ export const useDeleteWorkLogMutation = () => {
     });
 };
 
-// 🔥 ADDED: sync mutation
+// ADDED: sync mutation
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
@@ -81,7 +81,7 @@ export const useSyncShiftMutation = () => {
     });
 };
 
-// 🔥 ADDED: deletion mutation
+// ADDED: deletion mutation
 export const useDeleteWorkerMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({

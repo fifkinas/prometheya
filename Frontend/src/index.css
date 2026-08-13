@@ -357,3 +357,18 @@
 .qr-ring {
   animation: qr-ring-drain 90s linear forwards;
 }
+
+/* List entrance: items 1–8 rise with a 25 ms step; anything later appears
+   instantly. First mount only — a refetch must never replay the entrance. */
+.stagger-item {
+  animation: rise 0.2s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* One-shot highlight when a dashboard row changes under live updates. */
+@keyframes row-flash {
+  0% { background-color: color-mix(in srgb, var(--p-accent) 8%, transparent); }
+  100% { background-color: transparent; }
+}
+[data-flash="true"] {
+  animation: row-flash 0.6s ease-out;
+}

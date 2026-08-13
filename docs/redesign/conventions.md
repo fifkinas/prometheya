@@ -96,6 +96,7 @@ the build on violations; do not suppress it.
 | Toast `error` duration `0` (never auto-hides) | `Toast.tsx` | Deliberate; keep |
 | 120 s `refetchInterval` in `useDirectorData` | invariant 24 | Keep exactly |
 | `directorKeys` / `director.api.ts` names and backend `/api/v1/director/*` paths | invariant 16 / architecture | UI is renamed, APIs are not |
+| Text glyphs `☀ ☾` (ThemeToggle) and `✓ ✕` (Toast) | `components/ui` | Single-codepoint text characters used as icons, not emoji (icons.md); they land in the Phase 6 emoji grep's U+2600–27BF range but stay |
 
 ## 7. House-style anchors
 

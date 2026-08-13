@@ -195,11 +195,11 @@ export const foremanApi = {
         return validate(SessionCheckSchema, data, 'foreman/check-session');
     },
 
-    // 🔥 ADDED: shift sync/close (IDOR fixed)
+    // ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>
         api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
-    // 🔥 ADDED: worker deletion (IDOR fixed)
+    // ADDED: worker deletion (IDOR fixed)
     deleteWorker: (workerId: number) =>
         api.delete<{ status: string; detail?: string }>(`/api/v1/admin/worker/${workerId}`),
 
