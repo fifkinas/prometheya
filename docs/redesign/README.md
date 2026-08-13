@@ -93,7 +93,7 @@ VERIFY & CLOSE
 
 - [x] Phase 0 — Foundation
 - [x] Phase 1 — Access model *(backend + migration)*
-- [ ] Phase 2 — App shell
+- [x] Phase 2 — App shell
 - [ ] Phase 3 — Control Panel content
 - [ ] Phase 4 — Foreman panel
 - [ ] Phase 5 — Worker / kiosk / TV

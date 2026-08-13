@@ -1,21 +1,34 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, Package } from 'lucide-react';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
+import { useAuthStore } from '@/store/useAuthStore';
 import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
 import { FullScreenLoader, useToast } from '@/components/ui';
+import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
+
+// A single-screen shell: one section, so the sidebar shows where the user is
+// rather than offering navigation.
+const NAV: NavItem[] = [{ id: 'warehouse', label: 'Склад', icon: Package }];
 
 export default function WarehouseApp() {
     const queryClient = useQueryClient();
     const toast = useToast();
-    // Cookie-session gate; write buttons stay visible this phase —
-    // permission-driven hiding lands with Phase 2's nav config.
-    const { isLoading: isAuthChecking, isReady } = useManagementSession('view_all_logs');
+    // Cookie-session gate; write buttons stay visible — the backend still
+    // enforces every transaction.
+    const {
+        isLoading: isAuthChecking,
+        isReady,
+        role,
+        permissions,
+    } = useManagementSession('view_all_logs');
+    const { clearAuth } = useAuthStore();
 
     const {
         searchQuery,
@@ -87,25 +100,28 @@ export default function WarehouseApp() {
     }
 
     return (
-        <div className="w-full min-h-screen bg-canvas text-ink p-5 md:p-8 font-sans box-border overflow-x-hidden">
-            <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 pb-4 border-b border-surface-hover gap-4">
-                <div className="flex flex-col">
-                    <h1 className="text-2xl font-semibold text-accent-text m-0">
-                        Склад
-                    </h1>
-                    <span className="text-ink-muted text-sm font-semibold mt-1">
-                        Управління залишками та транзакціями
-                    </span>
-                </div>
+        <AppShell
+            nav={NAV}
+            active="warehouse"
+            onSelect={() => undefined}
+            title="Склад"
+            actions={
                 <input
                     type="text"
+                    aria-label="Пошук матеріалів"
                     placeholder="Пошук матеріалів..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full md:max-w-[300px] p-3 bg-canvas text-ink border border-line-strong rounded-md text-sm font-semibold outline-none focus:border-accent transition-colors"
+                    className="w-40 bg-canvas text-ink border border-line-strong rounded-md p-2 text-sm font-semibold outline-none focus:border-accent transition-colors md:w-72"
                 />
-            </header>
-
+            }
+            userName=""
+            roleLabel={
+                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
+            }
+            onLogout={() => clearAuth()}
+            permissions={permissions}
+        >
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 mb-6">
                 {filteredMaterials?.map((mat) => {
                     const isOut = mat.current_stock <= 0;
@@ -164,6 +180,6 @@ export default function WarehouseApp() {
                 onClose={handleCloseModal}
                 onSubmit={() => transactionMutation.mutate()}
             />
-        </div>
+        </AppShell>
     );
 }

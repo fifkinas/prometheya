@@ -1,6 +1,15 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Banknote, LogOut, ShieldCheck, User } from 'lucide-react';
+import {
+    Banknote,
+    BatteryCharging,
+    CalendarDays,
+    LayoutDashboard,
+    Package,
+    Printer,
+    ShieldCheck,
+    User,
+    Users,
+} from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -11,13 +20,15 @@ import { useManagementSession } from '@/features/auth/hooks/useManagementSession
 import {
     Button,
     Card,
+    ConnectionBadge,
     FullScreenLoader,
     Input,
     Modal,
     TabPanel,
-    Tabs,
     useConfirm,
 } from '@/components/ui';
+import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
 
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
@@ -31,16 +42,17 @@ import { todayLocalISO } from '@/lib/date';
 
 type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
-// Emoji dropped in the redesign's mechanical sweep; Phase 2 replaces this
-// strip with the sidebar, where the lucide icons land.
-const TABS = [
-    { id: 'main', label: 'Головна' },
-    { id: 'warehouse', label: 'Склад' },
-    { id: 'hr', label: 'HR-Календар' },
-    { id: 'batteries', label: 'Батареї' },
-    { id: 'staff', label: 'Штат' },
-    { id: 'print', label: 'Друк' },
-    { id: 'audit', label: 'Журнал' },
+// One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
+// The permission on each item only hides the section from the chrome — the
+// server still enforces on every request behind it.
+const NAV: NavItem[] = [
+    { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
+    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_all_logs' },
+    { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
+    { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
+    { id: 'staff', label: 'Штат', icon: Users, permission: 'register_workers' },
+    { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
+    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
 ];
 
 function AuditTab() {
@@ -81,28 +93,42 @@ function AuditTab() {
 }
 
 export default function ControlPanel() {
-    const navigate = useNavigate();
-
     // Gate on the permission, not a role list: re-listing roles here is the
     // documented bug that once locked the actual director out of this screen.
     const {
         isLoading: isAuthChecking,
         isReady,
         workerId: adminCode,
+        role,
         permissions,
     } = useManagementSession('access_control_panel');
     const { clearAuth } = useAuthStore();
     const confirm = useConfirm();
 
-    const [activeTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
+    const [storedTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(todayLocalISO());
 
     const {
         data: dashboardData,
         isLoading: isDataLoading,
         isError,
+        isLive,
+        dataUpdatedAt,
         refetch: loadData,
     } = useDirectorData(adminCode || '', attDate);
+
+    // The persisted tab may name a section this session cannot see (e.g.
+    // «Журнал» remembered from before manage_system was revoked) — fall back
+    // to the first visible section rather than an empty panel.
+    const visibleNav = NAV.filter(
+        (item) => !item.permission || permissions.includes(item.permission),
+    );
+    const activeTab: TabId = visibleNav.some((item) => item.id === storedTab)
+        ? storedTab
+        : ((visibleNav[0]?.id ?? 'main') as TabId);
+
+    const userName =
+        dashboardData?.workers.find((w) => w.unique_code === adminCode)?.full_name ?? '';
 
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
@@ -140,7 +166,33 @@ export default function ControlPanel() {
     }
 
     return (
-        <div className="min-h-screen w-full overflow-x-hidden bg-canvas px-3 py-3 text-ink md:px-8 md:py-5">
+        <AppShell
+            nav={NAV}
+            active={activeTab}
+            onSelect={(id) => setActiveTab(id as TabId)}
+            title={NAV.find((n) => n.id === activeTab)?.label ?? 'Панель керування'}
+            actions={
+                <>
+                    <ConnectionBadge isLive={isLive} isError={isError} updatedAt={dataUpdatedAt} />
+                    {activeTab === 'main' && permissions.includes('download_excel') && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setShowSalaryModal(true)}
+                        >
+                            <Banknote size={16} aria-hidden="true" />
+                            Зарплата
+                        </Button>
+                    )}
+                </>
+            }
+            userName={userName}
+            roleLabel={
+                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
+            }
+            onLogout={handleLogout}
+            permissions={permissions}
+        >
             {/* This used to be its own portal with a backdrop: no Escape, no focus
                 trap and no role="dialog". The primitive gives all of that for free. */}
             <Modal
@@ -197,46 +249,6 @@ export default function ControlPanel() {
                 </div>
             </Modal>
 
-            <header className="mb-4 flex flex-col gap-4 border-b border-line pb-4 md:mb-6 md:flex-row md:items-center md:justify-between">
-                <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-accent-text md:text-left">
-                    Панель керування
-                </h1>
-                <div className="flex flex-wrap gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => navigate('/foreman-dashboard')}>
-                        Панель бригадира
-                    </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setShowSalaryModal(true)}
-                    >
-                        <Banknote size={16} aria-hidden="true" />
-                        Зарплата
-                    </Button>
-                    <Button variant="secondary" size="sm" onClick={handleLogout}>
-                        <LogOut size={16} aria-hidden="true" />
-                        Вийти
-                    </Button>
-                </div>
-            </header>
-
-            {/* The Tabs primitive existed from Phase 4 but was adopted nowhere --
-                the tab strip here was just a row of buttons. These are now real
-                role="tab" elements with arrows, Home/End and a link to the panel. */}
-            <Tabs
-                className="mb-6"
-                active={activeTab}
-                onChange={(id) => setActiveTab(id as TabId)}
-                tabs={TABS}
-            />
-
-            {isError && (
-                <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
-                    <AlertTriangle size={16} aria-hidden="true" />
-                    Втрачено зв'язок із сервером.
-                </div>
-            )}
-
             <TabPanel id="main" active={activeTab}>
                 {dashboardData && (
                     <MainTab
@@ -278,6 +290,6 @@ export default function ControlPanel() {
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab />
             </TabPanel>
-        </div>
+        </AppShell>
     );
 }

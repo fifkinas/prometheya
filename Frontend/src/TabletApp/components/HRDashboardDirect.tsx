@@ -1,11 +1,17 @@
 import { useState } from 'react';
-import { AlertTriangle, LogOut } from 'lucide-react';
+import { AlertTriangle, CalendarDays } from 'lucide-react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
-import { Button, FullScreenLoader } from '@/components/ui';
+import { FullScreenLoader } from '@/components/ui';
+import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
 import { todayLocalISO } from '@/lib/date';
+
+// A single-screen shell: one section, so the sidebar shows where the user is
+// rather than offering navigation. Logout lives in the sidebar footer.
+const NAV: NavItem[] = [{ id: 'hr', label: 'HR-календар', icon: CalendarDays }];
 
 export default function HRDashboardDirect() {
     // Gate on the permission the screen actually needs, not a role list —
@@ -14,9 +20,10 @@ export default function HRDashboardDirect() {
         isLoading: isAuthChecking,
         isReady,
         workerId: workerCode,
+        role,
+        permissions,
     } = useManagementSession('view_all_logs');
 
-    // 2. Take the new sign-out function from the store
     const { clearAuth } = useAuthStore();
 
     const [attDate] = useState<string>(todayLocalISO());
@@ -31,20 +38,22 @@ export default function HRDashboardDirect() {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
 
-    return (
-        <div className="min-h-screen w-full overflow-x-hidden bg-canvas px-3 py-3 text-ink md:px-8 md:py-5">
-            <header className="mb-4 flex flex-col gap-4 border-b border-line pb-4 md:mb-6 md:flex-row md:items-center md:justify-between">
-                <h1 className="m-0 text-center text-2xl font-semibold tracking-tight text-success md:text-left">
-                    HR-панель
-                </h1>
-                <div className="flex flex-wrap gap-2">
-                    <Button variant="secondary" size="sm" onClick={() => clearAuth()}>
-                        <LogOut size={16} aria-hidden="true" />
-                        Вийти
-                    </Button>
-                </div>
-            </header>
+    const userName =
+        dashboardData?.workers.find((w) => w.unique_code === workerCode)?.full_name ?? '';
 
+    return (
+        <AppShell
+            nav={NAV}
+            active="hr"
+            onSelect={() => undefined}
+            title="HR-календар"
+            userName={userName}
+            roleLabel={
+                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
+            }
+            onLogout={() => clearAuth()}
+            permissions={permissions}
+        >
             {isError && (
                 <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
                     <AlertTriangle size={16} aria-hidden="true" />
@@ -53,6 +62,6 @@ export default function HRDashboardDirect() {
             )}
 
             {dashboardData && <HRTab data={dashboardData} />}
-        </div>
+        </AppShell>
     );
 }

@@ -5,6 +5,7 @@ export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Card, CardHeader, type CardProps } from './Card';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog';
+export { ConnectionBadge } from './ConnectionBadge';
 export { EmptyState, FullScreenLoader, Skeleton, Spinner } from './Feedback';
 export { Input, type InputProps } from './Input';
 export { Modal, type ModalProps } from './Modal';
