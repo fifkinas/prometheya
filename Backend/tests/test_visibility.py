@@ -53,9 +53,7 @@ async def test_full_stealth_removes_the_worker_from_rosters(client, make_worker,
     assert visible.id in ids
 
 
-async def test_level_one_stealth_hides_only_from_the_status_board(
-    client, make_worker, auth_cookie
-):
+async def test_level_one_stealth_hides_only_from_the_status_board(client, make_worker, auth_cookie):
     """
     Level 1 removes the person from «Статуси бригадирів» and nothing else:
     they stay in rosters, so their day can still be marked by anyone.
@@ -142,9 +140,7 @@ async def test_an_omitted_stealth_field_is_left_alone(db, client, make_worker, a
     assert ghost.is_hidden is True, "a rates/post-only edit un-hid the worker again"
 
 
-async def test_management_gets_no_default_attendance_row(
-    db, client, make_worker, auth_cookie
-):
+async def test_management_gets_no_default_attendance_row(db, client, make_worker, auth_cookie):
     """
     Opening a shift auto-fills 'present 9h' for the crew -- but not for
     management: nobody decided a director was present just because a foreman

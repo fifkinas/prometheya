@@ -87,8 +87,7 @@ async def test_an_attendance_edit_stamps_the_shift(
     assert response.status_code == 200, response.text
 
     assert await _last_activity(db, shift.id) is not None, (
-        "marking attendance left no activity stamp -- the panel cannot say "
-        "«Бригадир в процесі»"
+        "marking attendance left no activity stamp -- the panel cannot say «Бригадир в процесі»"
     )
 
 
@@ -197,9 +196,7 @@ async def test_a_day_of_only_drafts_is_not_an_empty_board(
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
     shift = await make_shift(foreman, status="draft")
-    db.add(
-        Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0)
-    )
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
     await db.flush()
 
     response = await client.get(

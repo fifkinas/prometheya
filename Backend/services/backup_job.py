@@ -124,7 +124,9 @@ async def _table_counts(parsed, env: dict, dbname: str) -> dict:
     if not tables:
         return {}
 
-    union = " UNION ALL ".join(f"SELECT '{t}' AS t, count(*) FROM \"{t}\"" for t in tables)
+    # Not an injection surface (S608): the names come from pg_tables of the
+    # throwaway restore-check database — that is, from our own dump.
+    union = " UNION ALL ".join(f"SELECT '{t}' AS t, count(*) FROM \"{t}\"" for t in tables)  # noqa: S608
     code, out, err = await _run(
         ["psql", *_pg_conn_args(parsed), "-d", dbname, "-tAF", "|", "-c", union], env
     )

@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from sqlalchemy.future import select
 
 from core.security import Permission, RequirePermission
@@ -208,9 +207,7 @@ async def run_daily_export_now(
     )
     closed_count = len(res.scalars().all())
     if not closed_count:
-        raise HTTPException(
-            status_code=409, detail="Немає закритих змін для фінального зведення"
-        )
+        raise HTTPException(status_code=409, detail="Немає закритих змін для фінального зведення")
 
     await export_job.execute_export_for_date(payload.target_date)
     await manager.notify_dashboard("daily_export")

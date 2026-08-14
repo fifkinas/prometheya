@@ -24,7 +24,9 @@ def upgrade() -> None:
     # is_elite/is_hidden. Nobody is stealth-level-1 until a director flips it,
     # so false is the truthful backfill.
     op.execute("ALTER TABLE workers ADD COLUMN IF NOT EXISTS is_hidden_from_status BOOLEAN")
-    op.execute("UPDATE workers SET is_hidden_from_status = false WHERE is_hidden_from_status IS NULL")
+    op.execute(
+        "UPDATE workers SET is_hidden_from_status = false WHERE is_hidden_from_status IS NULL"
+    )
     op.alter_column(
         "workers",
         "is_hidden_from_status",

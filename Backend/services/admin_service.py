@@ -294,21 +294,15 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
                 status_code=422, detail="Табельний номер має складатися лише з цифр"
             )
         if int(manual_code) == 0:
-            raise HTTPException(
-                status_code=422, detail="Табельний номер має бути більшим за нуль"
-            )
+            raise HTTPException(status_code=422, detail="Табельний номер має бути більшим за нуль")
         new_code = f"{int(manual_code):03d}"
         # The SAME advisory lock the auto scan takes (held to transaction
         # end): without it a concurrent QR registration could scan the table
         # before this insert lands and pick the very same number.
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY}
-        )
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY})
         taken = await db.execute(select(Worker.id).where(Worker.unique_code == new_code))
         if taken.scalar_one_or_none():
-            raise HTTPException(
-                status_code=409, detail=f"Табельний номер {new_code} вже зайнятий"
-            )
+            raise HTTPException(status_code=409, detail=f"Табельний номер {new_code} вже зайнятий")
         # A high manual number simply becomes an occupied slot: the auto scan
         # fills the gaps below it first, then continues past it.
     else:
@@ -398,20 +392,15 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         "is_hidden_from_status": "рівень 1, статуси бригадирів",
     }
     requested_stealth = {
-        field: value
-        for field in stealth_labels
-        if (value := getattr(data, field)) is not None
+        field: value for field in stealth_labels if (value := getattr(data, field)) is not None
     }
     if requested_stealth:
         if current_user.system_role not in ("super_admin", "director"):
-            raise HTTPException(
-                status_code=403, detail="Стелс-режим може змінювати лише директор"
-            )
+            raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
         for field, value in requested_stealth.items():
             if getattr(worker, field) != value:
                 changes.append(
-                    f"стелс-режим ({stealth_labels[field]}): "
-                    f"{'Увімкнено' if value else 'Вимкнено'}"
+                    f"стелс-режим ({stealth_labels[field]}): {'Увімкнено' if value else 'Вимкнено'}"
                 )
             setattr(worker, field, value)
 

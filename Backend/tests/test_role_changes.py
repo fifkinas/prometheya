@@ -13,7 +13,7 @@ so the victim's live cookie answers 401 — not 403 — on its next request.
 import pytest
 from sqlalchemy.future import select
 
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -26,9 +26,7 @@ async def _change_role(client, actor_cookie, worker_id: int, role: str):
     )
 
 
-async def test_director_demotes_a_foreman_and_it_is_audited(
-    client, db, make_worker, auth_cookie
-):
+async def test_director_demotes_a_foreman_and_it_is_audited(client, db, make_worker, auth_cookie):
     director = await make_worker("director")
     victim = await make_worker("sub_admin")
 
@@ -47,9 +45,7 @@ async def test_director_demotes_a_foreman_and_it_is_audited(
     assert any(victim.full_name in log.description for log in logs)
 
 
-async def test_the_victims_old_cookie_dies_with_the_old_role(
-    client, make_worker, auth_cookie
-):
+async def test_the_victims_old_cookie_dies_with_the_old_role(client, make_worker, auth_cookie):
     """
     The end-to-end demoted-director bug: the old cookie must answer 401
     (session gone), not 403 (role too small) — the browser then falls back to

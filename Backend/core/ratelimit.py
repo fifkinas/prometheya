@@ -13,6 +13,7 @@ import ipaddress
 import os
 
 from fastapi import HTTPException, Request
+from starlette.requests import HTTPConnection
 
 from core.logger import logger
 from core.redis_client import redis_client
@@ -51,9 +52,12 @@ def _is_trusted_proxy(host: str) -> bool:
     return any(addr in net for net in TRUSTED_PROXIES)
 
 
-def client_ip(request: Request) -> str:
+def client_ip(request: HTTPConnection) -> str:
     """
     The client's real address, accounting for nginx in front.
+
+    Typed as HTTPConnection — the shared base of Request and WebSocket — so
+    core.netpolicy can ask the same question about a socket handshake.
 
     X-Forwarded-For is read RIGHT to left: nginx is configured with
     `proxy_add_x_forwarded_for`, so it appends the address it saw itself at the end.

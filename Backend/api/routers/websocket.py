@@ -148,7 +148,7 @@ async def websocket_endpoint(websocket: WebSocket):
             while True:
                 await asyncio.sleep(20)
                 await websocket.send_json({"type": "ping"})
-        except Exception:
+        except Exception:  # noqa: S110 — the socket died; the main loop reports the disconnect
             pass
 
     ping_task = asyncio.create_task(keep_alive())

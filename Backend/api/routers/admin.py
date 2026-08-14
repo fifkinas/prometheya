@@ -61,9 +61,7 @@ class EliteUpdate(BaseModel):
 class RoleUpdate(BaseModel):
     # The closed set from ROLE_PERMISSIONS — anything else is a 422 before the
     # service ever sees it; ck_workers_system_role is the schema backstop.
-    system_role: Literal[
-        "worker", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"
-    ]
+    system_role: Literal["worker", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"]
 
 
 def _spec_label(code: str) -> str:
@@ -205,9 +203,7 @@ async def update_worker_role(
     their next request answers 401 and the login lands them in whatever the
     new role allows.
     """
-    worker = await admin_service.update_worker_role(
-        db, worker_id, data.system_role, current_user
-    )
+    worker = await admin_service.update_worker_role(db, worker_id, data.system_role, current_user)
     return {"status": "success", "system_role": worker.system_role}
 
 

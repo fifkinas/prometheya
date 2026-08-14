@@ -6,8 +6,12 @@ services:
     # Docker reads the user, password and database name from this file.
     env_file:
       - ./Backend/.env
+    # Loopback only: the compose network reaches the db by service name, and
+    # local dev tools (alembic, uvicorn --reload) use localhost. Publishing
+    # 0.0.0.0:5432 offered the whole plant LAN a direct line to payroll data,
+    # one password prompt away.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -17,8 +21,10 @@ services:
     image: redis:7-alpine
     container_name: prometheya_redis
     restart: unless-stopped
+    # Loopback only, same reasoning as the db: an unauthenticated Redis on
+    # the LAN hands out rate-limit state and 2FA session tokens to anyone.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     networks:
       - prometeya-network
   # -----------------------------------------------------

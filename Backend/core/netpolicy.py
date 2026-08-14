@@ -17,9 +17,8 @@ NAT hairpin with their 192.168.0.x source address, so they pass; the same
 phone on mobile data does not.
 """
 
-import os
-
 import ipaddress
+import os
 
 from fastapi import Request, WebSocket
 
@@ -61,7 +60,6 @@ def connection_on_factory_lan(conn: Request | WebSocket) -> bool:
     """
     Whether this HTTP request or WebSocket arrived from the factory LAN.
 
-    client_ip only reads `.client` and `.headers`, which Request and
-    WebSocket share, so one helper serves both.
+    client_ip takes the shared HTTPConnection base, so one helper serves both.
     """
     return ip_on_factory_lan(client_ip(conn))

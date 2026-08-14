@@ -753,7 +753,12 @@ async def generate_salary_report(
     daily_records = _daily_attendance_records(shifts, attendances)
     worker_hours, worker_specs, worker_spec_codes, worker_names = _sum_worker_hours(daily_records)
     data, total_hours_sum, total_salary_sum = _salary_rows(
-        worker_hours, worker_specs, worker_spec_codes, worker_names, rate_high, rate_low,
+        worker_hours,
+        worker_specs,
+        worker_spec_codes,
+        worker_names,
+        rate_high,
+        rate_low,
         high_rate_codes,
     )
     kop = Decimal("0.01")

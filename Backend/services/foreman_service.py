@@ -29,6 +29,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
+
 # The module, not `from ... import send_message`: the test suite's autouse
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
@@ -919,9 +920,7 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
     Piggybacks on the caller's transaction -- no commit here, the edit and its
     stamp land together or not at all.
     """
-    await db.execute(
-        update(Shift).where(Shift.id == shift_id).values(last_activity_at=now_kyiv())
-    )
+    await db.execute(update(Shift).where(Shift.id == shift_id).values(last_activity_at=now_kyiv()))
 
 
 async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:

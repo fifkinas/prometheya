@@ -1,5 +1,5 @@
 import html
-import os
+import subprocess
 from pathlib import Path
 
 from gtts import gTTS
@@ -11,18 +11,28 @@ from database.models import Worker
 from services import telegram_service
 
 
+def _run_audio(*cmd: str) -> int:
+    """subprocess without a shell, replacing os.system (ruff S605): the paths
+    here are code-owned, but the announcement text is user input one refactor
+    away from a command line — better the whole class is impossible."""
+    try:
+        return subprocess.run(cmd, check=False, capture_output=True).returncode  # noqa: S603 — fixed argv, no user input
+    except FileNotFoundError:
+        return 127
+
+
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
 def play_factory_announcement(text: str):
     try:
         # 1. Duck the background music (amixer only works on Linux)
-        os.system("amixer -D pulse sset Master 20% > /dev/null 2>&1")
+        _run_audio("amixer", "-D", "pulse", "sset", "Master", "20%")
 
         sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
 
         # 2. Play the attention chime
         ding_dong_path = sounds_dir / "ding_dong.mp3"
         if ding_dong_path.exists():
-            res = os.system(f'mpg123 -q "{ding_dong_path}"')
+            res = _run_audio("mpg123", "-q", str(ding_dong_path))
             if res != 0:
                 raise RuntimeError("Утиліта mpg123 не встановлена або сталася апаратна помилка.")
         else:
@@ -35,7 +45,7 @@ def play_factory_announcement(text: str):
         tts.save(str(speech_path))
 
         # 4. Play the synthesised voice
-        res = os.system(f'mpg123 -q "{speech_path}"')
+        res = _run_audio("mpg123", "-q", str(speech_path))
         if res != 0:
             raise RuntimeError("Не вдалося озвучити текст. Перевірте аудіосистему сервера.")
 
@@ -46,7 +56,7 @@ def play_factory_announcement(text: str):
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
         raise Exception(str(e))  # 🔥 Re-raise the error!
     finally:
-        os.system("amixer -D pulse sset Master 100% > /dev/null 2>&1")
+        _run_audio("amixer", "-D", "pulse", "sset", "Master", "100%")
 
 
 # 🔥 TELEGRAM BROADCAST

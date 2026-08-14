@@ -31,7 +31,7 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
             try:
                 if sys_path.read_text().strip() == target_serial:
                     return lp_path
-            except Exception:
+            except Exception:  # noqa: S112 — an unreadable lp slot is normal; probe the next one
                 continue
     return default_mock
 

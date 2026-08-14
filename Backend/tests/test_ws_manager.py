@@ -63,6 +63,39 @@ def test_disconnect_releases_every_session_of_a_socket(manager):
     assert ws not in manager.active_connections
 
 
+def test_a_full_kiosk_day_leaves_no_references_after_disconnect(manager):
+    """
+    The practical memory-leak check for the always-on channel: after a whole
+    working day — the QR cycling every 90 s, a dashboard subscription, a print
+    grant issued and fully spent — disconnecting every socket must leave the
+    manager exactly as it started. Anything surviving here grows forever,
+    because the kiosks reconnect around the clock.
+
+    A half-spent grant deliberately survives a disconnect (the tablet reconnects
+    on every network hiccup mid-print); it dies by TTL or by exhaustion, so the
+    grant here is spent to the end.
+    """
+    kiosk, dashboard = FakeWS(), FakeWS()
+    register(manager, kiosk, dashboard)
+
+    for i in range(50):
+        manager.assign_session(f"qr-{i}", kiosk)
+    manager.subscribe_dashboard(dashboard)
+    token = manager.issue_print_grant("001")
+    for _ in range(wm.PRINT_GRANT_MAX_USES):
+        assert manager.use_print_grant(token, "001")
+    assert not manager.use_print_grant(token, "001"), "an exhausted grant must be refused"
+
+    manager.disconnect(kiosk)
+    manager.disconnect(dashboard)
+
+    assert manager.active_connections == set()
+    assert manager.dashboard_subscribers == set()
+    assert manager.sessions == {}
+    assert manager.ws_to_sessions == {}
+    assert manager.print_grants == {}
+
+
 def test_disconnect_does_not_touch_other_sockets(manager):
     a, b = FakeWS(), FakeWS()
     register(manager, a, b)

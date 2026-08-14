@@ -176,9 +176,7 @@ async def test_trainee_posts_are_seeded_on_the_low_rate(client, make_worker, aut
         assert rows[post]["is_high_rate"] is True, f"«{post}» має бути на високій ставці"
 
 
-async def test_the_rate_flag_flips_without_touching_retirement(
-    client, make_worker, auth_cookie
-):
+async def test_the_rate_flag_flips_without_touching_retirement(client, make_worker, auth_cookie):
     """
     A partial payload changes only what it names: an is_high_rate-only PUT
     must not restore a retired post, and a retire-only PUT must not reset the

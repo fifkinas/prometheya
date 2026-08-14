@@ -113,7 +113,7 @@ async def send_message(
 
         if attempt < TG_MAX_ATTEMPTS:
             # Jitter, so several notifications in a row do not hit the API in lockstep.
-            await asyncio.sleep(delay + random.uniform(0, 0.3))
+            await asyncio.sleep(delay + random.uniform(0, 0.3))  # noqa: S311 — retry jitter, not cryptography
             delay *= 2
 
     logger.error(

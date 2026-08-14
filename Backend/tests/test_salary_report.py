@@ -60,12 +60,8 @@ async def test_the_rate_comes_from_the_dictionary_not_the_label(db, make_worker)
     is_high_rate flag, seeded high for solder/weld posts and low for trainees.
     """
     foreman = await make_worker("sub_admin")
-    trainee = await make_worker(
-        "worker", specialization="Стажер зварник", full_name="Стажер Тест"
-    )
-    senior = await make_worker(
-        "worker", specialization="senior_welder", full_name="Старший Тест"
-    )
+    trainee = await make_worker("worker", specialization="Стажер зварник", full_name="Стажер Тест")
+    senior = await make_worker("worker", specialization="senior_welder", full_name="Старший Тест")
 
     target_date = today_kyiv() - timedelta(days=1)
     shift = Shift(foreman_id=foreman.id, date=target_date, status="closed", submitted_at=now_kyiv())
@@ -76,9 +72,7 @@ async def test_the_rate_comes_from_the_dictionary_not_the_label(db, make_worker)
             Attendance(
                 shift_id=shift.id, worker_id=trainee.id, is_present=True, hours=1, minutes=0
             ),
-            Attendance(
-                shift_id=shift.id, worker_id=senior.id, is_present=True, hours=2, minutes=0
-            ),
+            Attendance(shift_id=shift.id, worker_id=senior.id, is_present=True, hours=2, minutes=0),
         ]
     )
     await db.flush()

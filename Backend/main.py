@@ -124,6 +124,20 @@ async def integrity_error_handler(request: Request, exc: IntegrityError) -> JSON
 
 
 @app.middleware("http")
+async def security_headers(
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # Baseline browser hardening on every answer, including error pages.
+    # HSTS and CSP are added by nginx in the TLS server (nginx-ssl.conf) —
+    # they only make sense on the https origin.
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+@app.middleware("http")
 async def tag_request_logs(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
@@ -141,8 +155,8 @@ async def tag_request_logs(
 
 
 # The list of allowed origins comes from the environment (CORS_ORIGINS, comma-separated).
-# The defaults cover local development (Vite serves 5173, the built frontend in
-# Docker serves 3000) and the plant's production server.
+# The defaults cover local development only (Vite serves 5173, the built
+# frontend in Docker serves 3000) — production must configure its own list.
 DEFAULT_CORS_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -150,9 +164,21 @@ DEFAULT_CORS_ORIGINS = [
     "http://192.168.0.109:3000",
 ]
 _cors_env = os.getenv("CORS_ORIGINS", "")
-CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
+CORS_ORIGINS = [o.strip() for o in _cors_env.split(",") if o.strip()]
+if not CORS_ORIGINS:
+    if os.getenv("APP_ENV", "").lower() == "production":
+        # Fail closed (audit F-8): a forgotten CORS_ORIGINS used to fall back
+        # to the localhost list above, so any site on a developer's machine
+        # could call the factory API with credentials. With no allowed origin
+        # the same-origin SPA keeps working — CORS never applies to it.
+        logger.critical(
+            "[CORS] CORS_ORIGINS порожній у продакшні — сторонні origin заборонено всі "
+            "(fail closed). Задайте CORS_ORIGINS у GitHub Variables."
+        )
+    else:
+        CORS_ORIGINS = DEFAULT_CORS_ORIGINS
 
-logger.info(f"[CORS] Дозволені origin: {', '.join(CORS_ORIGINS)}")
+logger.info(f"[CORS] Дозволені origin: {', '.join(CORS_ORIGINS) or '(жодного)'}")
 
 app.add_middleware(
     CORSMiddleware,

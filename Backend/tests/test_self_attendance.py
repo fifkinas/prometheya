@@ -35,9 +35,7 @@ async def _submit_shift(client, headers, shift_date, attendances=None):
 
 async def _self_row(db, shift_id, worker_id):
     res = await db.execute(
-        select(Attendance).where(
-            Attendance.shift_id == shift_id, Attendance.worker_id == worker_id
-        )
+        select(Attendance).where(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id)
     )
     return res.scalar_one_or_none()
 
@@ -126,9 +124,7 @@ async def test_a_mark_already_placed_for_him_survives_the_submit(
     assert row.is_auto_self is False
 
 
-async def test_a_manual_mark_clears_the_auto_flag(
-    db, client, make_worker, make_shift, auth_cookie
-):
+async def test_a_manual_mark_clears_the_auto_flag(db, client, make_worker, make_shift, auth_cookie):
     """A director correcting the row afterwards turns it into a deliberate mark."""
     foreman = await make_worker("sub_admin")
     director = await make_worker("director")
