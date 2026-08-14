@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -24,7 +25,10 @@ class SpecUpdate(BaseModel):
     rate_solder: float = 0.0
     rate_weld: float = 0.0
     rate_assemble: float = 0.0
-    is_hidden: bool = False
+    # None means "leave unchanged" -- the old `= False` default silently
+    # un-hid a worker on any partial payload that omitted the field.
+    is_hidden: bool | None = None
+    is_hidden_from_status: bool | None = None
 
 
 class WorkerCreate(BaseModel):
@@ -34,18 +38,32 @@ class WorkerCreate(BaseModel):
     # has their phone or email, and demanding them blocked the whole flow.
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=120)
+    # Manual «табельний номер»; empty/None means "assign the next free number".
+    # Digits only — it doubles as the JWT `sub` (validated in the service).
+    unique_code: str | None = Field(default=None, max_length=10)
 
 
 class SpecializationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
 
 
-class SpecializationRetire(BaseModel):
-    is_retired: bool
+class SpecializationUpdate(BaseModel):
+    # None = leave unchanged, same partial-payload contract as SpecUpdate:
+    # a retire-only payload must not reset the pay tier, and vice versa.
+    is_retired: bool | None = None
+    is_high_rate: bool | None = None
 
 
 class EliteUpdate(BaseModel):
     is_elite: bool
+
+
+class RoleUpdate(BaseModel):
+    # The closed set from ROLE_PERMISSIONS — anything else is a 422 before the
+    # service ever sees it; ck_workers_system_role is the schema backstop.
+    system_role: Literal[
+        "worker", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"
+    ]
 
 
 def _spec_label(code: str) -> str:
@@ -81,6 +99,7 @@ async def list_specializations_for_management(
                 "value": row.code,
                 "label": _spec_label(row.code),
                 "is_retired": row.is_retired,
+                "is_high_rate": row.is_high_rate,
             }
             for row in rows
         ],
@@ -101,13 +120,15 @@ async def create_specialization(
 
 
 @router.put("/specializations/{spec_id}")
-async def retire_or_restore_specialization(
+async def update_specialization(
     spec_id: int,
-    data: SpecializationRetire,
+    data: SpecializationUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    await admin_service.set_specialization_retired(db, spec_id, data.is_retired, current_user)
+    await admin_service.update_specialization_flags(
+        db, spec_id, data.is_retired, data.is_high_rate, current_user
+    )
     return {"status": "success"}
 
 
@@ -168,6 +189,26 @@ async def update_worker_elite(
 ):
     await admin_service.set_worker_elite(db, worker_id, data.is_elite, current_user)
     return {"status": "success"}
+
+
+@router.put("/worker/{worker_id}/role")
+async def update_worker_role(
+    worker_id: int,
+    data: RoleUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """
+    Change a person's SYSTEM role — access rights, not their trade.
+
+    The victim's live session dies with the old role (token_version bump);
+    their next request answers 401 and the login lands them in whatever the
+    new role allows.
+    """
+    worker = await admin_service.update_worker_role(
+        db, worker_id, data.system_role, current_user
+    )
+    return {"status": "success", "system_role": worker.system_role}
 
 
 @router.delete("/worker/{worker_id}")

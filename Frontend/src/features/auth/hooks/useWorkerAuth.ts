@@ -1,9 +1,13 @@
 // src/features/auth/hooks/useWorkerAuth.ts
 import { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
+import { foremanApi } from '@/api/foreman.api';
+import { foremanKeys } from '@/api/queryKeys';
+import { SYSTEM_ROLE_RANK } from '@/lib/roles';
 
 export function useWorkerAuth(sessionId: string | null) {
     const toast = useToast();
@@ -16,6 +20,37 @@ export function useWorkerAuth(sessionId: string | null) {
         isLoading: isCheckingSession,
         isError: isSessionError,
     } = useSessionQuery(sessionId || '');
+
+    // The demoted-director bug: localStorage kept the old management role, and
+    // MobileAuth redirected on it into a panel the person had already lost.
+    // Without a `?session=` param there is nothing else to validate the store
+    // against, so before trusting a persisted management role, ask the server
+    // who the cookie really belongs to now.
+    const needsRoleRevalidation =
+        !sessionId && Boolean(workerCode) && (SYSTEM_ROLE_RANK[role || ''] ?? 0) > 0;
+
+    const { data: managementCheck, isLoading: isRevalidatingRole } = useQuery({
+        queryKey: foremanKeys.session(),
+        queryFn: () => foremanApi.checkSession(),
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+        enabled: needsRoleRevalidation,
+    });
+
+    useEffect(() => {
+        if (!needsRoleRevalidation || !managementCheck) return;
+        if (managementCheck.status === 'success') {
+            if (managementCheck.role && managementCheck.role !== role) {
+                setAuthData({ role: managementCheck.role });
+            }
+        } else {
+            // The cookie no longer carries a management session. A role change
+            // bumps token_version, which kills the old cookie everywhere — so
+            // drop the persisted state and let the person sign in again.
+            clearAuth();
+        }
+    }, [needsRoleRevalidation, managementCheck, role, setAuthData, clearAuth]);
 
     const loginMutation = useLoginMutation();
     const registerMutation = useRegisterMutation();
@@ -85,7 +120,7 @@ export function useWorkerAuth(sessionId: string | null) {
 
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
 
-    if (isCheckingSession) {
+    if (isCheckingSession || isRevalidatingRole) {
         status = 'checking';
     } else if (isSessionError || sessionData?.status === 'error') {
         status = 'error';

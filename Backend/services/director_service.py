@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.schemas import ROLE_TRANSLATIONS
+from core.timesheet import manual_records
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -19,6 +20,7 @@ from database.models import (
     BatteryConfig,
     PrintLog,
     Shift,
+    Specialization,
     Worker,
     WorkLog,
 )
@@ -47,13 +49,11 @@ ROLE_PRIORITY = {
     "Фідер": 14,
     "Пакувальник": 15,
     "Різноробочий": 16,
+    "Стажер паяльщик": 17,
+    "Стажер зварник": 17,
     "Стажер": 17,
     "Студент": 18,
 }
-
-# High-rate specializations, matched on the translated label. Substrings so
-# that «Старший …» variants qualify too — exactly the old behavior.
-HIGH_RATE_MARKERS = ("паяльщик", "зварник")
 
 
 def _to_kyiv_time(dt: datetime) -> datetime:
@@ -83,6 +83,9 @@ async def get_live_shifts_status(db: AsyncSession):
                 Worker.specialization.in_(["shift_supervisor", "director"]),
             ),
             Worker.is_hidden.isnot(True),
+            # Stealth level 1: hidden from this board only, still present in
+            # rosters and reports. Same NULL-safe idiom as is_hidden.
+            Worker.is_hidden_from_status.isnot(True),
         )
     )
     admins = res_admins.scalars().all()
@@ -96,10 +99,15 @@ async def get_live_shifts_status(db: AsyncSession):
         s = shift_map.get(admin.id)
         status = s.status if s else "not_started"
         time_str = "-"
+        activity_str = "-"
 
         if s and s.submitted_at:
             local_time = _to_kyiv_time(s.submitted_at)
             time_str = local_time.strftime("%H:%M")
+        # The autosave stamp: lets the panel say «Бригадир в процесі» with the
+        # time of the last tablet edit, instead of just «Відкрито».
+        if s and s.last_activity_at:
+            activity_str = _to_kyiv_time(s.last_activity_at).strftime("%H:%M")
 
         result.append(
             {
@@ -108,6 +116,7 @@ async def get_live_shifts_status(db: AsyncSession):
                 "shift_id": s.id if s else None,
                 "status": status,
                 "submitted_at": time_str,
+                "last_activity": activity_str,
             }
         )
 
@@ -116,15 +125,23 @@ async def get_live_shifts_status(db: AsyncSession):
 
 
 async def get_live_attendance_board(db: AsyncSession, target_date: date):
+    # Drafts included on purpose (owner request): a foreman still filling his
+    # panel should show on the board as preliminary data, not as a blank day.
+    # Each mark carries is_preliminary so the UI can badge it «Попередньо».
+    #
+    # Accepted race: a director override on a draft row can be overwritten by
+    # the foreman's very next autosave PUT -- the row is his until he submits.
     res_shifts = await db.execute(
-        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
+        select(Shift).where(
+            Shift.date == target_date, Shift.status.in_(["draft", "closed", "exported"])
+        )
     )
-    closed_shifts = res_shifts.scalars().all()
-    if not closed_shifts:
+    day_shifts = res_shifts.scalars().all()
+    if not day_shifts:
         return True, []
 
-    shift_ids = [s.id for s in closed_shifts]
-    shift_map = {s.id: s for s in closed_shifts}
+    shift_ids = [s.id for s in day_shifts]
+    shift_map = {s.id: s for s in day_shifts}
 
     res_foremen = await db.execute(select(Worker.id, Worker.full_name))
     foremen_dict = {f.id: f.full_name for f in res_foremen.all()}
@@ -169,7 +186,12 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
-        submitted_timestamp = shift.submitted_at.timestamp() if shift.submitted_at else 0
+        # Ordering stamp for the marks: a closed statement carries submitted_at;
+        # a draft falls back to its last autosave. Closed statements therefore
+        # always outrank drafts only via the merge's pool rule, not this sort --
+        # this is purely "which mark is freshest" for the board.
+        stamp = shift.submitted_at or shift.last_activity_at
+        submitted_timestamp = stamp.timestamp() if stamp else 0
 
         live_hours = att.hours
         live_minutes = getattr(att, "minutes", 0)
@@ -195,13 +217,21 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                 "live_minutes": live_minutes,
                 "absence_reason": getattr(att, "absence_reason", None),
                 "submitted_at": submitted_timestamp,
+                # A foreman's own auto row (written by his submit) -- shown with
+                # an «Авто» badge, and outranked by manual marks in the merge.
+                "is_auto": att.is_auto_self,
+                # From a shift still in draft: the foreman has not submitted,
+                # so the mark is a work in progress, badged «Попередньо».
+                "is_preliminary": shift.status == "draft",
             }
         )
 
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
         unique_marks = set()
-        for m in w_info["marks"]:
+        # Same pool rule as the exports (core/timesheet.py): an auto row next
+        # to a manual one is not a disagreement between people.
+        for m in manual_records(w_info["marks"]):
             if m["is_present"]:
                 unique_marks.add((True, m["hours"], m["minutes"], None))
             else:
@@ -354,6 +384,8 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     att.minutes = new_minutes
     att.absence_reason = new_reason
     att.edited_by_id = director.id
+    # A director's override is the most deliberate mark there is.
+    att.is_auto_self = False
 
     db.add(
         AdminActionLog(
@@ -542,7 +574,12 @@ def _generate_salary_excel(
         for col_num, value in enumerate(df.columns.values):
             worksheet.write(1, col_num, value, header_format)
 
-        last_row_index = len(df) + 1
+        # startrow=1 puts the header on row 1 and data on rows 2..len(df)+1,
+        # so the totals belong on len(df)+2. At len(df)+1 they overwrote the
+        # last data row — invisible with one worker (totals equal the row),
+        # but every multi-worker report silently lost its last-sorted person
+        # while «ВСЬОГО» still counted them.
+        last_row_index = len(df) + 2
         worksheet.write(last_row_index, 0, "ВСЬОГО:", total_row_format)
         worksheet.write(last_row_index, 1, "-", total_row_format)
         worksheet.write(last_row_index, 2, round(total_hours_sum, 2), total_row_format)
@@ -580,10 +617,18 @@ def _daily_attendance_records(shifts, attendances) -> dict:
                 "worker_id": wid,
                 "hours": att.hours,
                 "minutes": getattr(att, "minutes", 0),
+                "is_present": att.is_present,
+                # The submitting foreman's own auto row: discarded by
+                # manual_records() the moment anyone marked him by hand.
+                "is_auto": att.is_auto_self,
                 "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
                 "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
                 if w and w.specialization
                 else "Різноробочий",
+                # The RAW dictionary code, kept alongside the translated label:
+                # the pay rate is decided against specializations.is_high_rate,
+                # which stores codes, not labels. Deleted workers price LOW.
+                "spec_code": w.specialization if w and w.specialization else "",
                 "name": w.full_name if w else "Видалений працівник",
             }
         )
@@ -591,34 +636,49 @@ def _daily_attendance_records(shifts, attendances) -> dict:
     return daily_records
 
 
-def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict]:
+def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict, dict]:
     """Resolve each day to one paid figure: minimal hours, latest report's identity."""
     worker_hours: dict = {}
     worker_specs: dict = {}
+    worker_spec_codes: dict = {}
     worker_names: dict = {}
 
     # Money math in Decimal end-to-end: float accumulation drifted at the
     # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
     # the one report where that difference is a person's pay.
+    #
+    # This is NOT consolidate_attendance, deliberately: the salary report has
+    # always paid the minimum over the day's present marks without letting a
+    # later absence zero an earlier presence, and changing that here would
+    # silently change historic payslips. What it DOES share with the exports is
+    # the auto-row pool rule (core/timesheet.manual_records): a foreman's own
+    # submit-generated presence must not be paid over someone's absent mark.
     for records in daily_records.values():
-        records.sort(key=lambda x: x["submitted_at"], reverse=True)
-        wid = records[0]["worker_id"]
-        min_record = min(records, key=lambda x: (x["hours"], x["minutes"]))
+        pool = manual_records(records)
+        pool.sort(key=lambda x: x["submitted_at"], reverse=True)
+        present = [r for r in pool if r["is_present"]]
+        if not present:
+            continue
+        wid = pool[0]["worker_id"]
+        min_record = min(present, key=lambda x: (x["hours"], x["minutes"]))
         hours_today = Decimal(min_record["hours"]) + Decimal(min_record["minutes"]) / 60
 
         worker_hours[wid] = worker_hours.get(wid, Decimal(0)) + hours_today
-        worker_specs[wid] = records[0]["spec"]
-        worker_names[wid] = records[0]["name"]
+        worker_specs[wid] = pool[0]["spec"]
+        worker_spec_codes[wid] = pool[0]["spec_code"]
+        worker_names[wid] = pool[0]["name"]
 
-    return worker_hours, worker_specs, worker_names
+    return worker_hours, worker_specs, worker_spec_codes, worker_names
 
 
 def _salary_rows(
     worker_hours: dict,
     worker_specs: dict,
+    worker_spec_codes: dict,
     worker_names: dict,
     rate_high: Decimal,
     rate_low: Decimal,
+    high_rate_codes: set[str],
 ) -> tuple[list, Decimal, Decimal]:
     """Price the totals into sheet rows; returns (rows, hours sum, salary sum)."""
     data = []
@@ -628,7 +688,11 @@ def _salary_rows(
 
     for w_id, total_hours in worker_hours.items():
         spec = worker_specs[w_id]
-        rate = rate_high if any(m in spec.lower() for m in HIGH_RATE_MARKERS) else rate_low
+        # Membership on the RAW dictionary code, never a substring on the
+        # translated label — «Стажер паяльщик» contains «паяльщик» and still
+        # must be paid LOW. Unknown/legacy codes price low: under-guessing pay
+        # is recoverable, over-guessing is not.
+        rate = rate_high if worker_spec_codes[w_id] in high_rate_codes else rate_low
         salary = (total_hours * rate).quantize(kop, rounding=ROUND_HALF_UP)
 
         total_hours_sum += total_hours
@@ -669,15 +733,28 @@ async def generate_salary_report(
         select(Attendance, Worker)
         # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3).
         # Payroll is the one report where a dropped row is somebody's pay.
+        # All marks, not only present ones: an absent mark must be able to
+        # outrank a foreman's auto-self presence in _sum_worker_hours -- with
+        # the SQL pre-filter it never even reached the pool, and a foreman
+        # everyone marked absent was still paid his submit-generated 9 hours.
         .outerjoin(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids), Attendance.is_present.is_(True))
+        .where(Attendance.shift_id.in_(shift_ids))
     )
     attendances = res_att.all()
 
+    # The high-rate set comes from the dictionary the director manages, not
+    # from a hardcoded marker list — flipping «Висока ставка» in the panel is
+    # all it takes to change how a post is priced.
+    res_rates = await db.execute(
+        select(Specialization.code).where(Specialization.is_high_rate.is_(True))
+    )
+    high_rate_codes = set(res_rates.scalars().all())
+
     daily_records = _daily_attendance_records(shifts, attendances)
-    worker_hours, worker_specs, worker_names = _sum_worker_hours(daily_records)
+    worker_hours, worker_specs, worker_spec_codes, worker_names = _sum_worker_hours(daily_records)
     data, total_hours_sum, total_salary_sum = _salary_rows(
-        worker_hours, worker_specs, worker_names, rate_high, rate_low
+        worker_hours, worker_specs, worker_spec_codes, worker_names, rate_high, rate_low,
+        high_rate_codes,
     )
     kop = Decimal("0.01")
 

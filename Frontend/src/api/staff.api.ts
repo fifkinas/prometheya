@@ -28,6 +28,9 @@ export const ManagedSpecializationSchema = z.object({
     value: z.string(),
     label: z.string(),
     is_retired: z.boolean(),
+    // Paid the high solder/weld rate in the salary report. A dictionary flag,
+    // not a name match — «Стажер паяльщик» stays on the low rate.
+    is_high_rate: z.boolean(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
@@ -54,6 +57,8 @@ export interface WorkerCreatePayload {
     specialization: string;
     phone?: string | null;
     email?: string | null;
+    /** Manual «табельний номер»; empty means "assign the next free number". */
+    unique_code?: string | null;
 }
 
 export type PrintRole = 'welder' | 'solderer';
@@ -88,12 +93,19 @@ export const staffApi = {
             is_retired: isRetired,
         }),
 
+    /** Flip the post's pay tier — high solder/weld rate or the ordinary one. */
+    setSpecializationHighRate: (id: number, isHighRate: boolean) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            is_high_rate: isHighRate,
+        }),
+
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {
             full_name: payload.full_name,
             specialization: payload.specialization,
             phone: payload.phone || null,
             email: payload.email || null,
+            unique_code: payload.unique_code || null,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
     },

@@ -69,7 +69,7 @@ export default function App() {
                         <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
                         <Route path="/control-panel" element={<ControlPanel />} />
-                        {/* Old bookmarks and muscle memory: the директор URL lives on as a redirect. */}
+                        {/* Old bookmarks and muscle memory: the "/director" URL lives on as a redirect. */}
                         <Route path="/director" element={<Navigate to="/control-panel" replace />} />
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route path="/tv" element={<ShopDashboard />} />

@@ -24,13 +24,14 @@ EARLY = datetime(2026, 8, 7, 17, 0, tzinfo=KYIV)
 LATE = EARLY + timedelta(minutes=10)
 
 
-def record(present, hours=0, minutes=0, reason=None, at=EARLY):
+def record(present, hours=0, minutes=0, reason=None, at=EARLY, auto=False):
     return {
         "is_present": present,
         "hours": hours,
         "minutes": minutes,
         "absence_reason": reason,
         "submitted_at": at,
+        "is_auto": auto,
     }
 
 
@@ -149,6 +150,91 @@ class TestTwoForemenDisagreeing:
             ]
         )
         assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+
+class TestForemanSelfAttendance:
+    """
+    A foreman cannot mark himself: his roster excludes him, and submitting his
+    shift writes an *auto* presence record instead. The pool rule
+    (`manual_records`) discards auto rows whenever a manual one exists, so a
+    deliberate mark from anyone beats his submit-generated presence -- whichever
+    order the shifts were submitted in.
+    """
+
+    def test_a_manual_absence_beats_the_auto_presence_even_when_auto_is_latest(self):
+        """
+        The owner's rule verbatim: another foreman marked him absent, then he
+        submitted. Under the ordinary latest-submitter rule his auto row would
+        win presence -- which is exactly the self-marking loophole.
+        """
+        paid = consolidate_attendance(
+            [
+                record(False, reason="truancy", at=EARLY),
+                record(True, 9, 0, at=LATE, auto=True),
+            ]
+        )
+        assert paid["is_present"] is False
+        assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+    def test_an_auto_record_alone_stands(self):
+        """A foreman who submitted, and about whom nobody said otherwise, was there."""
+        paid = consolidate_attendance([record(True, 9, 0, auto=True)])
+        assert paid["is_present"] is True
+        assert (paid["hours"], paid["minutes"]) == (9, 0)
+
+    def test_the_auto_record_is_discarded_not_minimised(self):
+        """
+        A manual 10h mark next to the auto 9h default pays 10 -- the auto row is
+        out of the pool entirely, not competing in the minimum. Otherwise a
+        foreman's real overtime would be silently clipped by his own submit.
+        """
+        paid = consolidate_attendance(
+            [
+                record(True, 10, 0, at=EARLY),
+                record(True, 9, 0, at=LATE, auto=True),
+            ]
+        )
+        assert (paid["hours"], paid["minutes"]) == (10, 0)
+
+    def test_an_auto_row_next_to_a_manual_one_is_not_a_conflict(self):
+        """The submit button next to a person is not two people disagreeing."""
+        assert (
+            records_disagree(
+                [
+                    record(False, reason="sick", at=EARLY),
+                    record(True, 9, 0, at=LATE, auto=True),
+                ]
+            )
+            is False
+        )
+
+    def test_two_manual_marks_still_conflict_with_an_auto_row_present(self):
+        assert (
+            records_disagree(
+                [
+                    record(True, 8, 0, at=EARLY),
+                    record(False, reason="sick", at=EARLY),
+                    record(True, 9, 0, at=LATE, auto=True),
+                ]
+            )
+            is True
+        )
+
+    def test_records_without_the_key_are_manual(self):
+        """
+        Every record written before the column existed -- and every dict built by
+        a caller that does not know about auto rows -- must behave exactly as it
+        always did.
+        """
+        legacy = {
+            "is_present": True,
+            "hours": 8,
+            "minutes": 0,
+            "absence_reason": None,
+            "submitted_at": EARLY,
+        }
+        paid = consolidate_attendance([legacy, record(True, 9, 0, at=LATE, auto=True)])
+        assert (paid["hours"], paid["minutes"]) == (8, 0)
 
 
 class TestConflictFlag:

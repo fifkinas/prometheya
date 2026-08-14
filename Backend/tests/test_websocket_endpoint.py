@@ -14,6 +14,7 @@ test's rolled-back database transaction.
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi import WebSocketDisconnect
@@ -49,13 +50,21 @@ class _ScriptedSocket:
     When the script runs out, the tablet "unplugs".
     """
 
-    def __init__(self, script, cookies=None):
+    def __init__(self, script, cookies=None, client_host="192.168.0.50"):
         self._script = list(script)
         self.sent: list[dict] = []
         self.cookies = cookies or {}
+        # The LAN gate reads the peer address and headers exactly like the
+        # HTTP routes; a kiosk sits on the factory LAN by default.
+        self.client = SimpleNamespace(host=client_host, port=4242)
+        self.headers: dict[str, str] = {}
+        self.closed_with: int | None = None
 
     async def accept(self):
         pass
+
+    async def close(self, code: int = 1000):
+        self.closed_with = code
 
     async def receive_text(self) -> str:
         while self._script:
@@ -218,6 +227,33 @@ async def test_print_with_a_broken_payload_reports_a_data_error(wired, make_work
     assert reply["type"] == "print_error"
     assert "Помилка даних" in reply["message"]
     assert wired == []
+
+
+async def test_an_anonymous_socket_from_outside_is_rejected(wired):
+    # No cookie, WAN address: the handshake is refused before accept() —
+    # an internet stranger gets no QR sessions and no print queue.
+    ws = _ScriptedSocket(['{"action": "get_qr"}'], client_host="203.0.113.7")
+
+    await websocket_endpoint(ws)
+
+    assert ws.closed_with == 1008
+    assert ws.sent == []
+
+
+async def test_an_offsite_director_may_watch_but_gets_no_qr(wired, make_worker):
+    director = await make_worker(role="director")
+    ws = _ScriptedSocket(
+        ['{"action": "get_qr"}', '{"action": "subscribe_dashboard"}'],
+        cookies=_cookie_for(director),
+        client_host="203.0.113.7",
+    )
+
+    await websocket_endpoint(ws)
+
+    # The dashboard signal works from home; the QR request is silently
+    # ignored — issuing one remotely would restart the very login flow the
+    # LAN gate exists to prevent.
+    assert [m["type"] for m in ws.sent] == ["subscribed"]
 
 
 async def test_print_with_a_real_grant_logs_and_queues_the_labels(wired, db, make_worker):

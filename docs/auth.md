@@ -35,8 +35,46 @@ Note: `passlib` is **not** usable here — 1.7.4 raises `ValueError` against bcr
 
 `Depends(RateLimit(bucket, limit, window))` from `core/ratelimit.py` on every auth route, Redis-backed and per-IP, fail-open if Redis is down. `X-Forwarded-For` is read **rightmost-first** and only when the peer is in `TRUSTED_PROXY_CIDRS`. Any limit is overridable via `RATE_LIMIT_<BUCKET>` / `RATE_LIMIT_<BUCKET>_WINDOW`.
 
+## The factory-LAN policy (netpolicy)
+
+`core/netpolicy.py`. With svarog.net.ua on the internet, WHO may connect from
+WHERE splits by credential strength: management (password + Telegram 2FA)
+works from anywhere; a worker's whole identity is a QR scan, so worker
+sessions are honoured only from `FACTORY_LAN_CIDRS` (default loopback +
+`192.168.0.0/24`). Enforced in three places, all through
+`connection_on_factory_lan()`:
+
+- `get_current_user` — an authenticated non-management user off-LAN gets 403
+  «Доступ можливий лише з мережі підприємства»;
+- `/auth/login` and `/auth/register` — checked **before** the QR session, so
+  an internet client learns nothing about QR validity: 403 «Вхід працівників
+  можливий лише з території заводу»;
+- `/ws` — an anonymous off-LAN socket is refused at the handshake; a
+  management cookie may still subscribe to the dashboard from home, but
+  `get_qr`/`print` stay LAN-only.
+
+The client address comes from `client_ip()` (see Rate limiting below), so a
+forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
+On-site devices dialing the public name arrive through the router's NAT
+hairpin with their `192.168.0.x` source, so they pass. An unparseable
+`FACTORY_LAN_CIDRS` falls back to the default list with a CRITICAL log —
+"nobody is on the LAN" would stop the plant.
+
+Setup order, port forwarding and rollback: `docs/https-runbook.md`.
+
 ## Authorization
 
 The `Permission` enum + `ROLE_PERMISSIONS` map in `core/security.py`, enforced with `Depends(RequirePermission(Permission.X))`. Roles: `worker`, `sub_admin` (бригадир), `super_admin`, `shift_supervisor`, `director`, `hr` — all six have explicit entries. `MANAGEMENT_ROLES` is the set that may hold a password and must have Telegram linked. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
 
-Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point.
+Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
+
+## Session revocation (token_version)
+
+The cookie payload is `{"sub": code, "ver": token_version}`, minted only via
+`create_session_token()`. A role change (`update_worker_role`) bumps
+`workers.token_version`, so every cookie minted earlier answers 401 «Сесія
+недійсна» — a demoted director does not keep director access for the rest of
+the cookie's 12 h. Legacy tokens without `"ver"` read as version 0, matching
+the backfilled column, so deploying this logged nobody out. The same check
+runs in `/auth/check`, `/foreman/check-session` and the WebSocket dashboard
+subscription.

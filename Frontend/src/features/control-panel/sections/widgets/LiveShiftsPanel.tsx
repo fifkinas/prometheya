@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Eye, RotateCcw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-import { Button, Card, CardHeader } from '@/components/ui';
+import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
 import { shortenName } from '../director.utils';
+import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus } from '@/api/director.api';
+import { directorKeys } from '@/api/queryKeys';
 
 /* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
    flips after both so removing .stagger-item is visually inert. */
@@ -13,18 +16,29 @@ const ENTRANCE_MS = 500;
    retrigger the animation by re-adding it. */
 const FLASH_CLEAR_MS = 700;
 
+/** A draft whose tablet has recorded at least one autosave. */
+const isInProgress = (shift: ShiftLiveStatus) =>
+    shift.status === 'draft' && !!shift.last_activity && shift.last_activity !== '-';
+
 /** Status chip = dot + label; the dot carries the status token color. */
-function StatusChip({ status }: { status: ShiftLiveStatus['status'] }) {
-    if (status === 'closed' || status === 'exported') {
+function StatusChip({ shift }: { shift: ShiftLiveStatus }) {
+    if (shift.status === 'closed' || shift.status === 'exported') {
         return (
             <span className="flex items-center gap-1.5 text-xs font-semibold text-success">
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
-                Збережено
+                Звіти здано остаточно
             </span>
         );
     }
-    if (status === 'draft') {
-        return (
+    if (shift.status === 'draft') {
+        // Autosave activity separates «actively filling the panel» from a
+        // shift that was merely opened and left untouched.
+        return isInProgress(shift) ? (
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-accent-text">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
+                Бригадир в процесі
+            </span>
+        ) : (
             <span className="flex items-center gap-1.5 text-xs font-semibold text-accent-text">
                 <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
                 Відкрито
@@ -45,6 +59,32 @@ export default function LiveShiftsPanel({
     visibleLiveShifts: ShiftLiveStatus[];
 }) {
     const navigate = useNavigate();
+    const confirm = useConfirm();
+    const toast = useToast();
+    const queryClient = useQueryClient();
+
+    const reopenMutation = useMutation({
+        mutationFn: (shiftId: number) => directorApi.reopenShift(shiftId),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        },
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося відкликати звіт', 6000),
+    });
+
+    const handleReopen = async (shift: ShiftLiveStatus) => {
+        if (!shift.shift_id) return;
+        const ok = await confirm({
+            title: `Відкликати звіт: ${shortenName(shift.foreman_name)}?`,
+            message:
+                'Зміна повернеться у чернетку, бригадир отримає сповіщення в Telegram ' +
+                'і має здати звіт повторно.',
+            confirmLabel: 'Відкликати',
+            danger: true,
+        });
+        if (!ok) return;
+        reopenMutation.mutate(shift.shift_id);
+    };
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -55,9 +95,11 @@ export default function LiveShiftsPanel({
         return () => clearTimeout(timer);
     }, []);
 
-    // submitted_at is the row's own change marker; remember the previous value
-    // and flash the rows where it moved. The comparison lives in the effect —
-    // reading the ref during render is a Rules of React violation here.
+    // submitted_at + last_activity form the row's change marker; remember the
+    // previous value and flash the rows where it moved. (last_activity is in
+    // the stamp so a draft being autosaved flashes too, not only submits.)
+    // The comparison lives in the effect — reading the ref during render is a
+    // Rules of React violation here.
     const prevStampsRef = useRef<Record<number, string>>({});
     const [flashedIds, setFlashedIds] = useState<ReadonlySet<number>>(() => new Set());
     useEffect(() => {
@@ -65,9 +107,10 @@ export default function LiveShiftsPanel({
         const next: Record<number, string> = {};
         const changed = new Set<number>();
         for (const shift of visibleLiveShifts) {
-            next[shift.foreman_id] = shift.submitted_at;
+            const stamp = `${shift.submitted_at}|${shift.last_activity ?? '-'}`;
+            next[shift.foreman_id] = stamp;
             const before = prev[shift.foreman_id];
-            if (before !== undefined && before !== shift.submitted_at) {
+            if (before !== undefined && before !== stamp) {
                 changed.add(shift.foreman_id);
             }
         }
@@ -102,13 +145,29 @@ export default function LiveShiftsPanel({
                                 {shortenName(shift.foreman_name)}
                             </span>
                             <span className="text-xs text-ink-subtle">
-                                {shift.submitted_at !== '-'
-                                    ? `Оновлено: ${shift.submitted_at}`
-                                    : 'Оновлень немає'}
+                                {isInProgress(shift)
+                                    ? `Остання дія: ${shift.last_activity}`
+                                    : shift.submitted_at !== '-'
+                                      ? `Оновлено: ${shift.submitted_at}`
+                                      : 'Оновлень немає'}
                             </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                            <StatusChip status={shift.status} />
+                            <StatusChip shift={shift} />
+                            {/* Only a closed shift can be recalled: a draft has
+                                nothing to recall, an exported one is already in
+                                a report on Drive. */}
+                            {shift.shift_id && shift.status === 'closed' && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Відкликати звіт: ${shift.foreman_name}`}
+                                    onClick={() => void handleReopen(shift)}
+                                    disabled={reopenMutation.isPending}
+                                >
+                                    <RotateCcw size={20} aria-hidden="true" />
+                                </Button>
+                            )}
                             {shift.shift_id && shift.status !== 'not_started' && (
                                 <Button
                                     variant="ghost"

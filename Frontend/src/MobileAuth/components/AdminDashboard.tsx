@@ -101,9 +101,10 @@ export function AdminDashboard({
                 rate_solder: Number(valueOf(worker, 'rate_solder')) || 0,
                 rate_weld: Number(valueOf(worker, 'rate_weld')) || 0,
                 rate_assemble: Number(valueOf(worker, 'rate_assemble')) || 0,
-                // Carried through unchanged — omitting it resets the worker to
-                // visible, see WorkerProfileUpdate.
-                is_hidden: worker.is_hidden,
+                // Stealth is deliberately NOT sent: the backend now treats an
+                // omitted flag as "leave it alone", and only super_admin or a
+                // director may send it at all. This panel edits rates and
+                // posts; hiding people is the dossier's job.
             }),
         onSuccess: (_data, { worker }) => {
             // Drop the draft only once the server has it, then refetch — this

@@ -31,6 +31,10 @@ export const ROLE_PRIORITY: Record<string, number> = {
     packer: 16,
     handyman: 17,
     trainee: 18,
+    // Dictionary posts created in Ukrainian carry the name itself as the key
+    // (owner decision D-5) — the seeded trainee trades rank with «Стажер».
+    'Стажер паяльщик': 18,
+    'Стажер зварник': 18,
     student: 19,
 };
 
@@ -55,6 +59,9 @@ export const SPECIALIZATIONS = [
     { value: 'packer', label: 'Пакувальник' },
     { value: 'handyman', label: 'Різноробочий' },
     { value: 'trainee', label: 'Стажер' },
+    // Ukrainian-coded dictionary posts: the stored value IS the label.
+    { value: 'Стажер паяльщик', label: 'Стажер паяльщик' },
+    { value: 'Стажер зварник', label: 'Стажер зварник' },
     { value: 'student', label: 'Студент' },
 ];
 
@@ -74,6 +81,10 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     feeder: 'Фідер',
     assembler: 'Комплектувальник',
     trainee: 'Стажер',
+    // Without these the tablet's fallback would show a trainee solderer as
+    // «Різноробочий» — the value doubles as its own compact label.
+    'Стажер паяльщик': 'Стажер паяльщик',
+    'Стажер зварник': 'Стажер зварник',
     student: 'Студент',
     senior_solderer: 'Ст. паяльщик',
     senior_welder: 'Ст. зварник',
@@ -110,6 +121,31 @@ export const getRoleLabel = (val: string | null | undefined) => {
 export const getWorkerSpec = (w: { specialization?: string | null } | null | undefined): string => {
     if (!w?.specialization) return 'Різноробочий';
     return ROLE_TRANSLATIONS[w.specialization] || 'Різноробочий';
+};
+
+/**
+ * SYSTEM roles — access rights, not trades. Mirrors the backend's ROLE_RANK
+ * (services/admin_service.py): a manager may assign only roles ranked
+ * strictly BELOW their own, and only to people ranked below them. Keep the
+ * two ladders identical or the dossier will offer roles the server refuses.
+ */
+export const SYSTEM_ROLE_RANK: Record<string, number> = {
+    worker: 0,
+    hr: 1,
+    sub_admin: 2,
+    shift_supervisor: 3,
+    director: 4,
+    super_admin: 5,
+};
+
+/** Ukrainian labels for SYSTEM roles (access), distinct from trade labels. */
+export const SYSTEM_ROLE_LABELS: Record<string, string> = {
+    worker: 'Працівник',
+    hr: 'HR-Менеджер',
+    sub_admin: 'Бригадир',
+    shift_supervisor: 'Керівник зміни',
+    director: 'Директор',
+    super_admin: 'Керівник',
 };
 
 /**

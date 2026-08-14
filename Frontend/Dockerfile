@@ -32,6 +32,13 @@ COPY --from=build-stage /app/dist /usr/share/nginx/html
 # Our own config, so client-side routing works (React Router)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-EXPOSE 80
+# The TLS server is staged OUTSIDE conf.d: start-nginx.sh enables it at boot
+# only when the Let's Encrypt certificate exists (nginx refuses to start on a
+# missing certificate file, which would kill the plain-http LAN path too).
+COPY nginx-ssl.conf /etc/nginx/ssl-available/nginx-ssl.conf
+COPY start-nginx.sh /usr/local/bin/start-nginx.sh
+RUN chmod +x /usr/local/bin/start-nginx.sh
 
-CMD ["nginx", "-g", "daemon off;"]
+EXPOSE 80 443
+
+CMD ["/usr/local/bin/start-nginx.sh"]

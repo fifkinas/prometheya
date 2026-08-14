@@ -42,4 +42,4 @@ It used to delete by date alone. For an exported shift there is at least an Exce
 
 ## Known rough spot
 
-The Windows print-agent URL `192.168.0.208:8001` is hardcoded in `scheduler_service.py`, and `192.168.0.109` appears in `.env.production` / `auth_bot.py`. (CORS origins now come from `CORS_ORIGINS`.)
+The Windows print-agent URL `192.168.0.208:8001` is hardcoded in `scheduler_service.py`, and `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)

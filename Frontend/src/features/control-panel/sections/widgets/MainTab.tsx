@@ -1,4 +1,4 @@
-import { useState, useMemo, lazy, Suspense } from 'react';
+import { useState, lazy, Suspense } from 'react';
 import { TrendingUp } from 'lucide-react';
 
 import { Card, CardHeader } from '@/components/ui';
@@ -12,6 +12,7 @@ import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 import StatsRow from '@/features/control-panel/sections/widgets/StatsRow';
+import ExportPanel from '@/features/control-panel/sections/widgets/ExportPanel';
 import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShiftsPanel';
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
 import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
@@ -25,6 +26,8 @@ interface MainTabProps {
     live: boolean;
     /** Passed to the dossier: only a manage_system holder may grant elite access. */
     canGrantElite: boolean;
+    /** The viewer's own system role — the dossier offers only roles below it. */
+    viewerRole: string;
     loadData: () => void;
     attDate: string;
     setAttDate: (date: string) => void;
@@ -38,6 +41,7 @@ export default function MainTab({
     data,
     live,
     canGrantElite,
+    viewerRole,
     loadData,
     attDate,
     setAttDate,
@@ -50,14 +54,11 @@ export default function MainTab({
 
     const [selectedWorker, setSelectedWorker] = useState<StaffMember | null>(null);
 
-    const stealthIds = useMemo(
-        () => new Set(workers.filter((w) => w.is_hidden).map((w) => w.id)),
-        [workers],
-    );
-    const visibleLiveShifts = useMemo(
-        () => liveShifts.filter((s) => !stealthIds.has(s.foreman_id)),
-        [liveShifts, stealthIds],
-    );
+    // No client-side stealth filter here anymore: the backend excludes both
+    // stealth levels from /director/shifts/live itself (is_hidden and
+    // is_hidden_from_status, NULL-safe). Filtering again from the roster
+    // payload would re-hide someone the moment the two queries disagreed.
+    const visibleLiveShifts = liveShifts;
 
     return (
         <div className="flex flex-col gap-8 animate-fade-in pb-12">
@@ -65,6 +66,7 @@ export default function MainTab({
                 <WorkerDossierModal
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
+                    viewerRole={viewerRole}
                     onClose={() => setSelectedWorker(null)}
                     loadData={loadData}
                     liveAttendance={liveAttendance}
@@ -108,6 +110,10 @@ export default function MainTab({
                 <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
                 <PrintMatrixPanel analytics={analytics} />
             </div>
+
+            {/* canGrantElite doubles as "holds manage_system" — the same
+                permission that gates the final merge on the backend. */}
+            <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
 
             <RosterPanel
                 workers={workers}

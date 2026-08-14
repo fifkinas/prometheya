@@ -52,6 +52,9 @@ export const ShiftLiveStatusSchema = z.object({
     shift_id: z.number().nullable(),
     status: z.enum(['not_started', 'draft', 'closed', 'exported']),
     submitted_at: z.string(),
+    // HH:MM of the last tablet autosave, '-' when the panel was never touched.
+    // Draft + activity renders as «Бригадир в процесі».
+    last_activity: z.string().optional(),
 });
 export type ShiftLiveStatus = z.infer<typeof ShiftLiveStatusSchema>;
 
@@ -88,6 +91,11 @@ export const LiveAttendanceMarkSchema = z.object({
     live_minutes: z.number(),
     absence_reason: z.string().nullable().optional(),
     submitted_at: z.number().optional(),
+    // Written by the foreman submitting his own shift, not by a person marking
+    // him — any manual mark outranks it in the payroll merge.
+    is_auto: z.boolean().optional(),
+    // From a shift still in draft: not submitted yet, badged «Попередньо».
+    is_preliminary: z.boolean().optional(),
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
@@ -165,6 +173,14 @@ export const directorApi = {
             data,
         ),
 
+    /**
+     * «Відкликати» a foreman's submitted shift: closed → draft. Supervisor
+     * roles may recall any shift; the endpoint lives on the foreman router
+     * because it is the same operation the tablet performs on its own shift.
+     */
+    reopenShift: (shiftId: number) =>
+        api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/reopen`),
+
     broadcast: (text: string, target: 'telegram' | 'audio') =>
         api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
 
@@ -183,6 +199,34 @@ export const directorApi = {
                 rate_high: rateHigh,
                 rate_low: rateLow,
             },
+        }),
+
+    // --- ON-DEMAND DAY MERGES (no Drive, no status change) ---
+    // `final` merges submitted statements only; `preview` folds in drafts and
+    // is labelled «проміжна» both in the filename and inside the workbook.
+
+    downloadAttendanceMerge: (dateStr: string, mode: 'final' | 'preview') =>
+        api.download(
+            '/api/v1/director/export/attendance',
+            `${mode === 'preview' ? 'Явка_проміжна' : 'Явка'}_${dateStr}.xlsx`,
+            { params: { date: dateStr, mode } },
+        ),
+
+    downloadOutputMerge: (dateStr: string, mode: 'final' | 'preview') =>
+        api.download(
+            '/api/v1/director/export/output',
+            `${mode === 'preview' ? 'Виробіток_проміжний' : 'Виробіток'}_${dateStr}.xlsx`,
+            { params: { date: dateStr, mode } },
+        ),
+
+    /**
+     * The evening merge on demand: flips closed → exported, uploads to Google
+     * Drive, and the 17:40 job skips the date. Guarded by a multi-step
+     * confirmation in ExportPanel — this is not a download, it changes state.
+     */
+    runDailyExport: (dateStr: string) =>
+        api.post<{ status: string; message: string }>('/api/v1/director/export/run-daily', {
+            target_date: dateStr,
         }),
 
     // --- BATTERY CATALOGUE ---

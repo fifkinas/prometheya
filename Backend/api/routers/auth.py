@@ -1,18 +1,20 @@
 import logging
 from datetime import timedelta
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.netpolicy import WORKER_LOGIN_LAN_ONLY_DETAIL, connection_on_factory_lan
 from core.ratelimit import RateLimit
 from core.schemas import WorkerRegistration
 from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_PARAMS,
-    create_access_token,
+    create_session_token,
     permissions_for,
+    session_matches,
     verify_token_safe,
 )
 from database.config import get_db
@@ -36,6 +38,17 @@ def require_qr_session(session_id: str | None) -> None:
         raise HTTPException(status_code=401, detail=QR_REQUIRED_DETAIL)
 
 
+def require_factory_lan(request: Request) -> None:
+    """
+    Worker login is LAN-only. Checked BEFORE the QR session: an internet
+    client must not even learn whether a QR session id is valid. Management
+    logs in through /foreman/request-auth (password + Telegram 2FA), which
+    deliberately stays reachable from anywhere.
+    """
+    if not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=WORKER_LOGIN_LAN_ONLY_DETAIL)
+
+
 class LoginRequest(BaseModel):
     session_id: str
     contact_info: str
@@ -53,17 +66,20 @@ COOKIE_DELETE_PARAMS = {k: v for k, v in COOKIE_PARAMS.items() if k != "key"}
 
 @router.post("/register", dependencies=[Depends(RateLimit("auth_register", limit=20, window=3600))])
 async def register_worker(
-    data: WorkerRegistration, response: Response, db: AsyncSession = Depends(get_db)
+    data: WorkerRegistration,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
 ):
+    require_factory_lan(request)
     # Check the QR BEFORE creating the record: otherwise a failed attempt left a
     # half-created worker in the database holding a payroll number.
     require_qr_session(data.session_id)
 
     worker = await process_registration(data, db)
 
-    access_token = create_access_token(
-        data={"sub": worker.unique_code},
-        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    access_token = create_session_token(
+        worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     response.set_cookie(value=access_token, **COOKIE_SETTINGS)
 
@@ -76,14 +92,19 @@ async def register_worker(
 
 
 @router.post("/login", dependencies=[Depends(RateLimit("auth_login", limit=30, window=600))])
-async def login_worker(data: LoginRequest, response: Response, db: AsyncSession = Depends(get_db)):
+async def login_worker(
+    data: LoginRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    require_factory_lan(request)
     require_qr_session(data.session_id)
 
     worker = await process_login(data.contact_info, db, data.session_id)
 
-    access_token = create_access_token(
-        data={"sub": worker.unique_code},
-        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    access_token = create_session_token(
+        worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     response.set_cookie(value=access_token, **COOKIE_SETTINGS)
 
@@ -114,15 +135,21 @@ async def check_session(
     # Soft check: an expired or forged cookie must not raise 401. Otherwise the frontend
     # shows the error screen forever instead of the registration form, and the only way
     # out is clearing the cookie by hand in the browser.
-    target_code = verify_token_safe(worker_code)
+    decoded = verify_token_safe(worker_code)
 
-    if not target_code:
+    if not decoded:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
         return {"status": "not_authorized"}
+    target_code, token_version = decoded
 
     stmt = select(Worker).where(Worker.unique_code == target_code)
     result = await db.execute(stmt)
     worker = result.scalar_one_or_none()
+
+    # A revoked session is treated exactly like a forged one: clear the cookie
+    # so the phone falls back to the login form instead of an error screen.
+    if worker and not session_matches(worker, token_version):
+        worker = None
 
     if worker:
         if session_id:

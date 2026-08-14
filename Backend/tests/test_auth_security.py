@@ -173,6 +173,55 @@ async def test_check_session_carries_elite_permission(client, make_worker, auth_
 
 
 # ---------------------------------------------------------------------------
+# Session revocation: the "ver" claim against workers.token_version
+
+
+async def test_a_stale_version_cookie_is_rejected(client, db, make_worker, auth_cookie):
+    """Bumping token_version kills every cookie minted before the bump."""
+    boss = await make_worker(role="super_admin")
+    old_cookie = auth_cookie(boss)
+
+    boss.token_version = 1
+    await db.flush()
+
+    resp = await client.get("/api/v1/foreman/workers", headers=old_cookie)
+    assert resp.status_code == 401, "сесія зі старою версією мала померти"
+
+
+async def test_a_versionless_legacy_token_is_valid_at_version_zero(
+    client, make_worker, auth_cookie
+):
+    """
+    Tokens minted before the "ver" claim existed read as version 0 — exactly
+    the backfilled column value. The deploy itself logs nobody out; only a
+    deliberate bump does.
+    """
+    boss = await make_worker(role="super_admin")
+    assert (boss.token_version or 0) == 0
+
+    resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(boss))
+    assert resp.status_code == 200
+
+
+async def test_check_session_reports_a_revoked_session(client, db, make_worker, auth_cookie):
+    """
+    The frontend re-validates a persisted management role through this
+    endpoint — a revoked session must read as invalid, never as the old role.
+    """
+    boss = await make_worker(role="super_admin")
+    old_cookie = auth_cookie(boss)
+
+    boss.token_version = 1
+    await db.flush()
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=old_cookie)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "error"
+    assert body["detail"] == "Сесія недійсна"
+
+
+# ---------------------------------------------------------------------------
 # Legacy password comparison must answer False, never crash
 
 

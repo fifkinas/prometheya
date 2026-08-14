@@ -25,10 +25,11 @@ What each of these looked like in production:
 
 import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
@@ -43,6 +44,8 @@ from database.models import (
     Shift,
     Worker,
 )
+from services.admin_service import create_worker_manually
+from services.auth_service import get_next_worker_code_async
 from services.foreman_service import _get_or_insert_shift
 from services.warehouse_service import process_transaction
 
@@ -262,6 +265,60 @@ async def test_one_timesheet_row_per_worker_per_shift(scratch, committed_foreman
                 )
             )
             await session.commit()
+
+
+# --------------------------------------------------------------------------
+# Payroll numbers
+# --------------------------------------------------------------------------
+
+
+async def test_a_manual_number_waits_for_an_in_flight_auto_assignment(scratch, committed_foreman):
+    """
+    The manual «табельний номер» path takes the SAME advisory lock as the QR
+    auto-assignment. Without it, a director typing a number while a QR
+    registration is mid-flight could both claim the same code — the auto scan
+    ran before the manual insert landed.
+    """
+    import uuid
+
+    first, second = scratch.session(), scratch.session()
+
+    # The auto path in flight: the lock is now held by `first` and the next
+    # free code has been computed but not yet inserted.
+    next_code = await get_next_worker_code_async(first)
+
+    racer = asyncio.create_task(
+        create_worker_manually(
+            second,
+            SimpleNamespace(
+                full_name=f"Ручний Номер {uuid.uuid4().hex[:6]}",
+                specialization="handyman",
+                phone=None,
+                email=None,
+                unique_code=next_code,
+            ),
+            committed_foreman,
+        )
+    )
+    await asyncio.sleep(BLOCKED)
+    assert not racer.done(), "the manual path never waited for the advisory lock"
+
+    # The auto registration lands its worker and commits, releasing the lock.
+    auto_worker = Worker(
+        full_name=f"Авто Номер {uuid.uuid4().hex[:6]}",
+        unique_code=next_code,
+        system_role="worker",
+    )
+    first.add(auto_worker)
+    await first.commit()
+    await first.refresh(auto_worker)
+    scratch.track(auto_worker)
+
+    # The manual request wakes up, re-checks, and finds the number taken.
+    with pytest.raises(HTTPException) as refused:
+        await racer
+    assert refused.value.status_code == 409
+    assert next_code in refused.value.detail
 
 
 # --------------------------------------------------------------------------

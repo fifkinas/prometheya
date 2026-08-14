@@ -69,6 +69,17 @@ export const useDeleteWorkLogMutation = () => {
     });
 };
 
+/** «Відкликати звіти» from the tablet: the shift returns to draft for corrections. */
+export const useReopenShiftMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (shiftId: number) => foremanApi.reopenShift(shiftId),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
+    });
+};
+
 // ADDED: sync mutation
 export const useSyncShiftMutation = () => {
     const queryClient = useQueryClient();

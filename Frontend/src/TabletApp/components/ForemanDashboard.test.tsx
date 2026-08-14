@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import ForemanDashboard from './ForemanDashboard';
 
 // The dashboard's data plumbing is not under test — only the header's
@@ -21,10 +23,24 @@ vi.mock('@/TabletApp/components/modals/ConfirmModal', () => ({ default: () => nu
 vi.mock('@/TabletApp/components/modals/AbsenceModal', () => ({ default: () => null }));
 
 function renderDashboard(permissions: string[]) {
+    // The dashboard now pulls useConfirm/useToast (the reopen flow) and a
+    // React Query mutation, so the real providers wrap it — same pattern as
+    // useManagementSession.test.tsx.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
-        <MemoryRouter>
-            <ForemanDashboard foremanCode="F1" permissions={permissions} onLogout={() => {}} />
-        </MemoryRouter>,
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <MemoryRouter>
+                        <ForemanDashboard
+                            foremanCode="F1"
+                            permissions={permissions}
+                            onLogout={() => {}}
+                        />
+                    </MemoryRouter>
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
     );
 }
 

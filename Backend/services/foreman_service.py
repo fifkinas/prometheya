@@ -7,7 +7,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_, update
+from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -18,8 +18,9 @@ from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.schemas import SyncShiftRequest
 from core.security import MANAGEMENT_ROLES
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
+    AdminActionLog,
     Attendance,
     BatterySpec,
     Material,
@@ -28,6 +29,10 @@ from database.models import (
     Worker,
     WorkLog,
 )
+# The module, not `from ... import send_message`: the test suite's autouse
+# Telegram stub patches the attribute on the module (docs/testing.md), and a
+# direct import would keep a private reference to the real sender.
+from services import telegram_service
 from services.telegram_service import (
     notify_admins_about_shift,
     send_complaint_to_tg,
@@ -72,14 +77,15 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
 
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]:
     # isnot(True) rather than == False: a NULL in is_hidden otherwise hides the worker entirely.
-    stmt = select(Worker).where(Worker.is_hidden.isnot(True))
-    management_roles = ["super_admin", "director", "shift_supervisor", "hr"]
-
-    if foreman.system_role not in ["super_admin", "director"]:
-        stmt = stmt.where(
-            Worker.system_role.notin_(management_roles),
-            or_(Worker.specialization.notin_(management_roles), Worker.specialization.is_(None)),
-        )
+    # The caller is excluded from his own roster: a foreman must not mark his own
+    # presence -- it is written automatically when he submits the shift, and
+    # anyone else's deliberate mark outranks it (core/timesheet.py).
+    #
+    # Everyone else IS in the roster, management included (owner decision,
+    # 2026-08): directors and department heads used to be hard-excluded here,
+    # so nobody could mark their attendance at all. Per-person hiding is the
+    # director's stealth switch (is_hidden), not a role list.
+    stmt = select(Worker).where(Worker.is_hidden.isnot(True), Worker.id != foreman.id)
 
     spec = foreman.specialization
     if spec == "senior_welder":
@@ -274,6 +280,37 @@ async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> 
     return res.scalar_one()
 
 
+async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
+    """
+    The submitting foreman's own presence row, written as a side effect of the
+    submit itself.
+
+    He is excluded from every roster he can edit (get_allowed_workers), so this
+    is the only way his presence enters the day at all. The row is flagged
+    is_auto_self: the payroll merge discards it the moment anyone marks him by
+    hand (core/timesheet.py), which is what lets another foreman's absence beat
+    his own "I submitted, therefore I was here".
+
+    DO NOTHING, not DO UPDATE: a supervisor may have already placed a deliberate
+    mark for him inside this very shift, and the submit must not overwrite a
+    person's judgement with a default.
+    """
+    if not shift.foreman_id:
+        return
+    await db.execute(
+        pg_insert(Attendance)
+        .values(
+            shift_id=shift.id,
+            worker_id=shift.foreman_id,
+            is_present=True,
+            hours=9,
+            minutes=0,
+            is_auto_self=True,
+        )
+        .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
+    )
+
+
 async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     """The shift as the foreman panel renders it: attendance plus output."""
     res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
@@ -327,7 +364,13 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     try:
         shift = await _get_or_insert_shift(db, foreman.id, today)
 
-        if allowed_workers:
+        # Management gets no default row (owner decision, 2026-08): a director
+        # visible in every roster would otherwise be recorded present 9h in
+        # every foreman's shift nobody ever touched. They reach «Явка» only
+        # when someone explicitly marks them -- or, for a foreman, when his own
+        # submit writes the auto-self row.
+        default_rows = [w for w in allowed_workers if w.system_role not in MANAGEMENT_ROLES]
+        if default_rows:
             # Insert the rows that are missing, in one statement, and let the
             # database decide what "missing" means. Reading the existing worker
             # ids and inserting the difference is a decision made from a
@@ -345,7 +388,7 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
                             "hours": 9,
                             "minutes": 0,
                         }
-                        for w in allowed_workers
+                        for w in default_rows
                     ]
                 )
                 .on_conflict_do_nothing(constraint="uq_attendances_shift_worker")
@@ -385,6 +428,9 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             await db.commit()
             return
 
+    # Same rule as /sync-shift: submitting is the foreman's attendance.
+    await _ensure_self_attendance(db, shift)
+
     shift.status = "closed"
     shift.submitted_at = now
     await db.commit()
@@ -417,6 +463,64 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             shift.submitted_at,
             list(other_admins),
         )
+
+
+async def reopen_shift(
+    db: AsyncSession, shift_id: int, current_user: Worker, background_tasks
+) -> None:
+    """
+    «Відкликати звіти»: returns a submitted (closed) shift to draft.
+
+    The HTTP twin of the bot's "reject report" button (auth_bot.py), with the
+    same state rules: an exported shift is already part of a report on Google
+    Drive and cannot be recalled; a draft has nothing to recall. submitted_at
+    is deliberately KEPT (bot parity) -- the merge orders records by it, and
+    the next submit overwrites it anyway.
+
+    assert_can_edit_shift is NOT reused here: it raises for an owner on a
+    closed shift, but reopening one's own closed shift is exactly the point.
+    """
+    res = await db.execute(select(Shift).where(Shift.id == shift_id))
+    shift = res.scalar_one_or_none()
+    if not shift:
+        raise HTTPException(status_code=404, detail="Зміну не знайдено")
+
+    if (
+        current_user.system_role not in SHIFT_SUPERVISOR_ROLES
+        and shift.foreman_id != current_user.id
+    ):
+        raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
+
+    if shift.status == "exported":
+        raise ShiftStateError("Зміну вже вивантажено у звіт — відкликати неможливо")
+    if shift.status == "draft":
+        raise ShiftStateError("Зміну ще не здано — відкликати нічого")
+
+    shift.status = "draft"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Зміна",
+            description=f"Відкликано звіт (зміна #{shift.id}) у чернетку",
+        )
+    )
+    await db.commit()
+
+    # The owner recalling his own shift is looking at the panel; a reopen by
+    # management must reach the foreman in Telegram, or he never learns his
+    # day needs resubmitting and the 17:40 export sails past the draft.
+    if shift.foreman_id and shift.foreman_id != current_user.id:
+        res_f = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
+        foreman = res_f.scalar_one_or_none()
+        if foreman and foreman.tg_chat_id:
+            background_tasks.add_task(
+                telegram_service.send_message,
+                foreman.tg_chat_id,
+                f"⚠️ <b>УВАГА!</b>\n\nКерівництво (<b>{current_user.full_name}</b>) "
+                f"відкликало ваш звіт за {shift.date.strftime('%d.%m.%Y')}!\n"
+                "Він знову переведений у статус <b>Чернетка</b>. Будь ласка, "
+                "виправте дані у Панелі Бригадира та здайте звіт повторно.",
+            )
 
 
 async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
@@ -655,6 +759,9 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
             "hours": a.hours if a.is_present else 0,
             "minutes": getattr(a, "minutes", 0) if a.is_present else 0,
             "absence_reason": None if a.is_present else getattr(a, "absence_reason", None),
+            # A payload mark is a person's entry -- it demotes any auto-self row
+            # it lands on back to a deliberate one.
+            "is_auto_self": False,
         }
         for a in by_worker.values()
     ]
@@ -667,6 +774,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
                 "hours": stmt.excluded.hours,
                 "minutes": stmt.excluded.minutes,
                 "absence_reason": stmt.excluded.absence_reason,
+                "is_auto_self": stmt.excluded.is_auto_self,
             },
         )
     )
@@ -748,6 +856,11 @@ async def process_offline_sync(
     if payload.work_logs:
         await _replace_shift_output(db, shift, payload.work_logs, foreman.full_name)
 
+    # Submitting IS the foreman's attendance -- after the payload's marks, so a
+    # manual row for him (an old draft from IndexedDB, a supervisor's mark)
+    # makes this a no-op rather than being overwritten.
+    await _ensure_self_attendance(db, shift)
+
     # The status must not regress from "exported": the tablet's queue replays a
     # report whenever the response was lost, and a replay landing after the
     # 17:40 export used to demote the shift -- so the next catch-up exported the
@@ -756,6 +869,9 @@ async def process_offline_sync(
     if shift.status != "exported":
         shift.status = "closed"
         shift.submitted_at = datetime.now(KYIV_TZ)
+    # A sync is an edit too -- the offline queue may replay corrections long
+    # after the panel went quiet, and the director should see the day moved.
+    shift.last_activity_at = now_kyiv()
     await db.commit()
 
     await _notify_other_admins(db, foreman, shift, background_tasks)
@@ -795,6 +911,19 @@ async def change_own_pin(
         raise
 
 
+async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
+    """
+    Stamps the shift as "being edited right now".
+
+    The director panel turns this into «Бригадир в процесі: остання дія HH:MM».
+    Piggybacks on the caller's transaction -- no commit here, the edit and its
+    stamp land together or not at all.
+    """
+    await db.execute(
+        update(Shift).where(Shift.id == shift_id).values(last_activity_at=now_kyiv())
+    )
+
+
 async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
     """Writes one worker's mark for one shift, idempotently."""
     final_hours = data.hours if data.is_present else 0
@@ -812,6 +941,8 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         hours=final_hours,
         minutes=final_minutes,
         absence_reason=final_reason,
+        # A hand-placed mark, so any auto-self row it overwrites stops being one.
+        is_auto_self=False,
     )
     await db.execute(
         stmt.on_conflict_do_update(
@@ -821,9 +952,11 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
                 "hours": stmt.excluded.hours,
                 "minutes": stmt.excluded.minutes,
                 "absence_reason": stmt.excluded.absence_reason,
+                "is_auto_self": stmt.excluded.is_auto_self,
             },
         )
     )
+    await _touch_shift_activity(db, shift_id)
     await db.commit()
 
 
@@ -842,6 +975,7 @@ async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
         is_defect=data.is_defect,
     )
     db.add(new_log)
+    await _touch_shift_activity(db, shift_id)
     try:
         await db.commit()
         await db.refresh(new_log)
@@ -863,6 +997,7 @@ async def remove_work_log(db: AsyncSession, log_id: int, current_user: Worker) -
     await assert_can_edit_shift(db, log.shift_id, current_user)
 
     await db.delete(log)
+    await _touch_shift_activity(db, log.shift_id)
     try:
         await db.commit()
     except Exception:

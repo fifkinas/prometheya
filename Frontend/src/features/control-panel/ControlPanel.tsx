@@ -259,6 +259,7 @@ export default function ControlPanel() {
                         data={dashboardData}
                         live={isLive}
                         canGrantElite={permissions.includes('manage_system')}
+                        viewerRole={role || ''}
                         loadData={loadData}
                         attDate={attDate}
                         setAttDate={setAttDate}

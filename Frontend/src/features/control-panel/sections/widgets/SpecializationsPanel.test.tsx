@@ -13,6 +13,7 @@ vi.mock('@/api/staff.api', () => ({
         getSpecializationDictionary: vi.fn(),
         createSpecialization: vi.fn(),
         setSpecializationRetired: vi.fn(),
+        setSpecializationHighRate: vi.fn(),
     },
 }));
 
@@ -31,8 +32,8 @@ function renderPanel() {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
-        { id: 1, value: 'solderer', label: 'Паяльщик', is_retired: false },
-        { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true },
+        { id: 1, value: 'solderer', label: 'Паяльщик', is_retired: false, is_high_rate: true },
+        { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true, is_high_rate: false },
     ]);
 });
 
@@ -55,6 +56,23 @@ describe('SpecializationsPanel', () => {
 
         await waitFor(() => {
             expect(staffApi.setSpecializationRetired).toHaveBeenCalledWith(1, true);
+        });
+    });
+
+    it('flips the pay tier through the API', async () => {
+        vi.mocked(staffApi.setSpecializationHighRate).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await screen.findByText('Паяльщик');
+        // Two rows, two switches, roster order: solderer (high) first.
+        const switches = screen.getAllByRole('switch');
+        expect(switches[0]).toBeChecked();
+        expect(switches[1]).not.toBeChecked();
+
+        await userEvent.click(switches[1]!);
+
+        await waitFor(() => {
+            expect(staffApi.setSpecializationHighRate).toHaveBeenCalledWith(2, true);
         });
     });
 

@@ -158,6 +158,60 @@ async def test_management_codes_never_enter_the_dictionary(client, make_worker, 
     assert res.status_code == 422, res.text
 
 
+async def test_trainee_posts_are_seeded_on_the_low_rate(client, make_worker, auth_cookie):
+    """The migration seeds both trainee trades — assignable and priced LOW."""
+    director = await make_worker("super_admin")
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    assert manage.status_code == 200, manage.text
+    rows = {r["value"]: r for r in manage.json()["data"]}
+
+    for post in ("Стажер паяльщик", "Стажер зварник"):
+        assert post in rows, f"посада «{post}» має бути посіяна міграцією"
+        assert rows[post]["is_high_rate"] is False, f"«{post}» не сміє мати високу ставку"
+        assert rows[post]["is_retired"] is False
+
+    # The backfill half of the same migration: real solder/weld posts ARE high.
+    for post in ("solderer", "welder", "senior_solderer", "senior_welder"):
+        assert rows[post]["is_high_rate"] is True, f"«{post}» має бути на високій ставці"
+
+
+async def test_the_rate_flag_flips_without_touching_retirement(
+    client, make_worker, auth_cookie
+):
+    """
+    A partial payload changes only what it names: an is_high_rate-only PUT
+    must not restore a retired post, and a retire-only PUT must not reset the
+    rate — the same None-means-unchanged contract as the worker profile.
+    """
+    director = await make_worker("super_admin")
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    packer = next(r for r in manage.json()["data"] if r["value"] == "packer")
+    assert packer["is_high_rate"] is False
+
+    # Flip the rate alone…
+    raised = await client.put(
+        f"/api/v1/admin/specializations/{packer['id']}",
+        json={"is_high_rate": True},
+        headers=auth_cookie(director),
+    )
+    assert raised.status_code == 200, raised.text
+
+    # …then retire with a payload that stays silent about the rate.
+    retired = await client.put(
+        f"/api/v1/admin/specializations/{packer['id']}",
+        json={"is_retired": True},
+        headers=auth_cookie(director),
+    )
+    assert retired.status_code == 200, retired.text
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    row = next(r for r in manage.json()["data"] if r["value"] == "packer")
+    assert row["is_high_rate"] is True, "тихий payload скинув ставку"
+    assert row["is_retired"] is True
+
+
 async def test_a_foreman_cannot_manage_the_dictionary(client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
 

@@ -9,8 +9,9 @@ from sqlalchemy.future import select
 
 from core.crud import create_print_log
 from core.log_context import log_context
+from core.netpolicy import connection_on_factory_lan
 from core.schemas import PrintRequest
-from core.security import Permission, permissions_for, verify_token_safe
+from core.security import Permission, permissions_for, session_matches, verify_token_safe
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.ws_manager import manager
@@ -29,15 +30,21 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
     Depends() does not work here: a WebSocket has no standard FastAPI dependency
     chain for cookie authentication, so the check is done by hand.
     """
-    worker_code = verify_token_safe(websocket.cookies.get("worker_code"))
-    if not worker_code:
+    decoded = verify_token_safe(websocket.cookies.get("worker_code"))
+    if not decoded:
         return False
+    worker_code, token_version = decoded
 
     async with AsyncSessionLocal() as db:
         res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
         worker = res.scalar_one_or_none()
 
     if not worker:
+        return False
+
+    # The same revocation rule as HTTP: a demoted manager's old cookie must
+    # not keep a dashboard subscription alive either.
+    if not session_matches(worker, token_version):
         return False
 
     return Permission.VIEW_ALL_LOGS in permissions_for(worker)
@@ -124,6 +131,16 @@ async def websocket_endpoint(websocket: WebSocket):
     # stable handle for one kiosk's story in the log. No reset: the tag dies
     # with this handler's task.
     log_context.set(f"ws:{secrets.token_hex(4)}")
+
+    # The geo-split for the anonymous socket: kiosks live on the factory LAN
+    # by definition, so an off-site connection is admitted only when it holds
+    # a management cookie (an off-site director watching the dashboard).
+    # Closing before accept() rejects the handshake outright.
+    on_factory_lan = connection_on_factory_lan(websocket)
+    if not on_factory_lan and not await _may_watch_dashboard(websocket):
+        await websocket.close(code=1008)
+        return
+
     await manager.connect(websocket)
 
     async def keep_alive():
@@ -150,11 +167,23 @@ async def websocket_endpoint(websocket: WebSocket):
             if action == "pong":
                 continue
             elif action == "get_qr":
-                await _handle_get_qr(websocket)
+                # An off-site socket (a manager's dashboard) never gets a QR
+                # session: issuing one would let a remote party start the
+                # worker login flow the LAN gate exists to prevent.
+                if on_factory_lan:
+                    await _handle_get_qr(websocket)
             elif action == "subscribe_dashboard":
                 await _handle_subscribe_dashboard(websocket)
             elif action == "print":
-                await _handle_print(websocket, payload)
+                if on_factory_lan:
+                    await _handle_print(websocket, payload)
+                else:
+                    await websocket.send_json(
+                        {
+                            "type": "print_error",
+                            "message": "Друк можливий лише з мережі підприємства.",
+                        }
+                    )
 
     except (TimeoutError, WebSocketDisconnect):
         pass

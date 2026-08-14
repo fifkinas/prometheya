@@ -135,9 +135,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
 
     const toggleAttendance = useCallback(
         (workerId: number) => {
+            // Management gets no auto-created row anymore, so a roster entry can
+            // have no attendance record at all. The optimistic updater seeds a
+            // present-9h default for a missing row, so flipping `current` here
+            // would turn the very first tap into an absence. First touch on an
+            // unmarked worker therefore records presence; only a real record flips.
+            const isUnmarked = !attendance[workerId];
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
-                const newIsPresent = !current.isPresent;
+                const newIsPresent = isUnmarked ? true : !current.isPresent;
                 newData = {
                     isPresent: newIsPresent,
                     hours: newIsPresent ? 9 : 0,
@@ -155,7 +161,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 });
             }
         },
-        [currentShiftId, updateAttMut, updateCacheOptimistically],
+        [attendance, currentShiftId, updateAttMut, updateCacheOptimistically],
     );
 
     const setAbsenceReasonLocally = useCallback(

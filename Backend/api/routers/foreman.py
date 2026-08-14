@@ -13,9 +13,10 @@ from core.security import (
     MANAGEMENT_ROLES,
     Permission,
     RequirePermission,
-    create_access_token,
+    create_session_token,
     get_current_user,
     permissions_for,
+    session_matches,
     verify_token_safe,
 )
 from database.config import get_db
@@ -86,9 +87,8 @@ async def check_auth_status(
 ):
     status, worker = await foreman_service.check_auth_session_status(poll_token, db)
     if worker:
-        secure_token = create_access_token(
-            data={"sub": worker.unique_code},
-            expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        secure_token = create_session_token(
+            worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
         )
         response.set_cookie(
             value=secure_token, max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60, **COOKIE_PARAMS
@@ -100,12 +100,18 @@ async def check_auth_status(
 async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession = Depends(get_db)):
     if not worker_code:
         return {"status": "error", "detail": "Немає токена (Cookie)"}
-    target_code = verify_token_safe(worker_code)
-    if not target_code:
+    decoded = verify_token_safe(worker_code)
+    if not decoded:
         return {"status": "error", "detail": "Підроблений або недійсний токен"}
+    target_code, token_version = decoded
 
     res = await db.execute(select(Worker).where(Worker.unique_code == target_code))
     worker = res.scalar_one_or_none()
+    # A bumped token_version means the role changed after this cookie was
+    # minted — the frontend uses this endpoint to validate a persisted role,
+    # so a stale session must read as invalid, not as the old role.
+    if worker and not session_matches(worker, token_version):
+        return {"status": "error", "detail": "Сесія недійсна"}
     if not worker or worker.system_role not in MANAGEMENT_ROLES:
         return {"status": "error", "detail": "Недостатньо прав"}
     if not worker.tg_chat_id:
@@ -234,6 +240,19 @@ async def close_shift(
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
     await foreman_service.close_shift_and_notify(shift_id, db, background_tasks)
     await manager.notify_dashboard("shift_closed")
+    return {"status": "success"}
+
+
+@router.post("/shift/{shift_id}/reopen")
+async def reopen_shift(
+    shift_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Відкликати звіти»: closed → draft, so the day can be corrected and resubmitted."""
+    await foreman_service.reopen_shift(db, shift_id, current_user, background_tasks)
+    await manager.notify_dashboard("shift_reopened")
     return {"status": "success"}
 
 

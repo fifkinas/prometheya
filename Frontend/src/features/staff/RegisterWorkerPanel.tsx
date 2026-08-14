@@ -19,6 +19,7 @@ export default function RegisterWorkerPanel() {
 
     const [fullName, setFullName] = useState('');
     const [specialization, setSpecialization] = useState('');
+    const [uniqueCode, setUniqueCode] = useState('');
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
     const [showContacts, setShowContacts] = useState(false);
@@ -27,6 +28,7 @@ export default function RegisterWorkerPanel() {
     // A single shared string put "Оберіть посаду" under the name field.
     const [nameError, setNameError] = useState<string | null>(null);
     const [specError, setSpecError] = useState<string | null>(null);
+    const [codeError, setCodeError] = useState<string | null>(null);
 
     // Everyone added in this sitting. A foreman onboarding a new crew needs to
     // write these numbers down, and a toast disappears too fast for that.
@@ -43,11 +45,13 @@ export default function RegisterWorkerPanel() {
         onSuccess: (worker) => {
             setJustAdded((prev) => [worker, ...prev]);
             setFullName('');
+            setUniqueCode('');
             setPhone('');
             setEmail('');
             setShowContacts(false);
             setNameError(null);
             setSpecError(null);
+            setCodeError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
             // A new hire shows up in three places: the foreman's crew list
             // (so the attendance tab picks them up without a reload), the
@@ -58,8 +62,13 @@ export default function RegisterWorkerPanel() {
         },
         onError: (err: Error) => {
             // The server carries the useful half of the message — which
-            // existing person the name clashes with, and their number.
-            setNameError(err.message);
+            // existing person the name clashes with, and their number. A
+            // number conflict lands under the number field, not the name.
+            if (err.message.includes('Табельний номер')) {
+                setCodeError(err.message);
+            } else {
+                setNameError(err.message);
+            }
             toast.error(err.message, 6000);
         },
     });
@@ -68,15 +77,20 @@ export default function RegisterWorkerPanel() {
         e.preventDefault();
         const name = fullName.trim();
 
+        const code = uniqueCode.trim();
+
         const nameProblem =
             name.split(/\s+/).filter(Boolean).length < 2 ? 'Вкажіть прізвище та ім’я' : null;
         const specProblem = specialization ? null : 'Оберіть посаду';
+        const codeProblem =
+            code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
 
         setNameError(nameProblem);
         setSpecError(specProblem);
-        if (nameProblem || specProblem) return;
+        setCodeError(codeProblem);
+        if (nameProblem || specProblem || codeProblem) return;
 
-        createMut.mutate({ full_name: name, specialization, phone, email });
+        createMut.mutate({ full_name: name, specialization, phone, email, unique_code: code });
     };
 
     return (
@@ -114,6 +128,20 @@ export default function RegisterWorkerPanel() {
                         options={specs.map((s) => ({ value: s.value, label: s.label }))}
                         error={specError || undefined}
                         disabled={specsLoading}
+                    />
+
+                    <Input
+                        label="Табельний номер (необов’язково)"
+                        placeholder="авто"
+                        inputMode="numeric"
+                        value={uniqueCode}
+                        onChange={(e) => {
+                            setUniqueCode(e.target.value);
+                            setCodeError(null);
+                        }}
+                        error={codeError || undefined}
+                        hint="Порожнє поле — номер призначиться автоматично"
+                        autoComplete="off"
                     />
 
                     {showContacts ? (

@@ -245,6 +245,12 @@ jobs:
           echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS || secrets.CORS_ORIGINS }}" >> ./Backend/.env
           echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || secrets.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
 
+          # Worker sessions (QR login, no password) are honoured only from
+          # these subnets; management works from anywhere behind 2FA. If the
+          # variable is unset, an empty value goes into .env and the code
+          # falls back to its default (loopback + 192.168.0.0/24) — loudly.
+          echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
+
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env

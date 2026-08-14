@@ -200,6 +200,11 @@ export default function RosterPanel({
                             className={`h-1.5 w-1.5 rounded-full ${reasonData?.dot ?? 'bg-danger'}`}
                         />
                         {labelText}
+                        {mark.is_preliminary && (
+                            <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
+                                Попередньо
+                            </span>
+                        )}
                     </span>
                 ),
                 marker: mark.foreman,
@@ -216,6 +221,21 @@ export default function RosterPanel({
                         className={`h-1.5 w-1.5 rounded-full ${isStandard ? 'bg-success' : 'bg-accent'}`}
                     />
                     {formatTime(displayHours, displayMinutes)}
+                    {/* The foreman's own submit-generated presence: any manual
+                        mark outranks it in the merge, so the director should
+                        see it is a default, not a person's judgement. */}
+                    {mark.is_auto && (
+                        <span className="rounded bg-surface-raised px-1 text-[10px] font-semibold text-ink-subtle">
+                            Авто
+                        </span>
+                    )}
+                    {/* The shift is still a draft: the number can change with
+                        the foreman's next autosave. */}
+                    {mark.is_preliminary && (
+                        <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
+                            Попередньо
+                        </span>
+                    )}
                 </span>
             ),
             marker: mark.foreman,
@@ -320,6 +340,15 @@ export default function RosterPanel({
                                             <span className="mt-2 flex items-center gap-1 text-xs text-danger">
                                                 <AlertTriangle size={14} aria-hidden="true" />
                                                 Конфлікт даних
+                                            </span>
+                                        )}
+                                        {/* Level-1 stealth keeps the card in this grid but
+                                            hides the person from «Статуси бригадирів» —
+                                            without a cue the director can't tell why. */}
+                                        {w.is_hidden_from_status && (
+                                            <span className="mt-2 flex items-center gap-1 text-xs text-accent-text">
+                                                <EyeOff size={14} aria-hidden="true" />
+                                                Стелс 1
                                             </span>
                                         )}
                                     </span>

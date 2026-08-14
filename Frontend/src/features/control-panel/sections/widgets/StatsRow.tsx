@@ -7,7 +7,7 @@ interface StatsRowProps {
     live: boolean;
 }
 
-/** The four top-level numbers of the Огляд section, all from DashboardData. */
+/** The four top-level numbers of the «Огляд» section, all from DashboardData. */
 export default function StatsRow({ data, live }: StatsRowProps) {
     const { liveAttendance, workers, analytics, liveShifts } = data;
 

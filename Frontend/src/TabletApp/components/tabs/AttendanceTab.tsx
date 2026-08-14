@@ -227,7 +227,13 @@ export default function AttendanceTab({
 
                     {filteredWorkers.map((w: WorkerInfo) => {
                         if (!w?.id) return null;
-                        const att = attendance[w.id] || {
+                        // Management gets no auto-created attendance row: a
+                        // missing record means "nobody marked this person yet",
+                        // not "present 9h". The row must say so — the first
+                        // switch tap creates the record as present.
+                        const record = attendance[w.id];
+                        const isUnmarked = !record;
+                        const att = record || {
                             isPresent: true,
                             hours: 9,
                             minutes: 0,
@@ -261,7 +267,11 @@ export default function AttendanceTab({
                                     </span>
                                 </div>
 
-                                {att.isPresent ? (
+                                {isUnmarked ? (
+                                    <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs font-semibold text-ink-subtle">
+                                        Не відмічено
+                                    </span>
+                                ) : att.isPresent ? (
                                     <div className="flex shrink-0 items-center gap-1">
                                         <div className="w-16">
                                             <Input
@@ -313,9 +323,13 @@ export default function AttendanceTab({
                                     label={
                                         <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
                                     }
-                                    checked={att.isPresent}
+                                    checked={isUnmarked ? false : att.isPresent}
                                     onChange={() => {
-                                        if (att.isPresent && onRequireAbsenceReason)
+                                        // Unmarked: first tap records presence — the
+                                        // fallback `att` above is only a display
+                                        // default, not a mark to flip into absence.
+                                        if (isUnmarked) toggleAttendance(w.id);
+                                        else if (att.isPresent && onRequireAbsenceReason)
                                             onRequireAbsenceReason(w);
                                         else toggleAttendance(w.id);
                                     }}

@@ -89,12 +89,23 @@ class Worker(Base):
     # silently vanished from lists (the director's panel came up empty).
     is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
 
+    # Stealth level 1: hidden ONLY from the director's «Статуси бригадирів»
+    # board. is_hidden above is level 2 -- hidden everywhere (rosters, TV,
+    # broadcasts) and therefore unmarkable. Two flags rather than an enum so
+    # every existing `.isnot(True)` read keeps working untouched.
+    is_hidden_from_status = Column(Boolean, default=False, server_default="false", nullable=False)
+
     # Per-person Control Panel access override («елітний бригадир»).
     # Role-based access lives in ROLE_PERMISSIONS; this is the exception
     # switch a director flips in the worker dossier. Same NOT NULL +
     # server_default pattern as is_hidden — a nullable boolean here would
     # resurrect the NULL-rows bug documented above.
     is_elite = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Session revocation counter: the JWT carries {"ver": token_version} and
+    # get_current_user rejects a mismatch. Bumped on role change, so demoting
+    # a director kills their live cookie instead of waiting out the 12 h TTL.
+    # Legacy tokens without "ver" read as 0 — valid until the first bump.
+    token_version = Column(Integer, default=0, server_default="0", nullable=False)
 
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
@@ -132,6 +143,10 @@ class Specialization(Base):
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String, nullable=False)
     is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Whether the post is paid the high solder/weld rate in the salary report.
+    # Lives in the dictionary, not as a substring match on the label:
+    # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
+    is_high_rate = Column(Boolean, default=False, server_default="false", nullable=False)
 
     __table_args__ = (
         # Named so the central IntegrityError handler can translate a race
@@ -168,6 +183,10 @@ class Shift(Base):
     # never exported and never reported missing either.
     status = Column(String, default="draft", server_default="draft", nullable=False)
     submitted_at = Column(DateTime(timezone=True), nullable=True)
+    # Bumped by every attendance/output edit the tablet autosaves. The director
+    # panel reads it as «Бригадир в процесі: остання дія HH:MM» -- submitted_at
+    # alone could not tell an untouched draft from one being actively filled.
+    last_activity_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The evening export and the catch-up for missed ones: WHERE date = ? AND status = ?
@@ -214,6 +233,13 @@ class Attendance(Base):
     # 🔥 Reason for absence (sick leave, unpaid leave and so on)
     absence_reason = Column(String, nullable=True)
     edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
+    # Written by the act of a foreman submitting his own shift, not by a person
+    # deciding about him. A foreman is excluded from his own roster, so his
+    # presence exists only as this auto row -- and the payroll merge lets any
+    # deliberate mark from someone else outrank it (core/timesheet.py). Every
+    # manual write path resets this to false.
+    is_auto_self = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
 
     __table_args__ = (
         # A shift's timesheet is read in full for every report and every panel opening.

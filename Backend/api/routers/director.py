@@ -9,12 +9,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy.future import select
+
 from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
-from database.models import Worker
-from services import director_service  # 🔥 The new service
+from database.models import Shift, Worker
+from services import admin_service, director_service, export_job
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
+from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
@@ -124,6 +127,101 @@ async def export_salary_report(
     except ValueError as e:
         # Only "no closed shifts in this period" reaches here, with its own message.
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# ==========================================
+# ON-DEMAND DAY MERGES («Панель керування»)
+# ==========================================
+# Two download-only merges («Явка» / «Виробіток», straight to the PC, no Drive,
+# no status change) in two flavours each: `final` reads submitted statements
+# only, `preview` also folds in drafts so the director sees the day as it
+# stands. Plus the guarded "run the evening export now" below.
+
+_XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class RunDailyExportRequest(BaseModel):
+    target_date: date
+
+
+@router.get("/export/attendance")
+async def export_attendance_only(
+    target_date: date = Query(alias="date"),
+    mode: Literal["final", "preview"] = "final",
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
+    """The merged «Явка» sheet alone -- same merge rule as the evening export."""
+    att_rows = await admin_service.get_attendance_rows(
+        db, target_date, include_drafts=(mode == "preview")
+    )
+    # Empty log_data skips the «Виробіток» sheet entirely (excel_service
+    # builds sheets only for non-empty frames) -- attendance-only by design.
+    buffer = await asyncio.to_thread(generate_shift_report_buffer, att_rows, [], target_date)
+    buffer.seek(0)
+    prefix = "Явка_проміжна" if mode == "preview" else "Явка"
+    return StreamingResponse(
+        buffer,
+        media_type=_XLSX_MIME,
+        headers=content_disposition(f"{prefix}_{target_date}.xlsx"),
+    )
+
+
+@router.get("/export/output")
+async def export_output_only(
+    target_date: date = Query(alias="date"),
+    mode: Literal["final", "preview"] = "final",
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
+    """The merged «Виробіток» alone, as the strict production workbook."""
+    log_rows = await admin_service.get_output_rows(
+        db, target_date, include_drafts=(mode == "preview")
+    )
+    buffer = await asyncio.to_thread(
+        generate_corporate_worklog_buffer, log_rows, target_date, "Об'єднаний звіт"
+    )
+    buffer.seek(0)
+    prefix = "Виробіток_проміжний" if mode == "preview" else "Виробіток"
+    return StreamingResponse(
+        buffer,
+        media_type=_XLSX_MIME,
+        headers=content_disposition(f"{prefix}_{target_date}.xlsx"),
+    )
+
+
+@router.post("/export/run-daily")
+async def run_daily_export_now(
+    payload: RunDailyExportRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """
+    The evening merge, on demand: flips closed → exported and uploads to
+    Google Drive. The 17:40 job and the boot catch-up then find nothing for
+    this date -- no double export. The claim inside execute_export_for_date
+    (UPDATE … RETURNING) stays the single race-safe gate; the count below is
+    only for the 409 and the summary text.
+    """
+    res = await db.execute(
+        select(Shift.id).where(Shift.date == payload.target_date, Shift.status == "closed")
+    )
+    closed_count = len(res.scalars().all())
+    if not closed_count:
+        raise HTTPException(
+            status_code=409, detail="Немає закритих змін для фінального зведення"
+        )
+
+    await export_job.execute_export_for_date(payload.target_date)
+    await manager.notify_dashboard("daily_export")
+    return {
+        "status": "success",
+        "message": (
+            f"Фінальне зведення за {payload.target_date} виконано: "
+            f"змін у злитті — {closed_count}. Звіти вивантажено на Google Drive, "
+            "вечірній автоекспорт цю дату пропустить."
+        ),
+    }
 
 
 # ==========================================

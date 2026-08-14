@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, FileText, Save, Trash2, Wallet } from 'lucide-react';
+import { EyeOff, FileText, Save, Trash2, UserCog, Wallet } from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
@@ -12,12 +12,19 @@ import {
     formatTime,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
-import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import {
+    SYSTEM_ROLE_LABELS,
+    SYSTEM_ROLE_RANK,
+    getRoleLabel,
+    normalizeRoleKey,
+} from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
     /** Whether the viewer holds manage_system — only they may flip the elite switch. */
     canGrantElite: boolean;
+    /** The viewer's own system role: only roles strictly below it are offered. */
+    viewerRole: string;
     onClose: () => void;
     loadData: () => void;
     liveAttendance: LiveAttendanceRow[];
@@ -60,6 +67,7 @@ function draftFromRecord(record: LiveAttendanceRow | undefined): OverrideDraft |
 export default function WorkerDossierModal({
     worker,
     canGrantElite,
+    viewerRole,
     onClose,
     loadData,
     liveAttendance,
@@ -137,6 +145,47 @@ export default function WorkerDossierModal({
         onError: (error: Error) => toast.error(error.message),
     });
 
+    // The strictly-below ladder, mirrored from the backend: the Select offers
+    // only roles the server would accept, and the whole section turns
+    // read-only for a peer or superior.
+    const viewerRank = SYSTEM_ROLE_RANK[viewerRole] ?? 0;
+    const targetRank = SYSTEM_ROLE_RANK[worker.system_role] ?? 0;
+    const canChangeRole = canGrantElite && targetRank < viewerRank;
+    const roleOptions = Object.entries(SYSTEM_ROLE_RANK)
+        .filter(([, rank]) => rank < viewerRank)
+        .map(([value]) => ({ value, label: SYSTEM_ROLE_LABELS[value] ?? value }));
+
+    const roleMutation = useMutation({
+        mutationFn: (newRole: string) => adminApi.updateWorkerRole(worker.id, newRole),
+        onSuccess: (_res, newRole) => {
+            toast.success(
+                `Роль змінено: ${SYSTEM_ROLE_LABELS[newRole] ?? newRole}. ` +
+                    'Активну сесію користувача завершено.',
+            );
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            loadData();
+            onClose();
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
+    const handleRoleChange = async (newRole: string) => {
+        if (!newRole || newRole === worker.system_role) return;
+        const ok = await confirm({
+            title: 'Змінити системну роль?',
+            message:
+                `${worker.full_name}: ` +
+                `${SYSTEM_ROLE_LABELS[worker.system_role] ?? worker.system_role} → ` +
+                `${SYSTEM_ROLE_LABELS[newRole] ?? newRole}. ` +
+                'Активну сесію користувача буде завершено — увійти доведеться заново.',
+            confirmLabel: 'Змінити роль',
+            danger: true,
+        });
+        if (!ok) return;
+        roleMutation.mutate(newRole);
+    };
+
     const handleSaveWorker = async () => {
         setModalError(null);
         try {
@@ -147,7 +196,16 @@ export default function WorkerDossierModal({
                 rate_solder: editData.rate_solder || 0,
                 rate_weld: editData.rate_weld || 0,
                 rate_assemble: editData.rate_assemble || 0,
-                is_hidden: editData.is_hidden || false,
+                // Only when actually changed: an omitted flag means "leave it
+                // alone", and only super_admin/director may send one at all —
+                // an elite foreman's rates-only save must not trip the 403.
+                ...(editData.is_hidden !== worker.is_hidden && {
+                    is_hidden: editData.is_hidden || false,
+                }),
+                ...(Boolean(editData.is_hidden_from_status) !==
+                    Boolean(worker.is_hidden_from_status) && {
+                    is_hidden_from_status: editData.is_hidden_from_status || false,
+                }),
             });
             onClose();
             loadData();
@@ -486,19 +544,77 @@ export default function WorkerDossierModal({
                 )}
             </div>
 
-            {/* STEALTH MODE */}
-            <Switch
-                checked={editData.is_hidden}
-                onChange={(checked) => setEditData({ ...editData, is_hidden: checked })}
-                label={
-                    <span className="inline-flex items-center gap-2">
+            {/* STEALTH MODE — two levels (owner decision, 2026-08). Rendered
+                only for viewers who can actually persist it: the backend
+                accepts the flags from super_admin and director alone, and an
+                elite foreman saving the dossier must not trip a 403. */}
+            {canGrantElite && (
+                <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
+                    <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
                         <EyeOff size={16} aria-hidden="true" />
-                        Стелс-режим
+                        Видимість (стелс-режим)
                     </span>
-                }
-                description="Сховати людину з табелів бригадирів"
-                className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
-            />
+                    <Select
+                        value={editData.is_hidden ? 'full' : editData.is_hidden_from_status ? 'status' : ''}
+                        onChange={(e) =>
+                            setEditData({
+                                ...editData,
+                                is_hidden: e.target.value === 'full',
+                                is_hidden_from_status: e.target.value === 'status',
+                            })
+                        }
+                        options={[
+                            { value: '', label: 'Видимий усім' },
+                            {
+                                value: 'status',
+                                label: 'Стелс 1 — прихований зі «Статусів бригадирів»',
+                            },
+                            {
+                                value: 'full',
+                                label: 'Стелс 2 — повний стелс (табелі, рейтинг, розсилки, ТВ)',
+                            },
+                        ]}
+                    />
+                    <p className="mt-2 text-xs text-ink-muted">
+                        Стелс 1: людина лишається у табелях і звітах, але зникає з панелі
+                        «Статуси бригадирів». Стелс 2: зникає всюди — її неможливо відмітити.
+                    </p>
+                </div>
+            )}
+
+            {/* SYSTEM ROLE — access rights, not the trade. The Select offers
+                only roles strictly below the viewer (the server enforces the
+                same ladder, plus Telegram for management promotion), and the
+                section turns read-only for a peer or superior. */}
+            {canGrantElite && (
+                <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
+                    <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
+                        <UserCog size={16} aria-hidden="true" />
+                        Системна роль (права доступу)
+                    </span>
+                    {canChangeRole ? (
+                        <>
+                            <Select
+                                selectSize="sm"
+                                className="font-semibold"
+                                value={worker.system_role}
+                                disabled={roleMutation.isPending}
+                                options={roleOptions}
+                                onChange={(e) => void handleRoleChange(e.target.value)}
+                            />
+                            <p className="mt-2 text-xs text-ink-muted">
+                                Роль керує правами доступу; посада вгорі — це професія у
+                                звітах. Після зміни активну сесію людини буде завершено.
+                            </p>
+                        </>
+                    ) : (
+                        <p className="text-sm text-ink-muted">
+                            {SYSTEM_ROLE_LABELS[worker.system_role] ?? worker.system_role} — роль,
+                            рівну вашій або вищу, може змінити лише вищий керівник.
+                        </p>
+                    )}
+                </div>
+            )}
 
             {/* ELITE ACCESS — only management roles can carry the permission,
                 and only a manage_system holder may flip it. */}

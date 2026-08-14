@@ -72,7 +72,7 @@ export default function HRTab({ data }: HRTabProps) {
     return (
         <div className="animate-fade-in flex min-w-0 flex-col gap-5">
             {/* StatCard's tone set is default/success/danger — the old info
-                (Лікарняні) and accent (Свій рахунок) values render default;
+                («Лікарняні») and accent («Свій рахунок») values render default;
                 the reason Badge on each absentee card still carries the tone. */}
             <div className="grid grid-cols-2 gap-3 md:gap-4 md:[grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
                 <StatCard label="Всього" value={stats.total} />

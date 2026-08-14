@@ -108,6 +108,9 @@ async def _consolidate_shift_attendance(db, shift_ids):
                 # EPOCH rather than datetime.min: the values below are sorted alongside
                 # timestamptz, and a naive bound crashed sorted() with a TypeError.
                 "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
+                # The submitting foreman's own auto row -- outranked by any
+                # manual mark inside core.timesheet, not here.
+                "is_auto": att.is_auto_self,
             }
         )
 

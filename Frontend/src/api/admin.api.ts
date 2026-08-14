@@ -21,6 +21,9 @@ export const StaffMemberSchema = z.object({
     specialization: z.string(),
     system_role: z.string(),
     is_hidden: z.boolean(),
+    // Stealth level 1: hidden only from the «Статуси бригадирів» board.
+    // is_hidden above is level 2 — hidden everywhere and unmarkable.
+    is_hidden_from_status: z.boolean().optional(),
     is_elite: z.boolean().optional(),
     hourly_rate: z.number(),
     rate_solder: z.number(),
@@ -36,11 +39,10 @@ const FOREMAN_ROLES = new Set(['sub_admin', 'shift_supervisor']);
 /**
  * The full profile payload.
  *
- * `is_hidden` is required rather than optional on purpose. The backend field
- * defaults to `false`, so a partial payload does not mean "leave it alone" —
- * it means "unhide". The mobile admin panel omitted it, so a super admin who
- * corrected a rate for someone in the stealth roster silently pulled them back
- * into every foreman's worker list.
+ * The stealth flags are optional AND the backend now treats an omitted field
+ * as "leave it alone" (it used to default to `false`, so a partial payload
+ * silently un-hid a worker — the mobile admin panel did exactly that). Only
+ * super_admin/director may send them; anyone else gets a 403.
  */
 export interface WorkerProfileUpdate {
     specialization: string;
@@ -48,7 +50,8 @@ export interface WorkerProfileUpdate {
     rate_solder: number;
     rate_weld: number;
     rate_assemble: number;
-    is_hidden: boolean;
+    is_hidden?: boolean;
+    is_hidden_from_status?: boolean;
     unique_code?: string;
 }
 
@@ -66,6 +69,17 @@ export const adminApi = {
         api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/elite`, {
             is_elite: isElite,
         }),
+
+    /**
+     * Changes the SYSTEM role — access rights, not the trade. The server
+     * enforces the strictly-below ladder and kills the person's live session
+     * (token_version bump), so their next request answers 401.
+     */
+    updateWorkerRole: (workerId: number, systemRole: string) =>
+        api.put<{ status: string; system_role: string }>(
+            `/api/v1/admin/worker/${workerId}/role`,
+            { system_role: systemRole },
+        ),
 
     exportDailyShift: (targetDate: string) =>
         api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {

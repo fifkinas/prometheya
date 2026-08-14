@@ -141,6 +141,10 @@ export const foremanApi = {
             `/api/v1/foreman/shift/${shiftId}/close`,
         ),
 
+    /** «Відкликати звіти»: closed → draft, so the day can be corrected and resubmitted. */
+    reopenShift: (shiftId: number) =>
+        api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/reopen`),
+
     updateAttendance: (
         shiftId: number,
         workerId: number,

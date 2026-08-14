@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Briefcase } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Badge, Button, Card, CardHeader, Input, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Input, Switch, useToast } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 
@@ -43,6 +43,20 @@ export default function SpecializationsPanel() {
             staffApi.setSpecializationRetired(id, isRetired),
         onSuccess: (_res, { isRetired }) => {
             toast.success(isRetired ? 'Посаду виведено з ужитку' : 'Посаду повернуто в ужиток');
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const rateMut = useMutation({
+        mutationFn: ({ id, isHighRate }: { id: number; isHighRate: boolean }) =>
+            staffApi.setSpecializationHighRate(id, isHighRate),
+        onSuccess: (_res, { isHighRate }) => {
+            toast.success(
+                isHighRate
+                    ? 'Посаду переведено на високу ставку'
+                    : 'Посаду переведено на звичайну ставку',
+            );
             refresh();
         },
         onError: (err: Error) => toast.error(err.message, 6000),
@@ -101,6 +115,20 @@ export default function SpecializationsPanel() {
                             >
                                 {spec.label}
                             </span>
+                            {/* The pay tier the salary report uses — a dictionary
+                                flag, not a name match, so «Стажер паяльщик» can
+                                stay on the low rate. */}
+                            <Switch
+                                label={
+                                    <span className="whitespace-nowrap text-xs">Висока ставка</span>
+                                }
+                                checked={spec.is_high_rate}
+                                disabled={rateMut.isPending}
+                                onChange={(next) =>
+                                    rateMut.mutate({ id: spec.id, isHighRate: next })
+                                }
+                                className="shrink-0"
+                            />
                             <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
                                 {spec.is_retired ? 'Виведена' : 'В ужитку'}
                             </Badge>

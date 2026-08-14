@@ -5,14 +5,16 @@ import {
     Hammer,
     LogOut,
     Printer,
+    RotateCcw,
     Save,
     SlidersHorizontal,
     Users,
 } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
-import { Button, TabPanel, Tabs } from '@/components/ui';
+import { Button, TabPanel, Tabs, useConfirm, useToast } from '@/components/ui';
 import PageHeader from '@/components/layout/PageHeader';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
+import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
 // Tab and modal imports
@@ -42,11 +44,31 @@ export default function ForemanDashboard({
     const navigate = useNavigate();
     const { state, actions, computed } = useForemanDashboard({ foremanCode });
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
+    const confirm = useConfirm();
+    const toast = useToast();
+    const reopenShiftMut = useReopenShiftMutation();
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(
         null,
     );
+
+    const handleReopenShift = async () => {
+        if (!state.currentShiftId) return;
+        const ok = await confirm({
+            title: 'Відкликати здані звіти?',
+            message: 'Зміна повернеться у чернетку — її треба буде здати повторно.',
+            confirmLabel: 'Відкликати',
+            danger: true,
+        });
+        if (!ok) return;
+        try {
+            await reopenShiftMut.mutateAsync(state.currentShiftId);
+            toast.success('Звіти відкликано — зміна знову у чернетці');
+        } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'Не вдалося відкликати звіти', 6000);
+        }
+    };
 
     const handleAbsenceReasonSelect = (reason: string) => {
         if (!selectedWorkerForAbsence) return;
@@ -106,6 +128,11 @@ export default function ForemanDashboard({
                 />
 
                 <TabPanel id="ATTENDANCE" active={foremanStep}>
+                    {/* The foreman is excluded from his own roster on purpose:
+                        presence is written by the act of submitting the shift. */}
+                    <p className="mb-2 text-xs text-ink-muted">
+                        Вашу явку буде зараховано автоматично після здачі звіту.
+                    </p>
                     <AttendanceTab
                         attendance={state.attendance}
                         filteredWorkers={computed.filteredWorkers}
@@ -142,20 +169,35 @@ export default function ForemanDashboard({
                         />
                         {state.shiftStatus === 'closed' ? 'Зміна: закрита' : 'Зміна: чернетка'}
                     </span>
-                    <Button
-                        variant={state.shiftStatus === 'closed' ? 'danger' : 'primary'}
-                        size="sm"
-                        className="px-6"
-                        onClick={() =>
-                            setModalConfig({
-                                show: true,
-                                type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
-                            })
-                        }
-                    >
-                        <Save size={16} aria-hidden="true" />
-                        {state.shiftStatus === 'closed' ? 'Перезаписати зміну' : 'Зберегти зміну'}
-                    </Button>
+                    <span className="flex items-center gap-2">
+                        {state.shiftStatus === 'closed' && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={handleReopenShift}
+                                isLoading={reopenShiftMut.isPending}
+                            >
+                                <RotateCcw size={16} aria-hidden="true" />
+                                Відкликати звіти
+                            </Button>
+                        )}
+                        <Button
+                            variant={state.shiftStatus === 'closed' ? 'danger' : 'primary'}
+                            size="sm"
+                            className="px-6"
+                            onClick={() =>
+                                setModalConfig({
+                                    show: true,
+                                    type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
+                                })
+                            }
+                        >
+                            <Save size={16} aria-hidden="true" />
+                            {state.shiftStatus === 'closed'
+                                ? 'Перезаписати зміну'
+                                : 'Зберегти зміну'}
+                        </Button>
+                    </span>
                 </div>
             </div>
         </div>

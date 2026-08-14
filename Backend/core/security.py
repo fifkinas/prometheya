@@ -3,12 +3,13 @@ from datetime import UTC, datetime, timedelta
 from enum import Enum
 
 import jwt
-from fastapi import Cookie, Depends, HTTPException
+from fastapi import Cookie, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 # Hashing lives in a separate, dependency-free module shared by the application
 # and the Telegram bot. The re-export stays for call-site compatibility.
+from core.netpolicy import WORKERS_LAN_ONLY_DETAIL, connection_on_factory_lan
 from core.passwords import hash_secret, verify_secret
 from database.config import get_db
 from database.models import Worker
@@ -160,8 +161,26 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def verify_token(token: str) -> str:
-    """Strict check: raises 401. Used where access is mandatory."""
+def create_session_token(worker: "Worker", expires_delta: timedelta) -> str:
+    """
+    The session cookie payload: identity plus the revocation counter.
+
+    Every login path must mint its cookie here. A call site assembling its own
+    {"sub": …} would issue version-less tokens — they read as version 0 and
+    die on the holder's first role change, which is correct, but they would
+    also never carry a bumped version, locking the person out forever.
+    """
+    return create_access_token(
+        {"sub": worker.unique_code, "ver": worker.token_version or 0}, expires_delta
+    )
+
+
+def verify_token(token: str) -> tuple[str, int]:
+    """Strict check: raises 401. Returns (unique_code, token_version).
+
+    A token minted before the "ver" claim existed reads as version 0 — exactly
+    the backfilled column value, so nothing breaks until a deliberate bump.
+    """
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.ExpiredSignatureError:
@@ -172,12 +191,12 @@ def verify_token(token: str) -> str:
     sub = payload.get("sub")
     if not sub or not isinstance(sub, str):
         raise HTTPException(status_code=401, detail="Недійсний токен")
-    return sub
+    return sub, int(payload.get("ver", 0) or 0)
 
 
-def verify_token_safe(token: str | None) -> str | None:
+def verify_token_safe(token: str | None) -> tuple[str, int] | None:
     """
-    Soft check: returns None instead of raising.
+    Soft check: returns None instead of raising. (unique_code, token_version).
 
     Needed where an expired or forged cookie must not lock a user out forever: the
     caller gets the chance to clear the cookie and show the login form.
@@ -190,11 +209,19 @@ def verify_token_safe(token: str | None) -> str | None:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return None
-    return payload.get("sub") or None
+    sub = payload.get("sub")
+    if not sub:
+        return None
+    return sub, int(payload.get("ver", 0) or 0)
+
+
+def session_matches(worker: "Worker", token_version: int) -> bool:
+    """One comparison, one home: does this token still govern this account?"""
+    return token_version == (worker.token_version or 0)
 
 
 async def get_current_user(
-    worker_code: str = Cookie(None), db: AsyncSession = Depends(get_db)
+    request: Request, worker_code: str = Cookie(None), db: AsyncSession = Depends(get_db)
 ) -> Worker:
     """
     The only way to identify a user is the signed cookie.
@@ -207,7 +234,7 @@ async def get_current_user(
     if not worker_code:
         raise HTTPException(status_code=401, detail="Потрібна авторизація")
 
-    target_code = verify_token(worker_code)
+    target_code, token_version = verify_token(worker_code)
 
     stmt = select(Worker).where(Worker.unique_code == target_code)
     result = await db.execute(stmt)
@@ -216,10 +243,22 @@ async def get_current_user(
     if not user:
         raise HTTPException(status_code=401, detail="Сесія недійсна")
 
+    # A role change bumps token_version, so a cookie minted before the change
+    # dies here — a demoted director does not keep director access for the
+    # rest of the cookie's 12 h just because the browser still holds it.
+    if not session_matches(user, token_version):
+        raise HTTPException(status_code=401, detail="Сесія недійсна")
+
     if user.system_role in MANAGEMENT_ROLES and not user.tg_chat_id:
         raise HTTPException(
             status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!"
         )
+
+    # The geo-split: management works from anywhere behind password + Telegram
+    # 2FA, but a worker's only credential is a QR scan on the factory floor —
+    # so a worker cookie is honoured exclusively from the factory LAN.
+    if user.system_role not in MANAGEMENT_ROLES and not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
     return user
 
