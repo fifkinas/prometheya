@@ -7,3 +7,5 @@ __pycache__/
 
 # Personal Claude Code overrides stay local; .claude/settings.json is shared.
 .claude/settings.local.json
+# Stray root-level node_modules (vitest once ran from the repo root)
+node_modules/
