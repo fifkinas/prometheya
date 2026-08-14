@@ -10,19 +10,26 @@ into the bundle, and received payroll numbers and hourly rates.
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.ratelimit import RateLimit
 from database.config import get_db
 from services import admin_service, director_service
 
 router = APIRouter(prefix="/api/v1/public", tags=["public"])
 
+# No session means no other brake: these two endpoints were the only
+# unauthenticated, unlimited queries in the API — an internet client (they are
+# reachable through the public name) could hammer the database freely. The TV
+# polls once a minute, so 120/min per address is generous headroom.
+_public_rate = Depends(RateLimit("public_read", limit=120, window=60))
 
-@router.get("/leaderboard")
+
+@router.get("/leaderboard", dependencies=[_public_rate])
 async def public_leaderboard(db: AsyncSession = Depends(get_db)):
     data = await admin_service.get_public_leaderboard(db)
     return {"status": "success", "data": data}
 
 
-@router.get("/shifts/live")
+@router.get("/shifts/live", dependencies=[_public_rate])
 async def public_shifts_live(db: AsyncSession = Depends(get_db)):
     """Shift submission status -- foreman name, status and time only, no ids."""
     rows = await director_service.get_live_shifts_status(db)

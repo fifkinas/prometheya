@@ -1,17 +1,23 @@
 """
-The live attendance board must identify workers by id, not display name.
+The live attendance board and «Бригадир в процесі» autosave visibility.
 
-The rows used to carry only worker_name, and the director dashboard matched
-them to the staff roster by full_name — two people sharing a name (nothing
-prevents that; ix_workers_full_name_lower is not unique) collapsed into one
-card, and the dossier showed one person's marks under the other's profile
-(A-36 tail). The payload now carries worker_id so the frontend keys by it.
+Identity: rows carry worker_id, not just a display name -- two people sharing
+a full name (nothing prevents that; ix_workers_full_name_lower is not unique)
+used to collapse into one card, with one person's marks under the other's
+profile (A-36 tail).
+
+Activity: every tablet edit (attendance PUT, work-log POST/DELETE, a sync
+replay) stamps Shift.last_activity_at. The status board turns that into
+«Бригадир в процесі: остання дія HH:MM», and the board now includes draft
+shifts -- their marks flagged is_preliminary, so the director watches the day
+being filled instead of a blank screen until the first submit.
 """
 
 import pytest
+from sqlalchemy import select
 
 from core.timeutils import today_kyiv
-from database.models import Attendance
+from database.models import Attendance, Shift
 from services import director_service
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -48,3 +54,157 @@ async def test_same_named_workers_stay_separate_rows(db, make_worker, make_shift
     by_id = {r["worker_id"]: r for r in ours}
     assert by_id[first.id]["marks"][0]["is_present"] is True
     assert by_id[double.id]["marks"][0]["absence_reason"] == "sick"
+
+
+async def _board(client, headers):
+    response = await client.get(
+        "/api/v1/director/shifts/live-attendance",
+        headers=headers,
+        params={"date": today_kyiv().isoformat()},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+async def _last_activity(db, shift_id):
+    res = await db.execute(select(Shift.last_activity_at).where(Shift.id == shift_id))
+    return res.scalar_one()
+
+
+async def test_an_attendance_edit_stamps_the_shift(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman, status="draft")
+    assert await _last_activity(db, shift.id) is None
+
+    response = await client.put(
+        f"/api/v1/foreman/shift/{shift.id}/attendance/{worker.id}",
+        headers=auth_cookie(foreman),
+        json={"is_present": True, "hours": 8, "minutes": 0, "absence_reason": None},
+    )
+    assert response.status_code == 200, response.text
+
+    assert await _last_activity(db, shift.id) is not None, (
+        "marking attendance left no activity stamp -- the panel cannot say «Бригадир в процесі»"
+    )
+
+
+async def test_work_log_writes_and_deletes_stamp_the_shift(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman, status="draft")
+
+    created = await client.post(
+        f"/api/v1/foreman/shift/{shift.id}/log",
+        headers=auth_cookie(foreman),
+        json={
+            "worker_id": worker.id,
+            "battery_name": "Тест-АКБ",
+            "order_id": None,
+            "task_type": "Паяння",
+            "amount": 3,
+            "time_period": "MORNING",
+        },
+    )
+    assert created.status_code == 200, created.text
+    first_stamp = await _last_activity(db, shift.id)
+    assert first_stamp is not None
+
+    log_id = created.json()["log_id"]
+    deleted = await client.delete(
+        f"/api/v1/foreman/shift/log/{log_id}", headers=auth_cookie(foreman)
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert await _last_activity(db, shift.id) >= first_stamp
+
+
+async def test_the_status_board_reports_the_last_activity_time(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    director = await make_worker("director")
+    busy = await make_worker("sub_admin")
+    idle = await make_worker("sub_admin")
+    busy_shift = await make_shift(busy, status="draft")
+    await make_shift(idle, status="draft")
+
+    worker = await make_worker("worker")
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{busy_shift.id}/attendance/{worker.id}",
+        headers=auth_cookie(busy),
+        json={"is_present": True, "hours": 9, "minutes": 0, "absence_reason": None},
+    )
+    assert marked.status_code == 200, marked.text
+
+    response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
+    assert response.status_code == 200, response.text
+    rows = {row["foreman_id"]: row for row in response.json()["data"]}
+
+    assert rows[busy.id]["last_activity"] != "-", "the edit is invisible on the status board"
+    assert rows[idle.id]["last_activity"] == "-", "an untouched draft claims activity"
+
+
+async def test_draft_marks_reach_the_board_flagged_preliminary(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """
+    The board used to show closed shifts only, so the director saw nothing all
+    day and everything at 17:00. Draft marks now appear, badged «Попередньо».
+    """
+    director = await make_worker("director")
+    drafting = await make_worker("sub_admin")
+    finished = await make_worker("sub_admin")
+    worker = await make_worker("worker", full_name="Робітник Попередній")
+
+    draft_shift = await make_shift(drafting, status="draft")
+    closed_shift = await make_shift(finished, status="closed")
+    db.add_all(
+        [
+            Attendance(
+                shift_id=draft_shift.id,
+                worker_id=worker.id,
+                is_present=True,
+                hours=9,
+                minutes=0,
+            ),
+            Attendance(
+                shift_id=closed_shift.id,
+                worker_id=worker.id,
+                is_present=True,
+                hours=9,
+                minutes=0,
+            ),
+        ]
+    )
+    await db.flush()
+
+    board = await _board(client, auth_cookie(director))
+    row = next(r for r in board if r["worker_id"] == worker.id)
+    flags = {m["foreman"]: m["is_preliminary"] for m in row["marks"]}
+
+    assert flags[drafting.full_name] is True, "a draft mark is not flagged preliminary"
+    assert flags[finished.full_name] is False, "a submitted mark is wrongly preliminary"
+
+
+async def test_a_day_of_only_drafts_is_not_an_empty_board(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    director = await make_worker("director")
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman, status="draft")
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
+    await db.flush()
+
+    response = await client.get(
+        "/api/v1/director/shifts/live-attendance",
+        headers=auth_cookie(director),
+        params={"date": today_kyiv().isoformat()},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["is_empty"] is False, "a drafts-only day still renders as an empty board"
+    assert any(r["worker_id"] == worker.id for r in body["data"])

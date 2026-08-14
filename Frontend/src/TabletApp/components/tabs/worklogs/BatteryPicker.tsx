@@ -26,8 +26,8 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
 
     return (
         <div className="flex flex-col gap-3 pt-2">
-            <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">
-                2. Батарея
+            <span className="overline border-b border-surface-hover pb-2">
+                2 · Батарея
             </span>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                 {BAT_TAGS.map((tag) => (
@@ -47,7 +47,7 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
                         key={b.id}
                         variant={selectedId === b.id ? 'primary' : 'secondary'}
                         onClick={() => onSelect(b.id)}
-                        className="h-auto py-3 text-[13px] leading-tight"
+                        className="h-auto py-3 text-sm leading-tight"
                     >
                         {b.name}
                     </Button>

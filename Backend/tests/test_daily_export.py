@@ -11,8 +11,9 @@ are there and the totals add up".
 """
 
 import pytest
+from sqlalchemy import delete, select
 
-from database.models import Attendance, WorkLog
+from database.models import Attendance, Worker, WorkLog
 from services.admin_service import get_daily_shift_data
 
 pytestmark = pytest.mark.db
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.db
 async def closed_shift_with_output(db, make_worker, make_shift):
     """A closed shift: one worker, two batches of output and one defect."""
     foreman = await make_worker(role="sub_admin", full_name="Бригадир Тестовий")
-    worker = await make_worker(role="worker", full_name="Пайщик Тестовий")
+    worker = await make_worker(role="worker", full_name="Паяльщик Тестовий")
     shift = await make_shift(foreman, status="closed")
 
     db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
@@ -33,7 +34,7 @@ async def closed_shift_with_output(db, make_worker, make_shift):
                 shift_id=shift.id,
                 worker_id=worker.id,
                 battery_name="PRO-6S3P",
-                task_type="Пайка",
+                task_type="Паяння",
                 amount=7,
                 time_period="MORNING",
                 is_defect=False,
@@ -42,7 +43,7 @@ async def closed_shift_with_output(db, make_worker, make_shift):
                 shift_id=shift.id,
                 worker_id=worker.id,
                 battery_name="PRO-6S3P",
-                task_type="Пайка",
+                task_type="Паяння",
                 amount=3,
                 time_period="EVENING",
                 is_defect=False,
@@ -91,7 +92,7 @@ async def test_identical_rows_are_summed_not_duplicated(db, closed_shift_with_ou
     shift, _ = closed_shift_with_output
 
     _attendance, logs = await get_daily_shift_data(db, shift.date)
-    solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Пайка"]
+    solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Паяння"]
 
     assert len(solder) == 1, "однакові записи мали злитися в один рядок"
     assert solder[0]["Кількість (шт)"] == 10, "7 + 3 має дати 10"
@@ -124,7 +125,7 @@ async def test_output_of_a_deleted_worker_still_reaches_the_report(db, make_work
             shift_id=shift.id,
             worker_id=None,
             battery_name="PRO-ГОСТ",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=6,
             time_period="MORNING",
             is_defect=False,
@@ -137,6 +138,36 @@ async def test_output_of_a_deleted_worker_still_reaches_the_report(db, make_work
     assert any(r["Працівник"] == "Видалений працівник" for r in logs), (
         "виробіток звільненого працівника зник зі звіту"
     )
+
+
+async def test_attendance_of_a_deleted_worker_survives_and_reaches_the_report(
+    db, make_worker, make_shift
+):
+    """
+    Deleting a worker must not destroy the record that they showed up (D-3).
+    Under the old ON DELETE CASCADE the attendance row died with the worker,
+    and the day's timesheet quietly lost paid hours.
+    """
+    foreman = await make_worker(role="sub_admin")
+    worker = await make_worker(role="worker", full_name="Звільнений Тестовий")
+    shift = await make_shift(foreman, status="closed")
+
+    att = Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=8, minutes=30)
+    db.add(att)
+    await db.flush()
+
+    # A Core DELETE so the database-level ON DELETE fires -- the point of the
+    # test is the foreign key itself, not any Python-side cleanup.
+    await db.execute(delete(Worker).where(Worker.id == worker.id))
+
+    kept = await db.execute(select(Attendance.worker_id).where(Attendance.id == att.id))
+    assert kept.scalar_one() is None, "рядок явки мав лишитися з worker_id = NULL"
+
+    attendance, _logs = await get_daily_shift_data(db, shift.date)
+    row = next((r for r in attendance if r["Працівник"] == "Видалений працівник"), None)
+    assert row is not None, "явка звільненого працівника зникла зі звіту"
+    assert row["Явка"] == "Так"
+    assert "8 год" in row["Відпрацьовані години"]
 
 
 async def test_draft_shifts_are_not_exported(db, make_worker, make_shift):

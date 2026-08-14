@@ -1,0 +1,64 @@
+import { Printer } from 'lucide-react';
+
+import { Card, CardHeader } from '@/components/ui';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
+import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
+
+interface PrintMatrixPanelProps {
+    analytics: DashboardData['analytics'];
+}
+
+/** Who printed labels today and for whom. */
+export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
+    return (
+        <Card padding="md" className="flex max-h-[450px] min-w-0 flex-col">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <Printer size={16} aria-hidden="true" />
+                        Матриця друку
+                    </span>
+                }
+            />
+            <div className="flex flex-col gap-4 overflow-y-auto pr-2 scrollbar-hide">
+                {analytics?.print_matrix && analytics.print_matrix.length > 0 ? (
+                    analytics.print_matrix.map((item) => (
+                        <div
+                            key={item.author}
+                            className="bg-surface-raised/40 p-5 rounded-lg border border-line-strong"
+                        >
+                            <div className="flex justify-between items-center mb-4 pb-4 border-b border-line-strong/50">
+                                <span className="font-semibold text-info text-base">
+                                    {shortenName(item.author)}
+                                </span>
+                                <span className="text-accent-text font-semibold text-xl">
+                                    {item.total_by_author}{' '}
+                                    <span className="text-sm text-ink-muted">шт.</span>
+                                </span>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                {item.printed_for.map((t) => (
+                                    <div
+                                        key={t.target}
+                                        className="flex justify-between text-sm font-semibold text-ink-muted pl-3 border-l-2 border-line-strong"
+                                    >
+                                        <span className="truncate pr-3">
+                                            ↳ для {shortenName(t.target)}
+                                        </span>
+                                        <span className="text-ink font-semibold shrink-0">
+                                            {t.amount}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    ))
+                ) : (
+                    <div className="text-center text-ink-subtle py-8 font-semibold">
+                        Друків сьогодні не було
+                    </div>
+                )}
+            </div>
+        </Card>
+    );
+}

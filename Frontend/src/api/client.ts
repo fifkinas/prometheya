@@ -1,6 +1,6 @@
 import { log } from '@/lib/log';
 
-// 🔥 STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
+// STAGE 6: take the base URL from the environment (http://localhost:8000 locally, the server IP in production)
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 // `headers` is narrowed to a plain record: HeadersInit also admits arrays,
@@ -10,7 +10,7 @@ export type FetchOptions = Omit<RequestInit, 'headers'> & {
     params?: Record<string, string | number | boolean>;
 };
 
-// 🔥 STAGE 5: get rid of `any`. Use `unknown`
+// STAGE 5: get rid of `any`. Use `unknown`
 export class ApiError extends Error {
     status: number;
     data: unknown;
@@ -42,7 +42,7 @@ export class ApiError extends Error {
 async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
     const { params, headers, ...customOptions } = options;
 
-    // 🔥 FIX (stage 6): join the base URL and the endpoint correctly.
+    // FIX (stage 6): join the base URL and the endpoint correctly.
     // Prevents double slashes (e.g. http://...//api/...)
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     let url = `${API_BASE_URL}${cleanEndpoint}`;
@@ -149,7 +149,7 @@ async function downloadFile(
     }
 }
 
-// 🔥 STAGE 5: type `body` as `unknown` so bugs are not waved through
+// STAGE 5: type `body` as `unknown` so bugs are not waved through
 export const api = {
     get: <T>(url: string, options?: FetchOptions) =>
         fetchClient<T>(url, { ...options, method: 'GET' }),

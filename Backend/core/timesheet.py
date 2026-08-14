@@ -27,9 +27,32 @@ The subtlety worth naming: when the latest record says present but an earlier on
 said absent, the minimum is taken over the *present* records only. Otherwise the
 absent record's zero hours would win and a worker who was there all day would be
 paid nothing -- with the timesheet still showing them present.
+
+* **A deliberate mark outranks an auto one.** A foreman cannot mark himself: his
+  own roster excludes him, and submitting his shift writes an *auto* presence
+  record (`is_auto`) for him instead. That row is a side effect of pressing
+  "submit", not a person's judgement about him -- so whenever anyone has marked
+  him by hand, the auto record is discarded before the rules above run,
+  whichever order the shifts were submitted in. Alone, it stands: a foreman who
+  submitted and about whom nobody said otherwise was there.
 """
 
 from typing import Any
+
+
+def manual_records(records: list[dict]) -> list[dict]:
+    """
+    The records a person actually entered, or all of them if nobody did.
+
+    Auto rows (`is_auto` truthy) are written by the act of a foreman submitting
+    his own shift. One deliberate mark from anyone -- an absence above all --
+    must beat the auto default regardless of submit order, so the pool the
+    consolidation rules run over drops auto rows whenever a manual one exists.
+    Kept here, next to the rules it feeds: a caller filtering auto rows itself
+    is the same divergence risk as a caller copying the merge.
+    """
+    manual = [r for r in records if not r.get("is_auto")]
+    return manual or records
 
 
 def consolidate_attendance(records: list[dict]) -> dict | None:
@@ -48,7 +71,7 @@ def consolidate_attendance(records: list[dict]) -> dict | None:
     if not records:
         return None
 
-    ordered = sorted(records, key=lambda r: r["submitted_at"], reverse=True)
+    ordered = sorted(manual_records(records), key=lambda r: r["submitted_at"], reverse=True)
     latest = ordered[0]
 
     if not latest["is_present"]:
@@ -83,8 +106,10 @@ def records_disagree(records: list[dict]) -> bool:
     "перевірте розбіжності" warning on the export, which is the only signal a
     person gets that the consolidation above had to make a choice.
     """
+    # Same pool as consolidate_attendance: an auto row next to a manual one is
+    # not two people disagreeing, it is the submit button next to a person.
     seen: set[Any] = set()
-    for r in records:
+    for r in manual_records(records):
         if r["is_present"]:
             seen.add((True, r["hours"] or 0, r["minutes"] or 0, None))
         else:

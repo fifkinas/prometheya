@@ -1,12 +1,14 @@
-import { Button, Input, Select } from '@/components/ui';
+import { Printer, Wallet } from 'lucide-react';
+
+import { Button, Card, Input, Select } from '@/components/ui';
 import type { StaffMember } from '@/api/admin.api';
 import { ASSIGNABLE_SPECIALIZATIONS } from '@/lib/roles';
 
 /** Editable numeric pay rates, in the order they appear on the card. */
 const RATE_FIELDS = [
     { field: 'hourly_rate', label: 'Погодинна (1 год)' },
-    { field: 'rate_solder', label: 'Пайка (1 шт)' },
-    { field: 'rate_weld', label: 'Сварка (1 шт)' },
+    { field: 'rate_solder', label: 'Паяння (1 шт)' },
+    { field: 'rate_weld', label: 'Зварювання (1 шт)' },
     { field: 'rate_assemble', label: 'Збірка (1 шт)' },
 ] as const;
 
@@ -36,12 +38,12 @@ export default function StaffCard({
     onPrint,
 }: StaffCardProps) {
     return (
-        <div className="bg-surface p-6 rounded-[24px] border border-line-strong flex flex-col gap-5 shadow-lg w-full">
+        <Card padding="md" className="flex w-full flex-col gap-5">
             <div className="flex flex-col gap-1.5">
-                <h2 className="text-ink font-black text-xl uppercase tracking-wide leading-tight">
+                <h2 className="text-ink font-semibold text-xl leading-tight">
                     {w.full_name}
                 </h2>
-                <div className="text-ink-muted text-sm font-bold flex items-center gap-2">
+                <div className="text-ink-muted text-sm font-semibold flex items-center gap-2">
                     <span>ID: {w.unique_code}</span>
                     <span className="text-ink-subtle">|</span>
                     <span>
@@ -63,15 +65,17 @@ export default function StaffCard({
                 />
 
                 <Button size="md" className="shrink-0" onClick={() => onPrint(w.unique_code)}>
-                    🖨️ Друк
+                    <Printer size={16} aria-hidden="true" />
+                    Друк
                 </Button>
             </div>
 
             {/* Financial Block (Super Admin Only) */}
             {isSuperAdmin && (
-                <div className="bg-canvas rounded-2xl p-5 border border-line mt-2">
-                    <div className="text-success text-xs font-black uppercase tracking-widest mb-4">
-                        💳 Персональні ставки (грн)
+                <div className="bg-canvas rounded-lg p-5 border border-line mt-2">
+                    <div className="mb-4 flex items-center gap-2">
+                        <Wallet size={16} aria-hidden="true" className="text-success" />
+                        <span className="overline text-success">Персональні ставки (грн)</span>
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         {RATE_FIELDS.map((item) => (
@@ -90,6 +94,6 @@ export default function StaffCard({
                     </div>
                 </div>
             )}
-        </div>
+        </Card>
     );
 }

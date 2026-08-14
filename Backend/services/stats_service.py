@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.security import ROLE_PERMISSIONS, Permission
+from core.security import Permission, permissions_for
 from core.timeutils import days_ago_start, to_kyiv, today_kyiv
 from database.models import PrintLog, Worker
 
@@ -11,7 +11,7 @@ async def get_worker_stats_data(
     target_worker_code: str, db: AsyncSession, current_user: Worker
 ) -> dict:
     if current_user.unique_code != target_worker_code:
-        user_permissions = ROLE_PERMISSIONS.get(current_user.system_role, [])
+        user_permissions = permissions_for(current_user)
         if Permission.VIEW_ALL_LOGS not in user_permissions:
             raise HTTPException(status_code=403, detail="Відмова в доступі.")
 

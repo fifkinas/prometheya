@@ -1,4 +1,5 @@
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
+import { AlertTriangle, ClipboardCheck } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
@@ -16,7 +17,6 @@ export default function MobileAuth() {
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } =
         useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
-    // 🔥 Call updated
     const printLogic = useMobilePrint(() => {
         void fetchStats();
     });
@@ -31,7 +31,7 @@ export default function MobileAuth() {
         return (
             <div className="flex min-h-screen w-full flex-col items-center justify-center gap-6 bg-canvas p-6">
                 <EmptyState
-                    icon="⚠️"
+                    icon={<AlertTriangle size={40} aria-hidden="true" />}
                     title="Не вдалося увійти"
                     description={message || 'QR-код застарів або зв’язок із сервером обірвано.'}
                 />
@@ -44,7 +44,7 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
-        if (role === 'super_admin') return <Navigate to="/director" replace />;
+        if (role === 'super_admin') return <Navigate to="/control-panel" replace />;
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
 
         return (
@@ -71,7 +71,8 @@ export default function MobileAuth() {
                             variant="secondary"
                             onClick={() => navigate('/foreman-dashboard')}
                         >
-                            📋 Відкрити панель бригадира
+                            <ClipboardCheck size={16} aria-hidden="true" />
+                            Відкрити панель бригадира
                         </Button>
                         <AdminDashboard
                             workerName={workerName}

@@ -16,14 +16,13 @@ BACKUP_NAME_PREFIX = "prometheya_db_backup_"
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
 
-# 🔥 SECURITY: look for the tokens in the secrets folder (Docker) or in the root (local)
+# The token lives ONLY in the mounted secrets folder. The old fallback to
+# Backend/token.json is gone: that path sat inside the Docker build context,
+# so a .dockerignore slip would bake a never-expiring Drive refresh token
+# into an image layer — which is exactly how it once shipped.
 _ROOT_DIR = Path(__file__).resolve().parent.parent
 SECRETS_DIR = _ROOT_DIR / "secrets"
-
-if (SECRETS_DIR / "token.json").exists():
-    TOKEN_FILE = SECRETS_DIR / "token.json"
-else:
-    TOKEN_FILE = _ROOT_DIR / "token.json"
+TOKEN_FILE = SECRETS_DIR / "token.json"
 
 
 def upload_excel_to_drive(

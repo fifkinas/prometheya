@@ -47,8 +47,8 @@ export default function WorkLogHistoryModal({
             title={aggLog.worker_name}
             description={`${aggLog.battery_name} (${aggLog.task_type})`}
         >
-            <div className="scrollbar-hide mb-5 max-h-[200px] overflow-y-auto rounded-xl border border-surface-hover bg-canvas p-3">
-                <div className="mb-2 text-xs font-bold uppercase tracking-widest text-ink-muted">
+            <div className="scrollbar-hide mb-5 max-h-[200px] overflow-y-auto rounded-md border border-surface-hover bg-canvas p-3">
+                <div className="overline mb-2">
                     Історія записів:
                 </div>
                 {aggLog.history.map((log) => (
@@ -58,14 +58,14 @@ export default function WorkLogHistoryModal({
                     >
                         <div className="flex items-center gap-2">
                             <span
-                                className={`text-lg font-black ${log.is_defect ? 'text-danger' : 'text-success'}`}
+                                className={`text-lg font-semibold ${log.is_defect ? 'text-danger' : 'text-success'}`}
                             >
                                 {log.is_defect ? '-' : '+'}
                                 {log.amount} шт.
                             </span>
                             {log.is_defect && (
                                 <Badge tone="danger" size="sm">
-                                    БРАК
+                                    Брак
                                 </Badge>
                             )}
                         </div>
@@ -81,8 +81,8 @@ export default function WorkLogHistoryModal({
                 ))}
             </div>
 
-            <div className="rounded-xl border border-danger/30 bg-danger/15 p-4">
-                <div className="mb-3 text-xs font-bold uppercase tracking-widest text-danger">
+            <div className="rounded-md border border-danger/30 bg-danger/15 p-4">
+                <div className="overline mb-3">
                     Зафіксувати брак
                 </div>
                 <div className="flex items-start gap-3">
@@ -93,7 +93,7 @@ export default function WorkLogHistoryModal({
                         placeholder="Кількість..."
                         value={defectAmount}
                         onChange={(e) => setDefectAmount(e.target.value)}
-                        className="text-center text-lg font-black"
+                        className="text-center text-lg font-semibold"
                     />
                     <Button
                         variant="danger"

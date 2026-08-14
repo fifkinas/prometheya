@@ -25,10 +25,12 @@ export const Card: React.FC<CardProps> = ({
 }) => (
     <div
         className={[
-            'rounded-3xl border border-line',
+            'rounded-lg border border-line',
             surface === 'raised' ? 'bg-surface-raised' : 'bg-surface',
             paddings[padding],
-            interactive ? 'transition-colors hover:border-line-strong hover:bg-surface-hover' : '',
+            interactive
+                ? 'transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:border-line-strong hover:-translate-y-px hover:shadow-2'
+                : '',
             className,
         ]
             .filter(Boolean)
@@ -46,7 +48,7 @@ export const CardHeader: React.FC<{
 }> = ({ title, subtitle, action }) => (
     <div className="mb-4 flex items-start justify-between gap-4">
         <div className="min-w-0">
-            <h3 className="truncate text-base font-black tracking-tight text-ink">{title}</h3>
+            <h3 className="truncate text-base font-semibold tracking-tight text-ink">{title}</h3>
             {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
         </div>
         {action}

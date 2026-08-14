@@ -86,6 +86,15 @@ jobs:
         working-directory: ./Frontend
         run: npm run build
 
+      # Advisory for now (continue-on-error): known CVEs in production
+      # dependencies are printed into every run so they are SEEN, without a
+      # third-party disclosure timing the factory's deploys. Tighten to a hard
+      # failure once the current findings are triaged.
+      - name: 🔎 npm audit (advisory)
+        working-directory: ./Frontend
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
   # The backend tests run against a real Postgres rather than stubs: half of
   # them are about schema behaviour (ondelete, the absence of the twin
   # `attendance` table, the outer joins in the report).
@@ -150,6 +159,15 @@ jobs:
       - name: 🧪 pytest
         working-directory: ./Backend
         run: python -m pytest -q
+
+      # Advisory, same contract as npm audit in the quality gate: every run
+      # names the CVEs sitting in the backend's dependency pins.
+      - name: 🔎 pip-audit (advisory)
+        working-directory: ./Backend
+        continue-on-error: true
+        run: |
+          pip install -q pip-audit
+          pip-audit -r requirements.txt
 
       # `alembic upgrade head` on an empty database proves nothing: an empty
       # database satisfies every constraint ever written. prestart.sh runs the
@@ -245,9 +263,20 @@ jobs:
           echo "CORS_ORIGINS=${{ vars.CORS_ORIGINS || secrets.CORS_ORIGINS }}" >> ./Backend/.env
           echo "COOKIE_SECURE=${{ vars.COOKIE_SECURE || secrets.COOKIE_SECURE || 'false' }}" >> ./Backend/.env
 
+          # Worker sessions (QR login, no password) are honoured only from
+          # these subnets; management works from anywhere behind 2FA. If the
+          # variable is unset, an empty value goes into .env and the code
+          # falls back to its default (loopback + 192.168.0.0/24) — loudly.
+          echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
+
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env
+
+          # Marks this .env as the factory's: with it set, an empty
+          # CORS_ORIGINS fails closed instead of falling back to the
+          # localhost development list (audit F-8).
+          echo "APP_ENV=production" >> ./Backend/.env
 
           echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
           echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env

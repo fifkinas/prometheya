@@ -22,15 +22,11 @@ export default function AdvancedFiltersModal({
             onClose={onClose}
             title="Розширені фільтри"
             size="md"
+            placement="bottom"
             className="max-w-[460px]"
             footer={
-                <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={onClose}
-                    className="w-full border-transparent bg-surface-raised text-ink hover:bg-line-strong"
-                >
-                    ГОТОВО
+                <Button variant="secondary" size="lg" onClick={onClose}>
+                    Готово
                 </Button>
             }
         >
@@ -47,9 +43,9 @@ export default function AdvancedFiltersModal({
                             // and never says whether the filter is on.
                             aria-pressed={isActive}
                             onClick={() => toggleFilter(spec)}
-                            className={`rounded-xl border px-4 py-2.5 text-[13px] font-bold tracking-wide transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isActive ? 'border-accent/40 bg-accent/10 text-accent-text' : 'border-transparent bg-surface-raised text-ink-muted hover:bg-line-strong hover:text-ink'}`}
+                            className={`rounded-md border px-4 py-2.5 text-sm font-semibold transition-colors duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isActive ? 'border-accent/40 bg-accent/10 text-accent-text' : 'border-transparent bg-surface-raised text-ink-muted hover:bg-line-strong hover:text-ink'}`}
                         >
-                            {translatedSpec} {isActive && <span aria-hidden="true">✓</span>}
+                            {translatedSpec}
                         </button>
                     );
                 })}

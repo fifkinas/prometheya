@@ -19,6 +19,7 @@ export default function RegisterWorkerPanel() {
 
     const [fullName, setFullName] = useState('');
     const [specialization, setSpecialization] = useState('');
+    const [uniqueCode, setUniqueCode] = useState('');
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
     const [showContacts, setShowContacts] = useState(false);
@@ -27,6 +28,7 @@ export default function RegisterWorkerPanel() {
     // A single shared string put "Оберіть посаду" under the name field.
     const [nameError, setNameError] = useState<string | null>(null);
     const [specError, setSpecError] = useState<string | null>(null);
+    const [codeError, setCodeError] = useState<string | null>(null);
 
     // Everyone added in this sitting. A foreman onboarding a new crew needs to
     // write these numbers down, and a toast disappears too fast for that.
@@ -43,11 +45,13 @@ export default function RegisterWorkerPanel() {
         onSuccess: (worker) => {
             setJustAdded((prev) => [worker, ...prev]);
             setFullName('');
+            setUniqueCode('');
             setPhone('');
             setEmail('');
             setShowContacts(false);
             setNameError(null);
             setSpecError(null);
+            setCodeError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
             // A new hire shows up in three places: the foreman's crew list
             // (so the attendance tab picks them up without a reload), the
@@ -58,8 +62,13 @@ export default function RegisterWorkerPanel() {
         },
         onError: (err: Error) => {
             // The server carries the useful half of the message — which
-            // existing person the name clashes with, and their number.
-            setNameError(err.message);
+            // existing person the name clashes with, and their number. A
+            // number conflict lands under the number field, not the name.
+            if (err.message.includes('Табельний номер')) {
+                setCodeError(err.message);
+            } else {
+                setNameError(err.message);
+            }
             toast.error(err.message, 6000);
         },
     });
@@ -68,21 +77,26 @@ export default function RegisterWorkerPanel() {
         e.preventDefault();
         const name = fullName.trim();
 
+        const code = uniqueCode.trim();
+
         const nameProblem =
             name.split(/\s+/).filter(Boolean).length < 2 ? 'Вкажіть прізвище та ім’я' : null;
         const specProblem = specialization ? null : 'Оберіть посаду';
+        const codeProblem =
+            code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
 
         setNameError(nameProblem);
         setSpecError(specProblem);
-        if (nameProblem || specProblem) return;
+        setCodeError(codeProblem);
+        if (nameProblem || specProblem || codeProblem) return;
 
-        createMut.mutate({ full_name: name, specialization, phone, email });
+        createMut.mutate({ full_name: name, specialization, phone, email, unique_code: code });
     };
 
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">Новий працівник</h2>
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">Новий працівник</h2>
                 <p className="mb-5 text-sm text-ink-muted">
                     Табельний номер система призначить сама. QR-код не потрібен.
                 </p>
@@ -114,6 +128,20 @@ export default function RegisterWorkerPanel() {
                         options={specs.map((s) => ({ value: s.value, label: s.label }))}
                         error={specError || undefined}
                         disabled={specsLoading}
+                    />
+
+                    <Input
+                        label="Табельний номер (необов’язково)"
+                        placeholder="авто"
+                        inputMode="numeric"
+                        value={uniqueCode}
+                        onChange={(e) => {
+                            setUniqueCode(e.target.value);
+                            setCodeError(null);
+                        }}
+                        error={codeError || undefined}
+                        hint="Порожнє поле — номер призначиться автоматично"
+                        autoComplete="off"
                     />
 
                     {showContacts ? (
@@ -159,14 +187,12 @@ export default function RegisterWorkerPanel() {
 
             {justAdded.length > 0 && (
                 <Card padding="md" surface="raised">
-                    <h3 className="mb-3 text-xs font-black uppercase tracking-wider text-ink-muted">
-                        Додані щойно
-                    </h3>
+                    <h3 className="mb-3 overline">Додані щойно</h3>
                     <ul className="flex flex-col gap-2">
                         {justAdded.map((w) => (
                             <li
                                 key={w.id}
-                                className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3"
+                                className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3"
                             >
                                 <span className="min-w-0 truncate text-sm font-semibold text-ink">
                                     {w.full_name}

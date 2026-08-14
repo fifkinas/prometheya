@@ -6,8 +6,12 @@ services:
     # Docker reads the user, password and database name from this file.
     env_file:
       - ./Backend/.env
+    # Loopback only: the compose network reaches the db by service name, and
+    # local dev tools (alembic, uvicorn --reload) use localhost. Publishing
+    # 0.0.0.0:5432 offered the whole plant LAN a direct line to payroll data,
+    # one password prompt away.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -17,8 +21,10 @@ services:
     image: redis:7-alpine
     container_name: prometheya_redis
     restart: unless-stopped
+    # Loopback only, same reasoning as the db: an unauthenticated Redis on
+    # the LAN hands out rate-limit state and 2FA session tokens to anyone.
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     networks:
       - prometeya-network
   # -----------------------------------------------------
@@ -92,13 +98,36 @@ services:
       context: ./Frontend # Path to the frontend folder (case-sensitive)
       dockerfile: Dockerfile
     container_name: prometheya_frontend
+    # nginx is the TLS edge for svarog.net.ua: the factory router forwards
+    # 80+443 here. 3000 stays for the LAN bookmarks the kiosks already have.
     ports:
-      - "3000:80" # 3000 on the host; nginx listens on 80 in the container
+      - "80:80"
+      - "443:443"
+      - "3000:80"
     depends_on:
       - backend # Start the backend first, then the frontend
     restart: unless-stopped
+    volumes:
+      # Read-only: the certificates are issued and renewed by certbot below.
+      # start-nginx.sh (the container CMD) enables the 443 server only when
+      # the certificate exists and reloads nginx every 6 h to pick up renewals.
+      - certbot-etc:/etc/letsencrypt:ro
+      - certbot-web:/var/www/certbot:ro
     networks:
       - prometeya-network
+
+  # Issues and renews the Let's Encrypt certificate for svarog.net.ua over the
+  # ACME webroot that nginx serves on port 80. First issuance is manual (see
+  # docs/https-runbook.md); after that this loop renews twice a day — a no-op
+  # until the certificate is within 30 days of expiry.
+  certbot:
+    image: certbot/certbot
+    container_name: prometheya_certbot
+    restart: unless-stopped
+    entrypoint: sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+    volumes:
+      - certbot-etc:/etc/letsencrypt
+      - certbot-web:/var/www/certbot
 
 networks:
   prometeya-network:
@@ -106,3 +135,5 @@ networks:
 
 volumes:
   pgdata:
+  certbot-etc:
+  certbot-web:

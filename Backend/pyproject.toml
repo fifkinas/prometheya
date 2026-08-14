@@ -28,6 +28,7 @@ select = [
     "T20",           # print ban
     "SIM",           # simplifications
     "PTH",           # pathlib
+    "S",             # bandit security rules (audit 2026-08, hardening pass)
     "RUF",
 ]
 ignore = [
@@ -53,10 +54,22 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+# Tests assert (S101) by definition, their fixtures carry throwaway passwords
+# and tokens (S105/S106) that unlock nothing outside the test transaction, and
+# the backup tests exercise the job's real /tmp paths (S108).
+"tests/*" = ["S101", "S105", "S106", "S108"]
 # Migrations report how many rows each repair touched straight into the deploy
 # log (see d3f1a70c9e42's docstring) — print() there is the feature, and the
-# operator watching prestart.sh has no logger.
-"alembic/versions/*" = ["T201"]
+# operator watching prestart.sh has no logger. Repair SQL interpolates only
+# constant table/column names written in the migration itself (S608) — an
+# operator-run script with no user-reachable input.
+"alembic/versions/*" = ["T201", "S608"]
+# The nightly dump is written to /tmp INSIDE the backend container (S108) —
+# private to the container, wiped with it, and never a shared host /tmp.
+"services/backup_job.py" = ["S108"]
+# amixer/mpg123 are resolved via PATH inside the fixed backend image (S607);
+# pinning /usr/bin paths would break the moment the base image moves them.
+"services/broadcast_service.py" = ["S607"]
 # Alembic's generated env.py imports models for autogenerate side effects.
 "alembic/env.py" = ["E402", "F401"]
 # The restore CLI (`python -m core.backup_crypto`) talks to the operator on

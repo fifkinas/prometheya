@@ -9,17 +9,17 @@ from pydantic import BaseModel, Field
 from database.models import TaskType
 
 ROLE_TRANSLATIONS = {
-    "solderer": "Пайщик",
-    "welder": "Сварщик",
+    "solderer": "Паяльщик",
+    "welder": "Зварник",
     "handyman": "Різноробочий",
-    "packer": "Упаковщик",
+    "packer": "Пакувальник",
     "preparator": "Препаратор",
     "feeder": "Фідер",
     "assembler": "Оператор позиції комплектування",
     "trainee": "Стажер",
     "student": "Студент",
-    "senior_solderer": "Старший пайщик",
-    "senior_welder": "Старший сварщик",
+    "senior_solderer": "Старший паяльщик",
+    "senior_welder": "Старший зварник",
     "group_leader": "Груп лідер",
     "industrial_engineer": "Індастріал інженер",
     "product_engineer": "Продукт інженер",

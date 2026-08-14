@@ -1,4 +1,4 @@
-import { Modal } from '@/components/ui';
+import { Button, Modal } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
 
 const ABSENCE_REASONS = [
@@ -30,9 +30,9 @@ export default function AbsenceModal({ isOpen, worker, onClose, onSelect }: Abse
             size="sm"
             className="max-w-[400px]"
         >
-            <div className="mb-2 overflow-hidden rounded-[14px] bg-surface/85 backdrop-blur-2xl">
+            <div className="mb-2 overflow-hidden rounded-lg border border-line bg-surface/95 backdrop-blur-xl">
                 <div className="border-b border-line px-4 py-3 text-center">
-                    <h2 className="text-[13px] font-semibold tracking-tight text-ink-muted">
+                    <h2 className="text-sm font-semibold tracking-tight text-ink-muted">
                         {worker.full_name}
                     </h2>
                     <p className="mt-0.5 text-xs text-ink-muted">Оберіть причину відсутності</p>
@@ -44,7 +44,7 @@ export default function AbsenceModal({ isOpen, worker, onClose, onSelect }: Abse
                             key={r.id}
                             type="button"
                             onClick={() => onSelect(r.id)}
-                            className={`w-full border-b border-line bg-transparent py-4 text-[20px] font-normal transition-colors last:border-0 hover:bg-line focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent active:bg-surface-hover ${r.textClass}`}
+                            className={`h-14 w-full border-b border-line bg-transparent text-base font-semibold transition-colors last:border-0 hover:bg-line focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent active:bg-surface-hover ${r.textClass}`}
                         >
                             {r.label}
                         </button>
@@ -52,13 +52,9 @@ export default function AbsenceModal({ isOpen, worker, onClose, onSelect }: Abse
                 </div>
             </div>
 
-            <button
-                type="button"
-                onClick={onClose}
-                className="w-full rounded-[14px] bg-surface/90 py-4 text-[20px] font-semibold text-info backdrop-blur-2xl transition-colors focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-accent active:bg-surface-raised"
-            >
+            <Button variant="secondary" size="lg" onClick={onClose}>
                 Скасувати
-            </button>
+            </Button>
         </Modal>
     );
 }

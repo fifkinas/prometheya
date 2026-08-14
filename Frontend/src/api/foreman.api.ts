@@ -72,6 +72,7 @@ export const SessionCheckSchema = z.object({
     // Present only on success; the error answer carries `detail` instead.
     worker_id: z.string().optional(),
     role: z.string().optional(),
+    permissions: z.array(z.string()).optional(),
     detail: z.string().optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
@@ -140,6 +141,10 @@ export const foremanApi = {
             `/api/v1/foreman/shift/${shiftId}/close`,
         ),
 
+    /** «Відкликати звіти»: closed → draft, so the day can be corrected and resubmitted. */
+    reopenShift: (shiftId: number) =>
+        api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/reopen`),
+
     updateAttendance: (
         shiftId: number,
         workerId: number,
@@ -194,11 +199,11 @@ export const foremanApi = {
         return validate(SessionCheckSchema, data, 'foreman/check-session');
     },
 
-    // 🔥 ADDED: shift sync/close (IDOR fixed)
+    // ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>
         api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
-    // 🔥 ADDED: worker deletion (IDOR fixed)
+    // ADDED: worker deletion (IDOR fixed)
     deleteWorker: (workerId: number) =>
         api.delete<{ status: string; detail?: string }>(`/api/v1/admin/worker/${workerId}`),
 
@@ -224,6 +229,14 @@ export const foremanApi = {
     confirmAuth: (confirmToken: string) =>
         api.post<{ status: string; detail?: string }>(
             `/api/v1/foreman/confirm-auth/${encodeURIComponent(confirmToken)}`,
+        ),
+
+    // Burns the confirm token server-side. Before F-9 «Ні, заблокувати» only
+    // painted a local error and the refused link could still approve the
+    // login for the rest of its TTL.
+    denyAuth: (confirmToken: string) =>
+        api.post<{ status: string; detail?: string }>(
+            `/api/v1/foreman/deny-auth/${encodeURIComponent(confirmToken)}`,
         ),
 
     // --- Shift report shared with other foremen ---------------------------

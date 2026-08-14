@@ -48,8 +48,8 @@ from database.config import Base
 
 
 class TaskType(str, enum.Enum):
-    SOLDERING = "Пайка"
-    WELDING = "Сварка"
+    SOLDERING = "Паяння"
+    WELDING = "Зварювання"
     ASSEMBLY = "Збірка"
 
 
@@ -89,6 +89,24 @@ class Worker(Base):
     # silently vanished from lists (the director's panel came up empty).
     is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
 
+    # Stealth level 1: hidden ONLY from the director's «Статуси бригадирів»
+    # board. is_hidden above is level 2 -- hidden everywhere (rosters, TV,
+    # broadcasts) and therefore unmarkable. Two flags rather than an enum so
+    # every existing `.isnot(True)` read keeps working untouched.
+    is_hidden_from_status = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    # Per-person Control Panel access override («елітний бригадир»).
+    # Role-based access lives in ROLE_PERMISSIONS; this is the exception
+    # switch a director flips in the worker dossier. Same NOT NULL +
+    # server_default pattern as is_hidden — a nullable boolean here would
+    # resurrect the NULL-rows bug documented above.
+    is_elite = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Session revocation counter: the JWT carries {"ver": token_version} and
+    # get_current_user rejects a mismatch. Bumped on role change, so demoting
+    # a director kills their live cookie instead of waiting out the 12 h TTL.
+    # Legacy tokens without "ver" read as 0 — valid until the first bump.
+    token_version = Column(Integer, default=0, server_default="0", nullable=False)
+
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
         # (get_allowed_workers, the director's panel, management broadcasts).
@@ -105,6 +123,35 @@ class Worker(Base):
             "'shift_supervisor', 'director', 'hr')",
             name="ck_workers_system_role",
         ),
+    )
+
+
+class Specialization(Base):
+    """The dictionary of assignable posts (owner decision D-5).
+
+    `code` is the exact string stored in workers.specialization. Seeded rows
+    carry the historic English codes (translated via ROLE_TRANSLATIONS at the
+    edge); director-created rows carry the Ukrainian name itself — every
+    report already displays an unknown code as-is, so no reader changes.
+
+    Retirement blocks NEW assignment only: workers holding a retired code
+    keep it, and every reader keeps displaying it.
+    """
+
+    __tablename__ = "specializations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, nullable=False)
+    is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+    # Whether the post is paid the high solder/weld rate in the salary report.
+    # Lives in the dictionary, not as a substring match on the label:
+    # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
+    is_high_rate = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    __table_args__ = (
+        # Named so the central IntegrityError handler can translate a race
+        # between two directors adding the same post (invariant 9).
+        UniqueConstraint("code", name="uq_specializations_code"),
     )
 
 
@@ -126,11 +173,20 @@ class Shift(Base):
     # evening export, so its timesheet still reaches payroll -- which means the
     # migration could neither delete such rows nor invent an owner for them, and
     # a constraint a migration cannot satisfy is a backend that will not start.
-    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="RESTRICT"))
+    #
+    # SET NULL, not RESTRICT (owner decision D-4): RESTRICT forced
+    # remove_worker to delete the shifts first, and the shift CASCADE took the
+    # whole crew's timesheet and output with it. An orphaned shift keeps every
+    # crew row and still reaches payroll.
+    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"))
     # A NULL status is skipped by `WHERE status = 'closed'`, so the shift is
     # never exported and never reported missing either.
     status = Column(String, default="draft", server_default="draft", nullable=False)
     submitted_at = Column(DateTime(timezone=True), nullable=True)
+    # Bumped by every attendance/output edit the tablet autosaves. The director
+    # panel reads it as «Бригадир в процесі: остання дія HH:MM» -- submitted_at
+    # alone could not tell an untouched draft from one being actively filled.
+    last_activity_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The evening export and the catch-up for missed ones: WHERE date = ? AND status = ?
@@ -160,7 +216,11 @@ class Attendance(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
+    # SET NULL, matching work_logs.worker_id (owner decision D-3): deleting a
+    # worker used to destroy their hours for any not-yet-exported shift while
+    # their piece-rate output survived. Readers outerjoin and show the row as
+    # «Видалений працівник».
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
     # The defaults say "present for a full day", which is what the panel assumes
     # when it opens a shift. The migration backfilled existing NULLs to 0/false
     # instead -- not the same question: that is what consolidate_attendance
@@ -173,6 +233,13 @@ class Attendance(Base):
     # 🔥 Reason for absence (sick leave, unpaid leave and so on)
     absence_reason = Column(String, nullable=True)
     edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
+    # Written by the act of a foreman submitting his own shift, not by a person
+    # deciding about him. A foreman is excluded from his own roster, so his
+    # presence exists only as this auto row -- and the payroll merge lets any
+    # deliberate mark from someone else outrank it (core/timesheet.py). Every
+    # manual write path resets this to false.
+    is_auto_self = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
 
     __table_args__ = (
         # A shift's timesheet is read in full for every report and every panel opening.

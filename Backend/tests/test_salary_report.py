@@ -48,3 +48,43 @@ async def test_half_kopiyka_rounds_up_like_an_accountant(db, make_worker):
     numbers = _sheet_numbers(buffer)
     assert "2.68" in numbers, f"expected the half-kopiyka to round UP, got {numbers}"
     assert "2.67" not in numbers
+
+
+async def test_the_rate_comes_from_the_dictionary_not_the_label(db, make_worker):
+    """
+    «Стажер зварник» contains «зварник», yet is paid the LOW rate.
+
+    The old rule was a substring match on the translated label, so any post
+    whose NAME merely mentioned the trade was paid the high rate — the exact
+    bug the trainee posts exposed. The rate now follows the dictionary's
+    is_high_rate flag, seeded high for solder/weld posts and low for trainees.
+    """
+    foreman = await make_worker("sub_admin")
+    trainee = await make_worker("worker", specialization="Стажер зварник", full_name="Стажер Тест")
+    senior = await make_worker("worker", specialization="senior_welder", full_name="Старший Тест")
+
+    target_date = today_kyiv() - timedelta(days=1)
+    shift = Shift(foreman_id=foreman.id, date=target_date, status="closed", submitted_at=now_kyiv())
+    db.add(shift)
+    await db.flush()
+    db.add_all(
+        [
+            Attendance(
+                shift_id=shift.id, worker_id=trainee.id, is_present=True, hours=1, minutes=0
+            ),
+            Attendance(shift_id=shift.id, worker_id=senior.id, is_present=True, hours=2, minutes=0),
+        ]
+    )
+    await db.flush()
+
+    buffer = await generate_salary_report(
+        db, target_date, target_date, rate_high=Decimal("200"), rate_low=Decimal("100")
+    )
+
+    numbers = _sheet_numbers(buffer)
+    # The trainee's 1 h at the LOW rate: pay 100. Were the trainee wrongly
+    # priced high, the sheet would carry 200 twice and no 100 at all.
+    assert "100" in numbers, f"стажер має отримати звичайну ставку, аркуш: {numbers}"
+    # The senior welder's 2 h at the HIGH rate: pay 400 proves the dictionary
+    # still prices real welders high after the substring rule was removed.
+    assert "400" in numbers, f"старший зварник має отримати високу ставку, аркуш: {numbers}"

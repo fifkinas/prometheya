@@ -105,6 +105,123 @@ async def test_management_without_telegram_is_locked_out(client, make_worker, au
 
 
 # ---------------------------------------------------------------------------
+# Elite access: the per-person Control Panel override («елітний бригадир»)
+
+
+async def test_non_elite_sub_admin_cannot_grant_elite(client, make_worker, auth_cookie):
+    """The toggle needs MANAGE_SYSTEM, which a plain foreman never holds."""
+    foreman = await make_worker(role="sub_admin")
+    target = await make_worker(role="sub_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(foreman),
+    )
+    assert resp.status_code == 403
+
+
+async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth_cookie, db):
+    from sqlalchemy.future import select
+
+    from database.models import AdminActionLog
+
+    director = await make_worker(role="director")
+    target = await make_worker(role="sub_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 200
+
+    await db.refresh(target)
+    assert target.is_elite is True
+
+    logs_res = await db.execute(
+        select(AdminActionLog).where(AdminActionLog.action_type == "Доступ")
+    )
+    logs = logs_res.scalars().all()
+    assert any(target.full_name in log.description for log in logs), (
+        "перемикання доступу не залишило запису в журналі дій"
+    )
+
+
+async def test_elite_toggle_on_plain_worker_is_refused(client, make_worker, auth_cookie):
+    """A worker has no management session to carry the permission — no dead flags."""
+    director = await make_worker(role="director")
+    target = await make_worker(role="worker")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 422
+
+
+async def test_check_session_carries_elite_permission(client, make_worker, auth_cookie):
+    foreman = await make_worker(role="sub_admin", is_elite=True)
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(foreman))
+    assert resp.status_code == 200
+
+    body = resp.json()
+    assert body["status"] == "success"
+    assert "access_control_panel" in body["permissions"]
+
+
+# ---------------------------------------------------------------------------
+# Session revocation: the "ver" claim against workers.token_version
+
+
+async def test_a_stale_version_cookie_is_rejected(client, db, make_worker, auth_cookie):
+    """Bumping token_version kills every cookie minted before the bump."""
+    boss = await make_worker(role="super_admin")
+    old_cookie = auth_cookie(boss)
+
+    boss.token_version = 1
+    await db.flush()
+
+    resp = await client.get("/api/v1/foreman/workers", headers=old_cookie)
+    assert resp.status_code == 401, "сесія зі старою версією мала померти"
+
+
+async def test_a_versionless_legacy_token_is_valid_at_version_zero(
+    client, make_worker, auth_cookie
+):
+    """
+    Tokens minted before the "ver" claim existed read as version 0 — exactly
+    the backfilled column value. The deploy itself logs nobody out; only a
+    deliberate bump does.
+    """
+    boss = await make_worker(role="super_admin")
+    assert (boss.token_version or 0) == 0
+
+    resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(boss))
+    assert resp.status_code == 200
+
+
+async def test_check_session_reports_a_revoked_session(client, db, make_worker, auth_cookie):
+    """
+    The frontend re-validates a persisted management role through this
+    endpoint — a revoked session must read as invalid, never as the old role.
+    """
+    boss = await make_worker(role="super_admin")
+    old_cookie = auth_cookie(boss)
+
+    boss.token_version = 1
+    await db.flush()
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=old_cookie)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "error"
+    assert body["detail"] == "Сесія недійсна"
+
+
+# ---------------------------------------------------------------------------
 # Legacy password comparison must answer False, never crash
 
 

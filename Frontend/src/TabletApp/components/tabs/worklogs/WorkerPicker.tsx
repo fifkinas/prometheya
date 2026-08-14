@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { Button } from '@/components/ui';
 
-const WORKER_TAGS = ['УСІ', 'ПАЙКА', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
+const WORKER_TAGS = ['УСІ', 'ПАЯННЯ', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
 
 interface WorkerPickerProps {
     workers: WorkerInfo[];
@@ -18,7 +18,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
         let res = workers;
         if (activeTag !== 'УСІ') {
             const map: Record<string, string> = {
-                ПАЙКА: 'solderer',
+                ПАЯННЯ: 'solderer',
                 ЗВАРЮВАННЯ: 'welder',
                 ЗБІРКА: 'assembler',
                 ІНШІ: 'handyman',
@@ -31,8 +31,8 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
 
     return (
         <div className="flex flex-col gap-3">
-            <span className="text-ink-muted font-black uppercase tracking-widest text-xs border-b border-surface-hover pb-2">
-                1. Працівник
+            <span className="overline border-b border-surface-hover pb-2">
+                1 · Працівник
             </span>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                 {WORKER_TAGS.map((tag) => (
@@ -52,7 +52,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
                         key={w.id}
                         variant={selectedId === w.id ? 'success' : 'secondary'}
                         onClick={() => onSelect(w)}
-                        className="h-auto py-3 text-[13px] leading-tight"
+                        className="h-auto py-3 text-sm leading-tight"
                     >
                         {w.full_name}
                     </Button>

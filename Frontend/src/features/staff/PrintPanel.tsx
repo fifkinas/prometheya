@@ -17,8 +17,8 @@ import type { WorkerInfo } from '@/types';
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Зварщик' },
+    { value: 'solderer', label: 'Паяльщик' },
+    { value: 'welder', label: 'Зварник' },
 ];
 
 const BATTERY_TYPES = ['6s3p', '3s9p'];
@@ -102,7 +102,7 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                     Етикетки працівника
                 </h2>
                 <p className="mb-5 text-sm text-ink-muted">
@@ -157,7 +157,7 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
             </Card>
 
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-black tracking-tight text-ink">
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                     Етикетки батарей
                 </h2>
                 <p className="mb-5 text-sm text-ink-muted">Окремий принтер, окрема черга.</p>

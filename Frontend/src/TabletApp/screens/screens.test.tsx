@@ -15,13 +15,11 @@ import QrScreen from './QrScreen';
 import RoleSelectScreen from './RoleSelectScreen';
 import PrintOptionsScreen from './PrintOptionsScreen';
 import PrintStatusScreen from './PrintStatusScreen';
-import BatteryPrintScreen from './BatteryPrintScreen';
 import { expectNoA11yViolations } from '@/test/a11y';
 
 type TabletCore = ReturnType<typeof useTabletCore>;
 
 const makeState = (over: Partial<TabletCore['state']> = {}): TabletCore['state'] => ({
-    viewMode: 'main',
     isConnected: true,
     wsSessionId: 'sess-42',
     currentStep: 'QR_SCAN',
@@ -30,27 +28,15 @@ const makeState = (over: Partial<TabletCore['state']> = {}): TabletCore['state']
     role: null,
     amount: '1',
     startFrom: '1',
-    batteryType: '6s3p',
-    selectedMonth: '08',
-    selectedYear: '2026',
-    batteryAmount: '1',
-    foremanCode: '',
     ...over,
 });
 
 const makeActions = (): TabletCore['actions'] => ({
-    setViewMode: vi.fn(),
     setCurrentStep: vi.fn(),
     setRole: vi.fn(),
     setAmount: vi.fn(),
     setStartFrom: vi.fn(),
-    setBatteryType: vi.fn(),
-    setSelectedMonth: vi.fn(),
-    setSelectedYear: vi.fn(),
-    setBatteryAmount: vi.fn(),
-    setForemanCode: vi.fn(),
     handlePrint: vi.fn(),
-    handleBatteryPrint: vi.fn(async () => {}),
     handleNumberInput: vi.fn(),
     resetToStart: vi.fn(),
 });
@@ -88,7 +74,7 @@ describe('RoleSelectScreen', () => {
         const actions = makeActions();
         render(<RoleSelectScreen workerFullName="" actions={actions} />);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Пайщик' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльщик' }));
 
         expect(actions.setRole).toHaveBeenCalledWith('solderer');
         expect(actions.setCurrentStep).toHaveBeenCalledWith('AMOUNT_INPUT');
@@ -168,49 +154,6 @@ describe('PrintStatusScreen', () => {
 
     it('has no accessibility violations', async () => {
         const { container } = render(<PrintStatusScreen step="RESULT" statusMessage="Готово!" />);
-        await expectNoA11yViolations(container);
-    });
-});
-
-describe('BatteryPrintScreen', () => {
-    it('marks the chosen battery type for assistive tech', () => {
-        render(
-            <BatteryPrintScreen
-                state={makeState({ batteryType: '3s9p' })}
-                actions={makeActions()}
-            />,
-        );
-
-        expect(screen.getByRole('button', { name: '3S9P' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
-        expect(screen.getByRole('button', { name: '6S3P' })).toHaveAttribute(
-            'aria-pressed',
-            'false',
-        );
-    });
-
-    it('month, year and quantity are labelled controls', () => {
-        render(<BatteryPrintScreen state={makeState()} actions={makeActions()} />);
-
-        expect(screen.getByLabelText('Місяць')).toHaveValue('08');
-        expect(screen.getByLabelText('Рік')).toHaveValue('2026');
-        expect(screen.getByLabelText('Кількість етикеток батарей')).toHaveValue('1');
-    });
-
-    it('the print button starts the battery print', async () => {
-        const actions = makeActions();
-        render(<BatteryPrintScreen state={makeState()} actions={actions} />);
-
-        await userEvent.click(screen.getByRole('button', { name: 'Друкувати батареї' }));
-        expect(actions.handleBatteryPrint).toHaveBeenCalled();
-    });
-
-    it('has no accessibility violations', async () => {
-        const { container } = render(
-            <BatteryPrintScreen state={makeState()} actions={makeActions()} />,
-        );
         await expectNoA11yViolations(container);
     });
 });

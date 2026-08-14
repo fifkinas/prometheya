@@ -18,9 +18,9 @@ export interface SelectProps extends Omit<React.ComponentPropsWithRef<'select'>,
 }
 
 const sizes = {
-    sm: 'px-4 py-2.5 text-sm rounded-xl',
-    md: 'px-5 py-3.5 text-base rounded-2xl',
-    lg: 'px-6 py-4 text-[17px] rounded-[20px]',
+    sm: 'px-4 py-2.5 text-sm rounded-md',
+    md: 'px-5 py-3.5 text-base rounded-md',
+    lg: 'px-6 py-4 text-lg rounded-lg',
 };
 
 export function Select({
@@ -44,7 +44,7 @@ export function Select({
             {label && (
                 <label
                     htmlFor={selectId}
-                    className="pl-2 text-xs font-black uppercase tracking-wider text-ink-muted"
+                    className="pl-2 overline"
                 >
                     {label}
                 </label>

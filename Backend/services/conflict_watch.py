@@ -31,6 +31,10 @@ async def _collect_worker_marks(db, closed_shifts) -> dict:
 
     res_att = await db.execute(
         select(Attendance, Worker)
+        # Deliberately an INNER join: worker_id goes SET NULL on deletion
+        # (D-3), and this job warns foremen about disagreements they can still
+        # fix before 18:00. Nobody can re-mark a deleted worker, so their rows
+        # are excluded here; the export's merge rule handles them.
         .join(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids))
     )
@@ -52,6 +56,8 @@ async def _collect_worker_marks(db, closed_shifts) -> dict:
             "minutes": minutes,
             "absence_reason": getattr(att, "absence_reason", None),
             "foreman_name": foreman_dict.get(shift.foreman_id, "Невідомий бригадир"),
+            # A foreman's submit-generated row about himself, not a judgement.
+            "is_auto": att.is_auto_self,
         }
     return worker_records
 
@@ -68,7 +74,14 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
     involved_foreman_ids: set[int] = set()
 
     for data in worker_records.values():
-        marks = list(data["marks"].values())
+        # Same pool rule as core/timesheet.manual_records: a foreman's auto-self
+        # row next to a manual mark is the submit button next to a person, not
+        # two people disagreeing -- warning both would spam a conflict the
+        # merge already resolves. Dict-shaped here so the involved foreman ids
+        # stay aligned with the marks that actually count.
+        manual = {fid: m for fid, m in data["marks"].items() if not m.get("is_auto")}
+        counted_marks = manual or data["marks"]
+        marks = list(counted_marks.values())
         unique_marks = set()
         for mark in marks:
             if mark["is_present"]:
@@ -105,7 +118,7 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
                     details += f"  ➖ {status_str} → {', '.join(f_names)}\n"
 
                 conflict_messages.append(details)
-                involved_foreman_ids.update(data["marks"].keys())
+                involved_foreman_ids.update(counted_marks.keys())
 
     return conflict_messages, involved_foreman_ids
 

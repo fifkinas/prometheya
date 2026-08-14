@@ -1,0 +1,224 @@
+"""
+The specializations dictionary (owner decision D-5).
+
+The assignable-posts list used to live in code, so adding a post for the
+plant meant a deploy — and the update path never validated at all, so any
+string could be written as a specialization, including 'shift_supervisor',
+which is treated as a management role elsewhere. These tests pin the rules
+that make the dictionary safe: retirement blocks NEW assignment only,
+management role codes can never enter it, and a rates-only edit of a worker
+holding a retired post still saves.
+"""
+
+import uuid
+
+import pytest
+from sqlalchemy.future import select
+
+from database.models import Worker
+
+pytestmark = pytest.mark.db
+
+# The non-specialization half of the profile payload (SpecUpdate requires it).
+PROFILE = {
+    "hourly_rate": 0.0,
+    "rate_solder": 0.0,
+    "rate_weld": 0.0,
+    "rate_assemble": 0.0,
+    "is_hidden": False,
+}
+
+
+async def test_the_assignable_list_is_served_from_the_dictionary(client, make_worker, auth_cookie):
+    foreman = await make_worker("sub_admin")
+
+    res = await client.get("/api/v1/admin/specializations", headers=auth_cookie(foreman))
+
+    assert res.status_code == 200, res.text
+    by_value = {row["value"]: row["label"] for row in res.json()["data"]}
+    assert by_value.get("solderer") == "Паяльщик", "посіяні посади мають бути в списку з перекладом"
+    assert "shift_supervisor" not in by_value
+
+
+async def test_a_new_post_becomes_assignable_and_a_duplicate_is_refused(
+    client, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+
+    created = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "  Фрезерувальник  "},
+        headers=auth_cookie(director),
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["data"]["value"] == "Фрезерувальник", "зайві пробіли мали зникнути"
+
+    reg = await client.post(
+        "/api/v1/admin/workers",
+        json={
+            "full_name": f"Фрезерувальник Новий {uuid.uuid4().hex[:6]}",
+            "specialization": "Фрезерувальник",
+        },
+        headers=auth_cookie(director),
+    )
+    assert reg.status_code == 201, reg.text
+
+    dup = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "фрезерувальник"},
+        headers=auth_cookie(director),
+    )
+    assert dup.status_code == 409, dup.text
+
+
+async def test_retirement_blocks_new_assignment_but_never_mutates_holders(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    holder = await make_worker("worker", specialization="solderer")
+    other = await make_worker("worker", specialization="welder")
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    assert manage.status_code == 200, manage.text
+    solderer_id = next(r["id"] for r in manage.json()["data"] if r["value"] == "solderer")
+
+    retired = await client.put(
+        f"/api/v1/admin/specializations/{solderer_id}",
+        json={"is_retired": True},
+        headers=auth_cookie(director),
+    )
+    assert retired.status_code == 200, retired.text
+
+    # Gone from the assignable list...
+    listing = await client.get("/api/v1/admin/specializations", headers=auth_cookie(director))
+    assert "solderer" not in {r["value"] for r in listing.json()["data"]}
+
+    # ...cannot be handed to anyone else...
+    refused = await client.put(
+        f"/api/v1/admin/worker/{other.id}/specialization",
+        json={"specialization": "solderer", **PROFILE},
+        headers=auth_cookie(director),
+    )
+    assert refused.status_code == 422, refused.text
+
+    # ...but a rates-only edit of the worker already holding it still saves.
+    kept = await client.put(
+        f"/api/v1/admin/worker/{holder.id}/specialization",
+        json={"specialization": "solderer", **PROFILE, "hourly_rate": 120.0},
+        headers=auth_cookie(director),
+    )
+    assert kept.status_code == 200, kept.text
+    holder_row = (await db.execute(select(Worker).where(Worker.id == holder.id))).scalar_one()
+    assert holder_row.specialization == "solderer", (
+        "виведення з ужитку не сміє чіпати власників посади"
+    )
+
+    # Restored: assignable again.
+    restored = await client.put(
+        f"/api/v1/admin/specializations/{solderer_id}",
+        json={"is_retired": False},
+        headers=auth_cookie(director),
+    )
+    assert restored.status_code == 200, restored.text
+    allowed = await client.put(
+        f"/api/v1/admin/worker/{other.id}/specialization",
+        json={"specialization": "solderer", **PROFILE},
+        headers=auth_cookie(director),
+    )
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_neither_unknown_nor_management_posts_can_be_assigned(
+    client, make_worker, auth_cookie
+):
+    """
+    The update path used to accept ANY string — including 'shift_supervisor',
+    which director_service treats as management: a self-promotion route.
+    """
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+
+    for value in ("космонавт", "shift_supervisor"):
+        res = await client.put(
+            f"/api/v1/admin/worker/{worker.id}/specialization",
+            json={"specialization": value, **PROFILE},
+            headers=auth_cookie(director),
+        )
+        assert res.status_code == 422, f"'{value}': {res.text}"
+
+
+async def test_management_codes_never_enter_the_dictionary(client, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+
+    res = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "shift_supervisor"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 422, res.text
+
+
+async def test_trainee_posts_are_seeded_on_the_low_rate(client, make_worker, auth_cookie):
+    """The migration seeds both trainee trades — assignable and priced LOW."""
+    director = await make_worker("super_admin")
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    assert manage.status_code == 200, manage.text
+    rows = {r["value"]: r for r in manage.json()["data"]}
+
+    for post in ("Стажер паяльщик", "Стажер зварник"):
+        assert post in rows, f"посада «{post}» має бути посіяна міграцією"
+        assert rows[post]["is_high_rate"] is False, f"«{post}» не сміє мати високу ставку"
+        assert rows[post]["is_retired"] is False
+
+    # The backfill half of the same migration: real solder/weld posts ARE high.
+    for post in ("solderer", "welder", "senior_solderer", "senior_welder"):
+        assert rows[post]["is_high_rate"] is True, f"«{post}» має бути на високій ставці"
+
+
+async def test_the_rate_flag_flips_without_touching_retirement(client, make_worker, auth_cookie):
+    """
+    A partial payload changes only what it names: an is_high_rate-only PUT
+    must not restore a retired post, and a retire-only PUT must not reset the
+    rate — the same None-means-unchanged contract as the worker profile.
+    """
+    director = await make_worker("super_admin")
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    packer = next(r for r in manage.json()["data"] if r["value"] == "packer")
+    assert packer["is_high_rate"] is False
+
+    # Flip the rate alone…
+    raised = await client.put(
+        f"/api/v1/admin/specializations/{packer['id']}",
+        json={"is_high_rate": True},
+        headers=auth_cookie(director),
+    )
+    assert raised.status_code == 200, raised.text
+
+    # …then retire with a payload that stays silent about the rate.
+    retired = await client.put(
+        f"/api/v1/admin/specializations/{packer['id']}",
+        json={"is_retired": True},
+        headers=auth_cookie(director),
+    )
+    assert retired.status_code == 200, retired.text
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    row = next(r for r in manage.json()["data"] if r["value"] == "packer")
+    assert row["is_high_rate"] is True, "тихий payload скинув ставку"
+    assert row["is_retired"] is True
+
+
+async def test_a_foreman_cannot_manage_the_dictionary(client, make_worker, auth_cookie):
+    foreman = await make_worker("sub_admin")
+
+    created = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Шліфувальник"},
+        headers=auth_cookie(foreman),
+    )
+    assert created.status_code == 403, created.text
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(foreman))
+    assert manage.status_code == 403, manage.text

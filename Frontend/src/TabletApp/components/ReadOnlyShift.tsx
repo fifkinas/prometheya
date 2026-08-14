@@ -2,8 +2,11 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
+import { AlertTriangle, ClipboardCheck, FileText, Hammer, X } from 'lucide-react';
+
 import { foremanApi } from '@/api/foreman.api';
-import { Modal, useToast } from '@/components/ui';
+import { Button, Card, Modal, Spinner, useToast } from '@/components/ui';
+import PageHeader from '@/components/layout/PageHeader';
 import { foremanKeys } from '@/api/queryKeys';
 import { getRoleLabel } from '@/lib/roles';
 
@@ -59,8 +62,8 @@ export default function ReadOnlyShift() {
     if (loading) {
         return (
             <div className="min-h-screen bg-canvas flex flex-col justify-center items-center">
-                <div className="text-6xl animate-spin mb-5">⏳</div>
-                <div className="text-ink-muted font-bold uppercase tracking-widest text-lg">
+                <Spinner size="lg" className="mb-5" label="Завантаження звіту" />
+                <div className="text-ink-muted font-semibold text-lg">
                     Завантаження звіту...
                 </div>
             </div>
@@ -70,10 +73,10 @@ export default function ReadOnlyShift() {
     if (!data) {
         return (
             <div className="min-h-screen bg-canvas flex flex-col justify-center items-center p-5">
-                <h1 className="text-4xl font-black text-danger uppercase mb-8">Звіт не знайдено</h1>
+                <h1 className="text-4xl font-semibold text-danger mb-8">Звіт не знайдено</h1>
                 <button
                     onClick={handleClose}
-                    className="px-10 py-4 bg-surface-hover text-ink rounded-2xl font-bold uppercase tracking-wide active:scale-95 transition-transform"
+                    className="px-10 py-4 bg-surface-hover text-ink rounded-lg font-semibold active:scale-95 transition-transform"
                 >
                     Повернутися
                 </button>
@@ -101,9 +104,10 @@ export default function ReadOnlyShift() {
                     className="max-w-[400px]"
                     dismissible={!isSubmitting}
                 >
-                    <div className="rounded-[24px] border border-danger/30 bg-surface/95 p-6 shadow-2xl backdrop-blur-xl">
-                        <h2 className="mb-2 text-center text-xl font-black uppercase text-danger">
-                            ⚠️ Подати скаргу
+                    <div className="rounded-lg border border-danger/30 bg-surface/95 p-6 shadow-2xl backdrop-blur-xl">
+                        <h2 className="mb-2 flex items-center justify-center gap-2 text-xl font-semibold text-danger">
+                            <AlertTriangle size={16} aria-hidden="true" />
+                            Подати скаргу
                         </h2>
                         <label
                             htmlFor="complaint-text"
@@ -114,7 +118,7 @@ export default function ReadOnlyShift() {
 
                         <textarea
                             id="complaint-text"
-                            className="mb-5 h-[120px] w-full resize-none rounded-2xl border border-line-strong bg-canvas p-4 text-[15px] font-medium text-ink outline-none transition-colors focus:border-danger/30"
+                            className="mb-5 h-[120px] resize-none text-ink w-full rounded-md border border-line bg-surface-raised p-3 text-base"
                             placeholder="Наприклад: Артем вказав 8 годин замість 9..."
                             value={complaintText}
                             onChange={(e) => setComplaintText(e.target.value)}
@@ -123,81 +127,87 @@ export default function ReadOnlyShift() {
                         />
 
                         <div className="flex flex-col gap-3">
-                            <button
-                                type="button"
-                                className="w-full rounded-2xl border border-danger/30 bg-danger/15 py-4 font-bold uppercase tracking-wide text-danger transition-all hover:bg-danger hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger active:scale-[0.98] disabled:opacity-50 disabled:active:scale-100"
+                            <Button
+                                variant="danger"
+                                size="lg"
                                 onClick={handleComplain}
                                 disabled={isSubmitting || !complaintText.trim()}
+                                isLoading={isSubmitting}
                             >
-                                {isSubmitting ? 'ВІДПРАВКА...' : 'ВІДПРАВИТИ СКАРГУ'}
-                            </button>
-                            <button
-                                type="button"
-                                className="w-full rounded-2xl bg-transparent py-4 font-bold uppercase tracking-wide text-ink-muted transition-colors hover:bg-surface-raised hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                Відправити скаргу
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                size="lg"
                                 onClick={() => setShowComplaint(false)}
                                 disabled={isSubmitting}
                             >
-                                СКАСУВАТИ
-                            </button>
+                                Скасувати
+                            </Button>
                         </div>
                     </div>
                 </Modal>
 
                 {/* HEADER */}
-                <div className="flex justify-between items-center mb-6">
-                    <h1 className="text-3xl font-black text-ink m-0 tracking-tight">
-                        ЗВІТ #{shiftId}
-                    </h1>
-                    <button
-                        className="bg-transparent border-none text-ink-muted text-sm font-bold cursor-pointer hover:text-ink transition-colors uppercase tracking-wider"
-                        onClick={handleClose}
-                    >
-                        ✕ Закрити
-                    </button>
-                </div>
+                <PageHeader
+                    title={`Звіт № ${shiftId}`}
+                    actions={
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Закрити"
+                            onClick={handleClose}
+                        >
+                            <X size={20} aria-hidden="true" />
+                        </Button>
+                    }
+                />
 
                 {/* AUTHOR INFO */}
-                <div className="flex justify-between items-center bg-info/10 border border-info/30 p-5 rounded-[24px] mb-8">
+                <Card padding="md" className="mb-8 flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-info uppercase font-black tracking-widest">
+                        <span className="overline flex items-center gap-1.5">
+                            <FileText size={16} aria-hidden="true" />
                             Автор звіту
                         </span>
-                        <span className="text-lg text-ink font-black">
+                        <span className="text-lg text-ink font-semibold">
                             {data.foreman_name} о {timeString}
                         </span>
                     </div>
                     <button
                         onClick={() => setShowComplaint(true)}
                         title="Поскаржитись на звіт"
-                        className="bg-danger/15 text-danger border border-danger/30 w-12 h-12 rounded-2xl text-xl flex justify-center items-center cursor-pointer transition-all hover:bg-danger/15 active:scale-90"
+                        aria-label="Поскаржитись на звіт"
+                        className="bg-danger/15 text-danger border border-danger/30 w-12 h-12 rounded-lg flex justify-center items-center cursor-pointer transition-[background-color,color,transform] duration-100 hover:bg-danger/15 active:scale-90 shrink-0"
                     >
-                        ⚠️
+                        <AlertTriangle size={16} aria-hidden="true" />
                     </button>
-                </div>
+                </Card>
 
                 {/* ATTENDANCE */}
                 <div className="w-full mb-8">
-                    <h2 className="text-ink-muted border-b border-surface-hover pb-3 text-sm font-black uppercase tracking-widest">
-                        📋 Явка
+                    <h2 className="overline flex items-center gap-2 border-b border-surface-hover pb-3">
+                        <ClipboardCheck size={16} aria-hidden="true" />
+                        Явка
                     </h2>
                     <div className="flex flex-col gap-3 mt-4">
                         {data.attendances.map((a) => (
                             <div
                                 key={a.id}
-                                className={`flex justify-between items-center bg-surface p-4 sm:px-6 rounded-[20px] border-l-4 ${a.is_present ? 'border-success' : 'border-danger'}`}
+                                className={`flex justify-between items-center bg-surface p-4 sm:px-6 rounded-md border-l-4 ${a.is_present ? 'border-success' : 'border-danger'}`}
                             >
                                 <div className="flex flex-col">
-                                    <span className="text-[17px] text-ink font-semibold tracking-tight">
+                                    <span className="text-base text-ink font-semibold tracking-tight">
                                         {a.worker_name}
                                     </span>
-                                    <span className="text-ink-subtle text-[13px] mt-0.5 uppercase font-medium">
+                                    <span className="text-ink-subtle text-sm mt-0.5 font-medium">
                                         {getRoleLabel(a.role)}
                                     </span>
                                 </div>
                                 <span
-                                    className={`text-[19px] font-black ${a.is_present ? (a.hours >= 9 ? 'text-success' : 'text-accent-text') : 'text-danger'}`}
+                                    className={`text-xl font-semibold ${a.is_present ? (a.hours >= 9 ? 'text-success' : 'text-accent-text') : 'text-danger'}`}
                                 >
-                                    {a.is_present ? formatTime(a.hours, a.minutes) : 'ВІДСУТНІЙ'}
+                                    {a.is_present ? formatTime(a.hours, a.minutes) : 'Відсутній'}
                                 </span>
                             </div>
                         ))}
@@ -206,8 +216,9 @@ export default function ReadOnlyShift() {
 
                 {/* OUTPUT */}
                 <div className="w-full pb-10">
-                    <h2 className="text-ink-muted border-b border-surface-hover pb-3 text-sm font-black uppercase tracking-widest">
-                        ⚙️ Виробіток
+                    <h2 className="overline flex items-center gap-2 border-b border-surface-hover pb-3">
+                        <Hammer size={16} aria-hidden="true" />
+                        Виробіток
                     </h2>
                     <div className="flex flex-col gap-3 mt-4">
                         {data.work_logs.length === 0 ? (
@@ -218,25 +229,25 @@ export default function ReadOnlyShift() {
                             data.work_logs.map((wl) => (
                                 <div
                                     key={wl.id}
-                                    className="flex justify-between items-center bg-surface p-4 sm:px-6 rounded-[20px] border-l-4 border-accent"
+                                    className="flex justify-between items-center bg-surface p-4 sm:px-6 rounded-lg border-l-4 border-accent"
                                 >
                                     <div className="flex flex-col">
-                                        <span className="text-[17px] text-ink font-semibold tracking-tight">
+                                        <span className="text-base text-ink font-semibold tracking-tight">
                                             {wl.worker_name}
                                         </span>
                                         {/* This was `wl.order_number` -- a field the backend never returns
                                         under that name, so "Замовлення: undefined" sat here for months.
                                         The foreman panel does not use orders at all and keeps its
                                         records by battery. */}
-                                        <span className="text-ink-muted text-[13px] mt-1 font-medium">
+                                        <span className="text-ink-muted text-sm mt-1 font-medium">
                                             Батарея: {wl.battery_name}
                                         </span>
                                     </div>
                                     <div className="text-right flex flex-col items-end">
-                                        <div className="text-[20px] font-black text-accent-text leading-none">
+                                        <div className="text-xl font-semibold text-accent-text leading-none">
                                             {wl.amount} <span className="text-sm">шт.</span>
                                         </div>
-                                        <div className="text-[11px] text-ink-subtle mt-1.5 uppercase font-bold tracking-wider">
+                                        <div className="overline mt-1.5">
                                             {wl.task_type}
                                         </div>
                                     </div>

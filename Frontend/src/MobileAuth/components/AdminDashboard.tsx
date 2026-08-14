@@ -1,8 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
+import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
-import { Button, Input, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { authApi } from '@/api/authService';
@@ -100,9 +101,10 @@ export function AdminDashboard({
                 rate_solder: Number(valueOf(worker, 'rate_solder')) || 0,
                 rate_weld: Number(valueOf(worker, 'rate_weld')) || 0,
                 rate_assemble: Number(valueOf(worker, 'rate_assemble')) || 0,
-                // Carried through unchanged — omitting it resets the worker to
-                // visible, see WorkerProfileUpdate.
-                is_hidden: worker.is_hidden,
+                // Stealth is deliberately NOT sent: the backend now treats an
+                // omitted flag as "leave it alone", and only super_admin or a
+                // director may send it at all. This panel edits rates and
+                // posts; hiding people is the dossier's job.
             }),
         onSuccess: (_data, { worker }) => {
             // Drop the draft only once the server has it, then refetch — this
@@ -150,17 +152,15 @@ export function AdminDashboard({
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">
             {/* Header */}
             <div className="text-center mb-10">
-                <p className="text-sm text-ink-muted font-black uppercase tracking-widest mb-3">
+                <p className="text-sm text-ink-muted font-semibold mb-3">
                     Панель керування
                 </p>
-                <h1 className="text-4xl font-black text-ink uppercase mb-4 leading-tight">
+                <h1 className="text-4xl font-semibold text-ink mb-4 leading-tight">
                     {workerName}
                 </h1>
-                <div className="inline-flex items-center bg-surface border-2 border-line-strong px-5 py-2.5 rounded-full">
-                    <span className="text-danger font-black text-sm tracking-widest uppercase">
-                        {role === 'sub_admin' ? `SUB ADMIN (ID: ${workerNumber})` : 'SUPER ADMIN'}
-                    </span>
-                </div>
+                <Badge tone="accent">
+                    {role === 'sub_admin' ? `Бригадир · ID ${workerNumber}` : 'Керівник'}
+                </Badge>
             </div>
 
             {/* Search */}
@@ -175,11 +175,11 @@ export function AdminDashboard({
             {/* Workers List */}
             <div className="flex flex-col flex-grow w-full mb-10">
                 {isLoading ? (
-                    <div className="text-center text-ink-muted font-bold py-10 uppercase tracking-widest animate-pulse">
+                    <div className="text-center text-ink-muted font-semibold py-10 animate-pulse">
                         Завантаження...
                     </div>
                 ) : filtered.length === 0 ? (
-                    <div className="text-center text-ink-muted font-bold py-10 uppercase tracking-widest">
+                    <div className="text-center text-ink-muted font-semibold py-10">
                         Співробітників не знайдено
                     </div>
                 ) : (
@@ -221,15 +221,16 @@ export function AdminDashboard({
 
             {/* Global Analytics Section */}
             {isSuperAdmin && (
-                <div className="bg-surface p-8 rounded-[24px] border border-accent/50 shadow-lg w-full mb-10 flex flex-col gap-6">
-                    <div className="text-center">
-                        <h2 className="text-xl text-accent-text uppercase font-black tracking-widest mb-2">
-                            📊 Глобальна Аналітика
-                        </h2>
-                        <p className="text-ink-muted text-sm font-bold">
-                            Вивантаження зведеного звіту.
-                        </p>
-                    </div>
+                <Card padding="lg" className="mb-10 w-full">
+                    <CardHeader
+                        title={
+                            <span className="inline-flex items-center gap-2">
+                                <TrendingUp size={16} aria-hidden="true" />
+                                Глобальна Аналітика
+                            </span>
+                        }
+                        subtitle="Вивантаження зведеного звіту."
+                    />
 
                     <div className="flex flex-col gap-4">
                         <Input
@@ -240,28 +241,26 @@ export function AdminDashboard({
                             onChange={(e) => setReportDate(e.target.value)}
                         />
                         <Button
-                            variant="success"
+                            variant="primary"
                             onClick={() => exportMutation.mutate()}
                             isLoading={exportMutation.isPending}
                         >
-                            Завантажити EXCEL
+                            Завантажити Excel
                         </Button>
                     </div>
-                </div>
+                </Card>
             )}
 
             {/* Footer Buttons */}
             <div className="flex flex-col items-center w-full gap-4 pt-4 pb-2 mt-auto">
-                <Button
-                    variant="outline"
-                    className="border-line-strong text-accent-text hover:border-accent"
-                    onClick={() => onPrintClick()}
-                >
-                    🖨️ Друкувати для себе
+                <Button variant="outline" onClick={() => onPrintClick()}>
+                    <Printer size={16} aria-hidden="true" />
+                    Друкувати для себе
                 </Button>
 
                 <Button variant="ghost" onClick={handleLogout}>
-                    🚪 Вийти з профілю
+                    <LogOut size={16} aria-hidden="true" />
+                    Вийти з профілю
                 </Button>
             </div>
         </div>

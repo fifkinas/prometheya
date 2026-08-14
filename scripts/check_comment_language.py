@@ -72,6 +72,8 @@ INFRA_FILES = [
     "Backend/requirements-dev.txt",
     "Frontend/Dockerfile",
     "Frontend/nginx.conf",
+    "Frontend/nginx-ssl.conf",
+    "Frontend/start-nginx.sh",
     "Frontend/.npmrc",
     "Frontend/tsconfig.json",
     "Frontend/tsconfig.app.json",

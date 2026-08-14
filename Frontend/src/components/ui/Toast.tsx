@@ -101,11 +101,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                                 <div
                                     key={t.id}
                                     role={t.kind === 'error' ? 'alert' : 'status'}
-                                    className="animate-fade-in-up pointer-events-auto flex items-start gap-3 overflow-hidden rounded-2xl border border-line bg-surface-raised p-4 shadow-2xl"
+                                    className="animate-fade-in-up pointer-events-auto flex items-start gap-3 overflow-hidden rounded-lg border border-line bg-surface-raised p-4 shadow-2"
                                 >
                                     <span
                                         aria-hidden="true"
-                                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-black text-on-accent ${style.bar}`}
+                                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-on-accent ${style.bar}`}
                                     >
                                         {style.icon}
                                     </span>

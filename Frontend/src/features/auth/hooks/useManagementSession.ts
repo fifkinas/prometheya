@@ -1,0 +1,82 @@
+import { useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+
+import { foremanApi } from '@/api/foreman.api';
+import { useConfirm, useToast } from '@/components/ui';
+import { foremanKeys } from '@/api/queryKeys';
+
+/**
+ * Cookie-based management gate. The backend decides; this hook only reads
+ * the session's permissions and redirects with the backend's own message.
+ * Re-listing roles on the frontend is the bug that once locked the director
+ * out of /director — gate on permissions, never on role names.
+ */
+export function useManagementSession(requiredPermission?: string) {
+    const navigate = useNavigate();
+    const toast = useToast();
+    const confirm = useConfirm();
+
+    const { data, isLoading, isError } = useQuery({
+        queryKey: foremanKeys.session(),
+        queryFn: () => foremanApi.checkSession(),
+        retry: false,
+        // A kiosk left open all shift must not cache its way into looking
+        // signed in after the cookie has expired.
+        staleTime: 0,
+        gcTime: 0,
+    });
+
+    const permissions = data?.permissions ?? [];
+    const permitted =
+        data?.status === 'success' &&
+        (!requiredPermission || permissions.includes(requiredPermission));
+
+    // Guards a StrictMode double-invoke and a refetch on window focus.
+    const handledRef = useRef(false);
+
+    useEffect(() => {
+        if (isLoading || handledRef.current) return;
+
+        if (isError) {
+            handledRef.current = true;
+            toast.error("Помилка зв'язку з сервером", 6000);
+            void navigate('/');
+            return;
+        }
+        if (!data) return;
+        if (permitted) return;
+
+        handledRef.current = true;
+
+        const reject = async () => {
+            if (data.status === 'success') {
+                // Authenticated but lacking the permission.
+                toast.error('Недостатньо прав', 6000);
+            } else if (data.detail?.includes('Telegram')) {
+                const openBot = await confirm({
+                    title: "Прив'яжіть Telegram",
+                    message: "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
+                    confirmLabel: 'Відкрити бота',
+                });
+                if (openBot) {
+                    window.location.href = 'https://t.me/prometeya_auth_Bot';
+                    return;
+                }
+            } else {
+                toast.error(data.detail || 'Недостатньо прав', 6000);
+            }
+            void navigate('/');
+        };
+
+        void reject();
+    }, [data, isLoading, isError, permitted, confirm, toast, navigate]);
+
+    return {
+        isLoading,
+        isReady: permitted,
+        workerId: data?.status === 'success' ? data.worker_id : null,
+        role: data?.status === 'success' ? data.role : null,
+        permissions,
+    };
+}

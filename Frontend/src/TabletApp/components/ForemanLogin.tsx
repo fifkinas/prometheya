@@ -1,3 +1,5 @@
+import { Globe, Smartphone } from 'lucide-react';
+
 import { useForemanLogin } from '@/TabletApp/components/useForemanLogin';
 import { Button, Card, Input, Spinner } from '@/components/ui';
 
@@ -33,10 +35,10 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
 
     return (
         <div className="flex min-h-screen w-full items-center justify-center bg-canvas p-6">
-            <div className="w-full max-w-[440px] animate-fade-in-up">
+            <div className="w-full max-w-[440px] animate-rise">
                 {state.step === 'INPUT' && !state.showTgBinding && (
                     <Card padding="lg">
-                        <h1 className="mb-6 text-center text-2xl font-black uppercase tracking-tight text-ink">
+                        <h1 className="mb-6 text-center text-2xl font-semibold tracking-tight text-ink">
                             Вхід для бригадира
                         </h1>
 
@@ -94,7 +96,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
 
                 {state.step === 'INPUT' && state.showTgBinding && (
                     <Card padding="lg">
-                        <h1 className="mb-2 text-center text-2xl font-black uppercase tracking-tight text-warning">
+                        <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-warning">
                             Увага
                         </h1>
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
@@ -103,29 +105,32 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             Без цього вхід неможливий.
                         </p>
 
-                        <div className="mb-5 rounded-2xl border border-line bg-surface-raised p-5">
-                            <p className="mb-3 text-xs font-black uppercase tracking-wider text-ink-muted">
-                                Скопіюйте команду
-                            </p>
-                            <code className="block rounded-xl border border-line bg-canvas px-4 py-3 text-center font-mono text-lg text-accent-text select-all">
+                        <div className="mb-5 rounded-lg border border-line bg-surface-raised p-5">
+                            <p className="mb-3 overline">Скопіюйте команду</p>
+                            <code className="block rounded-md border border-line bg-canvas px-4 py-3 text-center font-mono text-lg text-accent-text select-all">
                                 /start {state.localCode}
                             </code>
                         </div>
 
                         <div className="flex flex-col gap-3">
+                            {/* Button visuals on an <a>: the primary `lg` recipe from
+                                Button.tsx verbatim — a button nested in a link is
+                                invalid, and a link that navigates must stay a link. */}
                             <a
                                 href={`tg://resolve?domain=${BOT}&start=${state.localCode}`}
-                                className="inline-flex h-14 w-full items-center justify-center rounded-[20px] bg-accent text-lg font-black uppercase tracking-wider text-on-accent transition-colors hover:bg-accent-hover"
+                                className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
                             >
-                                📱 Відкрити застосунок
+                                <Smartphone size={16} aria-hidden="true" />
+                                Відкрити застосунок
                             </a>
                             <a
                                 href={`https://telegram.me/${BOT}?start=${state.localCode}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex h-14 w-full items-center justify-center rounded-[20px] border border-line bg-surface-hover text-lg font-black uppercase tracking-wider text-ink transition-colors hover:border-line-strong"
+                                className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
                             >
-                                🌐 Telegram Web
+                                <Globe size={16} aria-hidden="true" />
+                                Telegram Web
                             </a>
                             <Button variant="ghost" onClick={handleLocalBack}>
                                 ← Назад до вводу
@@ -136,7 +141,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
 
                 {state.step === 'WAITING' && (
                     <Card padding="lg">
-                        <h1 className="mb-2 text-center text-2xl font-black uppercase tracking-tight text-ink">
+                        <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-ink">
                             Підтвердіть вхід
                         </h1>
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
@@ -145,9 +150,9 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             Натисніть кнопку в Telegram, щоб завершити вхід.
                         </p>
 
-                        <div className="mb-6 flex flex-col items-center gap-4 rounded-2xl border border-line bg-surface-raised px-5 py-8">
+                        <div className="mb-6 flex flex-col items-center gap-4 rounded-lg border border-line bg-surface-raised px-5 py-8">
                             <Spinner size="lg" label="Очікуємо підтвердження" />
-                            <p className="text-lg font-black uppercase tracking-widest text-accent-text">
+                            <p className="text-lg font-semibold text-accent-text">
                                 Очікування…
                             </p>
                         </div>
@@ -159,7 +164,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             href={`https://t.me/${BOT}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="mb-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-line px-5 py-3 text-sm font-bold text-info transition-colors hover:border-info"
+                            className="mb-4 w-full inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98] px-6 h-11 text-sm rounded-md"
                         >
                             <svg
                                 width="20"

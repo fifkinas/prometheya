@@ -31,6 +31,10 @@ export const ROLE_PRIORITY: Record<string, number> = {
     packer: 16,
     handyman: 17,
     trainee: 18,
+    // Dictionary posts created in Ukrainian carry the name itself as the key
+    // (owner decision D-5) — the seeded trainee trades rank with «Стажер».
+    'Стажер паяльщик': 18,
+    'Стажер зварник': 18,
     student: 19,
 };
 
@@ -45,16 +49,19 @@ export const SPECIALIZATIONS = [
     { value: 'hr', label: 'HR-Менеджер' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
-    { value: 'senior_solderer', label: 'Старший пайщик' },
-    { value: 'senior_welder', label: 'Старший сварщик' },
-    { value: 'solderer', label: 'Пайщик' },
-    { value: 'welder', label: 'Сварщик' },
+    { value: 'senior_solderer', label: 'Старший паяльщик' },
+    { value: 'senior_welder', label: 'Старший зварник' },
+    { value: 'solderer', label: 'Паяльщик' },
+    { value: 'welder', label: 'Зварник' },
     { value: 'assembler', label: 'Оператор позиції комплектування' },
     { value: 'preparator', label: 'Препаратор' },
     { value: 'feeder', label: 'Фідер' },
-    { value: 'packer', label: 'Упаковщик' },
+    { value: 'packer', label: 'Пакувальник' },
     { value: 'handyman', label: 'Різноробочий' },
     { value: 'trainee', label: 'Стажер' },
+    // Ukrainian-coded dictionary posts: the stored value IS the label.
+    { value: 'Стажер паяльщик', label: 'Стажер паяльщик' },
+    { value: 'Стажер зварник', label: 'Стажер зварник' },
     { value: 'student', label: 'Студент' },
 ];
 
@@ -66,17 +73,21 @@ export const SPECIALIZATIONS = [
  * product decision; until it is made, both dictionaries stay.
  */
 export const ROLE_TRANSLATIONS: Record<string, string> = {
-    solderer: 'Пайщик',
-    welder: 'Сварщик',
+    solderer: 'Паяльщик',
+    welder: 'Зварник',
     handyman: 'Різноробочий',
-    packer: 'Упаковщик',
+    packer: 'Пакувальник',
     preparator: 'Препаратор',
     feeder: 'Фідер',
     assembler: 'Комплектувальник',
     trainee: 'Стажер',
+    // Without these the tablet's fallback would show a trainee solderer as
+    // «Різноробочий» — the value doubles as its own compact label.
+    'Стажер паяльщик': 'Стажер паяльщик',
+    'Стажер зварник': 'Стажер зварник',
     student: 'Студент',
-    senior_solderer: 'Ст. пайщик',
-    senior_welder: 'Ст. сварщик',
+    senior_solderer: 'Ст. паяльщик',
+    senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',
@@ -110,6 +121,31 @@ export const getRoleLabel = (val: string | null | undefined) => {
 export const getWorkerSpec = (w: { specialization?: string | null } | null | undefined): string => {
     if (!w?.specialization) return 'Різноробочий';
     return ROLE_TRANSLATIONS[w.specialization] || 'Різноробочий';
+};
+
+/**
+ * SYSTEM roles — access rights, not trades. Mirrors the backend's ROLE_RANK
+ * (services/admin_service.py): a manager may assign only roles ranked
+ * strictly BELOW their own, and only to people ranked below them. Keep the
+ * two ladders identical or the dossier will offer roles the server refuses.
+ */
+export const SYSTEM_ROLE_RANK: Record<string, number> = {
+    worker: 0,
+    hr: 1,
+    sub_admin: 2,
+    shift_supervisor: 3,
+    director: 4,
+    super_admin: 5,
+};
+
+/** Ukrainian labels for SYSTEM roles (access), distinct from trade labels. */
+export const SYSTEM_ROLE_LABELS: Record<string, string> = {
+    worker: 'Працівник',
+    hr: 'HR-Менеджер',
+    sub_admin: 'Бригадир',
+    shift_supervisor: 'Керівник зміни',
+    director: 'Директор',
+    super_admin: 'Керівник',
 };
 
 /**

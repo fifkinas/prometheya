@@ -30,6 +30,9 @@ export const staffKeys = {
     /** The full roster — shared by the mobile admin panel and both warehouse screens. */
     roster: () => ['staff', 'roster'] as const,
     specializations: () => ['staff', 'specializations'] as const,
+    /** The director's dictionary view, retired posts included. Nested under
+     *  `specializations` so one prefix invalidation refreshes both. */
+    specializationDictionary: () => ['staff', 'specializations', 'manage'] as const,
 };
 
 export const directorKeys = {

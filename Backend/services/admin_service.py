@@ -3,13 +3,15 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
+from core.security import MANAGEMENT_ROLES
 from core.timesheet import consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -18,13 +20,16 @@ from database.models import (
     PrintLog,
     ProductionOrder,
     Shift,
+    Specialization,
     Worker,
     WorkLog,
 )
 
 # Shared with the QR registration path: the same Postgres advisory lock, so two
-# people being registered at the same time can never get the same number.
-from services.auth_service import get_next_worker_code_async
+# people being registered at the same time can never get the same number. The
+# key is taken directly for the manual-number branch, which must serialize
+# against the auto-assignment scan without running it.
+from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -75,6 +80,8 @@ async def get_leaderboard_data(db: AsyncSession):
                 "specialization": w.specialization if w.specialization else "",
                 "system_role": w.system_role,
                 "is_hidden": getattr(w, "is_hidden", False),
+                "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
+                "is_elite": getattr(w, "is_elite", False),
                 "hourly_rate": getattr(w, "hourly_rate", 0),
                 "rate_solder": getattr(w, "rate_solder", 0),
                 "rate_weld": getattr(w, "rate_weld", 0),
@@ -120,26 +127,116 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
         )
 
 
-# Specializations a manager may hand out from the dashboard. Management roles
-# are absent on purpose: creating a director from the foreman panel would be a
-# privilege ladder, since specialization == 'shift_supervisor' is treated as
-# management elsewhere (director_service).
-ASSIGNABLE_SPECIALIZATIONS = (
-    "solderer",
-    "welder",
-    "assembler",
-    "packer",
-    "preparator",
-    "feeder",
-    "handyman",
-    "trainee",
-    "student",
-    "senior_solderer",
-    "senior_welder",
-    "group_leader",
-    "industrial_engineer",
-    "product_engineer",
-)
+# Management roles may never enter the specializations dictionary: creating a
+# post named like one of these would be a privilege ladder, since
+# specialization == 'shift_supervisor' is treated as management elsewhere
+# (director_service). The assignable posts themselves live in the
+# `specializations` table (owner decision D-5), seeded by c9d5e7f3a8b2.
+MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "shift_supervisor", "director", "super_admin", "hr")
+
+
+async def get_specializations(
+    db: AsyncSession, include_retired: bool = False
+) -> list[Specialization]:
+    """The dictionary of posts, seeded order first (id ascending)."""
+    stmt = select(Specialization).order_by(Specialization.id)
+    if not include_retired:
+        stmt = stmt.where(Specialization.is_retired.isnot(True))
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def create_specialization(db: AsyncSession, name: str, current_user: Worker):
+    """A new assignable post. The director types it in Ukrainian; the code IS
+    the display string (reports already show unknown codes as-is)."""
+    code = " ".join((name or "").split())
+    if len(code) < 2:
+        raise ValidationError("Вкажіть назву посади")
+    if code in MANAGEMENT_SPECIALIZATIONS:
+        raise ValidationError("Керівні посади призначаються не через довідник")
+
+    dup = await db.execute(
+        select(Specialization).where(func.lower(Specialization.code) == code.lower())
+    )
+    existing = dup.scalar_one_or_none()
+    if existing:
+        if existing.is_retired:
+            raise ConflictError(
+                f"Посада «{existing.code}» вже існує, але виведена з ужитку — поверніть її"
+            )
+        raise ConflictError(f"Посада «{existing.code}» вже існує")
+
+    spec = Specialization(code=code)
+    db.add(spec)
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Посади",
+            description=f"Додано посаду «{code}»",
+        )
+    )
+    # A race between two directors lands on uq_specializations_code and the
+    # central IntegrityError handler answers in Ukrainian (invariant 9).
+    await db.commit()
+    await db.refresh(spec)
+    return spec
+
+
+async def update_specialization_flags(
+    db: AsyncSession,
+    spec_id: int,
+    retired: bool | None,
+    high_rate: bool | None,
+    current_user: Worker,
+):
+    """Retire/restore a post or flip its pay tier. Never touches holders (D-5).
+
+    None means "leave unchanged" — the same partial-payload contract as the
+    worker profile: an is_retired-only payload must not silently reset the
+    rate flag, and vice versa.
+    """
+    res = await db.execute(select(Specialization).where(Specialization.id == spec_id))
+    spec = res.scalar_one_or_none()
+    if not spec:
+        raise NotFoundError("Посаду не знайдено")
+
+    changed = False
+    if retired is not None and bool(spec.is_retired) != retired:
+        spec.is_retired = retired
+        action = "Виведено з ужитку" if retired else "Повернуто в ужиток"
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Посади",
+                description=f"{action}: посада «{spec.code}»",
+            )
+        )
+        changed = True
+
+    if high_rate is not None and bool(spec.is_high_rate) != high_rate:
+        spec.is_high_rate = high_rate
+        tier = "висока" if high_rate else "звичайна"
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Посади",
+                description=f"Ставка: посада «{spec.code}» → {tier}",
+            )
+        )
+        changed = True
+
+    if changed:
+        await db.commit()
+    return spec
+
+
+async def _assert_assignable_specialization(db: AsyncSession, code: str) -> None:
+    """422 unless `code` is an active dictionary entry."""
+    res = await db.execute(select(Specialization).where(Specialization.code == code))
+    spec = res.scalar_one_or_none()
+    if spec is None:
+        raise ValidationError("Невідома посада")
+    if spec.is_retired:
+        raise ValidationError(f"Посаду «{spec.code}» виведено з ужитку — призначати її не можна")
 
 
 async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
@@ -161,8 +258,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     if len(full_name) < 3:
         raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
 
-    if data.specialization not in ASSIGNABLE_SPECIALIZATIONS:
-        raise HTTPException(status_code=422, detail="Невідома посада")
+    await _assert_assignable_specialization(db, data.specialization)
 
     phone = (data.phone or "").strip() or None
     email = (data.email or "").strip().lower() or None
@@ -188,9 +284,31 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         if conflict_res.scalar_one_or_none():
             raise HTTPException(status_code=409, detail="Такий телефон або пошта вже зайняті")
 
-    # Same advisory lock as the QR path — two foremen registering at once must
-    # receive different payroll numbers.
-    new_code = await get_next_worker_code_async(db)
+    manual_code = (getattr(data, "unique_code", None) or "").strip()
+    if manual_code:
+        # unique_code is the JWT `sub` and the payroll number — digits only,
+        # normalized exactly like the auto path ("7" becomes "007") so a
+        # manual number can never coexist with its zero-padded twin.
+        if not manual_code.isdigit():
+            raise HTTPException(
+                status_code=422, detail="Табельний номер має складатися лише з цифр"
+            )
+        if int(manual_code) == 0:
+            raise HTTPException(status_code=422, detail="Табельний номер має бути більшим за нуль")
+        new_code = f"{int(manual_code):03d}"
+        # The SAME advisory lock the auto scan takes (held to transaction
+        # end): without it a concurrent QR registration could scan the table
+        # before this insert lands and pick the very same number.
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY})
+        taken = await db.execute(select(Worker.id).where(Worker.unique_code == new_code))
+        if taken.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail=f"Табельний номер {new_code} вже зайнятий")
+        # A high manual number simply becomes an occupied slot: the auto scan
+        # fills the gaps below it first, then continues past it.
+    else:
+        # Same advisory lock as the QR path — two foremen registering at once
+        # must receive different payroll numbers.
+        new_code = await get_next_worker_code_async(db)
 
     worker = Worker(
         full_name=full_name,
@@ -242,6 +360,11 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
     changes = []
 
     if old_spec != new_spec:
+        # Only a CHANGE is checked against the dictionary: a rates-only edit
+        # carries the current value back, and a worker holding a retired post
+        # keeps it (D-5 — retirement never mutates holders). Clearing is free.
+        if new_spec is not None:
+            await _assert_assignable_specialization(db, new_spec)
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 
@@ -260,9 +383,26 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         worker.rate_weld = data.rate_weld
         worker.rate_assemble = data.rate_assemble
 
-        if worker.is_hidden != data.is_hidden:
-            changes.append(f"стелс-режим ({'Увімкнено' if data.is_hidden else 'Вимкнено'})")
-        worker.is_hidden = data.is_hidden
+    # Stealth is the DIRECTOR'S switch, unlike codes and rates above: it used
+    # to sit inside the super_admin branch, so a director toggling it in the
+    # dossier had the change silently dropped. None means "not in this
+    # payload" -- only fields the caller actually sent are judged or written.
+    stealth_labels = {
+        "is_hidden": "рівень 2, повний",
+        "is_hidden_from_status": "рівень 1, статуси бригадирів",
+    }
+    requested_stealth = {
+        field: value for field in stealth_labels if (value := getattr(data, field)) is not None
+    }
+    if requested_stealth:
+        if current_user.system_role not in ("super_admin", "director"):
+            raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
+        for field, value in requested_stealth.items():
+            if getattr(worker, field) != value:
+                changes.append(
+                    f"стелс-режим ({stealth_labels[field]}): {'Увімкнено' if value else 'Вимкнено'}"
+                )
+            setattr(worker, field, value)
 
     if changes:
         db.add(
@@ -273,6 +413,75 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
             )
         )
     await db.commit()
+
+
+async def update_worker_role(
+    db: AsyncSession, worker_id: int, new_role: str, current_user: Worker
+) -> Worker:
+    """
+    The ONLY writer of workers.system_role.
+
+    Until now no endpoint ever wrote the column, so "demoting" a director in
+    the dossier changed their specialization label while the director access
+    stayed — the frontend then trusted a stale localStorage role on top of it.
+    The rules: you assign only roles STRICTLY below your own, only to people
+    strictly below you, never to yourself; a promotion into management needs
+    Telegram linked first (the second factor). Every change bumps
+    token_version, so the person's live cookie dies with the old role.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    # Before _assert_can_manage: its self-edit allowance is for profile
+    # fields, not for the role — nobody rewrites their own rank.
+    if worker.id == current_user.id:
+        raise HTTPException(status_code=403, detail="Не можна змінювати власну роль")
+    _assert_can_manage(current_user, worker)
+
+    if new_role not in ROLE_RANK:
+        raise HTTPException(status_code=422, detail="Невідома роль")
+    if ROLE_RANK[new_role] >= ROLE_RANK.get(current_user.system_role, 0):
+        raise HTTPException(
+            status_code=403, detail="Не можна призначити роль, рівну вашій або вищу"
+        )
+
+    if new_role == worker.system_role:
+        return worker
+
+    if new_role in MANAGEMENT_ROLES and not worker.tg_chat_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Спочатку прив'яжіть Telegram працівника — це другий фактор для керівних ролей",
+        )
+
+    old_role = worker.system_role
+    worker.system_role = new_role
+    # Revocation: the victim's cookie carries the old version and 401s on its
+    # next request — a demoted director does not coast on a 12 h cookie.
+    worker.token_version = (worker.token_version or 0) + 1
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Ролі",
+            description=(
+                f"Змінено роль '{worker.full_name}': "
+                f"{ROLE_TRANSLATIONS.get(old_role, old_role)} → "
+                f"{ROLE_TRANSLATIONS.get(new_role, new_role)}"
+            ),
+        )
+    )
+    await db.commit()
+    await db.refresh(worker)
+    logger.info(
+        "[РОЛІ] %s: %s -> %s (%s)",
+        worker.full_name,
+        old_role,
+        new_role,
+        current_user.full_name,
+    )
+    return worker
 
 
 async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
@@ -294,16 +503,49 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
 
-    try:
-        await db.execute(delete(Attendance).where(Attendance.worker_id == worker.id))
-        await db.execute(delete(WorkLog).where(WorkLog.worker_id == worker.id))
-        await db.execute(delete(PrintLog).where(PrintLog.worker_id == worker.id))
-        await db.execute(delete(Shift).where(Shift.foreman_id == worker.id))
-        await db.delete(worker)
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise HTTPException(status_code=500, detail="Помилка при видаленні співробітника.")
+    # No manual child deletes, and no except-everything (A-30: the old handler
+    # turned every failure into an anonymous 500 with nothing in the log). The
+    # schema owns what deletion means now: attendances and work_logs keep their
+    # rows with worker_id = NULL (D-3), shifts they ran are orphaned with the
+    # whole crew's data intact (D-4), print_logs cascade. An IntegrityError
+    # reaches the central CONSTRAINT_MESSAGES handler; anything else reaches
+    # the log as itself, with its traceback, and get_db rolls the session back.
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Видалення",
+            description=f"Видалено співробітника '{worker.full_name}' (№{worker.unique_code})",
+        )
+    )
+    await db.delete(worker)
+    await db.commit()
+
+
+async def set_worker_elite(
+    db: AsyncSession, worker_id: int, is_elite: bool, current_user: Worker
+) -> None:
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise NotFoundError("Співробітника не знайдено")
+    if worker.system_role not in MANAGEMENT_ROLES:
+        # A plain worker has no management session to carry the permission —
+        # the switch is only offered for management roles in the UI, and the
+        # backend refuses it outright rather than storing a dead flag.
+        raise ValidationError("Доступ до Панелі керування можна надати лише керівному складу")
+    if worker.is_elite == is_elite:
+        return
+
+    worker.is_elite = is_elite
+    verb = "Надав" if is_elite else "Відкликав"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Доступ",
+            description=f"{verb} доступ до Панелі керування: {worker.full_name}",
+        )
+    )
+    await db.commit()
 
 
 # How many log rows are returned at once. print_logs is the fastest-growing table
@@ -440,29 +682,39 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(
         select(Attendance, Worker)
-        .join(Worker, Attendance.worker_id == Worker.id)
+        # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3),
+        # and an inner join dropped a deleted person's hours from the export.
+        .outerjoin(Worker, Attendance.worker_id == Worker.id)
         .where(Attendance.shift_id.in_(shift_ids))
     )
     attendances = a_res.all()
     # as_aware/EPOCH instead of datetime.min: a naive bound next to a timestamptz
     # crashed sorted() with a TypeError as soon as one shift had no submitted_at.
-    shift_time_map = {s.id: as_aware(s.submitted_at) for s in shifts}
+    # A draft (preview mode) has no submitted_at yet -- its freshest autosave
+    # stands in, so its marks still order against closed statements sensibly.
+    shift_time_map = {s.id: as_aware(s.submitted_at or s.last_activity_at) for s in shifts}
 
     worker_attendances = {}
     for att, worker in attendances:
-        if worker.id not in worker_attendances:
-            worker_attendances[worker.id] = {
-                "Працівник": worker.full_name,
-                "Спеціалізація": worker.specialization or worker.system_role,
+        # Deleted workers pool into one row: SET NULL erases which worker it
+        # was, the same convention the output sheet uses for work_logs.
+        wid = worker.id if worker else f"deleted:{att.worker_id}"
+        if wid not in worker_attendances:
+            worker_attendances[wid] = {
+                "Працівник": worker.full_name if worker else "Видалений працівник",
+                "Спеціалізація": (worker.specialization or worker.system_role) if worker else "-",
                 "records": [],
             }
-        worker_attendances[worker.id]["records"].append(
+        worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,
                 "hours": att.hours,
                 "minutes": getattr(att, "minutes", 0),
                 "absence_reason": getattr(att, "absence_reason", None),
                 "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
+                # The submitting foreman's own auto row -- outranked by any
+                # manual mark inside core.timesheet, not here.
+                "is_auto": att.is_auto_self,
             }
         )
 
@@ -545,13 +797,47 @@ def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
     return att_data
 
 
-async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
+async def _day_shifts(db: AsyncSession, target_date: date, include_drafts: bool) -> list:
+    """The day's shifts feeding a merge; 404 when the day has nothing to merge.
+
+    Final mode reads submitted statements only. Preview mode (include_drafts)
+    also pulls shifts still in draft -- the director's intermediate merge shows
+    the day as it stands, clearly labelled, before anyone pressed submit.
+    """
+    statuses = ["draft", "closed", "exported"] if include_drafts else ["closed", "exported"]
     s_res = await db.execute(
-        select(Shift).where(Shift.date == target_date, Shift.status.in_(["closed", "exported"]))
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(statuses))
     )
-    shifts = s_res.scalars().all()
+    shifts = list(s_res.scalars().all())
     if not shifts:
-        raise HTTPException(status_code=404, detail="Закритих змін за цю дату не знайдено")
+        detail = (
+            "Змін за цю дату не знайдено"
+            if include_drafts
+            else "Закритих змін за цю дату не знайдено"
+        )
+        raise HTTPException(status_code=404, detail=detail)
+    return shifts
+
+
+async def get_attendance_rows(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+) -> list[dict]:
+    """The merged «Явка» sheet rows for one day (the same merge as the exports)."""
+    shifts = await _day_shifts(db, target_date, include_drafts)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    return _attendance_sheet_rows(consolidated_att)
+
+
+async def get_output_rows(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+) -> list[dict]:
+    """The merged «Виробіток» sheet rows for one day."""
+    shifts = await _day_shifts(db, target_date, include_drafts)
+    return await _consolidated_output_rows(db, [s.id for s in shifts])
+
+
+async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
+    shifts = await _day_shifts(db, target_date, include_drafts=False)
 
     consolidated_att = await _gather_consolidated_attendance(db, shifts)
     output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])

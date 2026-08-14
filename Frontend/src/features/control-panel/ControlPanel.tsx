@@ -1,0 +1,302 @@
+import { useState } from 'react';
+import {
+    Banknote,
+    BatteryCharging,
+    CalendarDays,
+    LayoutDashboard,
+    Package,
+    Printer,
+    ShieldCheck,
+    User,
+    Users,
+} from 'lucide-react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { usePersistentState } from '@/hooks/usePersistentState';
+import { useAuthStore } from '@/store/useAuthStore';
+import { directorApi } from '@/api/director.api';
+import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
+
+import {
+    Button,
+    Card,
+    ConnectionBadge,
+    EmptyState,
+    FullScreenLoader,
+    Input,
+    Modal,
+    TabPanel,
+    useConfirm,
+} from '@/components/ui';
+import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
+
+import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
+import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
+import HRTab from '@/features/control-panel/sections/HRTab';
+import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
+import PrintPanel from '@/features/staff/PrintPanel';
+import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+
+import { directorKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
+
+type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
+
+// One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
+// The permission on each item only hides the section from the chrome — the
+// server still enforces on every request behind it.
+const NAV: NavItem[] = [
+    { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
+    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_all_logs' },
+    { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
+    { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
+    { id: 'staff', label: 'Штат', icon: Users, permission: 'register_workers' },
+    { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
+    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
+];
+
+function AuditTab() {
+    const { data: logs = [] } = useQuery({
+        queryKey: directorKeys.actionLogs(),
+        queryFn: () => directorApi.getActionLogs(),
+    });
+
+    return (
+        <Card padding="md" className="mx-auto max-w-[800px]">
+            <h2 className="mb-4 flex items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-info">
+                <ShieldCheck size={20} aria-hidden="true" />
+                Журнал дій (Останні 50)
+            </h2>
+            {logs.length === 0 ? (
+                <EmptyState
+                    icon={<ShieldCheck size={20} aria-hidden="true" />}
+                    title="Журнал порожній"
+                />
+            ) : (
+                <div className="flex flex-col gap-2">
+                    {logs.map((log) => (
+                        <div
+                            key={log.id}
+                            className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
+                        >
+                            <div className="flex justify-between mb-1">
+                                <span className="text-ink inline-flex items-center gap-1.5 font-semibold">
+                                    <User size={14} aria-hidden="true" />
+                                    {log.admin}
+                                </span>
+                                <span className="text-ink-muted text-xs">{log.time}</span>
+                            </div>
+                            <div className="text-ink-muted text-sm leading-relaxed">{log.desc}</div>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </Card>
+    );
+}
+
+export default function ControlPanel() {
+    // Gate on the permission, not a role list: re-listing roles here is the
+    // documented bug that once locked the actual director out of this screen.
+    const {
+        isLoading: isAuthChecking,
+        isReady,
+        workerId: adminCode,
+        role,
+        permissions,
+    } = useManagementSession('access_control_panel');
+    const { clearAuth } = useAuthStore();
+    const confirm = useConfirm();
+
+    const [storedTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
+    const [attDate, setAttDate] = useState<string>(todayLocalISO());
+
+    const {
+        data: dashboardData,
+        isLoading: isDataLoading,
+        isError,
+        isLive,
+        dataUpdatedAt,
+        refetch: loadData,
+    } = useDirectorData(adminCode || '', attDate);
+
+    // The persisted tab may name a section this session cannot see (e.g.
+    // «Журнал» remembered from before manage_system was revoked) — fall back
+    // to the first visible section rather than an empty panel.
+    const visibleNav = NAV.filter(
+        (item) => !item.permission || permissions.includes(item.permission),
+    );
+    const activeTab: TabId = visibleNav.some((item) => item.id === storedTab)
+        ? storedTab
+        : ((visibleNav[0]?.id ?? 'main') as TabId);
+
+    const userName =
+        dashboardData?.workers.find((w) => w.unique_code === adminCode)?.full_name ?? '';
+
+    const [showSalaryModal, setShowSalaryModal] = useState(false);
+    const [salaryStart, setSalaryStart] = useState<string>('');
+    const [salaryEnd, setSalaryEnd] = useState<string>('');
+    const [salaryError, setSalaryError] = useState<string | null>(null);
+    const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
+    const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
+
+    const handleLogout = async () => {
+        const ok = await confirm({
+            title: 'Вийти з профілю?',
+            confirmLabel: 'Вийти',
+            danger: true,
+        });
+        if (ok) clearAuth();
+    };
+
+    const salaryExport = useMutation({
+        mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd, rateHigh, rateLow),
+        onSuccess: () => setShowSalaryModal(false),
+        onError: (error: Error) => setSalaryError(error.message || 'Немає закритих змін.'),
+    });
+
+    const downloadSalaryReport = () => {
+        setSalaryError(null);
+        if (!salaryStart || !salaryEnd) {
+            setSalaryError('Оберіть дати!');
+            return;
+        }
+        salaryExport.mutate();
+    };
+
+    if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
+        return <FullScreenLoader label="Завантажуємо панель" />;
+    }
+
+    return (
+        <AppShell
+            nav={NAV}
+            active={activeTab}
+            onSelect={(id) => setActiveTab(id as TabId)}
+            title={NAV.find((n) => n.id === activeTab)?.label ?? 'Панель керування'}
+            actions={
+                <>
+                    <ConnectionBadge isLive={isLive} isError={isError} updatedAt={dataUpdatedAt} />
+                    {activeTab === 'main' && permissions.includes('download_excel') && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setShowSalaryModal(true)}
+                        >
+                            <Banknote size={16} aria-hidden="true" />
+                            Зарплата
+                        </Button>
+                    )}
+                </>
+            }
+            userName={userName}
+            roleLabel={
+                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
+            }
+            onLogout={handleLogout}
+            permissions={permissions}
+        >
+            {/* This used to be its own portal with a backdrop: no Escape, no focus
+                trap and no role="dialog". The primitive gives all of that for free. */}
+            <Modal
+                isOpen={showSalaryModal}
+                onClose={() => setShowSalaryModal(false)}
+                title={
+                    <span className="inline-flex items-center gap-2">
+                        <Banknote size={16} aria-hidden="true" />
+                        Розрахунок ЗП
+                    </span>
+                }
+                description={`Ставки: ${rateHigh}₴ / ${rateLow}₴`}
+                size="sm"
+                footer={
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="w-full"
+                        onClick={downloadSalaryReport}
+                        isLoading={salaryExport.isPending}
+                    >
+                        Завантажити Excel
+                    </Button>
+                }
+            >
+                {salaryError && (
+                    <div
+                        role="alert"
+                        className="mb-5 rounded-lg border border-danger/30 bg-danger/15 p-3 text-danger"
+                    >
+                        {salaryError}
+                    </div>
+                )}
+
+                <div className="flex flex-col gap-4">
+                    <Input
+                        label="Від:"
+                        type="date"
+                        value={salaryStart}
+                        onChange={(e) => {
+                            setSalaryStart(e.target.value);
+                            setSalaryError(null);
+                        }}
+                    />
+                    <Input
+                        label="До:"
+                        type="date"
+                        value={salaryEnd}
+                        onChange={(e) => {
+                            setSalaryEnd(e.target.value);
+                            setSalaryError(null);
+                        }}
+                    />
+                </div>
+            </Modal>
+
+            <TabPanel id="main" active={activeTab}>
+                {dashboardData && (
+                    <MainTab
+                        data={dashboardData}
+                        live={isLive}
+                        canGrantElite={permissions.includes('manage_system')}
+                        viewerRole={role || ''}
+                        loadData={loadData}
+                        attDate={attDate}
+                        setAttDate={setAttDate}
+                        rateHigh={rateHigh}
+                        setRateHigh={setRateHigh}
+                        rateLow={rateLow}
+                        setRateLow={setRateLow}
+                    />
+                )}
+            </TabPanel>
+            <TabPanel id="warehouse" active={activeTab}>
+                {dashboardData && (
+                    <WarehouseTab
+                        materials={dashboardData.materials}
+                        specs={dashboardData.specs}
+                        loadData={loadData}
+                        permissions={permissions}
+                    />
+                )}
+            </TabPanel>
+            <TabPanel id="hr" active={activeTab}>
+                {dashboardData && <HRTab data={dashboardData} />}
+            </TabPanel>
+            <TabPanel id="batteries" active={activeTab}>
+                <BatteriesTab />
+            </TabPanel>
+            <TabPanel id="staff" active={activeTab}>
+                <RegisterWorkerPanel />
+            </TabPanel>
+            {/* adminCode is the director's own payroll number -- PrintPanel only
+                uses it to gate the workers query, same as the foreman panel. */}
+            <TabPanel id="print" active={activeTab}>
+                <PrintPanel foremanCode={adminCode || ''} />
+            </TabPanel>
+            <TabPanel id="audit" active={activeTab}>
+                <AuditTab />
+            </TabPanel>
+        </AppShell>
+    );
+}

@@ -1,18 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { ApiError } from '@/api/client';
-import { staffApi } from '@/api/staff.api';
 import type { AppStep, Role } from '../types';
 import { applyKioskViewport, requestZoomReset } from './kioskViewport';
 import { useKioskSocket } from './useKioskSocket';
 import { useOfflineShiftSync } from './useOfflineShiftSync';
 
-export type ViewMode = 'main' | 'battery' | 'foreman_login' | 'foreman_dashboard';
-
-const currentMonth = () => String(new Date().getMonth() + 1).padStart(2, '0');
-const currentYear = () => String(new Date().getFullYear());
-
-// 🔥 GAMIFICATION: vibration for haptic feedback on the tablet
+// GAMIFICATION: vibration for haptic feedback on the tablet
 export const vibrate = (pattern: number | number[] = 50) => {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate(pattern);
@@ -20,8 +13,11 @@ export const vibrate = (pattern: number | number[] = 50) => {
 };
 
 export function useTabletCore() {
-    // Basic screen state
-    const [viewMode, setViewMode] = usePersistentState<ViewMode>('tablet_viewMode', 'main');
+    // The kiosk carries only the worker QR flow (owner decision D-1/D-2):
+    // the battery screen and the tablet-side foreman login are gone, so the
+    // step machine below is the whole state. The old 'tablet_viewMode' key
+    // may linger in a tablet's localStorage; nothing reads it any more.
+    //
     // PRINTING and RESULT belong to a print job that did not survive the reload.
     // Restoring them left the wall tablet frozen on a progress screen that would
     // never finish, and the only way out was rebooting it.
@@ -45,39 +41,13 @@ export function useTabletCore() {
     const [amount, setAmount] = usePersistentState<string>('tablet_amount', '1');
     const [startFrom, setStartFrom] = usePersistentState<string>('tablet_startFrom', '1');
 
-    // Battery printing state
-    const [batteryType, setBatteryType] = usePersistentState<'6s3p' | '3s9p'>(
-        'tablet_batteryType',
-        '6s3p',
-    );
-    // Default to the current month/year, including when localStorage holds the
-    // empty string an older build wrote there.
-    const [selectedMonth, setSelectedMonth] = usePersistentState<string>(
-        'tablet_selectedMonth',
-        currentMonth(),
-        (saved) => saved || currentMonth(),
-    );
-    const [selectedYear, setSelectedYear] = usePersistentState<string>(
-        'tablet_selectedYear',
-        currentYear(),
-        (saved) => saved || currentYear(),
-    );
-    const [batteryAmount, setBatteryAmount] = usePersistentState<string>(
-        'tablet_batteryAmount',
-        '1',
-    );
-
-    // Foreman state
-    const [foremanCode, setForemanCode] = usePersistentState<string>('tablet_foremanCode', '');
-
     // System state (not persisted to localStorage)
     const [statusMessage, setStatusMessage] = useState<string>('');
-    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // 🔥 TODAY'S STATISTICS
+    const [todayPrints, setTodayPrints] = useState<Record<string, number>>({}); // TODAY'S STATISTICS
 
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const resetToStart = useCallback(() => {
-        setViewMode('main');
         setCurrentStep('QR_SCAN');
         setWorkerId('');
         setPrintToken('');
@@ -86,8 +56,6 @@ export function useTabletCore() {
         setStartFrom('1');
         setTodayPrints({}); // Clear the statistics on reset
         setStatusMessage('');
-        setBatteryAmount('1');
-        setForemanCode('');
         // The next worker starts at 1x. This is what replaced the zoom lock:
         // whoever zoomed in is not forced to undo it, and the kiosk tidies up
         // when it hands the screen over.
@@ -95,17 +63,7 @@ export function useTabletCore() {
         // Every dependency here is a useState setter, so listing them costs
         // nothing: their identity is stable and resetToStart keeps the identity
         // the WebSocket effect below depends on.
-    }, [
-        setViewMode,
-        setCurrentStep,
-        setWorkerId,
-        setPrintToken,
-        setRole,
-        setAmount,
-        setStartFrom,
-        setBatteryAmount,
-        setForemanCode,
-    ]);
+    }, [setCurrentStep, setWorkerId, setPrintToken, setRole, setAmount, setStartFrom]);
 
     // Viewport and PWA meta tags for the kiosk. Zoom is deliberately NOT locked
     // any more -- see kioskViewport.ts for why the lock was the wrong trade.
@@ -119,7 +77,7 @@ export function useTabletCore() {
             setWorkerId(data.worker_id);
             setWorkerFullName(data.worker_full_name);
             setPrintToken(data.print_token || '');
-            setTodayPrints(data.today_prints || {}); // 🔥 Store the statistics from the backend
+            setTodayPrints(data.today_prints || {}); // Store the statistics from the backend
             setCurrentStep('ROLE_SELECT');
         },
         onPrintProcessing: () => {
@@ -143,13 +101,10 @@ export function useTabletCore() {
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
-        if (
-            viewMode !== 'main' ||
-            (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT')
-        ) {
+        if (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT') {
             inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000);
         }
-    }, [currentStep, viewMode, resetToStart]);
+    }, [currentStep, resetToStart]);
 
     useEffect(() => {
         document.addEventListener('click', resetInactivityTimer);
@@ -173,46 +128,6 @@ export function useTabletCore() {
         });
     };
 
-    const handleBatteryPrint = async () => {
-        vibrate(50);
-        setCurrentStep('PRINTING');
-        setStatusMessage('Відправка на принтер батарей...');
-        try {
-            // Battery printing requires a management session -- the cookie travels with
-            // the request through the shared client. The route used to be open, and
-            // anyone on the plant network could start a queue of a thousand labels.
-            await staffApi.printBatteryLabels(
-                batteryType,
-                `${selectedMonth}.${selectedYear}`,
-                parseInt(batteryAmount, 10) || 1,
-            );
-            setCurrentStep('RESULT');
-            setStatusMessage('Готово!');
-            setTimeout(resetToStart, 3000);
-        } catch (error) {
-            setCurrentStep('RESULT');
-
-            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-                // The commonest reason for a refusal is simply that nobody is signed in on
-                // the tablet. Lead the person to the login rather than a bare "Error 401".
-                setStatusMessage('Потрібен вхід бригадира');
-                setTimeout(() => {
-                    setCurrentStep('QR_SCAN');
-                    setViewMode('foreman_login');
-                }, 2500);
-                return;
-            }
-
-            setStatusMessage(
-                `Помилка: ${error instanceof Error ? error.message : 'Помилка сервера'}`,
-            );
-            setTimeout(() => {
-                setCurrentStep('QR_SCAN');
-                setViewMode('battery');
-            }, 3000);
-        }
-    };
-
     const handleNumberInput = (value: string, setter: (val: string) => void) => {
         const onlyDigits = value.replace(/\D/g, '');
         if (onlyDigits === '') setter('');
@@ -221,7 +136,6 @@ export function useTabletCore() {
 
     return {
         state: {
-            viewMode,
             isConnected,
             wsSessionId,
             currentStep,
@@ -230,23 +144,14 @@ export function useTabletCore() {
             role,
             amount,
             startFrom,
-            batteryType,
-            selectedMonth,
-            selectedYear,
-            batteryAmount,
-            foremanCode,
         },
         actions: {
-            setViewMode: (mode: ViewMode) => {
-                vibrate(30);
-                setViewMode(mode);
-            },
             setCurrentStep: (step: AppStep) => {
                 vibrate(30);
                 setCurrentStep(step);
             },
 
-            // 🔥 SMART PRINTING: sets the role and works out the next number automatically
+            // SMART PRINTING: sets the role and works out the next number automatically
             setRole: (r: Role) => {
                 vibrate(30);
                 setRole(r);
@@ -258,13 +163,7 @@ export function useTabletCore() {
 
             setAmount,
             setStartFrom,
-            setBatteryType,
-            setSelectedMonth,
-            setSelectedYear,
-            setBatteryAmount,
-            setForemanCode,
             handlePrint,
-            handleBatteryPrint,
             handleNumberInput,
             resetToStart,
         },

@@ -89,7 +89,7 @@ def encrypt_stream(
     aes = AESGCM(_derive(passphrase, salt))
 
     header = MAGIC + salt + nonce_prefix + struct.pack(">I", chunk_size)
-    assert len(header) == HEADER_LEN
+    assert len(header) == HEADER_LEN  # noqa: S101 — constant consistency, not input validation
     dst.write(header)
     written = len(header)
 

@@ -1,0 +1,64 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm test*)",
+      "Bash(npm run lint*)",
+      "Bash(npm run build*)",
+      "Bash(npx tsc*)",
+      "Bash(npx vitest*)",
+      "Bash(python -m pytest*)",
+      "Bash(pytest*)",
+      "Bash(alembic *)",
+      "Bash(docker compose logs*)",
+      "Bash(docker compose ps*)",
+      "Bash(docker compose up*)",
+      "Bash(docker compose build*)",
+      "Bash(docker compose cp*)",
+      "Bash(docker compose exec*)",
+      "Bash(docker-compose logs*)",
+      "Bash(docker-compose ps*)",
+      "Bash(docker-compose up*)",
+      "Bash(docker-compose build*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git branch*)",
+      "Bash(git add *)",
+      "Bash(git commit*)",
+      "Bash(git checkout *)",
+      "Bash(python scripts/check_comment_language.py*)",
+      "PowerShell(npm test*)",
+      "PowerShell(npm run lint*)",
+      "PowerShell(npm run build*)",
+      "PowerShell(python -m pytest*)",
+      "PowerShell(docker compose logs*)",
+      "PowerShell(docker compose ps*)",
+      "PowerShell(docker compose up*)",
+      "PowerShell(git status*)",
+      "PowerShell(git diff*)",
+      "PowerShell(git log*)"
+    ],
+    "ask": [
+      "Bash(./deploy.sh*)",
+      "Bash(docker compose down*)",
+      "Bash(docker-compose down*)",
+      "Bash(git push*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python .claude/hooks/check_language.py",
+            "timeout": 30,
+            "statusMessage": "Checking comment language"
+          }
+        ]
+      }
+    ]
+  }
+}

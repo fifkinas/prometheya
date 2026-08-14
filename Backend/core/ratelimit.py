@@ -13,6 +13,7 @@ import ipaddress
 import os
 
 from fastapi import HTTPException, Request
+from starlette.requests import HTTPConnection
 
 from core.logger import logger
 from core.redis_client import redis_client
@@ -26,7 +27,8 @@ from core.redis_client import redis_client
 _DEFAULT_TRUSTED_PROXIES = "127.0.0.0/8,::1/128,172.16.0.0/12"
 
 
-def _parse_networks(raw: str) -> list:
+def _parse_networks(raw: str, source: str = "TRUSTED_PROXY_CIDRS") -> list:
+    """Shared with core.netpolicy — `source` names the env var in the warning."""
     nets = []
     for chunk in raw.split(","):
         chunk = chunk.strip()
@@ -35,9 +37,7 @@ def _parse_networks(raw: str) -> list:
         try:
             nets.append(ipaddress.ip_network(chunk, strict=False))
         except ValueError:
-            logger.warning(
-                "[RATE LIMIT] Ігнорую некоректну підмережу в TRUSTED_PROXY_CIDRS: %s", chunk
-            )
+            logger.warning("[RATE LIMIT] Ігнорую некоректну підмережу в %s: %s", source, chunk)
     return nets
 
 
@@ -52,9 +52,12 @@ def _is_trusted_proxy(host: str) -> bool:
     return any(addr in net for net in TRUSTED_PROXIES)
 
 
-def client_ip(request: Request) -> str:
+def client_ip(request: HTTPConnection) -> str:
     """
     The client's real address, accounting for nginx in front.
+
+    Typed as HTTPConnection — the shared base of Request and WebSocket — so
+    core.netpolicy can ask the same question about a socket handshake.
 
     X-Forwarded-For is read RIGHT to left: nginx is configured with
     `proxy_add_x_forwarded_for`, so it appends the address it saw itself at the end.

@@ -26,6 +26,18 @@ if (typeof window !== 'undefined') {
         }),
     });
 
+    // jsdom does not implement ResizeObserver, and the Tabs sliding indicator
+    // attaches one to keep the thumb aligned when the tab strip resizes. The
+    // stub never fires: geometry is 0 in jsdom anyway, and the ARIA contract
+    // the tests exercise does not depend on the thumb.
+    if (typeof globalThis.ResizeObserver === 'undefined') {
+        globalThis.ResizeObserver = class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        };
+    }
+
     // Modal moves focus inward through requestAnimationFrame; jsdom provides it
     // but guarantees no frame, so we call back immediately and keep the tests
     // independent of timing.

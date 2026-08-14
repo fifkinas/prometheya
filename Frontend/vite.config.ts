@@ -22,20 +22,16 @@ export default defineConfig({
             workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],
                 cleanupOutdatedCaches: true,
+                // NetworkOnly, and no cache name: /api used to be NetworkFirst
+                // with a 7-day cache, which kept payroll numbers and rosters
+                // readable in DevTools on the shared wall tablets long after
+                // logout — and served week-old answers on a flaky network.
+                // Offline the app shows its own error states; stale personnel
+                // data presented as live is worse than an honest failure.
                 runtimeCaching: [
                     {
                         urlPattern: /^https?:\/\/.*\/(api)\/.*/i,
-                        handler: 'NetworkFirst',
-                        options: {
-                            cacheName: 'api-cache',
-                            expiration: {
-                                maxEntries: 100,
-                                maxAgeSeconds: 60 * 60 * 24 * 7,
-                            },
-                            cacheableResponse: {
-                                statuses: [0, 200],
-                            },
-                        },
+                        handler: 'NetworkOnly',
                     },
                 ],
             },

@@ -46,7 +46,7 @@ async def test_schema_refuses_a_null_is_defect(db, make_worker, make_shift):
                 shift_id=shift.id,
                 worker_id=worker.id,
                 battery_name="PRO-6S3P",
-                task_type="Пайка",
+                task_type="Паяння",
                 amount=19,
                 is_defect=None,
             )
@@ -56,7 +56,7 @@ async def test_schema_refuses_a_null_is_defect(db, make_worker, make_shift):
 
 async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make_shift):
     foreman = await make_worker(role="sub_admin")
-    worker = await make_worker(role="worker", full_name="Пайщик Норми")
+    worker = await make_worker(role="worker", full_name="Паяльщик Норми")
     shift = await make_shift(foreman, status="closed")
 
     # One genuine defect against 19 normal units: the share is exactly 5%.
@@ -65,7 +65,7 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
             shift_id=shift.id,
             worker_id=worker.id,
             battery_name="PRO-6S3P",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=1,
             is_defect=True,
         )
@@ -75,7 +75,7 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
             shift_id=shift.id,
             worker_id=worker.id,
             battery_name="PRO-6S3P",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=19,
             is_defect=False,
         )
@@ -105,7 +105,7 @@ async def test_a_deleted_workers_defects_still_count(db, monkeypatch, make_worke
     # large enough that no real orphan rows in a dev database could dilute the
     # share below the 5% alert threshold.
     foreman = await make_worker(role="sub_admin")
-    worker = await make_worker(role="worker", full_name="Звільнений Пайщик")
+    worker = await make_worker(role="worker", full_name="Звільнений Паяльщик")
     shift = await make_shift(foreman, status="closed")
 
     db.add(
@@ -113,7 +113,7 @@ async def test_a_deleted_workers_defects_still_count(db, monkeypatch, make_worke
             shift_id=shift.id,
             worker_id=worker.id,
             battery_name="PRO-6S3P",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=100,
             is_defect=True,
         )
@@ -123,7 +123,7 @@ async def test_a_deleted_workers_defects_still_count(db, monkeypatch, make_worke
             shift_id=shift.id,
             worker_id=worker.id,
             battery_name="PRO-6S3P",
-            task_type="Пайка",
+            task_type="Паяння",
             amount=100,
             is_defect=False,
         )

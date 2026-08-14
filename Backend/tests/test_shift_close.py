@@ -56,7 +56,7 @@ async def test_closing_a_shift_keeps_the_output_recorded_during_it(
         json={
             "worker_id": worker.id,
             "battery_name": "6СТ-190",
-            "task_type": "Пайка",
+            "task_type": "Паяння",
             "amount": 40,
             "time_period": "MORNING",
         },
@@ -116,7 +116,7 @@ async def test_a_payload_carrying_output_replaces_the_shifts_output(
         {
             "worker_id": worker.id,
             "battery_name": "6СТ-190",
-            "task_type": "Пайка",
+            "task_type": "Паяння",
             "amount": 40,
             "time_period": "MORNING",
         }
@@ -246,8 +246,16 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
     await db.refresh(shift)
     assert shift.status == "closed", "the shift did not close"
 
+    # Filtered to the payload's worker: the sync also writes the foreman's own
+    # auto-presence row (is_auto_self), which is not the timesheet under test.
     attendance = (
-        (await db.execute(select(Attendance).where(Attendance.shift_id == shift.id)))
+        (
+            await db.execute(
+                select(Attendance).where(
+                    Attendance.shift_id == shift.id, Attendance.worker_id == worker.id
+                )
+            )
+        )
         .scalars()
         .all()
     )

@@ -34,7 +34,7 @@ export const Switch: React.FC<SwitchProps> = ({
         >
             {(label || description) && (
                 <span className="min-w-0">
-                    {label && <span className="block text-sm font-bold text-ink">{label}</span>}
+                    {label && <span className="block text-sm font-semibold text-ink">{label}</span>}
                     {description && (
                         <span id={descId} className="mt-0.5 block text-xs text-ink-muted">
                             {description}

@@ -1,18 +1,34 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { ArrowDownToLine, ArrowUpFromLine, Package } from 'lucide-react';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
-import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useWarehouseStore } from '@/store/useWarehouseStore';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
-import { useToast } from '@/components/ui';
+import { FullScreenLoader, useToast } from '@/components/ui';
+import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
+
+// A single-screen shell: one section, so the sidebar shows where the user is
+// rather than offering navigation.
+const NAV: NavItem[] = [{ id: 'warehouse', label: 'Склад', icon: Package }];
 
 export default function WarehouseApp() {
     const queryClient = useQueryClient();
     const toast = useToast();
-    const { workerCode } = useAuthStore(); // Kept for `enabled` in useQuery
+    // Cookie-session gate; write buttons stay visible — the backend still
+    // enforces every transaction.
+    const {
+        isLoading: isAuthChecking,
+        isReady,
+        role,
+        permissions,
+    } = useManagementSession('view_all_logs');
+    const { clearAuth } = useAuthStore();
 
     const {
         searchQuery,
@@ -31,11 +47,11 @@ export default function WarehouseApp() {
     const { data: materials, isLoading: isMaterialsLoading } = useQuery<Material[]>({
         queryKey: directorKeys.materials(),
         queryFn: () => directorApi.getMaterials(),
-        enabled: !!workerCode,
+        enabled: isReady,
     });
 
     // Same hook the director's warehouse tab uses — see staffQueries.
-    const { data: foremenList } = useForemenQuery(!!workerCode);
+    const { data: foremenList } = useForemenQuery(isReady);
 
     const handleCloseModal = () => {
         closeModal();
@@ -79,64 +95,65 @@ export default function WarehouseApp() {
     // itself (it has more to show than the name -- units of measure, for instance).
     const selectedMaterial = materials?.find((m) => m.id === selectedMaterialId) ?? null;
 
-    if (isMaterialsLoading) {
-        return (
-            <div className="min-h-screen bg-canvas flex justify-center items-center">
-                <div className="text-6xl animate-spin text-ink">⏳</div>
-            </div>
-        );
+    if (isAuthChecking || !isReady || isMaterialsLoading) {
+        return <FullScreenLoader />;
     }
 
     return (
-        <div className="w-full min-h-screen bg-canvas text-ink p-5 md:p-8 font-sans box-border overflow-x-hidden">
-            <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 pb-4 border-b border-surface-hover gap-4">
-                <div className="flex flex-col">
-                    <h1 className="text-2xl font-black text-accent-text uppercase m-0">
-                        СКЛАД 2.0
-                    </h1>
-                    <span className="text-ink-muted text-sm font-bold uppercase mt-1">
-                        Управління залишками та транзакціями
-                    </span>
-                </div>
+        <AppShell
+            nav={NAV}
+            active="warehouse"
+            onSelect={() => undefined}
+            title="Склад"
+            actions={
                 <input
                     type="text"
-                    placeholder="🔍 Пошук матеріалів..."
+                    aria-label="Пошук матеріалів"
+                    placeholder="Пошук матеріалів..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full md:max-w-[300px] p-3 bg-canvas text-ink border border-line-strong rounded-xl text-[15px] font-bold outline-none focus:border-accent transition-colors"
+                    className="w-40 bg-canvas text-ink border border-line-strong rounded-md p-2 text-sm font-semibold outline-none focus:border-accent transition-colors md:w-72"
                 />
-            </header>
-
+            }
+            userName=""
+            roleLabel={
+                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
+            }
+            onLogout={() => clearAuth()}
+            permissions={permissions}
+        >
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 mb-6">
                 {filteredMaterials?.map((mat) => {
                     const isOut = mat.current_stock <= 0;
                     return (
                         <div
                             key={mat.id}
-                            className={`flex flex-col gap-4 p-6 rounded-2xl border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
+                            className={`flex flex-col gap-4 p-6 rounded-lg border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
                         >
-                            <h3 className="m-0 text-lg text-ink font-black">{mat.name}</h3>
+                            <h3 className="m-0 text-lg text-ink font-semibold">{mat.name}</h3>
                             <div className="flex items-baseline gap-2">
                                 <span
-                                    className={`text-5xl font-black ${isOut ? 'text-danger' : 'text-ink'}`}
+                                    className={`text-5xl font-semibold ${isOut ? 'text-danger' : 'text-ink'}`}
                                 >
                                     {mat.current_stock.toFixed(1)}
                                 </span>
-                                <span className="text-ink-muted font-bold text-lg">{mat.unit}</span>
+                                <span className="text-ink-muted font-semibold text-lg">{mat.unit}</span>
                             </div>
                             <div className="flex gap-3 mt-auto pt-4">
                                 <button
                                     onClick={() => openTransactionModal(mat.id, mat.name, 'IN')}
-                                    className="flex-1 bg-success hover:opacity-90 text-on-accent font-black uppercase text-sm py-3 rounded-xl transition-transform active:scale-95"
+                                    className="flex-1 inline-flex items-center justify-center gap-2 bg-success hover:opacity-90 text-on-accent font-semibold text-sm py-3 rounded-md transition-transform active:scale-95"
                                 >
-                                    + Прихід
+                                    <ArrowDownToLine size={16} aria-hidden="true" />
+                                    Прихід
                                 </button>
                                 <button
                                     onClick={() => openTransactionModal(mat.id, mat.name, 'OUT')}
                                     disabled={isOut}
-                                    className={`flex-1 font-black uppercase text-sm py-3 rounded-xl transition-transform active:scale-95 ${isOut ? 'bg-surface-hover text-ink-subtle' : 'bg-danger-solid hover:opacity-90 text-white'}`}
+                                    className={`flex-1 inline-flex items-center justify-center gap-2 font-semibold text-sm py-3 rounded-md transition-transform active:scale-95 ${isOut ? 'bg-surface-hover text-ink-subtle' : 'bg-danger-solid hover:opacity-90 text-white'}`}
                                 >
-                                    - Видача
+                                    <ArrowUpFromLine size={16} aria-hidden="true" />
+                                    Видача
                                 </button>
                             </div>
                         </div>
@@ -163,6 +180,6 @@ export default function WarehouseApp() {
                 onClose={handleCloseModal}
                 onSubmit={() => transactionMutation.mutate()}
             />
-        </div>
+        </AppShell>
     );
 }
