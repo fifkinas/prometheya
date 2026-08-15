@@ -29,6 +29,8 @@ The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does thi
 
 **The Telegram send is awaited, not fire-and-forget**: `request-auth` answers 502 («Не вдалося надіслати повідомлення в Telegram…») and burns both Redis keys when Telegram refuses the message. The background version told the person to press a button in a chat that stayed empty — a deleted chat or a blocked bot produced an unexplained five-minute spinner. On a Telegram 403 the sender also unlinks `tg_chat_id`, so the next attempt says «Telegram не прив'язано!». `send_message` logs Telegram's response body, not just the status code — "chat not found" and "BUTTON_URL_INVALID" are different repairs.
 
+**Re-linking must stay open to every 2FA role**: the bot's `/start` link flow (`auth_bot.py`, `process_id_step`) gates on `PASSWORD_2FA_ROLES`. It used to hardcode three roles, which locked out directors, HR and seniors — after an auto-unlink their only way back was a manual database edit. The frontend shows the binding screen (bot deep-link buttons) both when the account is unlinked and when Telegram refuses delivery of the 2FA message — the repair is the same `/start`.
+
 Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`.
 
 Note: `passlib` is **not** usable here — 1.7.4 raises `ValueError` against bcrypt 5.x. Call `bcrypt` directly via `core/passwords.py`.
