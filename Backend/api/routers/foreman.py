@@ -8,7 +8,6 @@ from sqlalchemy.future import select
 from core.ratelimit import RateLimit
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_PARAMS,
     PASSWORD_2FA_ROLES,
     Permission,
@@ -16,6 +15,7 @@ from core.security import (
     create_session_token,
     get_current_user,
     permissions_for,
+    session_expire_minutes,
     session_matches,
     verify_token_safe,
 )
@@ -92,12 +92,12 @@ async def check_auth_status(
 ):
     status, worker = await foreman_service.check_auth_session_status(poll_token, db)
     if worker:
-        secure_token = create_session_token(
-            worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        )
-        response.set_cookie(
-            value=secure_token, max_age=ACCESS_TOKEN_EXPIRE_MINUTES * 60, **COOKIE_PARAMS
-        )
+        # Long-lived by role (session_expire_minutes): this endpoint only ever
+        # completes a password + Telegram login, so the daily re-login the
+        # foremen and the director suffered came exactly from here.
+        minutes = session_expire_minutes(worker.system_role)
+        secure_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+        response.set_cookie(value=secure_token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": status}
 
 

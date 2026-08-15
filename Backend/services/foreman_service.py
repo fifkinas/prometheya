@@ -178,7 +178,24 @@ async def process_auth_request(
     )
     await redis_client.setex(f"auth_confirm:{confirm_token}", AUTH_SESSION_TTL, poll_token)
 
-    background_tasks.add_task(send_tg_confirmation, foreman.tg_chat_id, confirm_token)
+    # Awaited, NOT fire-and-forget: the background version answered «pending»
+    # before Telegram had said anything, so when the send failed (deleted
+    # chat, blocked bot, wrong chat id) the UI told the person to press a
+    # button in a chat that stayed empty, and the spinner ran the full five
+    # minutes. A login must not claim the second factor is on its way until
+    # Telegram has actually accepted the message.
+    sent = await send_tg_confirmation(foreman.tg_chat_id, confirm_token)
+    if not sent:
+        # Burn both halves of the session: nothing can be confirmed anyway.
+        await redis_client.delete(f"auth_session:{poll_token}")
+        await redis_client.delete(f"auth_confirm:{confirm_token}")
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Не вдалося надіслати повідомлення в Telegram. Відкрийте чат "
+                "з ботом, натисніть /start і спробуйте ввійти ще раз."
+            ),
+        )
     return poll_token
 
 

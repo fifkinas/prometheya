@@ -10,7 +10,7 @@ Label printing itself also goes over the same socket (`{action:'print'}`), not o
 
 ## Workers — QR only
 
-`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`, `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h). Workers have no password; registration does a "smart merge" onto an existing name-matched row a foreman created earlier.
+`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`. Lifetime is role-based via `session_expire_minutes()` (core/security.py): plain workers get `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h — their credential is a QR scan, cheap to redo), while every `PASSWORD_2FA_ROLES` holder gets `MANAGEMENT_SESSION_EXPIRE_MINUTES` (default 30 days; owner decision 2026-08-15 — the director and foremen were re-logging every morning). Both the JWT expiry and the cookie max_age must come from that one helper. `token_version` still revokes management cookies instantly on a role change. Workers have no password; registration does a "smart merge" onto an existing name-matched row a foreman created earlier.
 
 `POST /login` and `POST /register` **require a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in `services/ws_manager.py` (process memory, keyed to the tablet's socket):
 
@@ -26,6 +26,8 @@ The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does thi
 `api/routers/foreman.py` → `services/foreman_service.py`. `POST /request-auth` checks code + password against Redis limits (`rate:`, `fails:`, `lockout:`; 3 bad attempts = 15-minute lockout) and returns a **`poll_token`**. A *separate* `confirm_token` goes only to the Telegram DM. `/confirm-auth/{confirm_token}` approves; `/auth-status/{poll_token}` hands back the cookie and burns the session. Both tokens are single-use and expire after `AUTH_SESSION_TTL` (300 s).
 
 **The two tokens must stay distinct**: when one value did both jobs, an attacker completed both 2FA steps from one machine.
+
+**The Telegram send is awaited, not fire-and-forget**: `request-auth` answers 502 («Не вдалося надіслати повідомлення в Telegram…») and burns both Redis keys when Telegram refuses the message. The background version told the person to press a button in a chat that stayed empty — a deleted chat or a blocked bot produced an unexplained five-minute spinner. On a Telegram 403 the sender also unlinks `tg_chat_id`, so the next attempt says «Telegram не прив'язано!». `send_message` logs Telegram's response body, not just the status code — "chat not found" and "BUTTON_URL_INVALID" are different repairs.
 
 Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`.
 
@@ -74,7 +76,7 @@ The cookie payload is `{"sub": code, "ver": token_version}`, minted only via
 `create_session_token()`. A role change (`update_worker_role`) bumps
 `workers.token_version`, so every cookie minted earlier answers 401 «Сесія
 недійсна» — a demoted director does not keep director access for the rest of
-the cookie's 12 h. Legacy tokens without `"ver"` read as version 0, matching
+the cookie's lifetime (30 days for management). Legacy tokens without `"ver"` read as version 0, matching
 the backfilled column, so deploying this logged nobody out. The same check
 runs in `/auth/check`, `/foreman/check-session` and the WebSocket dashboard
 subscription.

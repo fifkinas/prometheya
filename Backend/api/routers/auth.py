@@ -10,10 +10,10 @@ from core.netpolicy import WORKER_LOGIN_LAN_ONLY_DETAIL, connection_on_factory_l
 from core.ratelimit import RateLimit
 from core.schemas import WorkerRegistration
 from core.security import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_PARAMS,
     create_session_token,
     permissions_for,
+    session_expire_minutes,
     session_matches,
     verify_token_safe,
 )
@@ -56,8 +56,9 @@ class LoginRequest(BaseModel):
 
 
 # The flags come from core.security (driven by COOKIE_SECURE), so secure can be
-# turned on with a single switch once the plant is on HTTPS.
-COOKIE_SETTINGS = {**COOKIE_PARAMS, "max_age": ACCESS_TOKEN_EXPIRE_MINUTES * 60}
+# turned on with a single switch once the plant is on HTTPS. max_age is set
+# per login via session_expire_minutes(): a foreman scanning the tablet QR
+# must not get a shorter session than the same foreman on a password login.
 
 # To delete a cookie the flags must match the ones it was set with, otherwise the
 # browser does not consider it the same cookie and leaves it in place.
@@ -78,10 +79,9 @@ async def register_worker(
 
     worker = await process_registration(data, db)
 
-    access_token = create_session_token(
-        worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
-    response.set_cookie(value=access_token, **COOKIE_SETTINGS)
+    minutes = session_expire_minutes(worker.system_role)
+    access_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+    response.set_cookie(value=access_token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     return {
         "status": "success",
@@ -103,10 +103,9 @@ async def login_worker(
 
     worker = await process_login(data.contact_info, db, data.session_id)
 
-    access_token = create_session_token(
-        worker, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
-    response.set_cookie(value=access_token, **COOKIE_SETTINGS)
+    minutes = session_expire_minutes(worker.system_role)
+    access_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+    response.set_cookie(value=access_token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     return {
         "status": "success",

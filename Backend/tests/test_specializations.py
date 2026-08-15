@@ -185,9 +185,7 @@ async def test_reorder_persists_and_drives_the_priority_map(client, db, make_wor
         "the dragged order did not persist"
     )
 
-    manage = await client.get(
-        "/api/v1/admin/specializations/manage", headers=auth_cookie(director)
-    )
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
     first_code = manage.json()["data"][0]["value"]
     priorities = await spec_priority_map(db)
     assert priorities[first_code] == DICT_ORDER_BASE + 1, (

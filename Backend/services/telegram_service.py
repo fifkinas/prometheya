@@ -98,12 +98,19 @@ async def send_message(
 
         except httpx.HTTPStatusError as e:
             code = e.response.status_code
+            # The response body carries Telegram's actual reason ("chat not
+            # found", "bot was blocked by the user", "BUTTON_URL_INVALID") —
+            # without it the log said only "400" and the cause was guesswork.
+            reason = e.response.text[:200]
             await handle_tg_error(e, chat_id)
             if code != 429 and code < 500:
-                logger.error(f"[{context}] Telegram відмовив ({code}), повтор не допоможе.")
+                logger.error(
+                    f"[{context}] Telegram відмовив ({code}: {reason}), повтор не допоможе."
+                )
                 return False
             logger.warning(
-                f"[{context}] Telegram відповів {code}, спроба {attempt}/{TG_MAX_ATTEMPTS}"
+                f"[{context}] Telegram відповів {code} ({reason}), "
+                f"спроба {attempt}/{TG_MAX_ATTEMPTS}"
             )
 
         except Exception as e:
@@ -131,13 +138,16 @@ async def send_tg_alert(chat_id: str):
     )
 
 
-async def send_tg_confirmation(chat_id: str, confirm_token: str):
+async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
     """
     Sends the second factor. confirm_token exists ONLY in this message -- the
     client that started the login never sees it and cannot confirm itself.
+
+    Returns whether Telegram accepted the message: the login flow refuses to
+    tell the person «натисніть кнопку в Telegram» over a chat that stayed empty.
     """
     confirm_url = f"{FRONTEND_URL}/foreman-confirm?session={confirm_token}"
-    await send_message(
+    return await send_message(
         chat_id,
         "🔒 Запит на вхід у панель бригадира!\n\n"
         "Якщо це не ви — просто проігноруйте це повідомлення й нікому не пересилайте посилання.\n\n"

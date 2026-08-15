@@ -55,21 +55,27 @@ def no_outbound_telegram(request, monkeypatch):
     Tests marked `own_transport` are exempt: they replace httpx itself, so nothing
     reaches the network there either, and they need the real `send_message` --
     it is the thing under test.
+
+    The stub answers True — "delivered", silently. It used to answer False,
+    which was fine while every caller ignored the result; now the 2FA login
+    refuses to proceed when its confirmation message fails, so a False here
+    would 502 every management login in the suite. A test that needs the
+    failure path patches `send_message` to False itself.
     """
     if "own_transport" in request.keywords:
         return
 
     import services.telegram_service as tg
 
-    async def refuse(*args, **kwargs):
-        return False
+    async def swallow(*args, **kwargs):
+        return True
 
-    monkeypatch.setattr(tg, "send_message", refuse)
+    monkeypatch.setattr(tg, "send_message", swallow)
     # Modules that imported the name directly hold their own reference.
     for module_name in ("services.scheduler_service",):
         module = __import__(module_name, fromlist=["send_message"])
         if hasattr(module, "send_message"):
-            monkeypatch.setattr(module, "send_message", refuse)
+            monkeypatch.setattr(module, "send_message", swallow)
 
 
 @pytest_asyncio.fixture

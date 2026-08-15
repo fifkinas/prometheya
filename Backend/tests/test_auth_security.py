@@ -7,10 +7,28 @@ a stranger starts getting 200 where there should be a 401.
 """
 
 import pytest
+import pytest_asyncio
 
 from core.security import create_access_token
 
 pytestmark = pytest.mark.db
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis_connections():
+    """
+    Same medicine as test_auth_deny.py: the module-level redis client pools
+    connections bound to whichever event loop used them first, and the 2FA
+    e2e tests below talk to Redis both directly and through the app. Without
+    the disconnect, a later test inherits a connection from an earlier loop
+    and dies with «attached to a different loop».
+    """
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
 
 # Routes that were once open with no check at all. Each of them allowed either
 # rewriting a timesheet (i.e. wages) or finding out, by name, who was on sick
@@ -302,3 +320,95 @@ def test_legacy_plaintext_match_accepts_non_ascii_without_crashing():
     assert legacy_secret_matches("пароль", "пароль") is True
     assert legacy_secret_matches("1234", "1234") is True
     assert legacy_secret_matches("", "1234") is False
+
+
+# ---------------------------------------------------------------------------
+# Session lifetime by role + the 2FA message must actually reach Telegram
+
+
+async def _reset_request_auth_budget():
+    """
+    The auth_request limiter counts per IP in Redis, and Redis is NOT rolled
+    back between tests: every request-auth call in the whole suite (and in a
+    suite re-run inside the 600 s window) shares one budget of 15. These two
+    e2e tests arrive last and got the 429 that belongs to nobody.
+    """
+    from core.redis_client import redis_client
+
+    async for key in redis_client.scan_iter("rl:auth_request:*"):
+        await redis_client.delete(key)
+
+
+def test_only_plain_workers_get_the_short_session():
+    """Both the JWT expiry and the cookie max_age flow from this one helper."""
+    from core.security import (
+        ACCESS_TOKEN_EXPIRE_MINUTES,
+        MANAGEMENT_SESSION_EXPIRE_MINUTES,
+        PASSWORD_2FA_ROLES,
+        session_expire_minutes,
+    )
+
+    assert session_expire_minutes("worker") == ACCESS_TOKEN_EXPIRE_MINUTES
+    for role in PASSWORD_2FA_ROLES:
+        assert session_expire_minutes(role) == MANAGEMENT_SESSION_EXPIRE_MINUTES
+    assert MANAGEMENT_SESSION_EXPIRE_MINUTES > ACCESS_TOKEN_EXPIRE_MINUTES
+
+
+async def test_a_failed_telegram_send_fails_the_login_loudly(client, make_worker, monkeypatch):
+    """
+    The confirmation used to go out fire-and-forget: with a dead chat the UI
+    said «натисніть кнопку в Telegram» over a message that never arrived, and
+    the spinner ran the full five minutes. A refused send must fail the
+    request itself, with an instruction the person can act on.
+    """
+    import services.telegram_service as tg
+
+    async def refuse(*args, **kwargs):
+        return False
+
+    monkeypatch.setattr(tg, "send_message", refuse)
+    await _reset_request_auth_budget()
+
+    boss = await make_worker(role="director", pin_code="1234")
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": boss.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 502, resp.text
+    assert "Telegram" in resp.json()["detail"]
+
+
+async def test_a_management_login_issues_the_long_cookie(client, make_worker, monkeypatch):
+    """
+    End-to-end password + Telegram login: the director was re-logging every
+    single morning because the cookie carried the worker lifetime.
+    """
+    import services.telegram_service as tg
+    from core.security import MANAGEMENT_SESSION_EXPIRE_MINUTES
+
+    sent_urls: list[str] = []
+
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        if reply_markup:
+            sent_urls.append(reply_markup["inline_keyboard"][0][0]["url"])
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    await _reset_request_auth_budget()
+
+    boss = await make_worker(role="director", pin_code="1234")
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": boss.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 200, resp.text
+    poll_token = resp.json()["poll_token"]
+
+    # The confirm token exists only inside the Telegram button URL.
+    confirm_token = sent_urls[0].split("session=")[1]
+    confirmed = await client.post(f"/api/v1/foreman/confirm-auth/{confirm_token}")
+    assert confirmed.status_code == 200, confirmed.text
+
+    status = await client.get(f"/api/v1/foreman/auth-status/{poll_token}")
+    assert status.json()["status"] == "approved"
+    assert f"Max-Age={MANAGEMENT_SESSION_EXPIRE_MINUTES * 60}" in status.headers["set-cookie"]

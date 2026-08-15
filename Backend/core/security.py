@@ -30,9 +30,17 @@ if len(SECRET_KEY) < 32:
 
 ALGORITHM = "HS256"
 
-# Session lifetime. It was 30 days -- far too long for an account that grants
-# access to payroll data.
+# Worker session lifetime. It was 30 days for everyone -- far too long for an
+# account that grants access to payroll data; a worker re-scans the QR anyway.
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 12))
+
+# Password + Telegram 2FA holders keep their session much longer (owner
+# decision, 2026-08-15): the director and foremen had to log in again every
+# single morning. Their credential is strong, and token_version still revokes
+# every outstanding cookie the moment a role changes.
+MANAGEMENT_SESSION_EXPIRE_MINUTES = int(
+    os.getenv("MANAGEMENT_SESSION_EXPIRE_MINUTES", 60 * 24 * 30)
+)
 
 # Cookie flags. secure=True is switched on with a single variable once the plant
 # has HTTPS; for now it stays off deliberately.
@@ -94,6 +102,23 @@ MANAGEMENT_ROLES = ("sub_admin", "super_admin", "shift_supervisor", "director", 
 # everywhere else — «авто-явка» default rows, no elite/control-panel, absent from
 # «Статуси бригадирів» and management broadcasts.
 PASSWORD_2FA_ROLES = (*MANAGEMENT_ROLES, "senior")
+
+
+def session_expire_minutes(system_role: str) -> int:
+    """
+    How long a freshly minted session lives, by role.
+
+    Only plain workers get the short lifetime («щоб тільки worker викидало»):
+    their sole credential is a QR scan on the factory floor, so the cookie is
+    cheap to reissue and dangerous to keep. Everyone who logged in with a
+    password + Telegram keeps the long session. Both the JWT expiry and the
+    cookie max_age MUST come from here, or the browser and the token disagree
+    about when the login died.
+    """
+    if system_role in PASSWORD_2FA_ROLES:
+        return MANAGEMENT_SESSION_EXPIRE_MINUTES
+    return ACCESS_TOKEN_EXPIRE_MINUTES
+
 
 ROLE_PERMISSIONS = {
     "worker": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
