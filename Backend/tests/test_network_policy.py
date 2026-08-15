@@ -58,6 +58,20 @@ async def test_management_works_from_anywhere(client, make_worker, auth_cookie):
     assert resp.status_code == 200
 
 
+@pytest.mark.asyncio
+async def test_a_senior_works_from_anywhere(client, make_worker, auth_cookie):
+    """
+    The one worker-tier exception: a senior holds a password + Telegram login
+    (PASSWORD_2FA_ROLES), so unlike a QR-only worker their session is honoured
+    off the factory LAN.
+    """
+    senior = await make_worker("senior", tg_chat_id="1000002")
+    resp = await client.get(
+        f"/api/v1/stats/{senior.unique_code}", headers=_wan(auth_cookie(senior))
+    )
+    assert resp.status_code == 200
+
+
 # ---------------------------------------------------------------------------
 # The QR login endpoints
 # ---------------------------------------------------------------------------

@@ -24,8 +24,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && apt-get purge -y gnupg && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-# System dependencies (tzdata is what makes ZoneInfo and local time work)
-RUN apt-get update && apt-get install -y tzdata && rm -rf /var/lib/apt/lists/*
+# System dependencies (tzdata is what makes ZoneInfo and local time work).
+# mpg123 + pulseaudio-utils serve the shop-floor announcements: mpg123 decodes
+# the TTS mp3 to WAV, paplay/pactl talk to the HOST's PulseAudio over the
+# socket mounted in docker-compose.yml — the Bluetooth speakers belong to the
+# host's audio session and are unreachable any other way (docs/audio-runbook.md).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tzdata mpg123 pulseaudio-utils \
+    && rm -rf /var/lib/apt/lists/*
 ENV TZ=Europe/Kyiv
 
 # Working directory
@@ -48,5 +54,7 @@ RUN chmod +x /app/prestart.sh
 EXPOSE 8000
 
 # Migrations are applied before the server starts.
+# NO --workers: APScheduler runs in-process — N workers would run N
+# schedulers and every scheduled job (17:40 export, backups) N times.
 ENTRYPOINT ["/app/prestart.sh"]
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

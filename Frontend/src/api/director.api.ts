@@ -90,6 +90,8 @@ export const LiveAttendanceMarkSchema = z.object({
     live_hours: z.number(),
     live_minutes: z.number(),
     absence_reason: z.string().nullable().optional(),
+    // The foreman's note on the mark — shown in the dossier and roster tooltip.
+    comment: z.string().nullable().optional(),
     submitted_at: z.number().optional(),
     // Written by the foreman submitting his own shift, not by a person marking
     // him — any manual mark outranks it in the payroll merge.
@@ -124,6 +126,18 @@ export interface DirectorAttendanceUpdate {
     minutes: number;
     absence_reason: string | null;
 }
+
+/** One row of the dossier's «Історія змін явки» — who rewrote whose day. */
+export const AttendanceHistoryEntrySchema = z.object({
+    id: z.number(),
+    work_date: z.string(),
+    actor_name: z.string(),
+    action: z.string(),
+    // Ready-to-render Ukrainian summary composed by the backend at write time.
+    details: z.string(),
+    created_at: z.string().nullable(),
+});
+export type AttendanceHistoryEntry = z.infer<typeof AttendanceHistoryEntrySchema>;
 
 export interface BatteryConfigPayload {
     name: string;
@@ -167,11 +181,50 @@ export const directorApi = {
         return validateList(PhasePointSchema, res.data ?? [], 'director/analytics/phases');
     },
 
-    overrideAttendance: (attId: number, data: DirectorAttendanceUpdate) =>
+    /**
+     * «Перезаписати явку в усіх бригадирів»: the director's mark lands in
+     * every shift of the date, existing row or not. The old single-mark
+     * override left the other foremen's marks standing, and the payroll
+     * merge re-opened the argument the director had already settled.
+     */
+    overrideDayAttendance: (
+        workerId: number,
+        targetDate: string,
+        data: DirectorAttendanceUpdate,
+    ) =>
         api.put<{ status: string; message: string }>(
-            `/api/v1/director/attendance/${attId}/override`,
-            data,
+            '/api/v1/director/attendance/override-day',
+            { worker_id: workerId, target_date: targetDate, ...data },
         ),
+
+    /** The dossier's «Історія змін явки», newest first. */
+    getAttendanceHistory: async (workerId: number): Promise<AttendanceHistoryEntry[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/worker/${workerId}/attendance-history`,
+        );
+        return validateList(
+            AttendanceHistoryEntrySchema,
+            res.data ?? [],
+            'director/attendance-history',
+        );
+    },
+
+    /**
+     * «Скинути явку» for one person on a date: every mark dies and a tombstone
+     * keeps the panels' auto-inserts from resurrecting it. The worker shows
+     * as unmarked in every foreman's panel until someone marks them again.
+     */
+    resetWorkerAttendance: (workerId: number, targetDate: string) =>
+        api.post<{ status: string; message: string }>('/api/v1/director/attendance/reset', {
+            worker_id: workerId,
+            target_date: targetDate,
+        }),
+
+    /** «Скинути явку всім» for a date — MANAGE_SYSTEM only, the server enforces it. */
+    resetDayAttendance: (targetDate: string) =>
+        api.post<{ status: string; message: string }>('/api/v1/director/attendance/reset-day', {
+            target_date: targetDate,
+        }),
 
     /**
      * «Відкликати» a foreman's submitted shift: closed → draft. Supervisor

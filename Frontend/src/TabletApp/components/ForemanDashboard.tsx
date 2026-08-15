@@ -137,6 +137,7 @@ export default function ForemanDashboard({
                         attendance={state.attendance}
                         filteredWorkers={computed.filteredWorkers}
                         availableSpecs={computed.availableSpecs}
+                        othersComments={computed.othersComments}
                         toggleAttendance={actions.toggleAttendance}
                         handleHoursChange={actions.handleHoursChange}
                         handleHoursBlur={actions.handleHoursBlur}
@@ -146,6 +147,7 @@ export default function ForemanDashboard({
                             setSelectedWorkerForAbsence(worker);
                             setAbsenceModalOpen(true);
                         }}
+                        onSaveComment={actions.saveComment}
                     />
                 </TabPanel>
                 <TabPanel id="WORK_LOGS" active={foremanStep}>

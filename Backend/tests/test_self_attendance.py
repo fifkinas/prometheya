@@ -76,6 +76,28 @@ async def test_opening_a_shift_creates_no_row_for_the_foreman_himself(
     assert await _self_row(db, shift_id, worker.id) is not None
 
 
+async def test_a_senior_still_gets_the_default_presence_row(db, client, make_worker, auth_cookie):
+    """
+    Seniors sign in like management (PASSWORD_2FA_ROLES) but stay line workers
+    on the timesheet: opening a foreman panel must auto-fill their presence
+    exactly like any worker's, while true management stays off the roster.
+    """
+    foreman = await make_worker("sub_admin")
+    senior = await make_worker("senior")
+    boss = await make_worker("director")
+
+    response = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+    assert response.status_code == 200, response.text
+    shift_id = response.json()["shift_id"]
+
+    assert await _self_row(db, shift_id, senior.id) is not None, (
+        "the senior lost the auto-явка default row"
+    )
+    assert await _self_row(db, shift_id, boss.id) is None, (
+        "management must never receive a default presence row"
+    )
+
+
 async def test_submitting_writes_the_flagged_auto_presence_row(
     db, client, make_worker, make_shift, auth_cookie
 ):

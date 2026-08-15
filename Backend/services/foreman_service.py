@@ -7,21 +7,23 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import aliased
 
 from core.errors import ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
 from core.schemas import SyncShiftRequest
-from core.security import MANAGEMENT_ROLES
+from core.security import MANAGEMENT_ROLES, PASSWORD_2FA_ROLES
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
+    AttendanceReset,
     BatterySpec,
     Material,
     MaterialTransaction,
@@ -117,9 +119,12 @@ async def process_auth_request(
         raise HTTPException(status_code=404, detail="Невірний номер")
     # Only sub_admin and super_admin used to be let in here, so the director, HR and
     # the shift supervisor could not sign in at all -- even though the system
-    # describes permissions for them.
-    if foreman.system_role not in MANAGEMENT_ROLES:
-        raise HTTPException(status_code=403, detail="Доступ заборонено. Тільки для керівництва.")
+    # describes permissions for them. Seniors joined later: same password +
+    # Telegram flow, worker rights everywhere else.
+    if foreman.system_role not in PASSWORD_2FA_ROLES:
+        raise HTTPException(
+            status_code=403, detail="Доступ заборонено. Тільки для керівництва та старших."
+        )
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
@@ -281,6 +286,28 @@ async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> 
     return res.scalar_one()
 
 
+async def _reset_tombstones(db: AsyncSession, work_date: date, worker_ids: set[int]) -> set[int]:
+    """
+    Which of these workers hold an attendance-reset tombstone for the date.
+
+    Every path that writes attendance WITHOUT a person deciding about that
+    worker right now (the panel's default rows, the submit's auto-self row,
+    an offline tablet's replay) must consult this set and skip the matches —
+    otherwise a director's «Скинути явку» silently undoes itself on the next
+    panel open. A deliberate live mark (upsert_attendance) instead CLEARS the
+    tombstone: marking someone after a reset is normal work again.
+    """
+    if not worker_ids:
+        return set()
+    res = await db.execute(
+        select(AttendanceReset.worker_id).where(
+            AttendanceReset.work_date == work_date,
+            AttendanceReset.worker_id.in_(worker_ids),
+        )
+    )
+    return set(res.scalars().all())
+
+
 async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     """
     The submitting foreman's own presence row, written as a side effect of the
@@ -297,6 +324,17 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     person's judgement with a default.
     """
     if not shift.foreman_id:
+        return
+    # A stealth foreman (levels 2 and 3) must never surface in «Явка»: nobody
+    # can mark him (rosters exclude is_hidden), and this auto-self row was the
+    # one remaining path that leaked his surname into the exports. His crew's
+    # marks still flow — exports walk shifts by date, not by who submitted.
+    hidden_res = await db.execute(select(Worker.is_hidden).where(Worker.id == shift.foreman_id))
+    if hidden_res.scalar_one_or_none():
+        return
+    # A director erased his day («Скинути явку») — submitting must not
+    # quietly restore it; only a deliberate mark from someone else may.
+    if await _reset_tombstones(db, shift.date, {shift.foreman_id}):
         return
     await db.execute(
         pg_insert(Attendance)
@@ -320,10 +358,33 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     res_logs = await db.execute(select(WorkLog).where(WorkLog.shift_id == shift.id))
     work_logs = res_logs.scalars().all()
 
+    # Notes other foremen left on the same date — «Усі, хто відмічає» see each
+    # other's comments (owner decision). A flat list keyed by worker, not a
+    # field on this shift's rows: a comment must be visible even for a worker
+    # this foreman has not marked yet.
+    foreman_worker = aliased(Worker)
+    res_others = await db.execute(
+        select(Attendance.worker_id, Attendance.comment, foreman_worker.full_name)
+        .join(Shift, Attendance.shift_id == Shift.id)
+        # Outer join (invariant 3): a deleted foreman's note must still show.
+        .outerjoin(foreman_worker, Shift.foreman_id == foreman_worker.id)
+        .where(
+            Shift.date == shift.date,
+            Attendance.shift_id != shift.id,
+            Attendance.comment.isnot(None),
+        )
+    )
+    others_comments = [
+        {"worker_id": wid, "foreman_name": name or "Невідомо", "comment": comment}
+        for wid, comment, name in res_others.all()
+        if wid is not None
+    ]
+
     return {
         "status": "success",
         "shift_id": shift.id,
         "shift_status": shift.status,
+        "others_comments": others_comments,
         "attendances": [
             {
                 "id": a.id,
@@ -332,6 +393,7 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
                 "hours": a.hours,
                 "minutes": getattr(a, "minutes", 0),
                 "absence_reason": getattr(a, "absence_reason", None),
+                "comment": getattr(a, "comment", None),
             }
             for a in attendances
         ],
@@ -369,8 +431,15 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         # visible in every roster would otherwise be recorded present 9h in
         # every foreman's shift nobody ever touched. They reach «Явка» only
         # when someone explicitly marks them -- or, for a foreman, when his own
-        # submit writes the auto-self row.
+        # submit writes the auto-self row. Deliberately MANAGEMENT_ROLES and
+        # not PASSWORD_2FA_ROLES: a `senior` logs in like management but is a
+        # line worker in the «табель» and MUST keep the «авто-явка» default.
         default_rows = [w for w in allowed_workers if w.system_role not in MANAGEMENT_ROLES]
+        # A worker whose day a director reset stays unmarked until a person
+        # marks them again — the default insert must not resurrect the row.
+        if default_rows:
+            tombstoned = await _reset_tombstones(db, today, {w.id for w in default_rows})
+            default_rows = [w for w in default_rows if w.id not in tombstoned]
         if default_rows:
             # Insert the rows that are missing, in one statement, and let the
             # database decide what "missing" means. Reading the existing worker
@@ -752,6 +821,14 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
     # ON CONFLICT DO UPDATE refuses to touch one row twice in a statement --
     # it would fail the whole sync, which is the shift's payroll.
     by_worker = {a.worker_id: a for a in attendances}
+    # An offline tablet cannot out-vote the director: replayed marks for a
+    # worker whose day was reset are dropped, not applied. Only a live PUT
+    # (upsert_attendance) clears the tombstone.
+    tombstoned = await _reset_tombstones(db, shift.date, set(by_worker))
+    for worker_id in tombstoned:
+        by_worker.pop(worker_id, None)
+    if not by_worker:
+        return
     rows = [
         {
             "shift_id": shift.id,
@@ -763,6 +840,10 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
             # A payload mark is a person's entry -- it demotes any auto-self row
             # it lands on back to a deliberate one.
             "is_auto_self": False,
+            # The replay is authoritative for its own shift, comment included —
+            # the tablet's queue carries the note the foreman typed offline.
+            # Other foremen's notes live in other shifts' rows, untouched here.
+            "comment": (getattr(a, "comment", None) or "").strip() or None,
         }
         for a in by_worker.values()
     ]
@@ -776,6 +857,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
                 "minutes": stmt.excluded.minutes,
                 "absence_reason": stmt.excluded.absence_reason,
                 "is_auto_self": stmt.excluded.is_auto_self,
+                "comment": stmt.excluded.comment,
             },
         )
     )
@@ -891,8 +973,8 @@ async def process_offline_sync(
 async def change_own_pin(
     db: AsyncSession, current_user: Worker, current_pin: str, new_pin: str
 ) -> None:
-    """Changes the caller's own management password."""
-    if current_user.system_role not in MANAGEMENT_ROLES:
+    """Changes the caller's own management/senior password."""
+    if current_user.system_role not in PASSWORD_2FA_ROLES:
         raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
 
     # The same verification path as login: accepts bcrypt, and a legacy value once,
@@ -925,35 +1007,55 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
 
 async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
     """Writes one worker's mark for one shift, idempotently."""
+    # A person deciding about this worker right now beats a past reset: the
+    # tombstone dies, and with it the suppression of auto rows and replays.
+    shift_date = (
+        await db.execute(select(Shift.date).where(Shift.id == shift_id))
+    ).scalar_one_or_none()
+    if shift_date is not None:
+        await db.execute(
+            delete(AttendanceReset).where(
+                AttendanceReset.worker_id == worker_id,
+                AttendanceReset.work_date == shift_date,
+            )
+        )
+
     final_hours = data.hours if data.is_present else 0
     final_minutes = data.minutes if data.is_present else 0
     final_reason = data.absence_reason if not data.is_present else None
+
+    values = {
+        "shift_id": shift_id,
+        "worker_id": worker_id,
+        "is_present": data.is_present,
+        "hours": final_hours,
+        "minutes": final_minutes,
+        "absence_reason": final_reason,
+        # A hand-placed mark, so any auto-self row it overwrites stops being one.
+        "is_auto_self": False,
+    }
+    # Schema convention: an absent comment leaves the stored note alone, so a
+    # switch flip never eats it; "" clears; text sets.
+    comment = getattr(data, "comment", None)
+    if comment is not None:
+        values["comment"] = comment.strip() or None
 
     # One statement, so two foremen marking the same worker at the same moment
     # cannot both find no row and both insert one. A duplicate here is not a
     # cosmetic problem: the payroll merge reads two rows for one worker as two
     # foremen disagreeing, and pays the lower of the two.
-    stmt = pg_insert(Attendance).values(
-        shift_id=shift_id,
-        worker_id=worker_id,
-        is_present=data.is_present,
-        hours=final_hours,
-        minutes=final_minutes,
-        absence_reason=final_reason,
-        # A hand-placed mark, so any auto-self row it overwrites stops being one.
-        is_auto_self=False,
-    )
+    stmt = pg_insert(Attendance).values(**values)
+    set_ = {
+        "is_present": stmt.excluded.is_present,
+        "hours": stmt.excluded.hours,
+        "minutes": stmt.excluded.minutes,
+        "absence_reason": stmt.excluded.absence_reason,
+        "is_auto_self": stmt.excluded.is_auto_self,
+    }
+    if comment is not None:
+        set_["comment"] = stmt.excluded.comment
     await db.execute(
-        stmt.on_conflict_do_update(
-            constraint="uq_attendances_shift_worker",
-            set_={
-                "is_present": stmt.excluded.is_present,
-                "hours": stmt.excluded.hours,
-                "minutes": stmt.excluded.minutes,
-                "absence_reason": stmt.excluded.absence_reason,
-                "is_auto_self": stmt.excluded.is_auto_self,
-            },
-        )
+        stmt.on_conflict_do_update(constraint="uq_attendances_shift_worker", set_=set_)
     )
     await _touch_shift_activity(db, shift_id)
     await db.commit()

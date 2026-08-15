@@ -33,6 +33,8 @@ export const staffKeys = {
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */
     specializationDictionary: () => ['staff', 'specializations', 'manage'] as const,
+    /** The read-only rights viewer (ROLE_PERMISSIONS mirror). */
+    systemRoles: () => ['staff', 'system-roles'] as const,
 };
 
 export const directorKeys = {
@@ -50,6 +52,9 @@ export const directorKeys = {
     actionLogs: () => ['director', 'action-logs'] as const,
     batteries: () => ['director', 'batteries'] as const,
     materials: () => ['director', 'materials'] as const,
+    /** The dossier's «Історія змін явки» for one worker. */
+    attendanceHistory: (workerId: number) =>
+        ['director', 'attendance-history', workerId] as const,
 };
 
 export const publicKeys = {

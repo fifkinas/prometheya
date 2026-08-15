@@ -13,6 +13,7 @@ export const useUpdateAttendanceMutation = () => {
             hours,
             minutes,
             absenceReason,
+            comment,
         }: {
             shiftId: number;
             workerId: number;
@@ -20,6 +21,8 @@ export const useUpdateAttendanceMutation = () => {
             hours: number | string;
             minutes: number;
             absenceReason?: string | null;
+            /** Omitted on mark toggles — only the comment modal sends it. */
+            comment?: string;
         }) =>
             foremanApi.updateAttendance(
                 shiftId,
@@ -28,6 +31,7 @@ export const useUpdateAttendanceMutation = () => {
                 hours,
                 minutes,
                 absenceReason,
+                comment,
             ),
         // The dashboard applies this change optimistically before the server
         // answers. On success that is exactly right (no refetch churn), but a

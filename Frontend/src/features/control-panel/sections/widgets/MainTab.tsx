@@ -71,6 +71,7 @@ export default function MainTab({
                     loadData={loadData}
                     liveAttendance={liveAttendance}
                     liveShifts={liveShifts}
+                    attDate={attDate}
                 />
             )}
 

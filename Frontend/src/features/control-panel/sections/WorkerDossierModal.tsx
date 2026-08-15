@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { EyeOff, FileText, Save, Trash2, UserCog, Wallet } from 'lucide-react';
+import { Eraser, EyeOff, FileText, RefreshCw, Save, Trash2, UserCog, Wallet } from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
@@ -12,12 +12,7 @@ import {
     formatTime,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
-import {
-    SYSTEM_ROLE_LABELS,
-    SYSTEM_ROLE_RANK,
-    getRoleLabel,
-    normalizeRoleKey,
-} from '@/lib/roles';
+import { SYSTEM_ROLE_LABELS, SYSTEM_ROLE_RANK, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
@@ -29,6 +24,8 @@ interface WorkerDossierModalProps {
     loadData: () => void;
     liveAttendance: LiveAttendanceRow[];
     liveShifts: ShiftLiveStatus[];
+    /** The dashboard's selected date — «Скинути явку» acts on this day. */
+    attDate: string;
 }
 
 /** The absence-reason options, from the de-emoji'd REASON_LABELS. */
@@ -37,9 +34,8 @@ const REASON_OPTIONS = (['sick', 'vacation', 'personal', 'truancy'] as const).ma
     label: REASON_LABELS[value] ?? value,
 }));
 
-/** The attendance mark being rewritten by the director. */
+/** The attendance mark being rewritten by the director — for every foreman. */
 interface OverrideDraft {
-    att_id: number;
     is_present: boolean;
     hours: number;
     minutes: number;
@@ -56,12 +52,24 @@ function draftFromRecord(record: LiveAttendanceRow | undefined): OverrideDraft |
     const mark = record?.marks[0];
     if (!mark) return null;
     return {
-        att_id: mark.att_id,
         is_present: mark.is_present,
         hours: mark.hours,
         minutes: mark.minutes,
         absence_reason: mark.absence_reason || '',
     };
+}
+
+/** «05.08 14:30» from the entry's ISO timestamp — compact, dossier-style. */
+function formatHistoryStamp(iso: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
 }
 
 export default function WorkerDossierModal({
@@ -71,6 +79,7 @@ export default function WorkerDossierModal({
     onClose,
     loadData,
     liveAttendance,
+    attDate,
 }: WorkerDossierModalProps) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -107,11 +116,15 @@ export default function WorkerDossierModal({
         return options;
     }, [dictionary, editData.specialization]);
 
-    const activeAttRecord = useMemo(
-        // By id, not full_name — two workers sharing a name are two people,
-        // and the dossier used to show one person's marks under the other.
-        () => liveAttendance.find((la) => la.worker_id === worker.id),
-        [liveAttendance, worker.id],
+    // A SNAPSHOT, not a live view: the dashboard pushes a fresh liveAttendance
+    // array every few seconds, and this modal used to reseed the correction
+    // form from every push — the director's half-typed hours were overwritten
+    // mid-edit, and the whole dossier subtree re-rendered each time. The marks
+    // are captured once when the dossier opens; «Оновити» pulls the current
+    // ones on demand. By id, not full_name — two workers sharing a name are
+    // two people, and the dossier used to show one's marks under the other.
+    const [activeAttRecord, setActiveAttRecord] = useState<LiveAttendanceRow | undefined>(() =>
+        liveAttendance.find((la) => la.worker_id === worker.id),
     );
     // Lazy initializer, so the form is already filled on the very first render
     // — the effect this replaced left it empty until after the first paint.
@@ -119,20 +132,42 @@ export default function WorkerDossierModal({
         draftFromRecord(activeAttRecord),
     );
 
-    /**
-     * Seeds the correction form from the current attendance mark, and reseeds it
-     * whenever a different mark arrives.
-     *
-     * This is React's documented "adjust state when props change" shape rather
-     * than an effect: the effect version rendered the form once with the
-     * previous worker's hours in it before overwriting them, which on a live
-     * dashboard was a visible flash of someone else's numbers.
-     */
-    const [seededFrom, setSeededFrom] = useState(activeAttRecord);
-    if (activeAttRecord !== seededFrom) {
-        setSeededFrom(activeAttRecord);
-        setOverrideData(draftFromRecord(activeAttRecord));
-    }
+    // Closes over the latest liveAttendance prop, so a click reads whatever
+    // the dashboard has pushed most recently. Reseeding the correction form
+    // here is deliberate: the director asked for fresh data, edits included.
+    const refreshMarks = () => {
+        const next = liveAttendance.find((la) => la.worker_id === worker.id);
+        setActiveAttRecord(next);
+        setOverrideData(draftFromRecord(next));
+    };
+
+    const resetMutation = useMutation({
+        mutationFn: () => directorApi.resetWorkerAttendance(worker.id, attDate),
+        onSuccess: (res) => {
+            toast.success(res.message || 'Явку скинуто');
+            // The snapshot must not keep showing marks the server just
+            // deleted — the outcome of a reset is known: an empty day.
+            setActiveAttRecord(undefined);
+            setOverrideData(null);
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            loadData();
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
+    const handleResetAttendance = async () => {
+        const ok = await confirm({
+            title: 'Скинути явку?',
+            message:
+                `${worker.full_name}: усі відмітки за ${attDate} буде видалено у всіх бригадирів. ` +
+                'Працівник стане невідміченим, доки бригадир не відмітить його заново — ' +
+                'авто-явка не повернеться сама.',
+            confirmLabel: 'Скинути явку',
+            danger: true,
+        });
+        if (!ok) return;
+        resetMutation.mutate();
+    };
 
     const eliteMutation = useMutation({
         mutationFn: (next: boolean) => adminApi.setWorkerElite(worker.id, next),
@@ -206,6 +241,10 @@ export default function WorkerDossierModal({
                     Boolean(worker.is_hidden_from_status) && {
                     is_hidden_from_status: editData.is_hidden_from_status || false,
                 }),
+                ...(Boolean(editData.show_in_status_when_hidden) !==
+                    Boolean(worker.show_in_status_when_hidden) && {
+                    show_in_status_when_hidden: editData.show_in_status_when_hidden || false,
+                }),
             });
             onClose();
             loadData();
@@ -238,12 +277,12 @@ export default function WorkerDossierModal({
     };
 
     const handleOverrideSubmit = async () => {
-        if (!overrideData?.att_id) return setModalError('Критична помилка: Немає att_id');
+        if (!overrideData) return;
         setIsOverriding(true);
         setModalError(null);
 
         try {
-            await directorApi.overrideAttendance(overrideData.att_id, {
+            const res = await directorApi.overrideDayAttendance(worker.id, attDate, {
                 is_present: overrideData.is_present,
                 hours: overrideData.is_present ? overrideData.hours || 0 : 0,
                 minutes: overrideData.is_present ? overrideData.minutes || 0 : 0,
@@ -251,7 +290,8 @@ export default function WorkerDossierModal({
                     ? null
                     : overrideData.absence_reason || 'sick',
             });
-            toast.success('Табель перезаписано');
+            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             loadData();
             onClose();
         } catch (e) {
@@ -260,6 +300,13 @@ export default function WorkerDossierModal({
             setIsOverriding(false);
         }
     };
+
+    // The durable change log: who reset or overrode this worker's days.
+    // Survives the marks' deletion — that is its whole point.
+    const { data: attHistory = [] } = useQuery({
+        queryKey: directorKeys.attendanceHistory(worker.id),
+        queryFn: () => directorApi.getAttendanceHistory(worker.id),
+    });
 
     const footer = (
         <div className="flex w-full gap-3">
@@ -294,8 +341,7 @@ export default function WorkerDossierModal({
             title={
                 <span className="inline-flex items-center gap-2">
                     <FileText size={16} aria-hidden="true" />
-                    Досьє:{' '}
-                    <span className="text-accent-text">{shortenName(worker.full_name)}</span>
+                    Досьє: <span className="text-accent-text">{shortenName(worker.full_name)}</span>
                 </span>
             }
             footer={footer}
@@ -329,9 +375,15 @@ export default function WorkerDossierModal({
 
             {/* ATTENDANCE HISTORY */}
             <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
-                <span className="overline mb-3 block">
-                    Історія відміток (Сьогодні)
-                </span>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                    <span className="overline">Історія відміток (Сьогодні)</span>
+                    {/* The dossier shows a snapshot from when it opened; this
+                        pulls the marks the dashboard holds right now. */}
+                    <Button variant="ghost" size="sm" onClick={refreshMarks}>
+                        <RefreshCw size={14} aria-hidden="true" />
+                        Оновити
+                    </Button>
+                </div>
                 {activeAttRecord && activeAttRecord.marks.length > 0 ? (
                     <div className="flex flex-col gap-2">
                         {activeAttRecord.marks.map((m) => {
@@ -354,12 +406,19 @@ export default function WorkerDossierModal({
                                 // One attendance row per foreman, so att_id is the stable key.
                                 <div
                                     key={m.att_id}
-                                    className={`flex justify-between items-center bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
+                                    className={`bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
                                 >
-                                    <span className="text-ink-muted text-sm font-semibold">
-                                        {shortenName(m.foreman)}
-                                    </span>
-                                    <span className="font-semibold text-sm">{b.text}</span>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-ink-muted text-sm font-semibold">
+                                            {shortenName(m.foreman)}
+                                        </span>
+                                        <span className="font-semibold text-sm">{b.text}</span>
+                                    </div>
+                                    {m.comment && (
+                                        <div className="mt-1 text-xs text-ink-muted">
+                                            💬 {m.comment}
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}
@@ -369,14 +428,51 @@ export default function WorkerDossierModal({
                         Ніхто з бригадирів ще не відмітив працівника.
                     </div>
                 )}
+                {/* Always offered, marks or none: even an unmarked day gets a
+                    tombstone, so the «авто-явка» cannot re-add the person. */}
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 w-full"
+                    onClick={() => void handleResetAttendance()}
+                    isLoading={resetMutation.isPending}
+                >
+                    <Eraser size={14} aria-hidden="true" />
+                    Скинути явку за {attDate}
+                </Button>
             </div>
 
-            {/* ATTENDANCE CORRECTION */}
+            {/* CHANGE LOG — the worker-keyed history that survives the marks
+                being deleted: every reset and override names its actor, so
+                the director on duty is always findable. */}
+            {attHistory.length > 0 && (
+                <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
+                    <span className="overline mb-3 block">Історія змін явки</span>
+                    <div className="flex flex-col gap-2">
+                        {attHistory.map((entry) => (
+                            <div
+                                key={entry.id}
+                                className="bg-canvas px-4 py-2.5 rounded-md border-l-4 border-accent/60"
+                            >
+                                <div className="flex justify-between items-center gap-2">
+                                    <span className="text-sm font-semibold">
+                                        {shortenName(entry.actor_name)}
+                                    </span>
+                                    <span className="text-xs text-ink-muted font-semibold shrink-0">
+                                        {formatHistoryStamp(entry.created_at)}
+                                    </span>
+                                </div>
+                                <div className="text-sm text-ink-muted mt-0.5">{entry.details}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* ATTENDANCE CORRECTION — writes into EVERY foreman's shift */}
             {overrideData && (
                 <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
-                    <span className="overline mb-4 block">
-                        Корекція явки (Директор)
-                    </span>
+                    <span className="overline mb-4 block">Корекція явки (всі бригадири)</span>
 
                     <div className="flex gap-3 mb-4">
                         <Button
@@ -465,7 +561,7 @@ export default function WorkerDossierModal({
                         onClick={handleOverrideSubmit}
                         isLoading={isOverriding}
                     >
-                        Перезаписати табель
+                        Перезаписати явку в усіх бригадирів
                     </Button>
                 </div>
             )}
@@ -555,12 +651,24 @@ export default function WorkerDossierModal({
                         Видимість (стелс-режим)
                     </span>
                     <Select
-                        value={editData.is_hidden ? 'full' : editData.is_hidden_from_status ? 'status' : ''}
+                        value={
+                            editData.is_hidden
+                                ? editData.show_in_status_when_hidden
+                                    ? 'status_only'
+                                    : 'full'
+                                : editData.is_hidden_from_status
+                                  ? 'status'
+                                  : ''
+                        }
                         onChange={(e) =>
                             setEditData({
                                 ...editData,
-                                is_hidden: e.target.value === 'full',
+                                // Level 3 is level 2 plus the carve-out flag, so
+                                // both stealth-2 and stealth-3 set is_hidden.
+                                is_hidden:
+                                    e.target.value === 'full' || e.target.value === 'status_only',
                                 is_hidden_from_status: e.target.value === 'status',
+                                show_in_status_when_hidden: e.target.value === 'status_only',
                             })
                         }
                         options={[
@@ -573,11 +681,17 @@ export default function WorkerDossierModal({
                                 value: 'full',
                                 label: 'Стелс 2 — повний стелс (табелі, рейтинг, розсилки, ТВ)',
                             },
+                            {
+                                value: 'status_only',
+                                label: 'Стелс 3 — прихований скрізь, крім «Статусів бригадирів»',
+                            },
                         ]}
                     />
                     <p className="mt-2 text-xs text-ink-muted">
-                        Стелс 1: людина лишається у табелях і звітах, але зникає з панелі
-                        «Статуси бригадирів». Стелс 2: зникає всюди — її неможливо відмітити.
+                        Стелс 1: людина лишається у табелях і звітах, але зникає з панелі «Статуси
+                        бригадирів». Стелс 2: зникає всюди — її неможливо відмітити. Стелс 3: зникає
+                        всюди, як у стелс 2, але видима у «Статусах бригадирів»; явка її зміни
+                        потрапляє у звіти, її власне прізвище — ні.
                     </p>
                 </div>
             )}
@@ -603,8 +717,8 @@ export default function WorkerDossierModal({
                                 onChange={(e) => void handleRoleChange(e.target.value)}
                             />
                             <p className="mt-2 text-xs text-ink-muted">
-                                Роль керує правами доступу; посада вгорі — це професія у
-                                звітах. Після зміни активну сесію людини буде завершено.
+                                Роль керує правами доступу; посада вгорі — це професія у звітах.
+                                Після зміни активну сесію людини буде завершено.
                             </p>
                         </>
                     ) : (

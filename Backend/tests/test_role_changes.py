@@ -113,6 +113,34 @@ async def test_promotion_into_management_requires_telegram(client, make_worker, 
     assert "Telegram" in resp.json()["detail"]
 
 
+async def test_promotion_to_senior_requires_telegram(client, make_worker, auth_cookie):
+    """
+    Seniors sign in with password + Telegram like management (PASSWORD_2FA_ROLES),
+    so the same second-factor guard applies to their promotion: without a linked
+    account the new senior could never complete a login.
+    """
+    director = await make_worker("director")
+    target = await make_worker("worker")
+    assert target.tg_chat_id is None
+
+    resp = await _change_role(client, auth_cookie(director), target.id, "senior")
+    assert resp.status_code == 409, resp.text
+    assert "Telegram" in resp.json()["detail"]
+
+
+async def test_a_worker_becomes_a_senior_once_telegram_is_linked(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("director")
+    target = await make_worker("worker", tg_chat_id="1000001")
+
+    resp = await _change_role(client, auth_cookie(director), target.id, "senior")
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(target)
+    assert target.system_role == "senior"
+
+
 async def test_assigning_the_same_role_is_a_quiet_no_op(client, db, make_worker, auth_cookie):
     """No version bump — re-saving the dossier must not log anyone out."""
     director = await make_worker("director")

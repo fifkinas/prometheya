@@ -63,7 +63,35 @@ async def create_excel_response(df: pd.DataFrame, base_filename: str) -> Streami
 # =================================================================
 # 1. COMBINED REPORT (ATTENDANCE + OUTPUT) -> GOES TO TELEGRAM AND THE PRINTER
 # =================================================================
-def generate_shift_report_buffer(att_data, log_data, target_date=None):
+# Frozen fallback for callers without database access (direct buffer tests).
+# Every live caller passes the dictionary-driven map from
+# services/spec_order.spec_priority_map instead — the director's drag-order
+# of «Довідник посад» decides the sheet order, not this snapshot.
+_ROLE_PRIORITY_FALLBACK = {
+    "Директор": 1,
+    "Керівник": 2,
+    "Керівник зміни": 3,
+    "Бригадир": 4,
+    "Груп лідер": 5,
+    "Продукт інженер": 6,
+    "Індастріал інженер": 7,
+    "Старший паяльщик": 8,
+    "Старший зварник": 9,
+    "Паяльщик": 10,
+    "Зварник": 11,
+    "Оператор позиції комплектування": 12,
+    "Препаратор": 13,
+    "Фідер": 14,
+    "Пакувальник": 15,
+    "Різноробочий": 16,
+    "Стажер паяльщик": 17,
+    "Стажер зварник": 17,
+    "Стажер": 17,
+    "Студент": 18,
+}
+
+
+def generate_shift_report_buffer(att_data, log_data, target_date=None, role_priority=None):
     if not target_date:
         # today_kyiv() rather than date.today(): the container may start with a different
         # TZ, and then after 22:00 the report was dated tomorrow.
@@ -71,28 +99,8 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None):
 
     date_str = target_date.strftime("%d.%m.%Y")
 
-    role_priority = {
-        "Директор": 1,
-        "Керівник": 2,
-        "Керівник зміни": 3,
-        "Бригадир": 4,
-        "Груп лідер": 5,
-        "Продукт інженер": 6,
-        "Індастріал інженер": 7,
-        "Старший паяльщик": 8,
-        "Старший зварник": 9,
-        "Паяльщик": 10,
-        "Зварник": 11,
-        "Оператор позиції комплектування": 12,
-        "Препаратор": 13,
-        "Фідер": 14,
-        "Пакувальник": 15,
-        "Різноробочий": 16,
-        "Стажер паяльщик": 17,
-        "Стажер зварник": 17,
-        "Стажер": 17,
-        "Студент": 18,
-    }
+    if role_priority is None:
+        role_priority = _ROLE_PRIORITY_FALLBACK
 
     # Attendance sorting
     att_data.sort(

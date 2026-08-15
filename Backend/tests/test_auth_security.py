@@ -105,6 +105,56 @@ async def test_management_without_telegram_is_locked_out(client, make_worker, au
 
 
 # ---------------------------------------------------------------------------
+# The senior role: password + Telegram login with worker rights
+
+
+async def test_a_senior_may_start_a_password_login(client, make_worker):
+    """
+    A «старший зварник/паяльщик» signs in with a password from anywhere — the
+    whole reason the role exists. The legacy pin_code path is deliberate: it
+    is how every real account created before the password flow works.
+    """
+    senior = await make_worker(role="senior", pin_code="1234")
+
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": senior.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "pending"
+    assert body["poll_token"]
+
+
+async def test_a_plain_worker_may_not_start_a_password_login(client, make_worker):
+    """The QR scan stays the only path for workers — the 403 must name both
+    groups that ARE allowed, so the message stays truthful after the change."""
+    worker = await make_worker(role="worker", pin_code="1234")
+
+    resp = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": worker.unique_code, "pin_code": "1234"},
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == "Доступ заборонено. Тільки для керівництва та старших."
+
+
+async def test_check_session_accepts_a_senior_and_names_them(client, make_worker, auth_cookie):
+    """
+    The root page fills its auth store from this answer after a password
+    login — role and full_name drive the redirect and the greeting.
+    """
+    senior = await make_worker(role="senior", full_name="Старший Тест")
+
+    resp = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(senior))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "success"
+    assert body["role"] == "senior"
+    assert body["full_name"] == "Старший Тест"
+
+
+# ---------------------------------------------------------------------------
 # Elite access: the per-person Control Panel override («елітний бригадир»)
 
 
@@ -152,6 +202,23 @@ async def test_elite_toggle_on_plain_worker_is_refused(client, make_worker, auth
     """A worker has no management session to carry the permission — no dead flags."""
     director = await make_worker(role="director")
     target = await make_worker(role="worker")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{target.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 422
+
+
+async def test_elite_toggle_on_a_senior_is_refused(client, make_worker, auth_cookie):
+    """
+    Elite eligibility keys on MANAGEMENT_ROLES, not PASSWORD_2FA_ROLES: a
+    senior holds the password login but stays a line worker, and the
+    control-panel override must not become reachable through their role.
+    """
+    director = await make_worker(role="director")
+    target = await make_worker(role="senior")
 
     resp = await client.put(
         f"/api/v1/admin/worker/{target.id}/elite",

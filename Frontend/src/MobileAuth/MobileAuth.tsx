@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
-import { AlertTriangle, ClipboardCheck } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, KeyRound } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
@@ -7,12 +8,22 @@ import { AuthForms } from '@/features/auth/components/AuthForms.tsx';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
-import { Button, EmptyState, FullScreenLoader, ThemeToggleButton } from '@/components/ui';
+import ForemanLogin from '@/TabletApp/components/ForemanLogin';
+import { foremanApi } from '@/api/foreman.api';
+import { useAuthStore } from '@/store/useAuthStore';
+import { Button, EmptyState, FullScreenLoader, ThemeToggleButton, useToast } from '@/components/ui';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
     const navigate = useNavigate();
+    const toast = useToast();
+    const setAuthData = useAuthStore((state) => state.setAuthData);
+
+    // The password + Telegram flow for management and seniors — reachable from
+    // the root page at all times (owner requirement: «керівництво» signs in
+    // from anywhere without a QR code; workers keep the QR-only path).
+    const [managementLogin, setManagementLogin] = useState(false);
 
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } =
         useWorkerAuth(sessionId);
@@ -20,6 +31,27 @@ export default function MobileAuth() {
     const printLogic = useMobilePrint(() => {
         void fetchStats();
     });
+
+    const finishManagementLogin = async () => {
+        // The 2FA poll has just set the cookie; ask the backend who it belongs
+        // to instead of trusting client state (same rule as ForemanDashboardDirect).
+        try {
+            const session = await foremanApi.checkSession();
+            if (session.status === 'success' && session.worker_id) {
+                setAuthData({
+                    workerCode: session.worker_id,
+                    workerName: session.full_name ?? session.worker_id,
+                    role: session.role ?? null,
+                    hasTg: true,
+                });
+                setManagementLogin(false);
+                return;
+            }
+            toast.error(session.detail || 'Не вдалося перевірити сесію');
+        } catch {
+            toast.error("Помилка зв'язку з сервером");
+        }
+    };
 
     if (status === 'checking') return <FullScreenLoader label="Перевіряємо сесію" />;
 
@@ -44,7 +76,12 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
-        if (role === 'super_admin') return <Navigate to="/control-panel" replace />;
+        // The director works in the control panel like the super_admin; the
+        // shift supervisor gets the sub_admin view below. Before these branches
+        // existed, both roles fell through to the plain worker dashboard.
+        if (role === 'super_admin' || role === 'director') {
+            return <Navigate to="/control-panel" replace />;
+        }
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
 
         return (
@@ -64,7 +101,7 @@ export default function MobileAuth() {
                     />
                 )}
 
-                {role === 'sub_admin' ? (
+                {role === 'sub_admin' || role === 'shift_supervisor' ? (
                     <div className="flex flex-col gap-4 p-5">
                         <Button
                             size="lg"
@@ -99,6 +136,16 @@ export default function MobileAuth() {
         );
     }
 
+    if (managementLogin) {
+        return (
+            <ForemanLogin
+                title="Вхід для керівництва"
+                onLogin={() => void finishManagementLogin()}
+                onBack={() => setManagementLogin(false)}
+            />
+        );
+    }
+
     return (
         <div className="flex min-h-screen w-full flex-col bg-canvas p-6">
             <div className="flex justify-end">
@@ -106,6 +153,16 @@ export default function MobileAuth() {
             </div>
             <div className="m-auto w-full max-w-[380px]">
                 <AuthForms isSubmitting={isSubmitting} onLogin={login} onRegister={register} />
+                <div className="mt-8 flex justify-center">
+                    <Button
+                        variant="ghost"
+                        onClick={() => setManagementLogin(true)}
+                        className="text-sm"
+                    >
+                        <KeyRound size={16} aria-hidden="true" />
+                        Вхід для керівництва
+                    </Button>
+                </div>
             </div>
         </div>
     );

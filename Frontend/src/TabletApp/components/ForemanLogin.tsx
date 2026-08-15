@@ -6,6 +6,8 @@ import { Button, Card, Input, Spinner } from '@/components/ui';
 interface ForemanLoginProps {
     onLogin: (code: string) => void;
     onBack: () => void;
+    /** The root page mounts this form as «Вхід для керівництва»; the tablet keeps the default. */
+    title?: string;
 }
 
 const BOT = 'prometeya_auth_Bot';
@@ -23,7 +25,11 @@ const BOT = 'prometeya_auth_Bot';
  * Also gone: mt-15 / max-w-350. Tailwind v4 multiplies the dynamic scale by
  * 0.25rem, so those were 3.75rem and 87.5rem — several times the intent.
  */
-export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
+export default function ForemanLogin({
+    onLogin,
+    onBack,
+    title = 'Вхід для бригадира',
+}: ForemanLoginProps) {
     const { state, actions } = useForemanLogin({ onLogin });
 
     const handleLocalBack = () => {
@@ -39,7 +45,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                 {state.step === 'INPUT' && !state.showTgBinding && (
                     <Card padding="lg">
                         <h1 className="mb-6 text-center text-2xl font-semibold tracking-tight text-ink">
-                            Вхід для бригадира
+                            {title}
                         </h1>
 
                         <form
@@ -62,11 +68,10 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             />
 
                             <Input
-                                label="PIN-код (4 цифри)"
+                                label="Пароль або PIN-код"
                                 type="password"
-                                inputMode="numeric"
                                 inputSize="lg"
-                                maxLength={4}
+                                maxLength={72}
                                 className="text-center tracking-[0.5em]"
                                 value={state.pinCode}
                                 onChange={(e) => actions.handlePinInput(e.target.value)}
@@ -145,7 +150,7 @@ export default function ForemanLogin({ onLogin, onBack }: ForemanLoginProps) {
                             Підтвердіть вхід
                         </h1>
                         <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                            PIN-код правильний.
+                            Пароль правильний.
                             <br />
                             Натисніть кнопку в Telegram, щоб завершити вхід.
                         </p>

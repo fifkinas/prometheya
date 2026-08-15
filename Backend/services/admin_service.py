@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import HTTPException
-from sqlalchemy import func, or_, text
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -11,7 +11,7 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import MANAGEMENT_ROLES
+from core.security import MANAGEMENT_ROLES, PASSWORD_2FA_ROLES
 from core.timesheet import consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -30,6 +30,7 @@ from database.models import (
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
 from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
+from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -72,6 +73,10 @@ async def get_leaderboard_data(db: AsyncSession):
         today_logs = logs_res.all()
         logs_dict = {row.worker_id: row.total for row in today_logs}
 
+        # Roster sort rank shipped with each worker: the frontend used to keep
+        # its own ROLE_PRIORITY copy, which drifted from the report order.
+        spec_priority = await spec_priority_map(db)
+
         leaderboard = [
             {
                 "id": w.id,
@@ -81,12 +86,14 @@ async def get_leaderboard_data(db: AsyncSession):
                 "system_role": w.system_role,
                 "is_hidden": getattr(w, "is_hidden", False),
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
+                "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
                 "is_elite": getattr(w, "is_elite", False),
                 "hourly_rate": getattr(w, "hourly_rate", 0),
                 "rate_solder": getattr(w, "rate_solder", 0),
                 "rate_weld": getattr(w, "rate_weld", 0),
                 "rate_assemble": getattr(w, "rate_assemble", 0),
                 "today_total": logs_dict.get(w.id, 0),
+                "spec_order": spec_priority.get(w.specialization or "", UNKNOWN_ORDER),
             }
             for w in workers
         ]
@@ -100,13 +107,17 @@ async def get_leaderboard_data(db: AsyncSession):
 
 
 # Role levels: you may only edit someone STRICTLY below you.
+# Mirrored in Frontend/src/lib/roles.ts SYSTEM_ROLE_RANK — renumber both
+# together. Ranks are comparative-only and never persisted (the JWT carries
+# sub + ver), so renumbering is safe within one deploy.
 ROLE_RANK = {
     "worker": 0,
-    "hr": 1,
-    "sub_admin": 2,
-    "shift_supervisor": 3,
-    "director": 4,
-    "super_admin": 5,
+    "senior": 1,
+    "hr": 2,
+    "sub_admin": 3,
+    "shift_supervisor": 4,
+    "director": 5,
+    "super_admin": 6,
 }
 
 
@@ -138,8 +149,8 @@ MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "shift_supervisor", "director", "supe
 async def get_specializations(
     db: AsyncSession, include_retired: bool = False
 ) -> list[Specialization]:
-    """The dictionary of posts, seeded order first (id ascending)."""
-    stmt = select(Specialization).order_by(Specialization.id)
+    """The dictionary of posts in the director's drag-order (display_order)."""
+    stmt = select(Specialization).order_by(Specialization.display_order, Specialization.id)
     if not include_retired:
         stmt = stmt.where(Specialization.is_retired.isnot(True))
     return list((await db.execute(stmt)).scalars().all())
@@ -165,7 +176,13 @@ async def create_specialization(db: AsyncSession, name: str, current_user: Worke
             )
         raise ConflictError(f"Посада «{existing.code}» вже існує")
 
-    spec = Specialization(code=code)
+    # New posts append to the end of the drag-order (owner decision). A race
+    # between two directors can duplicate the position — harmless, id breaks
+    # the tie and the next drag rewrites 1..N anyway.
+    max_order = (
+        await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
+    ).scalar_one()
+    spec = Specialization(code=code, display_order=max_order + 1)
     db.add(spec)
     db.add(
         AdminActionLog(
@@ -227,6 +244,35 @@ async def update_specialization_flags(
     if changed:
         await db.commit()
     return spec
+
+
+async def reorder_specializations(
+    db: AsyncSession, ordered_ids: list[int], current_user: Worker
+) -> None:
+    """Rewrite display_order to match the dragged list, positions 1..N.
+
+    The payload must name EVERY dictionary row (retired included): a partial
+    list would silently shuffle the rows it omitted, and the most likely cause
+    is a stale panel — so the answer is "refresh", not a guess.
+    """
+    all_ids = set((await db.execute(select(Specialization.id))).scalars().all())
+    if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != all_ids:
+        raise ValidationError("Список посад застарів — оновіть сторінку і спробуйте ще раз")
+
+    for position, spec_id in enumerate(ordered_ids, start=1):
+        await db.execute(
+            update(Specialization)
+            .where(Specialization.id == spec_id)
+            .values(display_order=position)
+        )
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Посади",
+            description="Змінено порядок посад у довіднику",
+        )
+    )
+    await db.commit()
 
 
 async def _assert_assignable_specialization(db: AsyncSession, code: str) -> None:
@@ -390,6 +436,7 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
     stealth_labels = {
         "is_hidden": "рівень 2, повний",
         "is_hidden_from_status": "рівень 1, статуси бригадирів",
+        "show_in_status_when_hidden": "рівень 3, видимий лише у статусах",
     }
     requested_stealth = {
         field: value for field in stealth_labels if (value := getattr(data, field)) is not None
@@ -450,7 +497,9 @@ async def update_worker_role(
     if new_role == worker.system_role:
         return worker
 
-    if new_role in MANAGEMENT_ROLES and not worker.tg_chat_id:
+    # PASSWORD_2FA_ROLES, not MANAGEMENT_ROLES: promoting to `senior` also
+    # hands the person a password login, so Telegram must be linked first.
+    if new_role in PASSWORD_2FA_ROLES and not worker.tg_chat_id:
         raise HTTPException(
             status_code=409,
             detail="Спочатку прив'яжіть Telegram працівника — це другий фактор для керівних ролей",
@@ -694,6 +743,16 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
     # stands in, so its marks still order against closed statements sensibly.
     shift_time_map = {s.id: as_aware(s.submitted_at or s.last_activity_at) for s in shifts}
 
+    # Foreman names for the «Коментарі» column: every note is prefixed with
+    # who wrote it, since several foremen may comment on the same person.
+    f_res = await db.execute(
+        select(Worker.id, Worker.full_name).where(
+            Worker.id.in_({s.foreman_id for s in shifts if s.foreman_id})
+        )
+    )
+    foreman_names = dict(f_res.all())
+    shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in shifts}
+
     worker_attendances = {}
     for att, worker in attendances:
         # Deleted workers pool into one row: SET NULL erases which worker it
@@ -704,7 +763,13 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
                 "Працівник": worker.full_name if worker else "Видалений працівник",
                 "Спеціалізація": (worker.specialization or worker.system_role) if worker else "-",
                 "records": [],
+                "comments": [],
             }
+        comment = getattr(att, "comment", None)
+        if comment:
+            worker_attendances[wid]["comments"].append(
+                f"{shift_foreman_map.get(att.shift_id, 'Невідомо')}: {comment}"
+            )
         worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,
@@ -792,6 +857,10 @@ def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
                 )
                 if data["is_present"]
                 else "-",
+                # Every foreman's note, each prefixed with its author. Appended
+                # last so the sheet's positional styling (status colours on C,
+                # hours warning on D) keeps pointing at the same columns.
+                "Коментарі": "; ".join(data.get("comments", [])),
             }
         )
     return att_data

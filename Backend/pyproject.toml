@@ -67,8 +67,9 @@ ignore = [
 # The nightly dump is written to /tmp INSIDE the backend container (S108) —
 # private to the container, wiped with it, and never a shared host /tmp.
 "services/backup_job.py" = ["S108"]
-# amixer/mpg123 are resolved via PATH inside the fixed backend image (S607);
-# pinning /usr/bin paths would break the moment the base image moves them.
+# mpg123/pactl/paplay are installed by the Dockerfile apt layer and resolved
+# via PATH (S607); pinning /usr/bin paths would break the moment the base
+# image moves them.
 "services/broadcast_service.py" = ["S607"]
 # Alembic's generated env.py imports models for autogenerate side effects.
 "alembic/env.py" = ["E402", "F401"]

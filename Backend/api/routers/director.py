@@ -17,6 +17,7 @@ from database.models import Shift, Worker
 from services import admin_service, director_service, export_job
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
+from services.spec_order import spec_priority_map
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/director", tags=["director"])
@@ -33,6 +34,9 @@ class DirectorAttendanceUpdate(BaseModel):
     hours: int = Field(default=0, ge=0, le=24)
     minutes: int = Field(default=0, ge=0, le=59)
     absence_reason: str | None = None
+    # Same convention as the foreman schema: absent = leave the stored note
+    # alone, "" = clear it, text = set it.
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class BatteryConfigPayload(BaseModel):
@@ -156,7 +160,10 @@ async def export_attendance_only(
     )
     # Empty log_data skips the «Виробіток» sheet entirely (excel_service
     # builds sheets only for non-empty frames) -- attendance-only by design.
-    buffer = await asyncio.to_thread(generate_shift_report_buffer, att_rows, [], target_date)
+    spec_priority = await spec_priority_map(db)
+    buffer = await asyncio.to_thread(
+        generate_shift_report_buffer, att_rows, [], target_date, spec_priority
+    )
     buffer.seek(0)
     prefix = "Явка_проміжна" if mode == "preview" else "Явка"
     return StreamingResponse(
@@ -237,6 +244,83 @@ async def override_attendance(
     # The dashboard is open to more people than whoever just edited the timesheet.
     await manager.notify_dashboard("attendance_override")
     return {"status": "success", "message": "Табель перезаписано"}
+
+
+class OverrideDayRequest(DirectorAttendanceUpdate):
+    worker_id: int
+    target_date: date
+
+
+@router.put("/attendance/override-day")
+async def override_day_attendance(
+    payload: OverrideDayRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """The director's mark overwrites EVERY foreman's shift for the date —
+    the single-row override left the others standing and the merge re-opened
+    the argument the director had just settled."""
+    shifts = await director_service.override_day_attendance(
+        db, payload.worker_id, payload.target_date, payload, current_user
+    )
+    await manager.notify_dashboard("attendance_override")
+    return {
+        "status": "success",
+        "message": f"Явку перезаписано в усіх бригадирів (змін: {shifts})",
+    }
+
+
+@router.get("/worker/{worker_id}/attendance-history")
+async def get_worker_attendance_history(
+    worker_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    data = await director_service.get_worker_attendance_history(db, worker_id, limit)
+    return {"status": "success", "data": data}
+
+
+class AttendanceResetRequest(BaseModel):
+    worker_id: int
+    target_date: date
+
+
+class AttendanceDayResetRequest(BaseModel):
+    target_date: date
+
+
+@router.post("/attendance/reset")
+async def reset_worker_attendance(
+    payload: AttendanceResetRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """«Скинути явку» for one person: every foreman sees them unmarked again."""
+    removed = await director_service.reset_worker_attendance(
+        db, payload.worker_id, payload.target_date, current_user
+    )
+    await manager.notify_dashboard("attendance_reset")
+    return {
+        "status": "success",
+        "message": f"Явку скинуто. Видалено відміток: {removed}",
+    }
+
+
+@router.post("/attendance/reset-day")
+async def reset_day_attendance(
+    payload: AttendanceDayResetRequest,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_SYSTEM, unlike the per-worker reset: erasing the whole day's
+    # timesheet is a top-role action, not a supervisor's correction.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    removed = await director_service.reset_day_attendance(db, payload.target_date, current_user)
+    await manager.notify_dashboard("attendance_reset")
+    return {
+        "status": "success",
+        "message": f"Явку скинуто всім за день. Видалено відміток: {removed}",
+    }
 
 
 # ==========================================

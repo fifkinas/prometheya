@@ -10,7 +10,7 @@ from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_PARAMS,
-    MANAGEMENT_ROLES,
+    PASSWORD_2FA_ROLES,
     Permission,
     RequirePermission,
     create_session_token,
@@ -26,6 +26,7 @@ from database.models import (
     Worker,
 )
 from services import foreman_service
+from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
@@ -54,6 +55,10 @@ class WorkerResponse(BaseModel):
     system_role: str
     specialization: str | None = None
     is_hidden: bool = False
+    # Roster sort rank from the director's drag-order of «Довідник посад»
+    # (services/spec_order.py) — the tablet sorts by it instead of keeping
+    # its own priority dictionary. 9999 = unknown post, sinks to the end.
+    spec_order: int = 9999
     model_config = {"from_attributes": True}
 
 
@@ -112,7 +117,7 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     # so a stale session must read as invalid, not as the old role.
     if worker and not session_matches(worker, token_version):
         return {"status": "error", "detail": "Сесія недійсна"}
-    if not worker or worker.system_role not in MANAGEMENT_ROLES:
+    if not worker or worker.system_role not in PASSWORD_2FA_ROLES:
         return {"status": "error", "detail": "Недостатньо прав"}
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}
@@ -120,6 +125,9 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     return {
         "status": "success",
         "worker_id": worker.unique_code,
+        # The root page fills its auth store from this answer after a password
+        # login — without the name it cannot render the greeting dashboards.
+        "full_name": worker.full_name,
         "role": worker.system_role,
         "permissions": [p.value for p in permissions_for(worker)],
     }
@@ -170,7 +178,14 @@ async def get_foreman_workers(
     # This used to accept a raw payroll number in the admin-code header and did not
     # check the role at all -- anyone could retrieve the entire list of workers along
     # with their unique_code (which was the "password").
-    return await foreman_service.get_allowed_workers(db, current_user)
+    workers = await foreman_service.get_allowed_workers(db, current_user)
+    spec_priority = await spec_priority_map(db)
+    out = []
+    for w in workers:
+        item = WorkerResponse.model_validate(w)
+        item.spec_order = spec_priority.get(w.specialization or "", UNKNOWN_ORDER)
+        out.append(item)
+    return out
 
 
 @router.get("/orders/active", response_model=list[OrderResponse])

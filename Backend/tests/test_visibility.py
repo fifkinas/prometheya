@@ -8,7 +8,10 @@ panel:
 
 - level 1 (`is_hidden_from_status`) -- hidden only from the board named
   «Статуси бригадирів»; still in rosters, reports and exports;
-- level 2 (`is_hidden`) -- hidden everywhere and unmarkable.
+- level 2 (`is_hidden`) -- hidden everywhere and unmarkable;
+- level 3 (`is_hidden` + `show_in_status_when_hidden`) -- level 2 with one
+  carve-out: still visible on «Статуси бригадирів». Their shift's crew marks
+  export normally; their own surname never does.
 
 Management roles get no auto-created 'present 9h' row when a shift opens
 (owner decision): they appear on «Явка» only when someone deliberately marks
@@ -18,6 +21,7 @@ them, or via their own submit-generated auto row.
 import pytest
 from sqlalchemy import select
 
+from core.timeutils import today_kyiv
 from database.models import Attendance
 
 pytestmark = pytest.mark.asyncio
@@ -138,6 +142,110 @@ async def test_an_omitted_stealth_field_is_left_alone(db, client, make_worker, a
     assert response.status_code == 200, response.text
     await db.refresh(ghost)
     assert ghost.is_hidden is True, "a rates/post-only edit un-hid the worker again"
+
+
+async def test_stealth_three_stays_on_the_status_board_but_out_of_rosters(
+    client, make_worker, auth_cookie
+):
+    """Level 3 is level 2 with one carve-out: every roster keeps hiding the
+    person, but «Статуси бригадирів» still shows them."""
+    director = await make_worker("director")
+    foreman = await make_worker("sub_admin")
+    covert = await make_worker("sub_admin", is_hidden=True, show_in_status_when_hidden=True)
+
+    ids = await _roster_ids(client, auth_cookie(foreman))
+    assert covert.id not in ids, "level-3 stealth leaked into a roster"
+
+    response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
+    assert response.status_code == 200, response.text
+    board_ids = {row["foreman_id"] for row in response.json()["data"]}
+    assert covert.id in board_ids, "level-3 stealth vanished from the one board it belongs on"
+    assert foreman.id in board_ids
+
+
+async def test_a_hidden_foremans_auto_self_row_is_suppressed(db, client, make_worker, auth_cookie):
+    """The auto-self row was the one path that put a fully hidden foreman's
+    surname into «Явка» — nobody can mark him, but his own submit could."""
+    ghost_foreman = await make_worker("sub_admin", is_hidden=True)
+
+    submit = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(ghost_foreman),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": "ignored",
+            "attendances": [],
+            "work_logs": [],
+        },
+    )
+    assert submit.status_code == 200, submit.text
+
+    res = await db.execute(select(Attendance).where(Attendance.worker_id == ghost_foreman.id))
+    assert res.scalars().all() == [], "a hidden foreman's submit leaked his auto-self row"
+
+
+async def test_stealth_three_crew_exports_without_the_foremans_surname(
+    db, client, make_worker, auth_cookie
+):
+    """The shift DATA belongs to the plant, the surname belongs to the secret:
+    a stealth-3 foreman's marks of his crew reach the export, he does not."""
+    from services.admin_service import get_daily_shift_data
+
+    covert = await make_worker(
+        "sub_admin",
+        full_name="Таємний Бригадир",
+        is_hidden=True,
+        show_in_status_when_hidden=True,
+    )
+    worker = await make_worker("worker", full_name="Видимий Робітник")
+
+    submit = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(covert),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": "ignored",
+            "attendances": [
+                {"worker_id": worker.id, "is_present": True, "hours": 8, "minutes": 30}
+            ],
+            "work_logs": [],
+        },
+    )
+    assert submit.status_code == 200, submit.text
+
+    attendance_rows, _logs = await get_daily_shift_data(db, today_kyiv())
+    names = [r["Працівник"] for r in attendance_rows]
+    assert "Видимий Робітник" in names, "the stealth foreman's crew mark fell out of the export"
+    assert "Таємний Бригадир" not in names, "the stealth-3 foreman's own surname leaked"
+
+
+async def test_stealth_three_flags_persist_and_switching_back_clears(
+    db, client, make_worker, auth_cookie
+):
+    """The dossier writes level 3 as two flags; choosing plain level 2 again
+    must clear the carve-out, not leave a phantom board entry."""
+    director = await make_worker("director")
+    worker = await make_worker("worker")
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(director),
+        json={"specialization": "solderer", "is_hidden": True, "show_in_status_when_hidden": True},
+    )
+    assert response.status_code == 200, response.text
+    await db.refresh(worker)
+    assert worker.is_hidden is True
+    assert worker.show_in_status_when_hidden is True
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(director),
+        json={"specialization": "solderer", "is_hidden": True, "show_in_status_when_hidden": False},
+    )
+    assert response.status_code == 200, response.text
+    await db.refresh(worker)
+    assert worker.is_hidden is True, "downgrading to level 2 must not un-hide"
+    assert worker.show_in_status_when_hidden is False
 
 
 async def test_management_gets_no_default_attendance_row(db, client, make_worker, auth_cookie):

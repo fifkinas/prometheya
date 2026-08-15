@@ -8,35 +8,10 @@
  * purely visual concerns (colors, filter chips) local, never the wording.
  */
 
-/**
- * Sort rank for rosters: management first, then senior trades, trades,
- * support, trainees. Call sites treat a missing role as rank 99 (last).
- */
-export const ROLE_PRIORITY: Record<string, number> = {
-    director: 1,
-    super_admin: 2,
-    hr: 3,
-    shift_supervisor: 4,
-    sub_admin: 5,
-    group_leader: 6,
-    industrial_engineer: 7,
-    product_engineer: 8,
-    senior_solderer: 9,
-    senior_welder: 10,
-    solderer: 11,
-    welder: 12,
-    assembler: 13,
-    preparator: 14,
-    feeder: 15,
-    packer: 16,
-    handyman: 17,
-    trainee: 18,
-    // Dictionary posts created in Ukrainian carry the name itself as the key
-    // (owner decision D-5) — the seeded trainee trades rank with «Стажер».
-    'Стажер паяльщик': 18,
-    'Стажер зварник': 18,
-    student: 19,
-};
+// The ROLE_PRIORITY sort map that lived here is retired: roster order now
+// ships from the backend as `spec_order` on each worker (the director's
+// drag-order of «Довідник посад», services/spec_order.py). Call sites sort by
+// `spec_order ?? 9999` — a frontend copy could only drift from the reports.
 
 /** Every role the system knows, with its full Ukrainian label. */
 export const SPECIALIZATIONS = [
@@ -131,16 +106,18 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
  */
 export const SYSTEM_ROLE_RANK: Record<string, number> = {
     worker: 0,
-    hr: 1,
-    sub_admin: 2,
-    shift_supervisor: 3,
-    director: 4,
-    super_admin: 5,
+    senior: 1,
+    hr: 2,
+    sub_admin: 3,
+    shift_supervisor: 4,
+    director: 5,
+    super_admin: 6,
 };
 
 /** Ukrainian labels for SYSTEM roles (access), distinct from trade labels. */
 export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     worker: 'Працівник',
+    senior: 'Старший (вхід без QR)',
     hr: 'HR-Менеджер',
     sub_admin: 'Бригадир',
     shift_supervisor: 'Керівник зміни',

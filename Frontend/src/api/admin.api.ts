@@ -24,12 +24,17 @@ export const StaffMemberSchema = z.object({
     // Stealth level 1: hidden only from the «Статуси бригадирів» board.
     // is_hidden above is level 2 — hidden everywhere and unmarkable.
     is_hidden_from_status: z.boolean().optional(),
+    // Stealth level 3 = is_hidden plus this: visible ONLY on that board.
+    show_in_status_when_hidden: z.boolean().optional(),
     is_elite: z.boolean().optional(),
     hourly_rate: z.number(),
     rate_solder: z.number(),
     rate_weld: z.number(),
     rate_assemble: z.number(),
     today_total: z.number(),
+    // Roster sort rank from the director's drag-order of «Довідник посад» —
+    // replaces the retired frontend ROLE_PRIORITY copy. Missing → sort last.
+    spec_order: z.number().optional(),
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
@@ -52,6 +57,7 @@ export interface WorkerProfileUpdate {
     rate_assemble: number;
     is_hidden?: boolean;
     is_hidden_from_status?: boolean;
+    show_in_status_when_hidden?: boolean;
     unique_code?: string;
 }
 

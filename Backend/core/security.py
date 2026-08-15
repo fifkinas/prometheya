@@ -68,11 +68,38 @@ class Permission(str, Enum):
     ACCESS_CONTROL_PANEL = "access_control_panel"
 
 
+# Ukrainian labels for the rights viewer («Системні ролі» in the control
+# panel). Lives beside the enum so the structural test can catch a new
+# Permission added without a label — an unlabeled right would render as its
+# raw English code in the director's panel.
+PERMISSION_LABELS = {
+    Permission.PRINT_LABELS: "Друкує етикетки",
+    Permission.VIEW_OWN_LOGS: "Бачить власний виробіток",
+    Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх, коригує явку",
+    Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
+    Permission.REGISTER_WORKERS: "Додає нових працівників",
+    Permission.DELETE_WORKERS: "Видаляє працівників",
+    Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
+    Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
+    Permission.MANAGE_SYSTEM: "Керує системою: посади, налаштування, скидання явки за день",
+    Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
+}
+
 # Roles for which a linked Telegram account is mandatory (the second factor).
 MANAGEMENT_ROLES = ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
 
+# Roles that hold a password + Telegram 2FA and may work off the factory LAN.
+# `senior` («старший зварник/паяльщик») is deliberately here but NOT in
+# MANAGEMENT_ROLES: seniors log in like management, yet they stay line workers
+# everywhere else — «авто-явка» default rows, no elite/control-panel, absent from
+# «Статуси бригадирів» and management broadcasts.
+PASSWORD_2FA_ROLES = (*MANAGEMENT_ROLES, "senior")
+
 ROLE_PERMISSIONS = {
     "worker": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
+    # A senior's rights are a worker's rights — the role exists only to carry
+    # the password login (see PASSWORD_2FA_ROLES).
+    "senior": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
     "sub_admin": [
         Permission.PRINT_LABELS,
         Permission.VIEW_OWN_LOGS,
@@ -249,15 +276,15 @@ async def get_current_user(
     if not session_matches(user, token_version):
         raise HTTPException(status_code=401, detail="Сесія недійсна")
 
-    if user.system_role in MANAGEMENT_ROLES and not user.tg_chat_id:
+    if user.system_role in PASSWORD_2FA_ROLES and not user.tg_chat_id:
         raise HTTPException(
             status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!"
         )
 
-    # The geo-split: management works from anywhere behind password + Telegram
-    # 2FA, but a worker's only credential is a QR scan on the factory floor —
-    # so a worker cookie is honoured exclusively from the factory LAN.
-    if user.system_role not in MANAGEMENT_ROLES and not connection_on_factory_lan(request):
+    # The geo-split: password + Telegram 2FA holders (management and seniors)
+    # work from anywhere, but a plain worker's only credential is a QR scan on
+    # the factory floor — so their cookie is honoured exclusively from the LAN.
+    if user.system_role not in PASSWORD_2FA_ROLES and not connection_on_factory_lan(request):
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
     return user

@@ -14,6 +14,8 @@ vi.mock('@/api/staff.api', () => ({
         createSpecialization: vi.fn(),
         setSpecializationRetired: vi.fn(),
         setSpecializationHighRate: vi.fn(),
+        reorderSpecializations: vi.fn(),
+        getSystemRoles: vi.fn(),
     },
 }));
 
@@ -32,8 +34,36 @@ function renderPanel() {
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
-        { id: 1, value: 'solderer', label: 'Паяльщик', is_retired: false, is_high_rate: true },
-        { id: 2, value: 'мотальник', label: 'мотальник', is_retired: true, is_high_rate: false },
+        {
+            id: 1,
+            value: 'solderer',
+            label: 'Паяльщик',
+            is_retired: false,
+            is_high_rate: true,
+            display_order: 1,
+            holders: 7,
+        },
+        {
+            id: 2,
+            value: 'мотальник',
+            label: 'мотальник',
+            is_retired: true,
+            is_high_rate: false,
+            display_order: 2,
+            holders: 0,
+        },
+    ]);
+    vi.mocked(staffApi.getSystemRoles).mockResolvedValue([
+        {
+            role: 'super_admin',
+            rank: 6,
+            permissions: [{ code: 'manage_system', label: 'Керує системою' }],
+        },
+        {
+            role: 'worker',
+            rank: 0,
+            permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
+        },
     ]);
 });
 
@@ -103,5 +133,38 @@ describe('SpecializationsPanel', () => {
 
         expect(staffApi.createSpecialization).not.toHaveBeenCalled();
         expect(screen.getByText('Вкажіть назву посади')).toBeInTheDocument();
+    });
+
+    it('offers a drag handle per row — the order drives every report sort', async () => {
+        renderPanel();
+
+        expect(
+            await screen.findByRole('button', { name: 'Перетягнути: Паяльщик' }),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Перетягнути: мотальник' })).toBeInTheDocument();
+    });
+
+    it('opens the info modal with the holders count', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
+
+        expect(screen.getByText('Осіб на посаді')).toBeInTheDocument();
+        expect(screen.getByText('7')).toBeInTheDocument();
+        expect(screen.getByText('Висока')).toBeInTheDocument();
+    });
+
+    it('lists system roles by rank and shows their rights in a modal', async () => {
+        renderPanel();
+
+        // Ranked top-down: super_admin («Керівник») before worker.
+        const keril = await screen.findByRole('button', { name: 'Керівник' });
+        expect(keril).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Працівник' })).toBeInTheDocument();
+
+        await userEvent.click(keril);
+
+        expect(screen.getByText('Права: Керівник')).toBeInTheDocument();
+        expect(screen.getByText('Керує системою')).toBeInTheDocument();
     });
 });

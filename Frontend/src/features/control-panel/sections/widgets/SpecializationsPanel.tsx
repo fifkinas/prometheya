@@ -1,10 +1,26 @@
 import { useState } from 'react';
-import { Briefcase } from 'lucide-react';
+import { Briefcase, GripVertical, Info, ShieldCheck } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+    DndContext,
+    PointerSensor,
+    closestCenter,
+    useSensor,
+    useSensors,
+    type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+    SortableContext,
+    arrayMove,
+    useSortable,
+    verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 
-import { Badge, Button, Card, CardHeader, Input, Switch, useToast } from '@/components/ui';
-import { staffApi } from '@/api/staff.api';
+import { Badge, Button, Card, CardHeader, Input, Modal, Switch, useToast } from '@/components/ui';
+import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
+import { SYSTEM_ROLE_LABELS } from '@/lib/roles';
 
 /**
  * The dictionary of assignable posts (owner decision D-5).
@@ -13,16 +29,108 @@ import { staffKeys } from '@/api/queryKeys';
  * meant a deploy. The director manages it here: a new post becomes assignable
  * everywhere at once, and retiring one blocks NEW assignment only — the
  * workers holding it keep it, and every report keeps showing it.
+ *
+ * The drag-order IS the sort order of every roster and report (backend
+ * services/spec_order.py) — that is why the rows have handles.
  */
+
+function SortableSpecRow({
+    spec,
+    onInfo,
+    retirePending,
+    ratePending,
+    onRetire,
+    onRate,
+}: {
+    spec: ManagedSpecialization;
+    onInfo: (spec: ManagedSpecialization) => void;
+    retirePending: boolean;
+    ratePending: boolean;
+    onRetire: (spec: ManagedSpecialization) => void;
+    onRate: (spec: ManagedSpecialization, next: boolean) => void;
+}) {
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+        id: spec.id,
+    });
+
+    return (
+        <div
+            ref={setNodeRef}
+            style={{ transform: CSS.Transform.toString(transform), transition }}
+            className={`flex items-center justify-between gap-3 rounded-md border border-line bg-canvas px-2 py-2.5 ${
+                isDragging ? 'z-10 opacity-80 shadow-2' : ''
+            }`}
+        >
+            {/* The handle takes the listeners, not the row: the row still
+                holds buttons and a switch that must stay clickable. */}
+            <button
+                type="button"
+                aria-label={`Перетягнути: ${spec.label}`}
+                className="shrink-0 cursor-grab touch-none rounded p-1.5 text-ink-subtle hover:text-ink active:cursor-grabbing"
+                {...attributes}
+                {...listeners}
+            >
+                <GripVertical size={16} aria-hidden="true" />
+            </button>
+            <span
+                className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+            >
+                {spec.label}
+            </span>
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={`Про посаду: ${spec.label}`}
+                onClick={() => onInfo(spec)}
+            >
+                <Info size={16} aria-hidden="true" />
+            </Button>
+            {/* The pay tier the salary report uses — a dictionary flag, not a
+                name match, so «Стажер паяльщик» can stay on the low rate. */}
+            <Switch
+                label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
+                checked={spec.is_high_rate}
+                disabled={ratePending}
+                onChange={(next) => onRate(spec, next)}
+                className="shrink-0"
+            />
+            <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
+                {spec.is_retired ? 'Виведена' : 'В ужитку'}
+            </Badge>
+            <Button
+                type="button"
+                variant={spec.is_retired ? 'secondary' : 'outline'}
+                size="sm"
+                disabled={retirePending}
+                onClick={() => onRetire(spec)}
+            >
+                {spec.is_retired ? 'Повернути' : 'Вивести'}
+            </Button>
+        </div>
+    );
+}
+
 export default function SpecializationsPanel() {
     const toast = useToast();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
+    const [infoSpec, setInfoSpec] = useState<ManagedSpecialization | null>(null);
+    const [rightsRole, setRightsRole] = useState<SystemRole | null>(null);
 
     const { data: dictionary = [], isLoading } = useQuery({
         queryKey: staffKeys.specializationDictionary(),
         queryFn: staffApi.getSpecializationDictionary,
     });
+
+    // The rights viewer is read-only reference data — it changes only with a
+    // deploy, so a long staleTime spares the endpoint.
+    const { data: systemRoles = [] } = useQuery({
+        queryKey: staffKeys.systemRoles(),
+        queryFn: staffApi.getSystemRoles,
+        staleTime: 1000 * 60 * 60,
+    });
+    const rolesByRank = [...systemRoles].sort((a, b) => b.rank - a.rank);
 
     // The prefix covers both the dictionary view and the assignable dropdowns.
     const refresh = () =>
@@ -62,6 +170,33 @@ export default function SpecializationsPanel() {
         onError: (err: Error) => toast.error(err.message, 6000),
     });
 
+    const reorderMut = useMutation({
+        mutationFn: staffApi.reorderSpecializations,
+        // The optimistic cache write happened in onDragEnd; success only
+        // reconciles with the server, failure rolls back via refetch.
+        onSuccess: refresh,
+        onError: (err: Error) => {
+            toast.error(err.message, 6000);
+            refresh();
+        },
+    });
+
+    // distance 5: a plain click must stay a click (info button, switch) —
+    // only an actual drag past 5px lifts the row.
+    const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
+    const onDragEnd = (event: DragEndEvent) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+        const oldIndex = dictionary.findIndex((s) => s.id === active.id);
+        const newIndex = dictionary.findIndex((s) => s.id === over.id);
+        if (oldIndex < 0 || newIndex < 0) return;
+        const next = arrayMove(dictionary, oldIndex, newIndex);
+        // Optimistic: the row lands where the director dropped it, instantly.
+        queryClient.setQueryData(staffKeys.specializationDictionary(), next);
+        reorderMut.mutate(next.map((s) => s.id));
+    };
+
     const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         const name = newName.trim();
@@ -81,7 +216,7 @@ export default function SpecializationsPanel() {
                         Довідник посад
                     </span>
                 }
-                subtitle="Виведена з ужитку посада лишається в людей, які її мають, — але призначити її комусь новому вже не можна."
+                subtitle="Перетягніть посади у потрібному порядку — саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
             />
 
             <form onSubmit={submit} className="mb-5 flex gap-3">
@@ -104,48 +239,114 @@ export default function SpecializationsPanel() {
                     Завантаження…
                 </div>
             ) : (
-                <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
-                    {dictionary.map((spec) => (
-                        <div
-                            key={spec.id}
-                            className="flex items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-2.5"
-                        >
-                            <span
-                                className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
-                            >
-                                {spec.label}
-                            </span>
-                            {/* The pay tier the salary report uses — a dictionary
-                                flag, not a name match, so «Стажер паяльщик» can
-                                stay on the low rate. */}
-                            <Switch
-                                label={
-                                    <span className="whitespace-nowrap text-xs">Висока ставка</span>
-                                }
-                                checked={spec.is_high_rate}
-                                disabled={rateMut.isPending}
-                                onChange={(next) =>
-                                    rateMut.mutate({ id: spec.id, isHighRate: next })
-                                }
-                                className="shrink-0"
-                            />
-                            <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
-                                {spec.is_retired ? 'Виведена' : 'В ужитку'}
-                            </Badge>
-                            <Button
-                                type="button"
-                                variant={spec.is_retired ? 'secondary' : 'outline'}
-                                size="sm"
-                                disabled={retireMut.isPending}
-                                onClick={() =>
-                                    retireMut.mutate({ id: spec.id, isRetired: !spec.is_retired })
-                                }
-                            >
-                                {spec.is_retired ? 'Повернути' : 'Вивести'}
-                            </Button>
+                <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragEnd={onDragEnd}
+                >
+                    <SortableContext
+                        items={dictionary.map((s) => s.id)}
+                        strategy={verticalListSortingStrategy}
+                    >
+                        <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
+                            {dictionary.map((spec) => (
+                                <SortableSpecRow
+                                    key={spec.id}
+                                    spec={spec}
+                                    onInfo={setInfoSpec}
+                                    retirePending={retireMut.isPending}
+                                    ratePending={rateMut.isPending}
+                                    onRetire={(s) =>
+                                        retireMut.mutate({ id: s.id, isRetired: !s.is_retired })
+                                    }
+                                    onRate={(s, next) =>
+                                        rateMut.mutate({ id: s.id, isHighRate: next })
+                                    }
+                                />
+                            ))}
                         </div>
+                    </SortableContext>
+                </DndContext>
+            )}
+
+            {/* SYSTEM ROLES — read-only rights viewer. Roles are granted in the
+                dossier; this block only answers «а що ця роль може?». */}
+            <div className="mt-8 border-t border-line pt-6">
+                <h3 className="mb-1 flex items-center gap-2 text-base font-semibold text-ink">
+                    <ShieldCheck size={16} aria-hidden="true" />
+                    Системні ролі
+                </h3>
+                <p className="mb-4 text-xs text-ink-muted">
+                    Права доступу, не посади. Натисніть роль, щоб побачити її права; змінюються ролі
+                    у досьє працівника.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                    {rolesByRank.map((role) => (
+                        <Button
+                            key={role.role}
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setRightsRole(role)}
+                        >
+                            {SYSTEM_ROLE_LABELS[role.role] ?? role.role}
+                        </Button>
                     ))}
                 </div>
+            </div>
+
+            {/* INFO MODAL — one «посада» in detail. */}
+            {infoSpec && (
+                <Modal
+                    isOpen
+                    onClose={() => setInfoSpec(null)}
+                    size="sm"
+                    title={`Посада: ${infoSpec.label}`}
+                >
+                    <div className="flex flex-col gap-3 text-sm">
+                        <div className="flex items-center justify-between">
+                            <span className="text-ink-muted">Статус</span>
+                            <Badge tone={infoSpec.is_retired ? 'warning' : 'success'} size="sm">
+                                {infoSpec.is_retired ? 'Виведена з ужитку' : 'В ужитку'}
+                            </Badge>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-ink-muted">Ставка у зарплатному звіті</span>
+                            <span className="font-semibold">
+                                {infoSpec.is_high_rate ? 'Висока' : 'Звичайна'}
+                            </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                            <span className="text-ink-muted">Осіб на посаді</span>
+                            <span className="font-semibold">{infoSpec.holders ?? 0}</span>
+                        </div>
+                    </div>
+                </Modal>
+            )}
+
+            {/* RIGHTS MODAL — what one system role may do. */}
+            {rightsRole && (
+                <Modal
+                    isOpen
+                    onClose={() => setRightsRole(null)}
+                    size="sm"
+                    title={`Права: ${SYSTEM_ROLE_LABELS[rightsRole.role] ?? rightsRole.role}`}
+                >
+                    {rightsRole.permissions.length === 0 ? (
+                        <p className="text-sm text-ink-muted">Роль не має окремих прав.</p>
+                    ) : (
+                        <ul className="flex list-none flex-col gap-2">
+                            {rightsRole.permissions.map((p) => (
+                                <li
+                                    key={p.code}
+                                    className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink"
+                                >
+                                    {p.label}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </Modal>
             )}
         </Card>
     );

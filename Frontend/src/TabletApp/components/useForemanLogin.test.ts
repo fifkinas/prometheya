@@ -23,14 +23,23 @@ afterEach(() => {
 });
 
 describe('useForemanLogin', () => {
-    it('keeps only digits in the code and caps the PIN at four', () => {
+    it('keeps only digits in the code but lets the password be free text', () => {
         const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
 
         act(() => result.current.actions.handleCodeInput('a1b2c3'));
-        act(() => result.current.actions.handlePinInput('987654'));
+        // Not digits-only any more: seniors and management use real passwords.
+        act(() => result.current.actions.handlePinInput('P@ssw0rd-довгий'));
 
         expect(result.current.state.localCode).toBe('123');
-        expect(result.current.state.pinCode).toBe('9876');
+        expect(result.current.state.pinCode).toBe('P@ssw0rd-довгий');
+    });
+
+    it('caps the password at 72 characters, the bcrypt input limit', () => {
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        act(() => result.current.actions.handlePinInput('x'.repeat(100)));
+
+        expect(result.current.state.pinCode).toHaveLength(72);
     });
 
     it('moves to WAITING after the PIN passes and logs in once Telegram approves', async () => {

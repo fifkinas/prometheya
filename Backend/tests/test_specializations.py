@@ -158,6 +158,82 @@ async def test_management_codes_never_enter_the_dictionary(client, make_worker, 
     assert res.status_code == 422, res.text
 
 
+async def _manage_ids(client, headers) -> list[int]:
+    res = await client.get("/api/v1/admin/specializations/manage", headers=headers)
+    assert res.status_code == 200, res.text
+    return [row["id"] for row in res.json()["data"]]
+
+
+async def test_reorder_persists_and_drives_the_priority_map(client, db, make_worker, auth_cookie):
+    """The dragged order must survive a reload AND feed the report sort:
+    spec_priority_map is what the salary sheet, the live board and the
+    export sheet all rank by."""
+    from services.spec_order import DICT_ORDER_BASE, spec_priority_map
+
+    director = await make_worker("super_admin")
+    ids = await _manage_ids(client, auth_cookie(director))
+    reversed_ids = list(reversed(ids))
+
+    res = await client.put(
+        "/api/v1/admin/specializations/reorder",
+        json={"ordered_ids": reversed_ids},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 200, res.text
+
+    assert await _manage_ids(client, auth_cookie(director)) == reversed_ids, (
+        "the dragged order did not persist"
+    )
+
+    manage = await client.get(
+        "/api/v1/admin/specializations/manage", headers=auth_cookie(director)
+    )
+    first_code = manage.json()["data"][0]["value"]
+    priorities = await spec_priority_map(db)
+    assert priorities[first_code] == DICT_ORDER_BASE + 1, (
+        "the report sort does not follow the dragged order"
+    )
+    # Management heads outrank every dictionary post no matter the drag.
+    assert priorities["Директор"] < priorities[first_code]
+
+
+async def test_reorder_refuses_partial_lists_and_foremen(client, make_worker, auth_cookie):
+    """A partial id list means a stale panel — refused, not guessed; and
+    ordering the dictionary is MANAGE_SYSTEM, not a foreman's call."""
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+    ids = await _manage_ids(client, auth_cookie(director))
+
+    partial = await client.put(
+        "/api/v1/admin/specializations/reorder",
+        json={"ordered_ids": ids[:-1]},
+        headers=auth_cookie(director),
+    )
+    assert partial.status_code == 422, partial.text
+
+    refused = await client.put(
+        "/api/v1/admin/specializations/reorder",
+        json={"ordered_ids": ids},
+        headers=auth_cookie(foreman),
+    )
+    assert refused.status_code == 403, refused.text
+
+
+async def test_a_new_post_appends_to_the_end_of_the_order(client, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+
+    created = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Шліфувальник"},
+        headers=auth_cookie(director),
+    )
+    assert created.status_code == 201, created.text
+
+    listing = await client.get("/api/v1/admin/specializations", headers=auth_cookie(director))
+    values = [row["value"] for row in listing.json()["data"]]
+    assert values[-1] == "Шліфувальник", "a new post must land at the end of the drag-order"
+
+
 async def test_trainee_posts_are_seeded_on_the_low_rate(client, make_worker, auth_cookie):
     """The migration seeds both trainee trades — assignable and priced LOW."""
     director = await make_worker("super_admin")

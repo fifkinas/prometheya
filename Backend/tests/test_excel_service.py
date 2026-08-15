@@ -56,6 +56,24 @@ def test_shift_report_sheets_are_named_in_ukrainian():
     assert _sheet_names(buffer) == ["Явка", "Виробіток"]
 
 
+def test_the_attendance_sheet_sorts_by_the_passed_priority_map():
+    """The buffer must rank rows by the caller's map (the director's
+    drag-order via spec_priority_map), not the frozen fallback."""
+    att = [
+        {"Працівник": "Анна", "Спеціалізація": "Паяльщик", "Явка": "Так"},
+        {"Працівник": "Богдан", "Спеціалізація": "Зварник", "Явка": "Так"},
+    ]
+
+    # Welders dragged ABOVE solderers — the fallback says the opposite.
+    buffer = generate_shift_report_buffer(att, [], role_priority={"Зварник": 1, "Паяльщик": 2})
+
+    with zipfile.ZipFile(buffer) as zf:
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert shared.index("Богдан") < shared.index("Анна"), (
+        "the sheet ignored the passed role_priority map"
+    )
+
+
 def test_no_russian_letters_anywhere_in_the_workbook_strings():
     """Letters that exist in Russian but not Ukrainian must not appear at all."""
     df = pd.DataFrame([{"Працівник": "Тест"}])

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CloudUpload, Download, FileSpreadsheet } from 'lucide-react';
+import { CloudUpload, Download, FileSpreadsheet, Eraser } from 'lucide-react';
 
 import { Button, Card, CardHeader, Input, Modal, useConfirm, useToast } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
@@ -32,6 +32,8 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const [exportDate, setExportDate] = useState<string>(todayLocalISO());
     const [finalModalOpen, setFinalModalOpen] = useState(false);
     const [typedDate, setTypedDate] = useState('');
+    const [resetModalOpen, setResetModalOpen] = useState(false);
+    const [typedResetDate, setTypedResetDate] = useState('');
 
     const draftForemen = liveShifts
         .filter((s) => s.status === 'draft')
@@ -61,9 +63,40 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
             toast.error(error.message || 'Не вдалося виконати фінальне зведення', 8000),
     });
 
+    const dayResetMutation = useMutation({
+        mutationFn: () => directorApi.resetDayAttendance(exportDate),
+        onSuccess: (res) => {
+            toast.success(res.message || 'Явку скинуто всім за день');
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося скинути явку', 8000),
+    });
+
     const closeFinalModal = () => {
         setFinalModalOpen(false);
         setTypedDate('');
+    };
+
+    const closeResetModal = () => {
+        setResetModalOpen(false);
+        setTypedResetDate('');
+    };
+
+    const handleDayReset = async () => {
+        // The same three-step guard as the final merge: button → typed date →
+        // dialog. Erasing a whole day's timesheet deserves nothing less.
+        closeResetModal();
+        const ok = await confirm({
+            title: 'Скинути явку всім за день?',
+            message:
+                'Усі відмітки всіх бригадирів за цю дату буде видалено. ' +
+                'Кожен працівник стане невідміченим, доки бригадир не відмітить його заново. ' +
+                'Авто-явка не повернеться сама.',
+            confirmLabel: 'Скинути явку',
+            danger: true,
+        });
+        if (!ok) return;
+        dayResetMutation.mutate();
     };
 
     const handleFinalMerge = async () => {
@@ -162,6 +195,23 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                         </p>
                     </div>
                 )}
+
+                {canRunFinalMerge && (
+                    <div className="border-t border-line pt-4">
+                        <Button
+                            variant="danger"
+                            onClick={() => setResetModalOpen(true)}
+                            isLoading={dayResetMutation.isPending}
+                        >
+                            <Eraser size={16} aria-hidden="true" />
+                            Скинути явку всім за день
+                        </Button>
+                        <p className="mt-2 text-xs text-ink-muted">
+                            Усі відмітки за обрану дату буде видалено; кожного працівника доведеться
+                            відмітити заново вручну.
+                        </p>
+                    </div>
+                )}
             </div>
 
             <Modal
@@ -202,6 +252,34 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                         onChange={(e) => setTypedDate(e.target.value)}
                     />
                 </div>
+            </Modal>
+
+            <Modal
+                isOpen={resetModalOpen}
+                onClose={closeResetModal}
+                title="Скинути явку всім за день"
+                description="Усі відмітки всіх бригадирів за обрану дату буде видалено."
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={closeResetModal}>
+                            Скасувати
+                        </Button>
+                        <Button
+                            variant="danger"
+                            disabled={typedResetDate.trim() !== exportDate}
+                            onClick={() => void handleDayReset()}
+                        >
+                            Продовжити
+                        </Button>
+                    </>
+                }
+            >
+                <Input
+                    label={`Щоб підтвердити, введіть дату (${exportDate})`}
+                    placeholder={exportDate}
+                    value={typedResetDate}
+                    onChange={(e) => setTypedResetDate(e.target.value)}
+                />
             </Modal>
         </Card>
     );

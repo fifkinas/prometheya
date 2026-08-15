@@ -35,6 +35,9 @@ export interface WorkerInfo {
     // matches the wire, optionality is kept for locally-built fixtures.
     specialization?: string | null;
     is_hidden?: boolean;
+    // Roster sort rank from the director's drag-order of «Довідник посад»
+    // (backend spec_order). Missing → sort last (9999).
+    spec_order?: number;
 }
 
 export interface OrderInfo {
@@ -72,6 +75,15 @@ export interface ServerAttendance {
     hours: number | string;
     minutes?: number;
     absence_reason?: string | null;
+    /** The foreman's note on the mark — null when none. */
+    comment?: string | null;
+}
+
+/** Another foreman's note on a worker, shown read-only in the comment modal. */
+export interface OtherForemanComment {
+    worker_id: number;
+    foreman_name: string;
+    comment: string;
 }
 
 /**
@@ -87,6 +99,8 @@ export interface CurrentShift {
     shift_id: number | null;
     shift_status: 'draft' | 'closed' | 'exported';
     attendances?: ServerAttendance[];
+    /** Notes other foremen left on the same date — «Усі, хто відмічає» see them. */
+    others_comments?: OtherForemanComment[];
     work_logs?: WorkLogItem[];
 }
 
@@ -103,6 +117,8 @@ export interface SyncShiftPayload {
         hours: number;
         minutes: number;
         absence_reason: string | null;
+        /** Carried so an offline replay does not erase the foreman's own note. */
+        comment?: string | null;
     }[];
     work_logs: WorkLogItem[];
 }

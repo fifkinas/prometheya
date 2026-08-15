@@ -110,6 +110,19 @@ export const Modal: React.FC<ModalProps> = ({
         [dismissible, onClose],
     );
 
+    // The latest-ref pattern keeps `handleKeyDown` out of the effect below.
+    // Callers pass `onClose` as an inline arrow, so its identity changes on
+    // every parent render — e.g. on each keystroke in a controlled input
+    // inside the dialog. An effect keyed on it would tear down and redo the
+    // whole focus setup mid-typing: the cleanup hands focus back to the
+    // opener, the rAF hands it to the first focusable (the × button), and the
+    // next space bar "clicks" that button and closes the dialog under the
+    // user's fingers.
+    const keyDownRef = useRef(handleKeyDown);
+    useEffect(() => {
+        keyDownRef.current = handleKeyDown;
+    }, [handleKeyDown]);
+
     useEffect(() => {
         if (!isOpen) return;
 
@@ -119,7 +132,8 @@ export const Modal: React.FC<ModalProps> = ({
         const prevOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
 
-        document.addEventListener('keydown', handleKeyDown, true);
+        const onKeyDown = (e: KeyboardEvent) => keyDownRef.current(e);
+        document.addEventListener('keydown', onKeyDown, true);
 
         // Move focus inside, otherwise the keyboard stays
         // on the button that opened the dialog.
@@ -131,12 +145,12 @@ export const Modal: React.FC<ModalProps> = ({
 
         return () => {
             cancelAnimationFrame(raf);
-            document.removeEventListener('keydown', handleKeyDown, true);
+            document.removeEventListener('keydown', onKeyDown, true);
             document.body.style.overflow = prevOverflow;
             // Return focus where it was taken from.
             previouslyFocused.current?.focus?.();
         };
-    }, [isOpen, handleKeyDown]);
+    }, [isOpen]);
 
     if (!isOpen) return null;
 

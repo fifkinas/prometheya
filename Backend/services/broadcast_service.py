@@ -21,42 +21,84 @@ def _run_audio(*cmd: str) -> int:
         return 127
 
 
+def _play_mp3(mp3_path: Path) -> None:
+    """
+    Decode the mp3 to WAV with mpg123, then hand the WAV to paplay.
+
+    Two steps on purpose: `paplay` talks the native PulseAudio protocol over the
+    socket mounted from the host (PULSE_SERVER), which is the ONLY way out of the
+    container to the Bluetooth speakers — the sink lives in the host's audio
+    session, not in the container. Playing through mpg123 directly would depend
+    on its pulse output module being compiled in; decoding needs no audio
+    backend at all.
+    """
+    wav_path = mp3_path.with_suffix(".wav")
+    try:
+        res = _run_audio("mpg123", "-q", "-w", str(wav_path), str(mp3_path))
+        if res == 127:
+            raise RuntimeError(
+                "Утиліту mpg123 не встановлено в образі бекенда — потрібен деплой з оновленим образом."
+            )
+        if res != 0:
+            raise RuntimeError("Не вдалося декодувати звуковий файл для відтворення.")
+
+        res = _run_audio("paplay", str(wav_path))
+        if res == 127:
+            raise RuntimeError(
+                "Утиліту paplay не встановлено в образі бекенда — потрібен деплой з оновленим образом."
+            )
+        if res != 0:
+            raise RuntimeError(
+                "Аудіосистема сервера відхилила відтворення. "
+                "Перевірте, чи підключені Bluetooth-колонки (docs/audio-runbook.md)."
+            )
+    finally:
+        wav_path.unlink(missing_ok=True)
+
+
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
 def play_factory_announcement(text: str):
     try:
-        # 1. Duck the background music (amixer only works on Linux)
-        _run_audio("amixer", "-D", "pulse", "sset", "Master", "20%")
+        # Pre-flight: without the host PulseAudio socket nothing below can reach
+        # the speakers — fail with the actionable message, not a playback error.
+        if _run_audio("pactl", "info") != 0:
+            raise RuntimeError(
+                "Аудіосистема сервера недоступна з контейнера: PulseAudio-сокет "
+                "не змонтовано або недоступний. Кроки налаштування — docs/audio-runbook.md."
+            )
+
+        # 1. Duck the background radio on the host's default sink. The return
+        # code is deliberately ignored: a failed duck must not cancel the
+        # announcement itself.
+        _run_audio("pactl", "set-sink-volume", "@DEFAULT_SINK@", "20%")
 
         sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
 
         # 2. Play the attention chime
         ding_dong_path = sounds_dir / "ding_dong.mp3"
         if ding_dong_path.exists():
-            res = _run_audio("mpg123", "-q", str(ding_dong_path))
-            if res != 0:
-                raise RuntimeError("Утиліта mpg123 не встановлена або сталася апаратна помилка.")
+            _play_mp3(ding_dong_path)
         else:
             logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
-        # 3. Synthesise the voice
+        # 3. Synthesise the voice (gTTS needs outbound internet)
         tts = gTTS(text=text, lang="uk")
         speech_path = sounds_dir / "announcement.mp3"
         speech_path.parent.mkdir(parents=True, exist_ok=True)
         tts.save(str(speech_path))
 
         # 4. Play the synthesised voice
-        res = _run_audio("mpg123", "-q", str(speech_path))
-        if res != 0:
-            raise RuntimeError("Не вдалося озвучити текст. Перевірте аудіосистему сервера.")
-
-        # Delete the temporary file
-        speech_path.unlink(missing_ok=True)
+        try:
+            _play_mp3(speech_path)
+        finally:
+            speech_path.unlink(missing_ok=True)
 
     except Exception as e:
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
         raise Exception(str(e))  # 🔥 Re-raise the error!
     finally:
-        _run_audio("amixer", "-D", "pulse", "sset", "Master", "100%")
+        # Restore the radio volume even when the announcement failed mid-way.
+        _run_audio("pactl", "set-sink-volume", "@DEFAULT_SINK@", "100%")
 
 
 # 🔥 TELEGRAM BROADCAST

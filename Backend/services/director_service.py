@@ -7,16 +7,20 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import xlsxwriter.utility
 from fastapi import HTTPException
-from sqlalchemy import case, desc, func, or_, select
+from sqlalchemy import case, delete, desc, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.schemas import ROLE_TRANSLATIONS
+from core.security import MANAGEMENT_ROLES
 from core.timesheet import manual_records
 from database.models import (
     AdminActionLog,
     Attendance,
     AttendanceAudit,
+    AttendanceHistory,
+    AttendanceReset,
     BatteryConfig,
     PrintLog,
     Shift,
@@ -24,6 +28,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
+from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -32,28 +37,9 @@ KYIV_TZ = ZoneInfo("Europe/Kyiv")
 # sorted() crashes with a TypeError the moment one shift has no submitted_at).
 _EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
-ROLE_PRIORITY = {
-    "Директор": 1,
-    "Керівник": 2,
-    "Керівник зміни": 3,
-    "Бригадир": 4,
-    "Груп лідер": 5,
-    "Продукт інженер": 6,
-    "Індастріал інженер": 7,
-    "Старший паяльщик": 8,
-    "Старший зварник": 9,
-    "Паяльщик": 10,
-    "Зварник": 11,
-    "Оператор позиції комплектування": 12,
-    "Препаратор": 13,
-    "Фідер": 14,
-    "Пакувальник": 15,
-    "Різноробочий": 16,
-    "Стажер паяльщик": 17,
-    "Стажер зварник": 17,
-    "Стажер": 17,
-    "Студент": 18,
-}
+# The hardcoded label-keyed ROLE_PRIORITY dict that lived here is retired:
+# roster/report order now comes from the dictionary the director drag-orders
+# («Довідник посад») via services/spec_order.spec_priority_map.
 
 
 def _to_kyiv_time(dt: datetime) -> datetime:
@@ -82,7 +68,13 @@ async def get_live_shifts_status(db: AsyncSession):
                 ),
                 Worker.specialization.in_(["shift_supervisor", "director"]),
             ),
-            Worker.is_hidden.isnot(True),
+            # Stealth level 3 is the single carve-out from is_hidden: hidden
+            # everywhere else, but still on THIS board. `.is_(True)` on the new
+            # flag is deliberate — only an explicit True un-hides.
+            or_(
+                Worker.is_hidden.isnot(True),
+                Worker.show_in_status_when_hidden.is_(True),
+            ),
             # Stealth level 1: hidden from this board only, still present in
             # rosters and reports. Same NULL-safe idiom as is_hidden.
             Worker.is_hidden_from_status.isnot(True),
@@ -163,6 +155,9 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
     is_today = target_date == now.date()
     shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
 
+    # Board order follows the director's drag-order of «Довідник посад».
+    spec_priority = await spec_priority_map(db)
+
     for att, worker in attendances:
         shift = shift_map.get(att.shift_id)
         if not shift:
@@ -182,7 +177,7 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                 "specialization": spec_ua,
                 "marks": [],
                 "has_conflict": False,
-                "_priority": ROLE_PRIORITY.get(spec_ua, 99),
+                "_priority": spec_priority.get(spec_ua, UNKNOWN_ORDER),
             }
 
         foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
@@ -216,6 +211,7 @@ async def get_live_attendance_board(db: AsyncSession, target_date: date):
                 "live_hours": live_hours,
                 "live_minutes": live_minutes,
                 "absence_reason": getattr(att, "absence_reason", None),
+                "comment": getattr(att, "comment", None),
                 "submitted_at": submitted_timestamp,
                 # A foreman's own auto row (written by his submit) -- shown with
                 # an «Авто» badge, and outranked by manual marks in the merge.
@@ -354,6 +350,147 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
 # TIMESHEET OVERRIDE BY THE DIRECTOR (audited)
 # ==========================================
 
+# What the dossier history calls each absence reason. The export builds its
+# own copy inside admin_service._attendance_sheet_rows; Phase 6 (comments)
+# touches both export sites and is the moment to consolidate.
+_REASON_LABELS = {
+    "sick": "Лікарняний",
+    "vacation": "Відпустка",
+    "personal": "Відгул",
+    "truancy": "Прогул",
+}
+
+
+def _describe_mark(is_present: bool, hours: int, minutes: int, reason: str | None) -> str:
+    """The mark as the history entry says it: «присутній 9 год» / «відсутній (Прогул)»."""
+    if is_present:
+        desc = f"присутній {hours} год"
+        if minutes:
+            desc += f" {minutes} хв"
+        return desc
+    return f"відсутній ({_REASON_LABELS.get(reason or 'truancy', 'Прогул')})"
+
+
+async def override_day_attendance(
+    db: AsyncSession, worker_id: int, work_date: date, data, director: Worker
+) -> int:
+    """
+    «Перезаписати явку в усіх бригадирів»: the director's mark lands in EVERY
+    shift of the date, existing row or not.
+
+    The single-row override left the other foremen's marks standing, and the
+    payroll merge read the day as a disagreement the director had already
+    settled. pg_insert per shift writes rows that exist and rows that don't
+    alike (invariant: never select-then-insert), so a foreman who had not
+    marked the person still ends up with the director's mark. Clears the
+    reset tombstone — an explicit override says the day has a value again.
+    Returns how many shifts now carry the mark.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    shifts_res = await db.execute(select(Shift.id).where(Shift.date == work_date))
+    shift_ids = list(shifts_res.scalars().all())
+    if not shift_ids:
+        raise HTTPException(status_code=409, detail="Немає змін за цю дату")
+
+    new_hours = data.hours if data.is_present else 0
+    new_minutes = data.minutes if data.is_present else 0
+    new_reason = None if data.is_present else (data.absence_reason or "truancy")
+    # Absent = leave every foreman's note alone; "" = clear them all; text =
+    # the director's note replaces them (same boundary convention as the
+    # foreman PUT).
+    comment = getattr(data, "comment", None)
+
+    row_template = {
+        "worker_id": worker_id,
+        "is_present": data.is_present,
+        "hours": new_hours,
+        "minutes": new_minutes,
+        "absence_reason": new_reason,
+        "edited_by_id": director.id,
+        # A director's override is the most deliberate mark there is.
+        "is_auto_self": False,
+    }
+    if comment is not None:
+        row_template["comment"] = comment.strip() or None
+
+    stmt = pg_insert(Attendance).values([{"shift_id": sid, **row_template} for sid in shift_ids])
+    set_ = {
+        "is_present": stmt.excluded.is_present,
+        "hours": stmt.excluded.hours,
+        "minutes": stmt.excluded.minutes,
+        "absence_reason": stmt.excluded.absence_reason,
+        "edited_by_id": stmt.excluded.edited_by_id,
+        "is_auto_self": stmt.excluded.is_auto_self,
+    }
+    if comment is not None:
+        set_["comment"] = stmt.excluded.comment
+    await db.execute(
+        stmt.on_conflict_do_update(constraint="uq_attendances_shift_worker", set_=set_)
+    )
+
+    # The override states the day's value; a lingering tombstone would tell
+    # the panels to keep suppressing rows the director just wrote.
+    await db.execute(
+        delete(AttendanceReset).where(
+            AttendanceReset.worker_id == worker_id,
+            AttendanceReset.work_date == work_date,
+        )
+    )
+
+    desc = _describe_mark(data.is_present, new_hours, new_minutes, new_reason)
+    db.add(
+        AttendanceHistory(
+            worker_id=worker_id,
+            work_date=work_date,
+            actor_name=director.full_name,
+            action="override_all",
+            details=f"перезаписав явку всіх бригадирів: {desc}",
+        )
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Явка",
+            description=(
+                f"Перезаписав явку всім бригадирам: {worker.full_name} за "
+                f"{work_date.strftime('%d.%m.%Y')} — {desc} (змін: {len(shift_ids)})"
+            ),
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return len(shift_ids)
+
+
+async def get_worker_attendance_history(
+    db: AsyncSession, worker_id: int, limit: int = 20
+) -> list[dict]:
+    """The dossier's «Історія змін явки», newest first."""
+    res = await db.execute(
+        select(AttendanceHistory)
+        .where(AttendanceHistory.worker_id == worker_id)
+        .order_by(desc(AttendanceHistory.created_at), desc(AttendanceHistory.id))
+        .limit(limit)
+    )
+    return [
+        {
+            "id": h.id,
+            "work_date": h.work_date.isoformat(),
+            "actor_name": h.actor_name,
+            "action": h.action,
+            "details": h.details,
+            "created_at": _to_kyiv_time(h.created_at).isoformat() if h.created_at else None,
+        }
+        for h in res.scalars().all()
+    ]
+
 
 async def override_attendance(db: AsyncSession, att_id: int, data, director: Worker) -> None:
     res = await db.execute(select(Attendance).where(Attendance.id == att_id))
@@ -400,6 +537,152 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     except Exception:
         await db.rollback()
         raise
+
+
+# ==========================================
+# ATTENDANCE RESET (tombstoned — see database/models.py AttendanceReset)
+# ==========================================
+
+
+async def reset_worker_attendance(
+    db: AsyncSession, worker_id: int, work_date: date, director: Worker
+) -> int:
+    """
+    «Скинути явку» for one person: every mark for the date, across every
+    foreman's shift, is deleted and a tombstone left in attendance_resets.
+
+    Without the tombstone the reset undoes itself: the next foreman panel to
+    open re-inserts the present-9h default row (get_or_create_shift), and the
+    shift submit re-inserts the auto-self row. Returns how many marks died.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    result = await db.execute(
+        delete(Attendance)
+        .where(
+            Attendance.worker_id == worker_id,
+            Attendance.shift_id.in_(select(Shift.id).where(Shift.date == work_date)),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    removed = result.rowcount or 0
+
+    stmt = pg_insert(AttendanceReset).values(
+        worker_id=worker_id, work_date=work_date, reset_by_name=director.full_name
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendance_resets_worker_date",
+            set_={"reset_by_name": stmt.excluded.reset_by_name, "created_at": func.now()},
+        )
+    )
+
+    db.add(
+        AttendanceHistory(
+            worker_id=worker_id,
+            work_date=work_date,
+            actor_name=director.full_name,
+            action="reset",
+            details=f"скинув явку (видалено відміток: {removed})",
+        )
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Явка",
+            description=(
+                f"Скинув явку: {worker.full_name} за {work_date.strftime('%d.%m.%Y')} "
+                f"(видалено відміток: {removed})"
+            ),
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return removed
+
+
+async def reset_day_attendance(db: AsyncSession, work_date: date, director: Worker) -> int:
+    """
+    «Скинути явку всім за день»: every mark of every worker for the date dies
+    and the whole line-worker roster is tombstoned, so each foreman starts
+    the day's marking again from a clean sheet.
+    """
+    marked_res = await db.execute(
+        select(Attendance.worker_id)
+        .where(
+            Attendance.shift_id.in_(select(Shift.id).where(Shift.date == work_date)),
+            Attendance.worker_id.isnot(None),
+        )
+        .distinct()
+    )
+    marked_ids = set(marked_res.scalars().all())
+    if not marked_ids:
+        raise HTTPException(status_code=409, detail="За цю дату немає жодної відмітки")
+
+    # Tombstone the marked AND everyone eligible for the auto default row:
+    # without the second group, a worker whose row had not been created yet
+    # would pop back up auto-present the moment a foreman reloads the panel.
+    eligible_res = await db.execute(
+        select(Worker.id).where(Worker.system_role.notin_(MANAGEMENT_ROLES))
+    )
+    tombstone_ids = sorted(marked_ids | set(eligible_res.scalars().all()))
+
+    result = await db.execute(
+        delete(Attendance)
+        .where(Attendance.shift_id.in_(select(Shift.id).where(Shift.date == work_date)))
+        .execution_options(synchronize_session=False)
+    )
+    removed = result.rowcount or 0
+
+    stmt = pg_insert(AttendanceReset).values(
+        [
+            {"worker_id": wid, "work_date": work_date, "reset_by_name": director.full_name}
+            for wid in tombstone_ids
+        ]
+    )
+    await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendance_resets_worker_date",
+            set_={"reset_by_name": stmt.excluded.reset_by_name, "created_at": func.now()},
+        )
+    )
+
+    # One history entry per worker whose day was erased — the dossier reads
+    # per worker, and «всім» must be findable from any of them. Only the
+    # marked: tombstoning the unmarked prevents auto rows, but nothing about
+    # their day was rewritten.
+    db.add_all(
+        AttendanceHistory(
+            worker_id=wid,
+            work_date=work_date,
+            actor_name=director.full_name,
+            action="reset_day",
+            details=f"скинув явку всім за день (видалено відміток: {removed})",
+        )
+        for wid in sorted(marked_ids)
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Явка",
+            description=(
+                f"Скинув явку ВСІМ за {work_date.strftime('%d.%m.%Y')} "
+                f"(видалено відміток: {removed})"
+            ),
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return removed
 
 
 # ==========================================
@@ -764,7 +1047,8 @@ async def generate_salary_report(
     kop = Decimal("0.01")
 
     df = pd.DataFrame(data)
-    df["Пріоритет"] = df["Спеціалізація"].map(lambda x: ROLE_PRIORITY.get(x, 99))
+    spec_priority = await spec_priority_map(db)
+    df["Пріоритет"] = df["Спеціалізація"].map(lambda x: spec_priority.get(x, UNKNOWN_ORDER))
     df = df.sort_values(by=["Пріоритет", "Працівник"]).drop(columns=["Пріоритет"])
 
     output = await asyncio.to_thread(

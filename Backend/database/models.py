@@ -95,6 +95,15 @@ class Worker(Base):
     # every existing `.isnot(True)` read keeps working untouched.
     is_hidden_from_status = Column(Boolean, default=False, server_default="false", nullable=False)
 
+    # Stealth level 3 = is_hidden PLUS this flag: hidden everywhere level 2
+    # already hides, except the «Статуси бригадирів» board, where the person
+    # stays visible. A flag on top of is_hidden rather than an enum so every
+    # existing `.isnot(True)` read keeps hiding them untouched; the status
+    # board is the single carve-out reader.
+    show_in_status_when_hidden = Column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
     # Per-person Control Panel access override («елітний бригадир»).
     # Role-based access lives in ROLE_PERMISSIONS; this is the exception
     # switch a director flips in the worker dossier. Same NOT NULL +
@@ -119,7 +128,7 @@ class Worker(Base):
         # column decides authorization, and a value the map does not know grants
         # nothing while looking like a role.
         CheckConstraint(
-            "system_role IN ('worker', 'sub_admin', 'super_admin', "
+            "system_role IN ('worker', 'senior', 'sub_admin', 'super_admin', "
             "'shift_supervisor', 'director', 'hr')",
             name="ck_workers_system_role",
         ),
@@ -143,6 +152,11 @@ class Specialization(Base):
     id = Column(Integer, primary_key=True, index=True)
     code = Column(String, nullable=False)
     is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+    # The director's drag-order for «Довідник посад» — the ONE ordering every
+    # roster and report sort derives from (services/spec_order.py). Positions
+    # are rewritten 1..N on each reorder; create_specialization appends max+1.
+    # 9999 = "end of the list", relied on only by raw SQL inserts.
+    display_order = Column(Integer, server_default="9999", nullable=False)
     # Whether the post is paid the high solder/weld rate in the salary report.
     # Lives in the dictionary, not as a substring match on the label:
     # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
@@ -241,6 +255,12 @@ class Attendance(Base):
     # manual write path resets this to false.
     is_auto_self = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
 
+    # A foreman's note on the mark («запізнився на годину»), visible to
+    # everyone who marks and concatenated into the «Коментарі» export column.
+    # Write convention at the API boundary: absent field = leave alone, empty
+    # string = clear — so flipping a switch never eats an existing note.
+    comment = Column(String, nullable=True)
+
     __table_args__ = (
         # A shift's timesheet is read in full for every report and every panel opening.
         Index("ix_attendances_shift_worker", "shift_id", "worker_id"),
@@ -282,6 +302,78 @@ class AttendanceAudit(Base):
     changed_at = Column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (Index("ix_attendance_audit_attendance_id", "attendance_id"),)
+
+
+class AttendanceReset(Base):
+    """
+    The tombstone that makes «Скинути явку» stick.
+
+    Deleting Attendance rows alone cannot work: get_or_create_shift re-inserts
+    the present-9h default on every panel open, and the shift submit re-inserts
+    the foreman's auto-self row. A row here means "a director erased this
+    worker's day — do not auto-recreate it": the default insert and the
+    auto-self write skip tombstoned (worker, date) pairs, and an offline
+    tablet's sync replay drops its marks for them. Only a deliberate new mark
+    from a live foreman PUT clears the tombstone.
+    """
+
+    __tablename__ = "attendance_resets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # SET NULL like attendances.worker_id (owner decision D-3): deleting the
+    # worker keeps the fact a reset happened. A NULL row matches no consult
+    # query, which is correct — a deleted worker gets no auto rows anyway.
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    work_date = Column(Date, nullable=False)
+    # Denormalized on purpose: the row must keep naming the director even
+    # after their account is gone.
+    reset_by_name = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        # Doubles as the index behind every consult (WHERE worker_id AND
+        # work_date). One tombstone per worker per day; a repeat reset
+        # refreshes it via pg_insert ON CONFLICT DO UPDATE.
+        UniqueConstraint("worker_id", "work_date", name="uq_attendance_resets_worker_date"),
+    )
+
+
+class AttendanceHistory(Base):
+    """
+    The dossier's «Історія змін явки»: who rewrote whose day, durably.
+
+    AttendanceAudit cannot serve this — it is keyed by attendance_id, so it
+    CASCADE-dies with the row it audits (a reset deletes the rows it would
+    describe), and it names no worker once the row is gone. This table is
+    keyed by worker and survives everything: the director stays on record
+    («щоб можна було знайти крайнього») even after the marks, the shift, or
+    the director's own account are deleted.
+    """
+
+    __tablename__ = "attendance_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # SET NULL, like the tombstone: deleting the worker keeps the record of
+    # what management did that day.
+    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    work_date = Column(Date, nullable=False)
+    # Denormalized: the entry must keep naming its actor after the account is gone.
+    actor_name = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    # Ready-to-render Ukrainian summary, e.g. «перезаписав явку всіх бригадирів».
+    # Composed at write time so the dossier never re-derives wording from
+    # data that may since have changed.
+    details = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        # The dossier reads one worker's entries newest-first.
+        Index("ix_attendance_history_worker_created", "worker_id", "created_at"),
+        CheckConstraint(
+            "action IN ('override_all', 'reset', 'reset_day')",
+            name="ck_attendance_history_action",
+        ),
+    )
 
 
 class WorkLog(Base):

@@ -9,20 +9,17 @@ import { describe, expect, it } from 'vitest';
 
 import {
     ASSIGNABLE_SPECIALIZATIONS,
-    ROLE_PRIORITY,
     SPECIALIZATIONS,
+    SYSTEM_ROLE_LABELS,
+    SYSTEM_ROLE_RANK,
     getRoleLabel,
     getWorkerSpec,
     normalizeRoleKey,
 } from './roles';
 
 describe('role dictionaries', () => {
-    it('every ranked role has a label — a rank without a label was the old drift', () => {
-        const labelled = new Set(SPECIALIZATIONS.map((s) => s.value));
-        for (const role of Object.keys(ROLE_PRIORITY)) {
-            expect(labelled, `ROLE_PRIORITY key "${role}"`).toContain(role);
-        }
-    });
+    // The ROLE_PRIORITY consistency test is gone with the map itself: roster
+    // order now ships from the backend as spec_order on each worker.
 
     it('role keys are unique in SPECIALIZATIONS', () => {
         const values = SPECIALIZATIONS.map((s) => s.value);
@@ -42,6 +39,28 @@ describe('role dictionaries', () => {
             value: '',
             label: '-- Без спеціальності --',
         });
+    });
+});
+
+describe('system role ladder', () => {
+    it('mirrors the backend ROLE_RANK exactly (services/admin_service.py)', () => {
+        // A drift here makes the dossier offer roles the server refuses —
+        // or hide roles it would accept. Update both ladders together.
+        expect(SYSTEM_ROLE_RANK).toEqual({
+            worker: 0,
+            senior: 1,
+            hr: 2,
+            sub_admin: 3,
+            shift_supervisor: 4,
+            director: 5,
+            super_admin: 6,
+        });
+    });
+
+    it('every ranked system role has a Ukrainian label', () => {
+        for (const role of Object.keys(SYSTEM_ROLE_RANK)) {
+            expect(SYSTEM_ROLE_LABELS[role], `label for "${role}"`).toBeTruthy();
+        }
     });
 });
 

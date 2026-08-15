@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
-from core.security import create_access_token
+from core.security import PASSWORD_2FA_ROLES, create_access_token
 from core.timeutils import today_kyiv
 from database.config import engine, get_db
 from database.models import Worker
@@ -130,7 +130,9 @@ def make_worker(db: AsyncSession):
 
     async def _make(role: str = "worker", **kwargs) -> Worker:
         suffix = uuid.uuid4().hex[:8]
-        management = role in ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
+        # Everyone in PASSWORD_2FA_ROLES (management AND seniors) needs the
+        # linked Telegram account, or get_current_user answers 403.
+        management = role in PASSWORD_2FA_ROLES
         worker = Worker(
             full_name=kwargs.pop("full_name", f"Тест {suffix}"),
             unique_code=kwargs.pop("unique_code", f"T{suffix}"),

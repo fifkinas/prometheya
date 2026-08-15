@@ -73,7 +73,10 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     };
 
     const handlePinInput = (value: string) => {
-        setPinCode(value.replace(/\D/g, '').slice(0, 4));
+        // Free text, not digits-only: seniors and management sign in from
+        // computers with real passwords. 72 is bcrypt's input limit, the same
+        // cap the change-pin endpoint enforces.
+        setPinCode(value.slice(0, 72));
         if (errorMsg) setErrorMsg('');
     };
 

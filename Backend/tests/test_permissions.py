@@ -8,7 +8,13 @@ edit to a dictionary brings straight back.
 
 import pytest
 
-from core.security import MANAGEMENT_ROLES, ROLE_PERMISSIONS, Permission, permissions_for
+from core.security import (
+    MANAGEMENT_ROLES,
+    PASSWORD_2FA_ROLES,
+    ROLE_PERMISSIONS,
+    Permission,
+    permissions_for,
+)
 from database.models import Worker
 
 
@@ -77,6 +83,36 @@ def test_management_roles_are_all_known():
     """MANAGEMENT_ROLES turns off login without Telegram -- there must be no typo in it."""
     for role in MANAGEMENT_ROLES:
         assert role in ROLE_PERMISSIONS, f"{role} згаданий як керівний, але прав не має"
+
+
+def test_password_2fa_roles_is_exactly_management_plus_senior():
+    """
+    PASSWORD_2FA_ROLES gates the password login, the Telegram requirement and
+    the off-LAN exemption. It must stay a strict superset of MANAGEMENT_ROLES:
+    dropping a management role here would let that role sign in without the
+    second factor's mandatory-Telegram check.
+    """
+    assert set(PASSWORD_2FA_ROLES) == set(MANAGEMENT_ROLES) | {"senior"}
+    for role in PASSWORD_2FA_ROLES:
+        assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
+
+
+def test_senior_rights_are_exactly_a_workers():
+    """
+    The senior role exists only to carry the password login. The moment its
+    permission list drifts from the worker's, it has silently become a fourth
+    management tier nobody designed.
+    """
+    assert ROLE_PERMISSIONS["senior"] == ROLE_PERMISSIONS["worker"]
+
+
+def test_senior_stays_out_of_management_roles():
+    """
+    Everything keyed on MANAGEMENT_ROLES must keep treating a senior as a line
+    worker: the «авто-явка» default row, elite eligibility, the status board and
+    management broadcasts.
+    """
+    assert "senior" not in MANAGEMENT_ROLES
 
 
 def test_admin_code_header_is_gone_from_the_codebase():

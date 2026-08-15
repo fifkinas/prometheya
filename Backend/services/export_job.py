@@ -25,6 +25,7 @@ from database.config import AsyncSessionLocal
 from database.models import Attendance, ProductionOrder, Shift, Worker, WorkLog
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import upload_excel_to_drive
+from services.spec_order import spec_priority_map
 from services.telegram_service import notify_chats
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
@@ -87,6 +88,16 @@ async def _consolidate_shift_attendance(db, shift_ids):
     # as_aware: a naive datetime.min next to a timestamptz crashed the sort below.
     shift_time_map = {s.id: as_aware(s.submitted_at) for s in closed_shifts}
 
+    # Foreman names for the «Коментарі» column: every note is prefixed with
+    # who wrote it, since several foremen may comment on the same person.
+    res_foremen = await db.execute(
+        select(Worker.id, Worker.full_name).where(
+            Worker.id.in_({s.foreman_id for s in closed_shifts if s.foreman_id})
+        )
+    )
+    foreman_names = dict(res_foremen.all())
+    shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in closed_shifts}
+
     worker_attendances = {}
     for att, worker in attendances:
         # Deleted workers pool into one row: SET NULL erases which worker it
@@ -98,7 +109,13 @@ async def _consolidate_shift_attendance(db, shift_ids):
                 "Спеціалізація": (worker.specialization or worker.system_role) if worker else "-",
                 "worker_obj": worker,
                 "records": [],
+                "comments": [],
             }
+        att_comment = getattr(att, "comment", None)
+        if att_comment:
+            worker_attendances[wid]["comments"].append(
+                f"{shift_foreman_map.get(att.shift_id, 'Невідомо')}: {att_comment}"
+            )
         worker_attendances[wid]["records"].append(
             {
                 "is_present": att.is_present,
@@ -133,6 +150,7 @@ async def _consolidate_shift_attendance(db, shift_ids):
             "Працівник": w_data["Працівник"],
             "Спеціалізація": w_data["Спеціалізація"],
             "worker_obj": w_data["worker_obj"],
+            "comments": w_data["comments"],
             **paid,
         }
 
@@ -209,6 +227,10 @@ def _attendance_rows(consolidated_att):
                 ),
                 "Явка": presence_status,
                 "Відпрацьований час": time_str,
+                # Every foreman's note, each prefixed with its author. Appended
+                # last so the sheet's positional styling (status colours on C,
+                # hours warning on D) keeps pointing at the same columns.
+                "Коментарі": "; ".join(data.get("comments", [])),
             }
         )
     return att_data
@@ -350,8 +372,9 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # Calling them straight from an async function stopped the entire event loop at
             # 17:40 -- exactly when foremen submit shifts and the tablets are printing
             # labels. The server stopped answering anyone for several seconds.
+            spec_priority = await spec_priority_map(db)
             output_buffer = await asyncio.to_thread(
-                generate_shift_report_buffer, att_data, log_data, target_date
+                generate_shift_report_buffer, att_data, log_data, target_date, spec_priority
             )
             file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 

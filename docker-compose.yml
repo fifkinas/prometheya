@@ -38,6 +38,10 @@ services:
     ports:
       - "8000:8000" # Publish port 8000
     restart: unless-stopped # Restart on a crash or a server reboot
+    # NO --workers here, ever: APScheduler runs inside this process
+    # (start_scheduler in main.py), so N workers means N schedulers — the
+    # 17:40 export, the nightly backup and every Telegram report would fire
+    # N times. Scale reads some other way if it ever matters.
     command: sh -c "uvicorn main:app --host 0.0.0.0 --port 8000"
     env_file:
       - ./Backend/.env
@@ -51,9 +55,18 @@ services:
       - ./Backend/secrets:/app/secrets:ro
       - /dev:/dev
       - /sys:/sys
+      # The host's PulseAudio/PipeWire socket: the shop-floor announcement
+      # speakers are BLUETOOTH, owned by the host's audio session — a container
+      # can only reach them through this socket (docs/audio-runbook.md).
+      # PULSE_SOCKET_DIR / PULSE_COOKIE_FILE come from a repo-root .env on the
+      # server (survives deploys); the defaults fit a standard uid-1000 desktop.
+      - ${PULSE_SOCKET_DIR:-/run/user/1000/pulse}:/run/pulse:ro
+      - ${PULSE_COOKIE_FILE:-/dev/null}:/root/.config/pulse/cookie:ro
     environment:
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
+      - PULSE_SERVER=unix:/run/pulse/native
+      - PULSE_COOKIE=/root/.config/pulse/cookie
       # The Redis host is the service name on this compose network. The code's
       # default (localhost) points at the backend's own container, so a
       # management login -- rate limiting plus the 2FA sessions -- died with a
@@ -88,6 +101,13 @@ services:
       - ./Backend/.env
     volumes:
       - ./Backend/secrets:/app/secrets:ro
+      # Same audio bridge as the backend: the bot's /shout command plays
+      # announcements through the very same host PulseAudio socket.
+      - ${PULSE_SOCKET_DIR:-/run/user/1000/pulse}:/run/pulse:ro
+      - ${PULSE_COOKIE_FILE:-/dev/null}:/root/.config/pulse/cookie:ro
+    environment:
+      - PULSE_SERVER=unix:/run/pulse/native
+      - PULSE_COOKIE=/root/.config/pulse/cookie
     networks:
       - prometeya-network
   # -----------------------------------------------------

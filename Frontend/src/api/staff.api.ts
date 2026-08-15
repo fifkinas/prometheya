@@ -31,12 +31,29 @@ export const ManagedSpecializationSchema = z.object({
     // Paid the high solder/weld rate in the salary report. A dictionary flag,
     // not a name match — «Стажер паяльщик» stays on the low rate.
     is_high_rate: z.boolean(),
+    // The director's drag-order; the server returns rows already sorted by it.
+    display_order: z.number().optional(),
+    // How many people currently hold the post — for the info modal.
+    holders: z.number().optional(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
 const ManagedSpecializationsResponseSchema = z.object({
     status: z.string(),
     data: z.array(ManagedSpecializationSchema),
+});
+
+/** A system role with its rights, straight from the backend's ROLE_PERMISSIONS. */
+export const SystemRoleSchema = z.object({
+    role: z.string(),
+    rank: z.number(),
+    permissions: z.array(z.object({ code: z.string(), label: z.string() })),
+});
+export type SystemRole = z.infer<typeof SystemRoleSchema>;
+
+const SystemRolesResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(SystemRoleSchema),
 });
 
 export const CreatedWorkerSchema = z.object({
@@ -98,6 +115,19 @@ export const staffApi = {
         api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
             is_high_rate: isHighRate,
         }),
+
+    /** Persist the drag-order. Must name EVERY dictionary id, retired included. */
+    reorderSpecializations: (orderedIds: number[]) =>
+        api.put<{ status: string }>('/api/v1/admin/specializations/reorder', {
+            ordered_ids: orderedIds,
+        }),
+
+    /** The read-only rights viewer: every system role with its permissions. */
+    getSystemRoles: async (): Promise<SystemRole[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/roles');
+        const res = validate(SystemRolesResponseSchema, data, 'admin/roles');
+        return res.data || [];
+    },
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {

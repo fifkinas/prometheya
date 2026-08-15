@@ -11,7 +11,6 @@ import {
 } from '@/features/foreman/api/foremanMutations';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
-import { ROLE_PRIORITY } from '@/lib/roles';
 
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();
@@ -61,11 +60,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                     hours: a.hours,
                     minutes: a.minutes || 0,
                     absence_reason: a.absence_reason || null,
+                    comment: a.comment || null,
                 };
             });
         }
         return cloudAtt;
     }, [shiftData]);
+
+    // Notes other foremen left today, straight from the same cache read.
+    const othersComments = useMemo(() => shiftData?.others_comments ?? [], [shiftData]);
 
     useEffect(() => {
         if (statusMsg.text && statusMsg.type === 'success') {
@@ -103,6 +106,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                               hours: 9,
                               minutes: 0,
                               absence_reason: null,
+                              comment: null,
                           },
                       ];
 
@@ -115,6 +119,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                                 hours: a.hours,
                                 minutes: a.minutes || 0,
                                 absence_reason: a.absence_reason || null,
+                                comment: a.comment || null,
                             };
                             const updatedMapped = updater(currentMapped);
                             return {
@@ -123,6 +128,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                                 hours: updatedMapped.hours,
                                 minutes: updatedMapped.minutes,
                                 absence_reason: updatedMapped.absence_reason,
+                                comment: updatedMapped.comment,
                             };
                         }
                         return a;
@@ -131,6 +137,21 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             });
         },
         [queryClient],
+    );
+
+    // The mark fields the server accepts, WITHOUT the comment: a toggle must
+    // never send one, or it would overwrite the stored note (the backend
+    // treats an absent field as "leave it alone").
+    const toMarkPayload = useCallback(
+        (shiftId: number, workerId: number, data: AttendanceRecord) => ({
+            shiftId,
+            workerId,
+            isPresent: data.isPresent,
+            hours: data.hours,
+            minutes: data.minutes,
+            absenceReason: data.absence_reason,
+        }),
+        [],
     );
 
     const toggleAttendance = useCallback(
@@ -149,19 +170,38 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                     hours: newIsPresent ? 9 : 0,
                     minutes: 0,
                     absence_reason: null,
+                    comment: current.comment,
                 };
                 return newData;
             });
             if (currentShiftId && newData) {
+                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
+            }
+        },
+        [attendance, currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+    );
+
+    const saveComment = useCallback(
+        (workerId: number, text: string) => {
+            // Only for already-marked workers (the modal enforces it): the
+            // optimistic seed would otherwise turn a note into a present-9h mark.
+            const current = attendance[workerId];
+            if (!current || !currentShiftId) return;
+            const trimmed = text.trim();
+            let newData: AttendanceRecord | undefined;
+            updateCacheOptimistically(workerId, (record) => {
+                newData = { ...record, comment: trimmed || null };
+                return newData;
+            });
+            if (newData) {
                 updateAttMut.mutate({
-                    shiftId: currentShiftId,
-                    workerId,
-                    ...newData,
-                    absenceReason: newData.absence_reason,
+                    ...toMarkPayload(currentShiftId, workerId, newData),
+                    // "" deliberately clears the note on the server.
+                    comment: trimmed,
                 });
             }
         },
-        [attendance, currentShiftId, updateAttMut, updateCacheOptimistically],
+        [attendance, currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const setAbsenceReasonLocally = useCallback(
@@ -178,15 +218,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate({
-                    shiftId: currentShiftId,
-                    workerId,
-                    ...newData,
-                    absenceReason: newData.absence_reason,
-                });
+                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const handleHoursChange = useCallback(
@@ -208,15 +243,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate({
-                    shiftId: currentShiftId,
-                    workerId,
-                    ...newData,
-                    absenceReason: newData.absence_reason,
-                });
+                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const handleMinutesChange = useCallback(
@@ -227,15 +257,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate({
-                    shiftId: currentShiftId,
-                    workerId,
-                    ...newData,
-                    absenceReason: newData.absence_reason,
-                });
+                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const executeCloseShift = useCallback(async () => {
@@ -249,6 +274,9 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             hours: data.hours === '' ? 0 : Number(data.hours),
             minutes: data.minutes || 0,
             absence_reason: data.absence_reason || null,
+            // The replay is authoritative for this shift — without the note it
+            // would erase what the foreman typed before closing.
+            comment: data.comment || null,
         }));
 
         const payload: SyncShiftPayload = {
@@ -296,12 +324,18 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     };
 
     const availableSpecs = useMemo(() => {
-        const specs = new Set<string>();
+        // Spec chips follow the director's drag-order of «Довідник посад»:
+        // each worker carries spec_order from the backend, the chip takes the
+        // best rank seen for its spec.
+        const specRank = new Map<string, number>();
         safeWorkers.forEach((w) => {
-            if (w) specs.add(w.specialization || '');
+            if (!w) return;
+            const spec = w.specialization || '';
+            const order = w.spec_order ?? 9999;
+            specRank.set(spec, Math.min(specRank.get(spec) ?? 9999, order));
         });
-        return Array.from(specs).sort(
-            (a, b) => (ROLE_PRIORITY[a] || 99) - (ROLE_PRIORITY[b] || 99),
+        return Array.from(specRank.keys()).sort(
+            (a, b) => (specRank.get(a) ?? 9999) - (specRank.get(b) ?? 9999),
         );
     }, [safeWorkers]);
 
@@ -318,8 +352,14 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             return true;
         });
         return res.sort((a, b) => {
-            const pA = ROLE_PRIORITY[a.specialization || ''] || 99;
-            const pB = ROLE_PRIORITY[b.specialization || ''] || 99;
+            // Unmarked first (owner requirement): someone nobody has decided
+            // about — after «Скинути явку», or fresh management — must sit at
+            // the top of every foreman's list, not hide among the marked.
+            const markedA = attendance[a.id] ? 1 : 0;
+            const markedB = attendance[b.id] ? 1 : 0;
+            if (markedA !== markedB) return markedA - markedB;
+            const pA = a.spec_order ?? 9999;
+            const pB = b.spec_order ?? 9999;
             if (pA !== pB) return pA - pB;
             return (a.full_name || '').localeCompare(b.full_name || '');
         });
@@ -336,7 +376,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             executeCloseShift,
             setAbsenceReasonLocally,
             deleteWorker,
+            saveComment,
         },
-        computed: { filteredWorkers, availableSpecs },
+        computed: { filteredWorkers, availableSpecs, othersComments },
     };
 }

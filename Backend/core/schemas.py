@@ -61,6 +61,9 @@ class AttendanceUpdate(BaseModel):
     hours: int = Field(default=0, ge=0, le=24)
     minutes: int = Field(default=0, ge=0, le=59)
     absence_reason: str | None = None
+    # None (field absent) = leave the stored note alone; "" = clear it.
+    # A mark toggle therefore never eats a comment written earlier.
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class AttendanceItem(AttendanceUpdate):

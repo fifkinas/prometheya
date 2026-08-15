@@ -71,6 +71,7 @@ export const SessionCheckSchema = z.object({
     status: z.string(),
     // Present only on success; the error answer carries `detail` instead.
     worker_id: z.string().optional(),
+    full_name: z.string().optional(),
     role: z.string().optional(),
     permissions: z.array(z.string()).optional(),
     detail: z.string().optional(),
@@ -152,12 +153,17 @@ export const foremanApi = {
         hours: number | string,
         minutes: number,
         absenceReason?: string | null,
+        comment?: string,
     ) =>
         api.put(`/api/v1/foreman/shift/${shiftId}/attendance/${workerId}`, {
             is_present: isPresent,
             hours: Number(hours),
             minutes,
             absence_reason: absenceReason || null,
+            // Backend convention: an absent field leaves the stored note
+            // alone, "" clears it. Mark toggles omit it; only the comment
+            // modal sends it.
+            ...(comment !== undefined && { comment }),
         }),
 
     // battery_name and is_defect are part of the payload on purpose: the backend

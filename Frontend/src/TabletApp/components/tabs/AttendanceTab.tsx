@@ -1,9 +1,9 @@
 import { useState, useMemo } from 'react';
-import { Info, Search, SlidersHorizontal } from 'lucide-react';
-import type { WorkerInfo } from '@/types';
+import { Info, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
+import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Button, Input, Select, Switch, Tabs } from '@/components/ui';
+import { Button, Input, Modal, Select, Switch, Tabs } from '@/components/ui';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
@@ -65,30 +65,37 @@ export interface AttendanceRecord {
     hours: number | string; // A string is needed for when the user clears the input (an empty field)
     minutes: number;
     absence_reason: string | null;
+    /** The foreman's note on the mark; kept in the cache so closing the shift replays it. */
+    comment: string | null;
 }
 
 interface AttendanceTabProps {
     attendance: Record<number, AttendanceRecord>;
     filteredWorkers: WorkerInfo[];
     availableSpecs: string[];
+    /** Notes other foremen left today — read-only in the comment modal. */
+    othersComments: OtherForemanComment[];
     toggleAttendance: (workerId: number) => void;
     handleHoursChange: (workerId: number, value: string) => void;
     handleHoursBlur: (workerId: number) => void;
     handleMinutesChange: (workerId: number, value: number) => void;
     deleteWorker: (workerId: number, confirmed?: boolean) => void;
     onRequireAbsenceReason?: (worker: WorkerInfo) => void;
+    onSaveComment: (workerId: number, text: string) => void;
 }
 
 export default function AttendanceTab({
     attendance,
     filteredWorkers,
     availableSpecs,
+    othersComments,
     toggleAttendance,
     handleHoursChange,
     handleHoursBlur,
     handleMinutesChange,
     deleteWorker,
     onRequireAbsenceReason,
+    onSaveComment,
 }: AttendanceTabProps) {
     const {
         showPresent,
@@ -103,6 +110,27 @@ export default function AttendanceTab({
         setInfoModalWorker,
     } = useForemanStore();
     const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+    // The comment modal: which worker's note is open, and the draft text.
+    const [commentWorker, setCommentWorker] = useState<WorkerInfo | null>(null);
+    const [commentDraft, setCommentDraft] = useState('');
+
+    const othersByWorker = useMemo(() => {
+        const map: Record<number, OtherForemanComment[]> = {};
+        othersComments.forEach((c) => {
+            (map[c.worker_id] ??= []).push(c);
+        });
+        return map;
+    }, [othersComments]);
+
+    const openCommentModal = (worker: WorkerInfo) => {
+        setCommentDraft(attendance[worker.id]?.comment ?? '');
+        setCommentWorker(worker);
+    };
+
+    const saveCommentAndClose = () => {
+        if (commentWorker) onSaveComment(commentWorker.id, commentDraft);
+        setCommentWorker(null);
+    };
 
     const categorySpecs = useMemo(() => {
         const cats: Record<string, string[]> = {
@@ -151,6 +179,69 @@ export default function AttendanceTab({
                     setInfoModalWorker(null);
                 }}
             />
+
+            {/* COMMENT MODAL — the foreman's own note plus, read-only, what
+                other foremen wrote about the same person today. */}
+            {commentWorker && (
+                <Modal
+                    isOpen
+                    onClose={() => setCommentWorker(null)}
+                    size="sm"
+                    title={`Коментар: ${commentWorker.full_name}`}
+                    footer={
+                        attendance[commentWorker.id] ? (
+                            <div className="flex w-full gap-3">
+                                <Button
+                                    variant="secondary"
+                                    className="flex-1"
+                                    onClick={() => setCommentWorker(null)}
+                                >
+                                    Скасувати
+                                </Button>
+                                <Button
+                                    variant="primary"
+                                    className="flex-[2]"
+                                    onClick={saveCommentAndClose}
+                                >
+                                    Зберегти коментар
+                                </Button>
+                            </div>
+                        ) : undefined
+                    }
+                >
+                    {attendance[commentWorker.id] ? (
+                        <textarea
+                            aria-label="Текст коментаря"
+                            className="w-full h-[100px] resize-none rounded-md border border-line bg-surface-raised p-3 text-base text-ink outline-none focus:border-accent"
+                            placeholder="Наприклад: запізнився на годину..."
+                            maxLength={500}
+                            value={commentDraft}
+                            onChange={(e) => setCommentDraft(e.target.value)}
+                            autoFocus
+                        />
+                    ) : (
+                        <p className="text-sm text-ink-muted font-semibold">
+                            Спочатку відмітьте працівника — коментар додається до відмітки.
+                        </p>
+                    )}
+                    {(othersByWorker[commentWorker.id] ?? []).length > 0 && (
+                        <div className="mt-4 flex flex-col gap-2">
+                            <span className="overline">Коментарі інших бригадирів</span>
+                            {(othersByWorker[commentWorker.id] ?? []).map((c, i) => (
+                                <div
+                                    key={`${c.foreman_name}-${i}`}
+                                    className="rounded-md bg-surface px-3 py-2 text-sm"
+                                >
+                                    <span className="font-semibold text-ink-muted">
+                                        {c.foreman_name}:
+                                    </span>{' '}
+                                    {c.comment}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </Modal>
+            )}
 
             {/* LEFT COLUMN (FILTERS) */}
             <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
@@ -247,7 +338,14 @@ export default function AttendanceTab({
                         return (
                             <div
                                 key={w.id}
-                                className="flex min-h-[56px] items-center gap-3 rounded-md border border-line bg-surface px-3"
+                                // An unmarked row is highlighted so it cannot be
+                                // scrolled past: it is the one row still waiting
+                                // for a person's decision.
+                                className={`flex min-h-[56px] items-center gap-3 rounded-md border px-3 ${
+                                    isUnmarked
+                                        ? 'border-warning/50 bg-warning/5'
+                                        : 'border-line bg-surface'
+                                }`}
                             >
                                 <Button
                                     variant="ghost"
@@ -267,8 +365,32 @@ export default function AttendanceTab({
                                     </span>
                                 </div>
 
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Коментар: ${w.full_name}`}
+                                    // Accent when a note exists — the foreman's own or
+                                    // another foreman's — so it cannot be missed.
+                                    className={
+                                        record?.comment || othersByWorker[w.id]?.length
+                                            ? 'text-accent-text'
+                                            : 'text-ink-subtle'
+                                    }
+                                    onClick={() => openCommentModal(w)}
+                                >
+                                    <MessageSquare
+                                        size={16}
+                                        aria-hidden="true"
+                                        fill={
+                                            record?.comment || othersByWorker[w.id]?.length
+                                                ? 'currentColor'
+                                                : 'none'
+                                        }
+                                    />
+                                </Button>
+
                                 {isUnmarked ? (
-                                    <span className="shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs font-semibold text-ink-subtle">
+                                    <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold text-warning">
                                         Не відмічено
                                     </span>
                                 ) : att.isPresent ? (

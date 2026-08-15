@@ -5,15 +5,18 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import Permission, RequirePermission
+from core.security import PERMISSION_LABELS, ROLE_PERMISSIONS, Permission, RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
 from services import admin_service
+from services.admin_service import ROLE_RANK
 from services.excel_service import create_excel_response, generate_shift_report_buffer
+from services.spec_order import spec_priority_map
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -29,6 +32,8 @@ class SpecUpdate(BaseModel):
     # un-hid a worker on any partial payload that omitted the field.
     is_hidden: bool | None = None
     is_hidden_from_status: bool | None = None
+    # Stealth level 3: is_hidden plus this — visible ONLY on «Статуси бригадирів».
+    show_in_status_when_hidden: bool | None = None
 
 
 class WorkerCreate(BaseModel):
@@ -61,7 +66,9 @@ class EliteUpdate(BaseModel):
 class RoleUpdate(BaseModel):
     # The closed set from ROLE_PERMISSIONS — anything else is a 422 before the
     # service ever sees it; ck_workers_system_role is the schema backstop.
-    system_role: Literal["worker", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"]
+    system_role: Literal[
+        "worker", "senior", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"
+    ]
 
 
 def _spec_label(code: str) -> str:
@@ -89,6 +96,14 @@ async def list_specializations_for_management(
 ):
     """The whole dictionary, retired entries included — the director's view."""
     rows = await admin_service.get_specializations(db, include_retired=True)
+    # Holders per post for the info modal: how many people would be affected
+    # by retiring or re-pricing it.
+    holders_res = await db.execute(
+        select(Worker.specialization, func.count(Worker.id))
+        .where(Worker.specialization.isnot(None))
+        .group_by(Worker.specialization)
+    )
+    holders = dict(holders_res.all())
     return {
         "status": "success",
         "data": [
@@ -98,8 +113,52 @@ async def list_specializations_for_management(
                 "label": _spec_label(row.code),
                 "is_retired": row.is_retired,
                 "is_high_rate": row.is_high_rate,
+                "display_order": row.display_order,
+                "holders": holders.get(row.code, 0),
             }
             for row in rows
+        ],
+    }
+
+
+class SpecializationReorder(BaseModel):
+    # Every dictionary id in the new order, retired included — a partial list
+    # is refused (see reorder_specializations).
+    ordered_ids: list[int] = Field(min_length=1)
+
+
+@router.put("/specializations/reorder")
+async def reorder_specializations(
+    data: SpecializationReorder,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Persist the director's drag-order; it drives every roster and report."""
+    await admin_service.reorder_specializations(db, data.ordered_ids, current_user)
+    return {"status": "success"}
+
+
+@router.get("/roles")
+async def list_system_roles(
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """The read-only rights viewer: every system role with its permissions.
+
+    Derived straight from ROLE_PERMISSIONS — this endpoint can never drift
+    from what the guards actually enforce. Labels for the role names live in
+    the frontend (SYSTEM_ROLE_LABELS); labels for the rights live here.
+    """
+    return {
+        "status": "success",
+        "data": [
+            {
+                "role": role,
+                "rank": ROLE_RANK.get(role, 0),
+                "permissions": [
+                    {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in perms
+                ],
+            }
+            for role, perms in ROLE_PERMISSIONS.items()
         ],
     }
 
@@ -258,8 +317,9 @@ async def export_daily_shift(
     current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
 ):
     att_data, log_data = await admin_service.get_daily_shift_data(db, target_date)
+    spec_priority = await spec_priority_map(db)
     output_buffer = await asyncio.to_thread(
-        generate_shift_report_buffer, att_data, log_data, target_date
+        generate_shift_report_buffer, att_data, log_data, target_date, spec_priority
     )
     output_buffer.seek(0)
     headers = content_disposition(f"Звіт_виробництва_{target_date}.xlsx")
