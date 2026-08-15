@@ -63,13 +63,19 @@ def _callback(chat_id: int, data: str, text: str = "Звіт зміни") -> Sim
 
 
 class FakeBot:
-    """Records everything auth_bot would have sent to Telegram."""
+    """Records everything auth_bot would have sent to Telegram.
+
+    Deliberately does NOT implement register_next_step_handler: AsyncTeleBot
+    has no such method (it is a sync-TeleBot feature), and an earlier version
+    of this fake provided it — so the tests passed while every real /start
+    died with AttributeError and «Системна помилка». The fake must fail
+    exactly where the real bot fails.
+    """
 
     def __init__(self):
         self.sent: list[tuple[str, str]] = []  # (chat_id, text)
         self.answered: list[str | None] = []
         self.edited: list[str | None] = []
-        self.next_steps: list = []
 
     async def send_message(self, chat_id, text, **kwargs):
         self.sent.append((str(chat_id), text))
@@ -83,9 +89,6 @@ class FakeBot:
 
     async def edit_message_reply_markup(self, chat_id, message_id, reply_markup=None):
         self.edited.append(reply_markup)
-
-    def register_next_step_handler(self, msg, handler):
-        self.next_steps.append(handler)
 
     def texts_for(self, chat_id) -> str:
         return "\n".join(text for cid, text in self.sent if cid == str(chat_id))
@@ -121,8 +124,26 @@ async def test_start_asks_for_the_payroll_id(fake_bot):
     await auth_bot.handle_start(_message(chat, "/start"))
 
     assert "табельний номер" in fake_bot.texts_for(chat)
-    assert fake_bot.next_steps == [auth_bot.process_id_step]
-    assert auth_bot.user_states[chat] == {"attempts": 0}
+    assert auth_bot.user_states[chat] == {"stage": "id", "attempts": 0}
+
+
+async def test_the_router_walks_the_whole_link_dialog(db, fake_bot, make_worker):
+    # End to end through route_dialog_reply, the way Telegram deliveries arrive.
+    # The account is a director on purpose: the ID step used to hardcode three
+    # roles and answered «Доступ заборонено» to directors, HR and seniors.
+    worker = await make_worker("director", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+
+    await auth_bot.handle_start(_message(chat, "/start"))
+    await auth_bot.route_dialog_reply(_message(chat, worker.unique_code))
+    assert auth_bot.user_states[chat]["stage"] == "pin"
+
+    await auth_bot.route_dialog_reply(_message(chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id == str(chat)
+    assert "Успішно прив'язано" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
 
 
 async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
@@ -130,7 +151,7 @@ async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
     # a chat would hand them the approve button for someone else's login.
     worker = await make_worker("worker")
     chat = _chat_id()
-    auth_bot.user_states[chat] = {"attempts": 0}
+    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
 
     await auth_bot.process_id_step(_message(chat, worker.unique_code))
 
@@ -140,7 +161,7 @@ async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
 
 async def test_id_step_gives_exactly_three_attempts(fake_bot):
     chat = _chat_id()
-    auth_bot.user_states[chat] = {"attempts": 0}
+    auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}
 
     for _ in range(3):
         await auth_bot.process_id_step(_message(chat, f"NOPE-{uuid.uuid4().hex[:6]}"))
@@ -152,7 +173,7 @@ async def test_id_step_gives_exactly_three_attempts(fake_bot):
 async def test_correct_pin_links_the_telegram_chat(db, fake_bot, make_worker):
     worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
     chat = _chat_id()
-    auth_bot.user_states[chat] = {"unique_code": worker.unique_code, "attempts": 0}
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
 
     await auth_bot.process_pin_step(_message(chat, "4321"))
 
@@ -165,7 +186,7 @@ async def test_correct_pin_links_the_telegram_chat(db, fake_bot, make_worker):
 async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
     worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
     chat = _chat_id()
-    auth_bot.user_states[chat] = {"unique_code": worker.unique_code, "attempts": 0}
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
 
     for _ in range(3):
         await auth_bot.process_pin_step(_message(chat, "0000"))
@@ -261,7 +282,7 @@ async def test_appeal_reaches_the_management(fake_bot, make_worker):
     await make_worker("sub_admin", tg_chat_id=str(sender_chat))
     admin_chat = _chat_id()
     await make_worker("super_admin", tg_chat_id=str(admin_chat))
-    auth_bot.user_states[sender_chat] = {"action": "appeal", "shift_id": "123"}
+    auth_bot.user_states[sender_chat] = {"stage": "appeal", "shift_id": "123"}
 
     await auth_bot.process_appeal_step(_message(sender_chat, "Незгоден із виробітком"))
 
