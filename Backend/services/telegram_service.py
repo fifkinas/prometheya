@@ -147,12 +147,26 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
     tell the person «натисніть кнопку в Telegram» over a chat that stayed empty.
     """
     confirm_url = f"{FRONTEND_URL}/foreman-confirm?session={confirm_token}"
-    return await send_message(
-        chat_id,
+    warning = (
         "🔒 Запит на вхід у панель бригадира!\n\n"
         "Якщо це не ви — просто проігноруйте це повідомлення й нікому не пересилайте посилання.\n\n"
-        "Натисніть кнопку нижче для підтвердження:",
+    )
+    sent = await send_message(
+        chat_id,
+        warning + "Натисніть кнопку нижче для підтвердження:",
         reply_markup={"inline_keyboard": [[{"text": "✅ Підтвердити вхід", "url": confirm_url}]]},
+        parse_mode=None,
+        context="TG 2FA",
+    )
+    if sent:
+        return True
+    # Telegram validates inline-button URLs and refuses non-public hosts
+    # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address). A link in the
+    # message text is not validated, so the login still completes on the
+    # factory network; the token still travels only through Telegram.
+    return await send_message(
+        chat_id,
+        warning + f"Відкрийте посилання для підтвердження:\n{confirm_url}",
         parse_mode=None,
         context="TG 2FA",
     )

@@ -378,6 +378,29 @@ async def test_a_failed_telegram_send_fails_the_login_loudly(client, make_worker
     assert "Telegram" in resp.json()["detail"]
 
 
+async def test_the_2fa_message_falls_back_to_a_plain_link_when_buttons_die(monkeypatch):
+    """
+    Telegram validates inline-button URLs and refuses non-public hosts
+    (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address); a link inside the
+    message text is not validated. The second send keeps the login alive —
+    and the confirm token still travels only through Telegram.
+    """
+    import services.telegram_service as tg
+
+    calls: list[tuple[str, dict | None]] = []
+
+    async def refuse_buttons(chat_id, text, reply_markup=None, **kwargs):
+        calls.append((text, reply_markup))
+        return reply_markup is None
+
+    monkeypatch.setattr(tg, "send_message", refuse_buttons)
+
+    assert await tg.send_tg_confirmation("1000001", "tok-secret-1") is True
+    assert len(calls) == 2, "the button message must be retried as plain text"
+    assert calls[1][1] is None
+    assert "tok-secret-1" in calls[1][0], "the plain message must carry the confirm URL"
+
+
 async def test_a_management_login_issues_the_long_cookie(client, make_worker, monkeypatch):
     """
     End-to-end password + Telegram login: the director was re-logging every

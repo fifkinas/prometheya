@@ -183,6 +183,48 @@ async def test_correct_pin_links_the_telegram_chat(db, fake_bot, make_worker):
     assert chat not in auth_bot.user_states
 
 
+async def test_a_relink_moves_the_chat_off_the_previous_account(db, fake_bot, make_worker):
+    # Handlers resolve the sender by tg_chat_id with scalar_one_or_none; two
+    # rows holding the same chat would crash every one of them.
+    chat = _chat_id()
+    old = await make_worker("super_admin", tg_chat_id=str(chat))
+    new = await make_worker("director", tg_chat_id=None, password_hash=_hash("4321"))
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": new.unique_code, "attempts": 0}
+
+    await auth_bot.process_pin_step(_message(chat, "4321"))
+
+    await db.refresh(old)
+    await db.refresh(new)
+    assert new.tg_chat_id == str(chat)
+    assert old.tg_chat_id is None, "the chat must back exactly one account"
+
+
+async def test_a_refused_congratulation_button_does_not_undo_the_link(
+    db, fake_bot, make_worker, monkeypatch
+):
+    # Telegram refuses inline-button URLs it cannot validate (BUTTON_URL_INVALID
+    # when FRONTEND_URL is a LAN address). The link is already committed by
+    # then — the person must hear «Успішно прив'язано», not a storage error.
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    plain_send = fake_bot.send_message
+
+    async def refuse_buttons(chat_id, text, reply_markup=None, **kwargs):
+        if reply_markup is not None:
+            raise RuntimeError("Bad Request: BUTTON_URL_INVALID")
+        return await plain_send(chat_id, text, **kwargs)
+
+    monkeypatch.setattr(fake_bot, "send_message", refuse_buttons)
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
+
+    await auth_bot.process_pin_step(_message(chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id == str(chat)
+    assert "Успішно прив'язано" in fake_bot.texts_for(chat)
+    assert chat not in auth_bot.user_states
+
+
 async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
     worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
     chat = _chat_id()
