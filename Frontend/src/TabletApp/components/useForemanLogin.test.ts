@@ -93,6 +93,27 @@ describe('useForemanLogin', () => {
         await act(() => result.current.actions.requestAuth());
 
         expect(result.current.state.showTgBinding).toBe(true);
+        expect(result.current.state.bindingReason).toBe('unlinked');
+    });
+
+    it('a refused Telegram send opens the binding screen too, with its own wording', async () => {
+        // The backend answers 502 when Telegram itself rejects the message
+        // (deleted chat, stale chat id). The error text tells the person to
+        // open the bot — so the screen must actually offer the bot buttons.
+        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(
+            new ApiError(502, {
+                detail:
+                    'Не вдалося надіслати повідомлення в Telegram. Відкрийте чат ' +
+                    'з ботом, натисніть /start і спробуйте ввійти ще раз.',
+            }),
+        );
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        await act(() => result.current.actions.requestAuth());
+
+        expect(result.current.state.step).toBe('INPUT');
+        expect(result.current.state.showTgBinding).toBe(true);
+        expect(result.current.state.bindingReason).toBe('undeliverable');
     });
 
     it('a denial from Telegram ends the wait without logging in', async () => {

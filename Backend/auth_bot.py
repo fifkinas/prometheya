@@ -15,6 +15,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
+from core.security import PASSWORD_2FA_ROLES
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services.broadcast_service import play_factory_announcement
@@ -340,10 +341,15 @@ async def process_id_step(message):
                 )
                 return
 
-            if worker.system_role not in ["sub_admin", "super_admin", "shift_supervisor"]:
+            # Everyone whose login NEEDS the second factor must be able to link
+            # it. This list used to be three hardcoded roles, which locked out
+            # directors, HR and seniors: send_message auto-unlinks tg_chat_id
+            # on a Telegram 403, and the bot then refused to re-link them —
+            # a dead end only a manual database edit could undo.
+            if worker.system_role not in PASSWORD_2FA_ROLES:
                 await bot.send_message(
                     chat_id,
-                    "❌ Доступ заборонено!\n\nЦей бот призначений лише для керівництва заводу.",
+                    "❌ Доступ заборонено!\n\nЦей бот призначений лише для керівництва та старших.",
                 )
                 user_states.pop(chat_id, None)
                 return

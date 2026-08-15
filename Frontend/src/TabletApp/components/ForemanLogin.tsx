@@ -104,11 +104,21 @@ export default function ForemanLogin({
                         <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-warning">
                             Увага
                         </h1>
-                        <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                            Ваш обліковий запис не прив’язано до Telegram.
-                            <br />
-                            Без цього вхід неможливий.
-                        </p>
+                        {state.bindingReason === 'undeliverable' ? (
+                            <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                                Telegram не доставляє повідомлення від бота.
+                                <br />
+                                Схоже, чат видалено або прив’язка застаріла.
+                                <br />
+                                Відкрийте бота та прив’яжіть акаунт заново.
+                            </p>
+                        ) : (
+                            <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                                Ваш обліковий запис не прив’язано до Telegram.
+                                <br />
+                                Без цього вхід неможливий.
+                            </p>
+                        )}
 
                         <div className="mb-5 rounded-lg border border-line bg-surface-raised p-5">
                             <p className="mb-3 overline">Скопіюйте команду</p>
@@ -157,9 +167,7 @@ export default function ForemanLogin({
 
                         <div className="mb-6 flex flex-col items-center gap-4 rounded-lg border border-line bg-surface-raised px-5 py-8">
                             <Spinner size="lg" label="Очікуємо підтвердження" />
-                            <p className="text-lg font-semibold text-accent-text">
-                                Очікування…
-                            </p>
+                            <p className="text-lg font-semibold text-accent-text">Очікування…</p>
                         </div>
 
                         <p className="mb-3 text-center text-sm text-ink-subtle">

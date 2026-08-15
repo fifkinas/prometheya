@@ -18,6 +18,11 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const [errorMsg, setErrorMsg] = useState<string>('');
     const [isLoading, setIsLoading] = useState(false);
     const [showTgBinding, setShowTgBinding] = useState<boolean>(false);
+    // Why the binding screen is open: 'unlinked' — no tg_chat_id on the account;
+    // 'undeliverable' — a chat id exists but Telegram refused to deliver
+    // (deleted chat, stale id). Both are fixed the same way — /start in the bot —
+    // but the person deserves to be told which situation they are in.
+    const [bindingReason, setBindingReason] = useState<'unlinked' | 'undeliverable'>('unlinked');
 
     // No more auto-login (isChecking has been removed).
     // The tablet is a kiosk: every login here has to be authorised.
@@ -92,6 +97,13 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             setErrorMsg(errText);
 
             if (errText.includes("Telegram не прив'язано")) {
+                setBindingReason('unlinked');
+                setShowTgBinding(true);
+            } else if (errText.includes('Не вдалося надіслати повідомлення в Telegram')) {
+                // The backend's 502: the send was refused by Telegram itself.
+                // Without this branch the person was left staring at red text
+                // that says «відкрийте чат з ботом» with no way to open it.
+                setBindingReason('undeliverable');
                 setShowTgBinding(true);
             }
         } finally {
@@ -110,7 +122,16 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     };
 
     return {
-        state: { localCode, pinCode, step, errorMsg, isLoading, showTgBinding, isChecking: false },
+        state: {
+            localCode,
+            pinCode,
+            step,
+            errorMsg,
+            isLoading,
+            showTgBinding,
+            bindingReason,
+            isChecking: false,
+        },
         actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding },
     };
 }
