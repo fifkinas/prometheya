@@ -378,12 +378,13 @@ async def test_a_failed_telegram_send_fails_the_login_loudly(client, make_worker
     assert "Telegram" in resp.json()["detail"]
 
 
-async def test_the_2fa_message_falls_back_to_a_plain_link_when_buttons_die(monkeypatch):
+async def test_the_2fa_message_falls_back_to_a_text_link_when_buttons_die(monkeypatch):
     """
     Telegram validates inline-button URLs and refuses non-public hosts
-    (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address); a link inside the
-    message text is not validated. The second send keeps the login alive —
-    and the confirm token still travels only through Telegram.
+    (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address); an explicit <a>
+    entity is not validated and carries the whole URL — auto-linking of a bare
+    IP URL stops at the port and tapping it opened the site root. The second
+    send keeps the login alive; the token still travels only through Telegram.
     """
     import services.telegram_service as tg
 
@@ -396,9 +397,27 @@ async def test_the_2fa_message_falls_back_to_a_plain_link_when_buttons_die(monke
     monkeypatch.setattr(tg, "send_message", refuse_buttons)
 
     assert await tg.send_tg_confirmation("1000001", "tok-secret-1") is True
-    assert len(calls) == 2, "the button message must be retried as plain text"
+    assert len(calls) == 2, "the button message must be retried as a text link"
     assert calls[1][1] is None
-    assert "tok-secret-1" in calls[1][0], "the plain message must carry the confirm URL"
+    assert 'href="' in calls[1][0], "the retry must be an explicit anchor, not auto-linked text"
+    assert "tok-secret-1" in calls[1][0], "the anchor must carry the confirm URL"
+
+
+async def test_the_2fa_message_degrades_to_a_bare_url_when_html_dies_too(monkeypatch):
+    import services.telegram_service as tg
+
+    calls: list[tuple[str, dict | None, str | None]] = []
+
+    async def only_plain_text(chat_id, text, reply_markup=None, parse_mode="HTML", **kwargs):
+        calls.append((text, reply_markup, parse_mode))
+        return reply_markup is None and parse_mode is None
+
+    monkeypatch.setattr(tg, "send_message", only_plain_text)
+
+    assert await tg.send_tg_confirmation("1000001", "tok-secret-2") is True
+    assert len(calls) == 3, "button, then anchor, then the bare URL"
+    assert calls[2][1] is None and calls[2][2] is None
+    assert "tok-secret-2" in calls[2][0], "the bare message must still carry the confirm URL"
 
 
 async def test_a_management_login_issues_the_long_cookie(client, make_worker, monkeypatch):

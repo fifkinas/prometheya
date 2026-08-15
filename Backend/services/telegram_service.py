@@ -161,9 +161,20 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
     if sent:
         return True
     # Telegram validates inline-button URLs and refuses non-public hosts
-    # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address). A link in the
-    # message text is not validated, so the login still completes on the
-    # factory network; the token still travels only through Telegram.
+    # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address). An explicit
+    # <a> entity is not validated AND carries the whole URL — the auto-linker
+    # applied to a bare IP URL stopped at the port, so tapping the visible
+    # link opened the site root instead of the confirm page.
+    sent = await send_message(
+        chat_id,
+        warning + f'<a href="{confirm_url}">✅ Підтвердити вхід</a>',
+        parse_mode="HTML",
+        context="TG 2FA",
+    )
+    if sent:
+        return True
+    # Belt and braces: if even the HTML entity is refused, a bare URL the
+    # person can copy into a browser is still better than a burnt login.
     return await send_message(
         chat_id,
         warning + f"Відкрийте посилання для підтвердження:\n{confirm_url}",
