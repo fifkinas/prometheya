@@ -97,22 +97,20 @@ async def handle_start(message):
         # Deep-linking support for appeals
         if len(args) > 1 and args[1].startswith("appeal_"):
             shift_id = args[1].split("_")[1]
-            user_states[chat_id] = {"action": "appeal", "shift_id": shift_id}
-            msg = await bot.send_message(
+            user_states[chat_id] = {"stage": "appeal", "shift_id": shift_id}
+            await bot.send_message(
                 chat_id,
                 f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву для вирішення конфлікту:",
                 parse_mode="HTML",
             )
-            bot.register_next_step_handler(msg, process_appeal_step)
             return
 
-        user_states[chat_id] = {"attempts": 0}
-        msg = await bot.send_message(
+        user_states[chat_id] = {"stage": "id", "attempts": 0}
+        await bot.send_message(
             chat_id,
             "🔒 <b>Вітаємо в системі Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
             parse_mode="HTML",
         )
-        bot.register_next_step_handler(msg, process_id_step)
     except Exception as e:
         logger.error(f"[BOT] Помилка ініціалізації /start: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка. Спробуйте пізніше.")
@@ -201,13 +199,12 @@ async def callback_appeal(call):
     # Remove the button so it cannot be pressed twice
     await bot.edit_message_reply_markup(chat_id, call.message.message_id, reply_markup=None)
 
-    user_states[chat_id] = {"action": "appeal", "shift_id": shift_id}
-    msg = await bot.send_message(
+    user_states[chat_id] = {"stage": "appeal", "shift_id": shift_id}
+    await bot.send_message(
         chat_id,
         f"✍️ <b>Подання апеляції (Звіт #{shift_id})</b>\n\nНапишіть текст апеляції одним повідомленням нижче. Я перешлю його керівництву:",
         parse_mode="HTML",
     )
-    bot.register_next_step_handler(msg, process_appeal_step)
     await bot.answer_callback_query(call.id)
 
 
@@ -257,7 +254,7 @@ async def process_appeal_step(message):
         chat_id = message.chat.id
         state = user_states.get(chat_id)
 
-        if not state or state.get("action") != "appeal":
+        if not state or state.get("stage") != "appeal":
             return
 
         shift_id = state["shift_id"]
@@ -296,13 +293,12 @@ async def process_appeal_step(message):
         await bot.send_message(message.chat.id, "⚠️ Помилка обробки апеляції.")
 
 
-async def _register_failed_attempt(
-    chat_id, state, retry_text, final_text, next_handler, parse_mode=None
-):
+async def _register_failed_attempt(chat_id, state, retry_text, final_text, parse_mode=None):
     """Count a failed try; the third one resets the dialog instead of retrying.
 
     `retry_text` may carry an `{attempts}` placeholder — it is formatted after
-    the increment, so the number shown is the attempt just spent.
+    the increment, so the number shown is the attempt just spent. The pending
+    stage stays in `user_states`, so the router keeps sending replies here.
     """
     state["attempts"] += 1
     if state["attempts"] >= 3:
@@ -310,10 +306,9 @@ async def _register_failed_attempt(
         user_states.pop(chat_id, None)
     else:
         user_states[chat_id] = state
-        msg = await bot.send_message(
+        await bot.send_message(
             chat_id, retry_text.format(attempts=state["attempts"]), parse_mode=parse_mode
         )
-        bot.register_next_step_handler(msg, next_handler)
 
 
 async def process_id_step(message):
@@ -321,11 +316,7 @@ async def process_id_step(message):
         chat_id = message.chat.id
         unique_code = message.text.strip()
 
-        if unique_code == "/start":
-            await handle_start(message)
-            return
-
-        state = user_states.get(chat_id, {"attempts": 0})
+        state = user_states.get(chat_id, {"stage": "id", "attempts": 0})
 
         async with AsyncSessionLocal() as db:
             res_w = await db.execute(select(Worker).where(Worker.unique_code == unique_code))
@@ -337,7 +328,6 @@ async def process_id_step(message):
                     state,
                     "❌ Співробітника не знайдено.\nСпробуйте ще раз (спроба {attempts}/3). Введіть ID:",
                     "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку.",
-                    process_id_step,
                 )
                 return
 
@@ -354,11 +344,10 @@ async def process_id_step(message):
                 user_states.pop(chat_id, None)
                 return
 
-            user_states[chat_id] = {"unique_code": unique_code, "attempts": 0}
-            msg = await bot.send_message(
+            user_states[chat_id] = {"stage": "pin", "unique_code": unique_code, "attempts": 0}
+            await bot.send_message(
                 chat_id, "🔑 <b>Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML"
             )
-            bot.register_next_step_handler(msg, process_pin_step)
 
     except Exception as e:
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
@@ -392,10 +381,6 @@ async def process_pin_step(message):
         chat_id = message.chat.id
         input_pin = message.text.strip()
 
-        if input_pin == "/start":
-            await handle_start(message)
-            return
-
         if chat_id not in user_states:
             await bot.send_message(
                 chat_id, "⏳ Час очікування вичерпано. Натисніть /start для нової спроби."
@@ -427,7 +412,6 @@ async def process_pin_step(message):
                         state,
                         "❌ <b>Невірний PIN-код!</b>\nСпробуйте ще раз (спроба {attempts}/3):",
                         "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start.",
-                        process_pin_step,
                         parse_mode="HTML",
                     )
                     return
@@ -446,6 +430,23 @@ async def process_pin_step(message):
     except Exception as e:
         logger.error(f"[BOT] Загальна помилка кроку PIN: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка.")
+
+
+# Registered LAST on purpose: pyTelegramBotAPI walks handlers in registration
+# order, so /start and /shout above keep winning even mid-dialog. This router
+# exists because AsyncTeleBot has no register_next_step_handler (that is a
+# sync-TeleBot feature) — every dialog step used to raise AttributeError, the
+# person saw «Системна помилка», and no reply was ever handled: linking an
+# account through the bot was impossible.
+@bot.message_handler(content_types=["text"], func=lambda message: message.chat.id in user_states)
+async def route_dialog_reply(message):
+    stage = user_states.get(message.chat.id, {}).get("stage")
+    if stage == "id":
+        await process_id_step(message)
+    elif stage == "pin":
+        await process_pin_step(message)
+    elif stage == "appeal":
+        await process_appeal_step(message)
 
 
 async def set_commands():

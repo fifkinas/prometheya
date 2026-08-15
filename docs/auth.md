@@ -31,6 +31,8 @@ The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does thi
 
 **Re-linking must stay open to every 2FA role**: the bot's `/start` link flow (`auth_bot.py`, `process_id_step`) gates on `PASSWORD_2FA_ROLES`. It used to hardcode three roles, which locked out directors, HR and seniors — after an auto-unlink their only way back was a manual database edit. The frontend shows the binding screen (bot deep-link buttons) both when the account is unlinked and when Telegram refuses delivery of the 2FA message — the repair is the same `/start`.
 
+**The bot dialog is a hand-rolled state machine** (`user_states` stages `id` → `pin` / `appeal`, plus a text router registered after the command handlers so `/start` keeps precedence mid-dialog). Do not "simplify" it back to `register_next_step_handler`: that is a sync-TeleBot feature, `AsyncTeleBot` does not have it, and the old code calling it meant every `/start` died with `AttributeError` — the person saw «Системна помилка», replies went unhandled, and linking an account through the bot was impossible for as long as the bot had been async.
+
 Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`.
 
 Note: `passlib` is **not** usable here — 1.7.4 raises `ValueError` against bcrypt 5.x. Call `bcrypt` directly via `core/passwords.py`.
