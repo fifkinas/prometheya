@@ -1,5 +1,9 @@
 # CI, type-checking, Node version, deploy pipeline
 
+## Branches (owner rule)
+
+Exactly two long-lived branches: `main` (production — `deploy.yml` fires on every push, no path filter; the owner decides when) and `dev` (all work happens here). Task sub-branches fork off `dev` and are deleted right after their merge. Dependabot version PRs are disabled (`.github/dependabot.yml`, `open-pull-requests-limit: 0`) to stop `dependabot/*` branch spam — do not re-enable. Full statement: CLAUDE.md «Git workflow».
+
 ## Type-checking
 
 Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution file (`"files": []` plus `references`), so `tsc --noEmit` compiles **zero files** and exits 0. CI carried that mistake for months: the "strict type check" gate that `deploy` depended on could never fail. There are three referenced projects — `tsconfig.app.json` (the app), `tsconfig.node.json` (build configs), `tsconfig.test.json` (tests, the only one with node types).

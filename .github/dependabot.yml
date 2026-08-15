@@ -1,27 +1,25 @@
-# Weekly dependency PRs, minor/patch grouped so the noise stays one PR per
-# ecosystem. Majors arrive alone — those need a human reading release notes.
+# Version-update PRs are OFF (owner decision, 2026-08-15): every Dependabot
+# PR brings a dependabot/* branch, and the owner wants exactly two branches
+# in this repo — main and dev. Security updates still open PRs on real CVEs;
+# merge those from the GitHub UI and delete their branch immediately.
+# open-pull-requests-limit: 0 is the documented way to keep the config while
+# disabling the weekly PR stream.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /Frontend
     schedule:
       interval: weekly
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
 
   - package-ecosystem: pip
     directory: /Backend
     schedule:
       interval: weekly
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0

@@ -40,6 +40,14 @@ alembic upgrade head
 - Backend tests inside Docker need a docker-cp dance (tests are excluded from the image) — use the `/backend-tests` skill.
 - Reproducing CI's exact Node version locally — use the `/ci-parity` skill.
 
+## Git workflow — owner rule, no exceptions
+
+**Exactly two long-lived branches exist: `main` and `dev`. Never create others that outlive their task.**
+
+- All code is written on `dev`. A short-lived sub-branch off `dev` is allowed for one task, but it merges back into `dev` and is deleted (local AND remote) the moment it merges — a branch left behind after its merge is a bug.
+- `main` is the production deploy trigger (`deploy.yml` runs on every push to it, no path filter). Push `dev` → `main` only when the owner says to deploy — the owner decides deploy timing, always.
+- Dependabot version-update PRs are disabled in `.github/dependabot.yml` (`open-pull-requests-limit: 0`) precisely to stop `dependabot/*` branch spam. Do not re-enable them. If a security PR appears, merge or close it and delete its branch immediately.
+
 ## Read before touching
 
 The deep rules live in `docs/`; each records defects that actually shipped. Read the matching doc **before** editing that area.
