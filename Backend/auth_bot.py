@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from sqlalchemy import update
 from sqlalchemy.future import select
 from telebot.async_telebot import AsyncTeleBot
 from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
@@ -355,25 +356,38 @@ async def process_id_step(message):
 
 async def _link_and_congratulate(db, worker, chat_id):
     """Bind this chat as the account's 2FA channel and confirm it to the user."""
+    # One chat backs exactly one account: every handler that resolves the
+    # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
+    # same chat on a second row would crash them all. A re-link moves the
+    # chat onto the account being linked.
+    await db.execute(
+        update(Worker)
+        .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
+        .values(tg_chat_id=None)
+    )
     worker.tg_chat_id = str(chat_id)
     await db.commit()
 
     role_disp = worker.specialization if worker.specialization else worker.system_role
-
-    markup = InlineKeyboardMarkup()
-    btn = InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL)
-    markup.add(btn)
-
-    await bot.send_message(
-        chat_id,
+    text = (
         f"✅ <b>Успішно прив'язано!</b>\n\n"
         f"👤 <b>Користувач:</b> {html.escape(worker.full_name)}\n"
         f"🪪 <b>ID:</b> {worker.unique_code}\n"
         f"🛠 <b>Посада:</b> {html.escape(role_disp)}\n\n"
-        f"🛡 Ваш Telegram успішно підключено до системи 2FA.",
-        reply_markup=markup,
-        parse_mode="HTML",
+        f"🛡 Ваш Telegram успішно підключено до системи 2FA."
     )
+
+    # The link above is already saved; the congratulation is decoration.
+    # Telegram validates inline-button URLs and refuses non-public ones
+    # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address) — that must not
+    # turn a successful link into «Системна помилка збереження даних».
+    try:
+        markup = InlineKeyboardMarkup()
+        markup.add(InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL))
+        await bot.send_message(chat_id, text, reply_markup=markup, parse_mode="HTML")
+    except Exception as e:
+        logger.error(f"[BOT] Прив'язку збережено, але привітання з кнопкою не пройшло: {e}")
+        await bot.send_message(chat_id, text, parse_mode="HTML")
 
 
 async def process_pin_step(message):
