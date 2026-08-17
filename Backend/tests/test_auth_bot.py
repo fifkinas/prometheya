@@ -116,6 +116,22 @@ def bot_sessions(db, monkeypatch):
     monkeypatch.setattr(auth_bot, "AsyncSessionLocal", factory)
 
 
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis_connections():
+    """
+    Each test runs in its own event loop, but the module-level redis client
+    pools connections bound to whichever loop used them first — reusing one
+    across loops raises «attached to a different loop». Dropping the pool's
+    connections makes every test dial Redis on its own loop.
+
+    Autouse: the PIN step shares the web login's Redis lockout, so most of
+    this file touches Redis now.
+    """
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
 # --------------------------------------------------------------------------
 # Linking flow: /start -> payroll ID -> PIN
 # --------------------------------------------------------------------------
@@ -158,8 +174,22 @@ async def test_id_step_rejects_a_plain_worker(fake_bot, make_worker):
 
     await auth_bot.process_id_step(_message(chat, worker.unique_code))
 
-    assert "Доступ заборонено" in fake_bot.texts_for(chat)
-    assert chat not in auth_bot.user_states
+    assert auth_bot.user_states[chat]["stage"] == "id", "no PIN prompt for a worker"
+    assert "не підходить" in fake_bot.texts_for(chat)
+
+
+async def test_a_worker_and_an_unknown_number_read_the_same(fake_bot, make_worker):
+    # «Не знайдено» versus «тільки для керівництва» walked the payroll numbers
+    # — 001, 002, 003… — into a list of every management account.
+    worker = await make_worker("worker")
+    as_worker, as_nobody = _chat_id(), _chat_id()
+    auth_bot.user_states[as_worker] = {"stage": "id", "attempts": 0}
+    auth_bot.user_states[as_nobody] = {"stage": "id", "attempts": 0}
+
+    await auth_bot.process_id_step(_message(as_worker, worker.unique_code))
+    await auth_bot.process_id_step(_message(as_nobody, f"NOPE-{uuid.uuid4().hex[:6]}"))
+
+    assert fake_bot.texts_for(as_worker) == fake_bot.texts_for(as_nobody)
 
 
 async def test_id_step_gives_exactly_three_attempts(fake_bot):
@@ -242,22 +272,88 @@ async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
     assert chat not in auth_bot.user_states
 
 
+async def test_the_lockout_survives_a_fresh_start(db, fake_bot, make_worker):
+    """
+    The attempt counter used to live in the in-process user_states dict, and
+    the failure message told the person to press /start — which reset it. That
+    made the bot an unthrottled PIN oracle against sequential payroll numbers,
+    with tg_chat_id moving to the guesser's chat as the prize.
+    """
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
+
+    for _ in range(3):
+        await auth_bot.process_pin_step(_message(chat, "0000"))
+
+    # A brand-new dialog, in a brand-new chat, with the CORRECT PIN.
+    second_chat = _chat_id()
+    auth_bot.user_states[second_chat] = {
+        "stage": "pin",
+        "unique_code": worker.unique_code,
+        "attempts": 0,
+    }
+    await auth_bot.process_pin_step(_message(second_chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id is None, "the lockout belongs to the account, not the chat"
+    assert "заблоковано на 15 хвилин" in fake_bot.texts_for(second_chat)
+
+
+async def test_a_correct_pin_clears_the_shared_failure_counter(db, fake_bot, make_worker):
+    # The counter is the web login's too: two typos today plus one tomorrow
+    # must not lock a manager out of their own panel.
+    worker = await make_worker("sub_admin", tg_chat_id=None, password_hash=_hash("4321"))
+    chat = _chat_id()
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
+
+    await auth_bot.process_pin_step(_message(chat, "0000"))
+    auth_bot.user_states[chat] = {"stage": "pin", "unique_code": worker.unique_code, "attempts": 0}
+    await auth_bot.process_pin_step(_message(chat, "4321"))
+
+    assert await redis_client.get(f"fails:{worker.id}") is None
+    await db.refresh(worker)
+    assert worker.tg_chat_id == str(chat)
+
+
+async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker):
+    # Moving the second factor elsewhere is what a takeover looks like, and it
+    # is otherwise silent: the old chat just stops receiving login requests.
+    old_chat = _chat_id()
+    worker = await make_worker("director", tg_chat_id=str(old_chat), password_hash=_hash("4321"))
+    new_chat = _chat_id()
+    auth_bot.user_states[new_chat] = {
+        "stage": "pin",
+        "unique_code": worker.unique_code,
+        "attempts": 0,
+    }
+
+    await auth_bot.process_pin_step(_message(new_chat, "4321"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id == str(new_chat)
+    assert "ІНШОГО Telegram-чату" in fake_bot.texts_for(old_chat)
+
+
+async def test_the_owner_is_warned_when_their_account_gets_locked(fake_bot, make_worker):
+    owner_chat = _chat_id()
+    worker = await make_worker("director", tg_chat_id=str(owner_chat), password_hash=_hash("4321"))
+    attacker_chat = _chat_id()
+
+    for _ in range(3):
+        auth_bot.user_states[attacker_chat] = {
+            "stage": "pin",
+            "unique_code": worker.unique_code,
+            "attempts": 0,
+        }
+        await auth_bot.process_pin_step(_message(attacker_chat, "0000"))
+
+    assert "КРИТИЧНА УВАГА" in fake_bot.texts_for(owner_chat)
+
+
 # --------------------------------------------------------------------------
 # Login confirmation buttons — the second factor itself
 # --------------------------------------------------------------------------
-
-
-@pytest_asyncio.fixture
-async def fresh_redis_connections():
-    """
-    Each test runs in its own event loop, but the module-level redis client
-    pools connections bound to whichever loop used them first — reusing one
-    across loops raises «attached to a different loop». Dropping the pool's
-    connections makes every test dial Redis on its own loop.
-    """
-    await redis_client.connection_pool.disconnect()
-    yield
-    await redis_client.connection_pool.disconnect()
 
 
 async def _seed_pending_login(foreman_id: int) -> tuple[str, str]:
@@ -283,9 +379,7 @@ async def _session_status(poll_token: str) -> str | None:
     return json.loads(data)["status"] if data else None
 
 
-async def test_the_confirm_button_approves_the_login(
-    fake_bot, make_worker, fresh_redis_connections
-):
+async def test_the_confirm_button_approves_the_login(fake_bot, make_worker):
     chat = _chat_id()
     boss = await make_worker("director", tg_chat_id=str(chat))
     poll_token, confirm_token = await _seed_pending_login(boss.id)
@@ -298,7 +392,7 @@ async def test_the_confirm_button_approves_the_login(
     assert any("ПІДТВЕРДЖЕНО" in (t or "") for t in fake_bot.edited)
 
 
-async def test_the_deny_button_burns_the_request(fake_bot, make_worker, fresh_redis_connections):
+async def test_the_deny_button_burns_the_request(fake_bot, make_worker):
     chat = _chat_id()
     boss = await make_worker("super_admin", tg_chat_id=str(chat))
     poll_token, confirm_token = await _seed_pending_login(boss.id)
@@ -310,9 +404,7 @@ async def test_the_deny_button_burns_the_request(fake_bot, make_worker, fresh_re
     assert any("ВІДХИЛЕНО" in (t or "") for t in fake_bot.edited)
 
 
-async def test_a_press_from_another_chat_changes_nothing(
-    fake_bot, make_worker, fresh_redis_connections
-):
+async def test_a_press_from_another_chat_changes_nothing(fake_bot, make_worker):
     # The HTTP route trusts the token's secrecy alone; the bot knows which chat
     # the token was delivered to, so a forwarded message must approve nothing.
     boss = await make_worker("director", tg_chat_id=str(_chat_id()))
@@ -326,14 +418,14 @@ async def test_a_press_from_another_chat_changes_nothing(
     assert any("іншому акаунту" in (t or "") for t in fake_bot.answered)
 
 
-async def test_an_expired_request_says_the_window_passed(fake_bot, fresh_redis_connections):
+async def test_an_expired_request_says_the_window_passed(fake_bot):
     await auth_bot.callback_login_2fa(_callback(_chat_id(), f"tg2fa_ok_gone-{uuid.uuid4().hex}"))
 
     assert any("час підтвердження минув" in (t or "") for t in fake_bot.answered)
     assert not fake_bot.edited, "nothing was decided, so nothing may be restyled"
 
 
-async def test_an_unknown_action_is_refused(fake_bot, fresh_redis_connections):
+async def test_an_unknown_action_is_refused(fake_bot):
     await auth_bot.callback_login_2fa(_callback(_chat_id(), "tg2fa_maybe_whatever"))
 
     assert any("Невідома дія" in (t or "") for t in fake_bot.answered)

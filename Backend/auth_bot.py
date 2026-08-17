@@ -413,6 +413,52 @@ async def _register_failed_attempt(chat_id, state, retry_text, final_text, parse
         )
 
 
+# Brute-force protection shared with the web login: these are the very keys
+# services/foreman_service.py writes, so the budget belongs to the ACCOUNT and
+# a fresh Telegram chat does not buy a new one. The bot used to count attempts
+# in the in-process user_states dict — which /start resets, and the failure
+# message literally told the person to press /start. Unlimited PIN guesses
+# against sequential payroll numbers, with tg_chat_id moving to the guesser's
+# chat as the prize: their takeover completed AND the real owner locked out.
+_LOCKOUT_SECONDS = 900
+_MAX_PIN_FAILS = 3
+
+
+async def _account_is_locked(worker_id) -> bool:
+    return bool(await redis_client.get(f"lockout:{worker_id}"))
+
+
+async def _register_pin_failure(worker) -> int:
+    """Count a wrong PIN against the account; returns the failure count.
+
+    At the limit the account is locked for 15 minutes and, if it already has a
+    Telegram channel, its real owner is told — the guessing happens in someone
+    else's chat, so this is the only warning they would ever get.
+    """
+    fails_key = f"fails:{worker.id}"
+    fails = await redis_client.incr(fails_key)
+    if fails == 1:
+        await redis_client.expire(fails_key, _LOCKOUT_SECONDS)
+
+    if fails < _MAX_PIN_FAILS:
+        return fails
+
+    await redis_client.setex(f"lockout:{worker.id}", _LOCKOUT_SECONDS, "1")
+    await redis_client.delete(fails_key)
+
+    if worker.tg_chat_id:
+        try:
+            await bot.send_message(
+                worker.tg_chat_id,
+                "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось тричі ввів невірний PIN-код "
+                "до вашого акаунта в боті.\nВхід <b>заблоковано на 15 хвилин</b>.",
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logger.warning(f"[BOT] Не вдалося попередити власника акаунта {worker.id}: {e}")
+    return fails
+
+
 async def process_id_step(message):
     try:
         chat_id = message.chat.id
@@ -420,30 +466,26 @@ async def process_id_step(message):
 
         state = user_states.get(chat_id, {"stage": "id", "attempts": 0})
 
+        # One answer for «no such number» and «not a management account».
+        # Telling them apart turned sequential payroll numbers into a directory
+        # of every manager, and the payroll numbers are 001, 002, 003…
+        unknown_retry = (
+            "❌ Цей номер не підходить для входу в бот.\n"
+            "Спробуйте ще раз (спроба {attempts}/3). Введіть ID:"
+        )
+        unknown_final = "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку."
+
         async with AsyncSessionLocal() as db:
             res_w = await db.execute(select(Worker).where(Worker.unique_code == unique_code))
             worker = res_w.scalar_one_or_none()
-
-            if not worker:
-                await _register_failed_attempt(
-                    chat_id,
-                    state,
-                    "❌ Співробітника не знайдено.\nСпробуйте ще раз (спроба {attempts}/3). Введіть ID:",
-                    "❌ Ви вичерпали 3 спроби. Натисніть /start, щоб почати спочатку.",
-                )
-                return
 
             # Everyone whose login NEEDS the second factor must be able to link
             # it. This list used to be three hardcoded roles, which locked out
             # directors, HR and seniors: send_message auto-unlinks tg_chat_id
             # on a Telegram 403, and the bot then refused to re-link them —
             # a dead end only a manual database edit could undo.
-            if worker.system_role not in PASSWORD_2FA_ROLES:
-                await bot.send_message(
-                    chat_id,
-                    "❌ Доступ заборонено!\n\nЦей бот призначений лише для керівництва та старших.",
-                )
-                user_states.pop(chat_id, None)
+            if not worker or worker.system_role not in PASSWORD_2FA_ROLES:
+                await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
                 return
 
             user_states[chat_id] = {"stage": "pin", "unique_code": unique_code, "attempts": 0}
@@ -457,6 +499,23 @@ async def process_id_step(message):
 
 async def _link_and_congratulate(db, worker, chat_id):
     """Bind this chat as the account's 2FA channel and confirm it to the user."""
+    # Moving the second factor to a different chat is exactly what an account
+    # takeover looks like, and it is silent: the old chat simply stops getting
+    # login requests. Whoever holds the account now hears about it. The PIN was
+    # already correct at this point, so this is a notification, not a gate.
+    previous_chat = worker.tg_chat_id
+    if previous_chat and previous_chat != str(chat_id):
+        try:
+            await bot.send_message(
+                previous_chat,
+                "⚠️ <b>УВАГА!</b>\n\nВаш акаунт щойно прив'язали до ІНШОГО Telegram-чату.\n"
+                "Тепер підтвердження входу приходитимуть туди.\n\n"
+                "Якщо це були не ви — негайно повідомте керівництво та змініть PIN-код.",
+                parse_mode="HTML",
+            )
+        except Exception as e:
+            logger.warning(f"[BOT] Не вдалося попередити попередній чат {previous_chat}: {e}")
+
     # One chat backs exactly one account: every handler that resolves the
     # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
     # same chat on a second row would crash them all. A re-link moves the
@@ -524,20 +583,43 @@ async def process_pin_step(message):
                     user_states.pop(chat_id, None)
                     return
 
+                # The lockout is the account's and lives in Redis, so pressing
+                # /start does not clear it — that was the whole hole.
+                if await _account_is_locked(worker.id):
+                    await bot.send_message(
+                        chat_id,
+                        "🔒 <b>Акаунт заблоковано на 15 хвилин</b> через підбір PIN-коду.",
+                        parse_mode="HTML",
+                    )
+                    user_states.pop(chat_id, None)
+                    return
+
                 # The check shared with the backend (core/passwords.py): bcrypt, and a
                 # legacy pin_code value exactly once, with an immediate
                 # rehash. This used to hold its own copy of the comparison
                 # against unsalted SHA-256 and plaintext.
                 if not await verify_and_upgrade_secret(db, worker, input_pin):
-                    await _register_failed_attempt(
-                        chat_id,
-                        state,
-                        "❌ <b>Невірний PIN-код!</b>\nСпробуйте ще раз (спроба {attempts}/3):",
-                        "❌ <b>Невірний PIN-код 3 рази!</b>\n\nПрив'язку скасовано. Натисніть /start.",
-                        parse_mode="HTML",
-                    )
+                    fails = await _register_pin_failure(worker)
+                    if fails >= _MAX_PIN_FAILS:
+                        await bot.send_message(
+                            chat_id,
+                            "❌ <b>Невірний PIN-код 3 рази!</b>\n\n"
+                            "Акаунт заблоковано на 15 хвилин.",
+                            parse_mode="HTML",
+                        )
+                        user_states.pop(chat_id, None)
+                    else:
+                        await bot.send_message(
+                            chat_id,
+                            f"❌ <b>Невірний PIN-код!</b>\nЗалишилось спроб: {_MAX_PIN_FAILS - fails}",
+                            parse_mode="HTML",
+                        )
                     return
 
+                # A clean login clears the shared counter, exactly as the web
+                # path does — otherwise two typos today plus one tomorrow
+                # would lock a manager out of their own account.
+                await redis_client.delete(f"fails:{worker.id}")
                 await _link_and_congratulate(db, worker, chat_id)
 
             except Exception as db_e:

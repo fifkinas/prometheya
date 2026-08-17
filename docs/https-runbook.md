@@ -34,17 +34,31 @@ from `FACTORY_LAN_CIDRS` — enforced by the backend per request
 ```bash
 # On the server, after pulling this version:
 docker compose up -d --build frontend backend
-# 443 is not served yet (no certificate) — that is expected. Issue it:
-docker compose run --rm certbot certonly --webroot -w /var/www/certbot \
+# 443 is not served yet (no certificate) — that is expected. Issue it.
+# --entrypoint certbot is REQUIRED: the compose service's own entrypoint is
+# the twice-a-day renewal loop, and without the override the arguments below
+# are swallowed by that shell script instead of issuing anything.
+docker compose run --rm --entrypoint certbot certbot certonly \
+    --webroot -w /var/www/certbot \
     -d svarog.net.ua --email <your-email> --agree-tos --no-eff-email
 # Enable the 443 server (start-nginx.sh finds the certificate on boot):
 docker compose restart frontend
 ```
 
+If you created the `www` CNAME in step 1, add `-d www.svarog.net.ua` to the
+same command. nginx answers for both names, so without it `www` shows a
+certificate warning. Adding a name that does not resolve fails the whole
+issuance, so only add it once the CNAME is live.
+
 Check: `https://svarog.net.ua` loads with a padlock; `http://svarog.net.ua`
 redirects to it; `http://192.168.0.109:3000` still works (LAN fallback).
 Renewal needs nothing further — the `certbot` sidecar renews twice a day and
 nginx reloads itself every 6 hours.
+
+If issuance fails, it is almost always one of: port 80 not forwarded yet, DNS
+not propagated (`nslookup svarog.net.ua` from outside the plant), or Let's
+Encrypt's five-failures-per-hour limit after repeated tries — add
+`--dry-run` while debugging, it does not count against the limit.
 
 ## 4. GitHub configuration (Variables tab), then redeploy
 
@@ -54,6 +68,14 @@ nginx reloads itself every 6 hours.
 | `CORS_ORIGINS` | `https://svarog.net.ua,http://192.168.0.109:3000` |
 | `FRONTEND_URL` (secret, already exists) | `https://svarog.net.ua` |
 | `FACTORY_LAN_CIDRS` | `127.0.0.0/8,::1/128,192.168.0.0/24` (adjust if the plant subnet differs) |
+
+`FRONTEND_URL` is the one people forget, because nothing visibly breaks: the
+site works, the login works (the Telegram 2FA buttons are callbacks and never
+touch a URL), but Telegram refuses a button pointing at a private address —
+and it refuses the whole message. The «Бригадир зберіг звіт» notification
+then arrives without its «Переглянути звіт» button and with a link that has
+to be copied by hand. The backend logs a CRITICAL line on startup while the
+value is wrong, and the deploy prints a warning.
 
 Redeploy through Actions (a rebuild, not a restart — the image bakes the code
 in). After this, cookies are `Secure`: **sessions work only over

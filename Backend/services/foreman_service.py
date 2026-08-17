@@ -115,16 +115,20 @@ async def process_auth_request(
     res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
     foreman = res.scalar_one_or_none()
 
-    if not foreman:
-        raise HTTPException(status_code=404, detail="Невірний номер")
+    # One answer for «no such number» and «not a management account», given
+    # before any credential is checked. Three distinguishable replies turned
+    # sequential payroll numbers (001, 002, 003…) into a directory of every
+    # management account — the reconnaissance half of a bot PIN attack.
+    # «Telegram не прив'язано» stays separate on purpose: the frontend keys
+    # its binding screen off that exact string, it only reaches someone who
+    # already knows a management number, and the repair is theirs to do.
+    #
     # Only sub_admin and super_admin used to be let in here, so the director, HR and
     # the shift supervisor could not sign in at all -- even though the system
     # describes permissions for them. Seniors joined later: same password +
     # Telegram flow, worker rights everywhere else.
-    if foreman.system_role not in PASSWORD_2FA_ROLES:
-        raise HTTPException(
-            status_code=403, detail="Доступ заборонено. Тільки для керівництва та старших."
-        )
+    if not foreman or foreman.system_role not in PASSWORD_2FA_ROLES:
+        raise HTTPException(status_code=404, detail="Невірний номер або пароль")
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.schemas import WorkerRegistration
+from core.security import PASSWORD_2FA_ROLES
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -65,6 +66,18 @@ async def get_today_prints(db: AsyncSession, worker_id: int) -> dict:
 
 
 async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Worker:
+    # The one writer that used to take `specialization` as free text, while
+    # every dashboard path goes through this check. specialization ==
+    # 'shift_supervisor' is treated as management elsewhere (director_service),
+    # so self-registering with "role": "shift_supervisor" planted exactly the
+    # privilege ladder MANAGEMENT_SPECIALIZATIONS exists to prevent.
+    #
+    # Imported here, not at module scope: admin_service imports this module for
+    # the code generator, so a top-level import would be a cycle.
+    from services.admin_service import _assert_assignable_specialization
+
+    await _assert_assignable_specialization(db, data.role)
+
     # 1. Check whether this phone or email already belongs to a DIFFERENT person
     stmt_conflict = select(Worker).where(
         or_(Worker.email == data.email, Worker.phone == data.phone)
@@ -85,6 +98,19 @@ async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Wo
 
     try:
         if existing_worker:
+            # The merge is for shop-floor workers a foreman typed into the
+            # dashboard, and ONLY for them. It used to key on the name alone,
+            # so registering under a manager's name took over their account:
+            # password_hash and tg_chat_id survive the merge, the router then
+            # minted a cookie for that row, and the rewritten unique_code
+            # broke the real person's session and changed their payroll
+            # number. Contacts are optional by design when a foreman creates
+            # a worker, so every promoted account was a standing target.
+            if existing_worker.system_role != "worker":
+                raise HTTPException(
+                    status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис."
+                )
+
             # If the person exists (added by a foreman) but has no contacts -> UPDATE (merge)
             if not existing_worker.phone and not existing_worker.email:
                 existing_worker.phone = data.phone
@@ -155,6 +181,21 @@ async def process_login(
 
     if not worker:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
+
+    # A QR scan plus a phone number is the WORKER credential, and the router
+    # mints the cookie with session_expire_minutes(worker.system_role) — so
+    # typing the director's phone number here handed out a full director
+    # session, for 30 days, with no password and no second factor. Management
+    # phone numbers are not secret (they are in the workers export, and the
+    # leaderboard is public), get_current_user exempts PASSWORD_2FA_ROLES from
+    # the LAN check, and token_version never changes — so nothing revoked it.
+    # Management has its own door and must use it.
+    if worker.system_role in PASSWORD_2FA_ROLES:
+        raise HTTPException(
+            status_code=403,
+            detail="Для цього облікового запису вхід через QR недоступний. "
+            "Скористайтеся кнопкою «Вхід для керівництва».",
+        )
 
     if session_id:
         today_prints = await get_today_prints(db, worker.id)

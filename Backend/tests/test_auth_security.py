@@ -145,16 +145,35 @@ async def test_a_senior_may_start_a_password_login(client, make_worker):
 
 
 async def test_a_plain_worker_may_not_start_a_password_login(client, make_worker):
-    """The QR scan stays the only path for workers — the 403 must name both
-    groups that ARE allowed, so the message stays truthful after the change."""
+    """The QR scan stays the only path for workers."""
     worker = await make_worker(role="worker", pin_code="1234")
 
     resp = await client.post(
         "/api/v1/foreman/request-auth",
         json={"foreman_code": worker.unique_code, "pin_code": "1234"},
     )
-    assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"] == "Доступ заборонено. Тільки для керівництва та старших."
+    assert resp.status_code == 404, resp.text
+
+
+async def test_an_unknown_number_and_a_worker_are_indistinguishable(client, make_worker):
+    """
+    Three different answers before any credential check turned the payroll
+    numbers — which are 001, 002, 003… — into a directory of every management
+    account: the reconnaissance half of a PIN-guessing attack.
+    """
+    worker = await make_worker(role="worker", pin_code="1234")
+
+    as_worker = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": worker.unique_code, "pin_code": "1234"},
+    )
+    as_nobody = await client.post(
+        "/api/v1/foreman/request-auth",
+        json={"foreman_code": "NO-SUCH-CODE", "pin_code": "1234"},
+    )
+
+    assert as_worker.status_code == as_nobody.status_code
+    assert as_worker.json()["detail"] == as_nobody.json()["detail"]
 
 
 async def test_check_session_accepts_a_senior_and_names_them(client, make_worker, auth_cookie):
