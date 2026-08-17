@@ -3,7 +3,7 @@ import { Info, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Button, Input, Modal, Select, Switch, Tabs } from '@/components/ui';
+import { Button, Input, Modal, Select, Switch, TabPanel, Tabs } from '@/components/ui';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
@@ -162,6 +162,12 @@ export default function AttendanceTab({
         setFiltersBatch(updates);
     };
 
+    // The presence strip is a real tab set — it swaps which roster you are
+    // looking at — so it needs its panel. Without one the tabs advertised
+    // `aria-controls="panel-present"` at nothing, and a screen reader
+    // following the reference landed nowhere.
+    const presenceFilter = showPresent ? 'present' : 'absent';
+
     return (
         <div className="w-full flex flex-col lg:flex-row gap-6 items-start animate-fade-in">
             <AdvancedFiltersModal
@@ -247,12 +253,10 @@ export default function AttendanceTab({
             <div className="w-full lg:w-[240px] shrink-0 flex flex-col gap-5 lg:sticky lg:top-6">
                 {/* Status */}
                 <div className="flex flex-col gap-2">
-                    <span className="overline pl-1">
-                        Статус
-                    </span>
+                    <span className="overline pl-1">Статус</span>
                     <Tabs
                         tabs={PRESENCE_TABS}
-                        active={showPresent ? 'present' : 'absent'}
+                        active={presenceFilter}
                         onChange={(id) => {
                             setShowPresent(id === 'present');
                             setShowAbsent(id === 'absent');
@@ -262,9 +266,7 @@ export default function AttendanceTab({
 
                 {/* Groups */}
                 <div className="flex flex-col gap-2">
-                    <span className="overline pl-1">
-                        Групи посад
-                    </span>
+                    <span className="overline pl-1">Групи посад</span>
                     <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto pb-1">
                         {MACRO_CATS.map((cat) => {
                             const isActive = isCategoryActive(cat.key);
@@ -309,157 +311,159 @@ export default function AttendanceTab({
                 </div>
 
                 {/* LIST */}
-                <div className="flex flex-col gap-2.5 pb-12">
-                    {filteredWorkers.length === 0 && (
-                        <div className="text-center py-10 text-ink-subtle font-semibold text-sm bg-surface rounded-md border border-dashed border-line">
-                            Співробітників не знайдено
-                        </div>
-                    )}
-
-                    {filteredWorkers.map((w: WorkerInfo) => {
-                        if (!w?.id) return null;
-                        // Management gets no auto-created attendance row: a
-                        // missing record means "nobody marked this person yet",
-                        // not "present 9h". The row must say so — the first
-                        // switch tap creates the record as present.
-                        const record = attendance[w.id];
-                        const isUnmarked = !record;
-                        const att = record || {
-                            isPresent: true,
-                            hours: 9,
-                            minutes: 0,
-                            absence_reason: null,
-                        };
-                        const specLabel = getWorkerSpec(w);
-                        const reason = ABSENCE_CHIPS.find(
-                            (f) => f.id === (att.absence_reason || 'truancy'),
-                        );
-
-                        return (
-                            <div
-                                key={w.id}
-                                // An unmarked row is highlighted so it cannot be
-                                // scrolled past: it is the one row still waiting
-                                // for a person's decision.
-                                className={`flex min-h-[56px] items-center gap-3 rounded-md border px-3 ${
-                                    isUnmarked
-                                        ? 'border-warning/50 bg-warning/5'
-                                        : 'border-line bg-surface'
-                                }`}
-                            >
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label={`Картка працівника: ${w.full_name}`}
-                                    onClick={() => setInfoModalWorker(w)}
-                                >
-                                    <Info size={16} aria-hidden="true" />
-                                </Button>
-
-                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
-                                    <span className="truncate text-base font-semibold text-ink">
-                                        {w.full_name}
-                                    </span>
-                                    <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs text-ink-muted">
-                                        {specLabel}
-                                    </span>
-                                </div>
-
-                                <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    aria-label={`Коментар: ${w.full_name}`}
-                                    // Accent when a note exists — the foreman's own or
-                                    // another foreman's — so it cannot be missed.
-                                    className={
-                                        record?.comment || othersByWorker[w.id]?.length
-                                            ? 'text-accent-text'
-                                            : 'text-ink-subtle'
-                                    }
-                                    onClick={() => openCommentModal(w)}
-                                >
-                                    <MessageSquare
-                                        size={16}
-                                        aria-hidden="true"
-                                        fill={
-                                            record?.comment || othersByWorker[w.id]?.length
-                                                ? 'currentColor'
-                                                : 'none'
-                                        }
-                                    />
-                                </Button>
-
-                                {isUnmarked ? (
-                                    <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold text-warning">
-                                        Не відмічено
-                                    </span>
-                                ) : att.isPresent ? (
-                                    <div className="flex shrink-0 items-center gap-1">
-                                        <div className="w-16">
-                                            <Input
-                                                inputSize="sm"
-                                                aria-label={`Годин: ${w.full_name}`}
-                                                type="text"
-                                                inputMode="numeric"
-                                                pattern="[0-9]*"
-                                                value={att.hours}
-                                                onChange={(e) =>
-                                                    handleHoursChange(w.id, e.target.value)
-                                                }
-                                                onBlur={() => handleHoursBlur(w.id)}
-                                                className="tnum px-2 text-center"
-                                            />
-                                        </div>
-                                        <span
-                                            aria-hidden="true"
-                                            className="text-sm font-semibold text-ink-muted"
-                                        >
-                                            :
-                                        </span>
-                                        <div className="w-[4.75rem]">
-                                            <Select
-                                                selectSize="sm"
-                                                aria-label={`Хвилин: ${w.full_name}`}
-                                                value={att.minutes}
-                                                onChange={(e) =>
-                                                    handleMinutesChange(
-                                                        w.id,
-                                                        parseInt(e.target.value),
-                                                    )
-                                                }
-                                                options={MINUTE_OPTIONS}
-                                                className="tnum pl-2 pr-7 text-center"
-                                            />
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <span
-                                        className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
-                                    >
-                                        {reason?.label ?? 'Відсутній'}
-                                    </span>
-                                )}
-
-                                <Switch
-                                    className="shrink-0"
-                                    label={
-                                        <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
-                                    }
-                                    checked={isUnmarked ? false : att.isPresent}
-                                    onChange={() => {
-                                        // Unmarked: first tap records presence — the
-                                        // fallback `att` above is only a display
-                                        // default, not a mark to flip into absence.
-                                        if (isUnmarked) toggleAttendance(w.id);
-                                        else if (att.isPresent && onRequireAbsenceReason)
-                                            onRequireAbsenceReason(w);
-                                        else toggleAttendance(w.id);
-                                    }}
-                                />
+                <TabPanel id={presenceFilter} active={presenceFilter}>
+                    <div className="flex flex-col gap-2.5 pb-12">
+                        {filteredWorkers.length === 0 && (
+                            <div className="text-center py-10 text-ink-subtle font-semibold text-sm bg-surface rounded-md border border-dashed border-line">
+                                Співробітників не знайдено
                             </div>
-                        );
-                    })}
-                </div>
+                        )}
+
+                        {filteredWorkers.map((w: WorkerInfo) => {
+                            if (!w?.id) return null;
+                            // Management gets no auto-created attendance row: a
+                            // missing record means "nobody marked this person yet",
+                            // not "present 9h". The row must say so — the first
+                            // switch tap creates the record as present.
+                            const record = attendance[w.id];
+                            const isUnmarked = !record;
+                            const att = record || {
+                                isPresent: true,
+                                hours: 9,
+                                minutes: 0,
+                                absence_reason: null,
+                            };
+                            const specLabel = getWorkerSpec(w);
+                            const reason = ABSENCE_CHIPS.find(
+                                (f) => f.id === (att.absence_reason || 'truancy'),
+                            );
+
+                            return (
+                                <div
+                                    key={w.id}
+                                    // An unmarked row is highlighted so it cannot be
+                                    // scrolled past: it is the one row still waiting
+                                    // for a person's decision.
+                                    className={`flex min-h-[56px] items-center gap-3 rounded-md border px-3 ${
+                                        isUnmarked
+                                            ? 'border-warning/50 bg-warning/5'
+                                            : 'border-line bg-surface'
+                                    }`}
+                                >
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Картка працівника: ${w.full_name}`}
+                                        onClick={() => setInfoModalWorker(w)}
+                                    >
+                                        <Info size={16} aria-hidden="true" />
+                                    </Button>
+
+                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
+                                        <span className="truncate text-base font-semibold text-ink">
+                                            {w.full_name}
+                                        </span>
+                                        <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs text-ink-muted">
+                                            {specLabel}
+                                        </span>
+                                    </div>
+
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Коментар: ${w.full_name}`}
+                                        // Accent when a note exists — the foreman's own or
+                                        // another foreman's — so it cannot be missed.
+                                        className={
+                                            record?.comment || othersByWorker[w.id]?.length
+                                                ? 'text-accent-text'
+                                                : 'text-ink-subtle'
+                                        }
+                                        onClick={() => openCommentModal(w)}
+                                    >
+                                        <MessageSquare
+                                            size={16}
+                                            aria-hidden="true"
+                                            fill={
+                                                record?.comment || othersByWorker[w.id]?.length
+                                                    ? 'currentColor'
+                                                    : 'none'
+                                            }
+                                        />
+                                    </Button>
+
+                                    {isUnmarked ? (
+                                        <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold text-warning">
+                                            Не відмічено
+                                        </span>
+                                    ) : att.isPresent ? (
+                                        <div className="flex shrink-0 items-center gap-1">
+                                            <div className="w-16">
+                                                <Input
+                                                    inputSize="sm"
+                                                    aria-label={`Годин: ${w.full_name}`}
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    pattern="[0-9]*"
+                                                    value={att.hours}
+                                                    onChange={(e) =>
+                                                        handleHoursChange(w.id, e.target.value)
+                                                    }
+                                                    onBlur={() => handleHoursBlur(w.id)}
+                                                    className="tnum px-2 text-center"
+                                                />
+                                            </div>
+                                            <span
+                                                aria-hidden="true"
+                                                className="text-sm font-semibold text-ink-muted"
+                                            >
+                                                :
+                                            </span>
+                                            <div className="w-[4.75rem]">
+                                                <Select
+                                                    selectSize="sm"
+                                                    aria-label={`Хвилин: ${w.full_name}`}
+                                                    value={att.minutes}
+                                                    onChange={(e) =>
+                                                        handleMinutesChange(
+                                                            w.id,
+                                                            parseInt(e.target.value),
+                                                        )
+                                                    }
+                                                    options={MINUTE_OPTIONS}
+                                                    className="tnum pl-2 pr-7 text-center"
+                                                />
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <span
+                                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
+                                        >
+                                            {reason?.label ?? 'Відсутній'}
+                                        </span>
+                                    )}
+
+                                    <Switch
+                                        className="shrink-0"
+                                        label={
+                                            <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
+                                        }
+                                        checked={isUnmarked ? false : att.isPresent}
+                                        onChange={() => {
+                                            // Unmarked: first tap records presence — the
+                                            // fallback `att` above is only a display
+                                            // default, not a mark to flip into absence.
+                                            if (isUnmarked) toggleAttendance(w.id);
+                                            else if (att.isPresent && onRequireAbsenceReason)
+                                                onRequireAbsenceReason(w);
+                                            else toggleAttendance(w.id);
+                                        }}
+                                    />
+                                </div>
+                            );
+                        })}
+                    </div>
+                </TabPanel>
             </div>
         </div>
     );

@@ -2,7 +2,6 @@ import { Printer, Wallet } from 'lucide-react';
 
 import { Button, Card, Input, Select } from '@/components/ui';
 import type { StaffMember } from '@/api/admin.api';
-import { ASSIGNABLE_SPECIALIZATIONS } from '@/lib/roles';
 
 /** Editable numeric pay rates, in the order they appear on the card. */
 const RATE_FIELDS = [
@@ -23,6 +22,15 @@ interface StaffCardProps {
     setDraft: (workerId: number, field: EditableField, value: string | number) => void;
     /** Whether this worker has an unsaved draft — rate blur only saves then. */
     hasDraft: boolean;
+    /** A save for THIS worker is in flight — blurring the next field must wait. */
+    isSaving: boolean;
+    /**
+     * The posts the server currently offers. Not the static list: the director
+     * adds and retires posts at runtime, and the static one also carried
+     * management roles the backend now refuses outright (owner decision D-5),
+     * so picking one produced an error instead of a change.
+     */
+    specOptions: { value: string; label: string }[];
     onSave: (worker: StaffMember) => void;
     onPrint: (code: string) => void;
 }
@@ -34,15 +42,15 @@ export default function StaffCard({
     valueOf,
     setDraft,
     hasDraft,
+    isSaving,
+    specOptions,
     onSave,
     onPrint,
 }: StaffCardProps) {
     return (
         <Card padding="md" className="flex w-full flex-col gap-5">
             <div className="flex flex-col gap-1.5">
-                <h2 className="text-ink font-semibold text-xl leading-tight">
-                    {w.full_name}
-                </h2>
+                <h2 className="text-ink font-semibold text-xl leading-tight">{w.full_name}</h2>
                 <div className="text-ink-muted text-sm font-semibold flex items-center gap-2">
                     <span>ID: {w.unique_code}</span>
                     <span className="text-ink-subtle">|</span>
@@ -56,11 +64,12 @@ export default function StaffCard({
                 <Select
                     aria-label={`Посада: ${w.full_name}`}
                     value={String(valueOf(w, 'specialization') || '')}
+                    disabled={isSaving}
                     onChange={(e) => {
                         setDraft(w.id, 'specialization', e.target.value);
                         onSave(w);
                     }}
-                    options={ASSIGNABLE_SPECIALIZATIONS}
+                    options={specOptions}
                     className={valueOf(w, 'specialization') ? 'text-success' : ''}
                 />
 
@@ -86,8 +95,13 @@ export default function StaffCard({
                                 type="number"
                                 value={valueOf(w, item.field)}
                                 onChange={(e) => setDraft(w.id, item.field, e.target.value)}
+                                // One PUT per blur, and four rate fields in a
+                                // row meant four overlapping requests whose
+                                // order decided what was stored. The next blur
+                                // waits for the one in flight; its draft is
+                                // still there, so nothing is lost.
                                 onBlur={() => {
-                                    if (hasDraft) onSave(w);
+                                    if (hasDraft && !isSaving) onSave(w);
                                 }}
                             />
                         ))}

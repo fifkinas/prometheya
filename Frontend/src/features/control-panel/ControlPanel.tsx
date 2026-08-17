@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+    AlertTriangle,
     Banknote,
     BatteryCharging,
     CalendarDays,
@@ -167,6 +168,30 @@ export default function ControlPanel() {
 
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
+    }
+
+    // Every panel below is gated on `dashboardData`, so a FAILED first fetch
+    // used to render the whole chrome around nothing at all: sidebar, title,
+    // blank page, no explanation and no way to try again. Later failures are
+    // different — the cached data stays on screen and ConnectionBadge in the
+    // header says the link is stale.
+    if (!dashboardData) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
+                <Card padding="md" className="w-full max-w-md">
+                    <EmptyState
+                        icon={<AlertTriangle size={20} aria-hidden="true" />}
+                        title="Не вдалося завантажити панель"
+                        description="Немає зв'язку із сервером. Перевірте мережу та спробуйте ще раз."
+                        action={
+                            <Button variant="primary" onClick={() => loadData()}>
+                                Спробувати ще раз
+                            </Button>
+                        }
+                    />
+                </Card>
+            </div>
+        );
     }
 
     return (

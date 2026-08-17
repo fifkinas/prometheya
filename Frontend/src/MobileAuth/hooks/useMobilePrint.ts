@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 
 import { staffApi, type PrintRole } from '@/api/staff.api';
 
@@ -13,7 +13,32 @@ export function useMobilePrint(onSuccess: () => void) {
     const [printResultMsg, setPrintResultMsg] = useState('');
     const [targetWorkerCode, setTargetWorkerCode] = useState<string | null>(null);
 
+    // The three-second countdown that closes the result screen. It used to be
+    // fire-and-forget, so a second print started inside those three seconds
+    // had its modal shut by the FIRST print's timer, and a worker who closed
+    // the page in between got a setState on an unmounted component.
+    const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    const scheduleDismiss = useCallback((run: () => void) => {
+        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = setTimeout(() => {
+            dismissTimerRef.current = null;
+            run();
+        }, 3000);
+    }, []);
+
+    useEffect(
+        () => () => {
+            if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+        },
+        [],
+    );
+
     const resetAndClose = useCallback(() => {
+        if (dismissTimerRef.current) {
+            clearTimeout(dismissTimerRef.current);
+            dismissTimerRef.current = null;
+        }
         setIsPrintModalOpen(false);
         setPrintStep('ROLE');
         setPrintAmount('1');
@@ -36,14 +61,14 @@ export function useMobilePrint(onSuccess: () => void) {
             setPrintResultMsg(data.message || 'Надруковано!');
             setPrintStep('RESULT');
             onSuccess();
-            setTimeout(resetAndClose, 3000);
+            scheduleDismiss(resetAndClose);
         } catch (err) {
             // ApiError already carries the backend's Ukrainian `detail`; a
             // network failure carries the connection message. Either way the
             // worker sees a sentence, not a status code.
             setPrintResultMsg(err instanceof Error ? err.message : 'Помилка друку');
             setPrintStep('RESULT');
-            setTimeout(() => setPrintStep('ROLE'), 3000);
+            scheduleDismiss(() => setPrintStep('ROLE'));
         }
     };
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Wallet } from 'lucide-react';
 
-import { Card, CardHeader } from '@/components/ui';
+import { Button, Card, CardHeader, Input } from '@/components/ui';
 
 interface SalaryRatesPanelProps {
     rateHigh: number;
@@ -21,6 +21,16 @@ export default function SalaryRatesPanel({
     const [tempRateHigh, setTempRateHigh] = useState(rateHigh);
     const [tempRateLow, setTempRateLow] = useState(rateLow);
 
+    // Seeded on ENTERING the editor, not once at mount. The drafts used to be
+    // initialised on the first render and only «Скасувати» reseeded them, so
+    // reopening the editor after the rates had changed elsewhere showed the
+    // stale pair — and saving wrote those old numbers straight back.
+    const startEditing = () => {
+        setTempRateHigh(rateHigh);
+        setTempRateLow(rateLow);
+        setEditRates(true);
+    };
+
     return (
         <Card padding="lg" className="min-w-0">
             <CardHeader
@@ -32,16 +42,14 @@ export default function SalaryRatesPanel({
                 }
                 action={
                     !editRates ? (
-                        <button
-                            className="bg-surface-raised hover:bg-line-strong text-ink text-sm font-semibold px-6 py-3 rounded-md transition-colors"
-                            onClick={() => setEditRates(true)}
-                        >
+                        <Button variant="secondary" size="sm" onClick={startEditing}>
                             Змінити
-                        </button>
+                        </Button>
                     ) : (
                         <div className="flex gap-3">
-                            <button
-                                className="bg-success hover:opacity-90 text-on-accent text-sm font-semibold px-6 py-3 rounded-md transition-colors"
+                            <Button
+                                variant="success"
+                                size="sm"
                                 onClick={() => {
                                     setRateHigh(tempRateHigh);
                                     setRateLow(tempRateLow);
@@ -49,9 +57,10 @@ export default function SalaryRatesPanel({
                                 }}
                             >
                                 Зберегти
-                            </button>
-                            <button
-                                className="bg-danger/15 hover:bg-danger/15 border border-danger/30 text-danger text-sm font-semibold px-6 py-3 rounded-md transition-colors"
+                            </Button>
+                            <Button
+                                variant="danger"
+                                size="sm"
                                 onClick={() => {
                                     setEditRates(false);
                                     setTempRateHigh(rateHigh);
@@ -59,7 +68,7 @@ export default function SalaryRatesPanel({
                                 }}
                             >
                                 Скасувати
-                            </button>
+                            </Button>
                         </div>
                     )
                 }
@@ -74,9 +83,10 @@ export default function SalaryRatesPanel({
                     </div>
                     <div className="flex items-end gap-2">
                         {editRates ? (
-                            <input
+                            <Input
                                 type="number"
-                                className="w-24 text-3xl bg-canvas text-ink border border-accent rounded-md text-center py-2 outline-none font-semibold shadow-inner"
+                                aria-label="Висока ставка, грн/год"
+                                className="w-24 border-accent bg-canvas py-2 text-center text-3xl font-semibold"
                                 value={tempRateHigh}
                                 onChange={(e) => setTempRateHigh(Number(e.target.value))}
                             />
@@ -95,9 +105,10 @@ export default function SalaryRatesPanel({
                     </div>
                     <div className="flex items-end gap-2">
                         {editRates ? (
-                            <input
+                            <Input
                                 type="number"
-                                className="w-24 text-3xl bg-canvas text-ink border border-info rounded-md text-center py-2 outline-none font-semibold shadow-inner"
+                                aria-label="Низька ставка, грн/год"
+                                className="w-24 border-info bg-canvas py-2 text-center text-3xl font-semibold"
                                 value={tempRateLow}
                                 onChange={(e) => setTempRateLow(Number(e.target.value))}
                             />

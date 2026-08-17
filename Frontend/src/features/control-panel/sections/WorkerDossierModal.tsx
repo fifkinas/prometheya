@@ -90,7 +90,6 @@ export default function WorkerDossierModal({
     });
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
-    const [isOverriding, setIsOverriding] = useState(false);
 
     // The assignable posts come from the server dictionary (owner decision
     // D-5), not the static list: the director adds and retires posts at
@@ -221,10 +220,14 @@ export default function WorkerDossierModal({
         roleMutation.mutate(newRole);
     };
 
-    const handleSaveWorker = async () => {
-        setModalError(null);
-        try {
-            await adminApi.updateWorkerProfile(editData.id, {
+    // Save, delete and override are mutations rather than hand-rolled async
+    // handlers for one reason: the buttons had no in-flight state, so a second
+    // tap on a slow network sent the request again — and the override's
+    // `finally { setIsOverriding(false) }` ran after `onClose()` had already
+    // unmounted the modal.
+    const saveMutation = useMutation({
+        mutationFn: () =>
+            adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
                 specialization: editData.specialization || '',
                 hourly_rate: editData.hourly_rate || 0,
@@ -245,12 +248,47 @@ export default function WorkerDossierModal({
                     Boolean(worker.show_in_status_when_hidden) && {
                     show_in_status_when_hidden: editData.show_in_status_when_hidden || false,
                 }),
-            });
+            }),
+        onSuccess: () => {
             onClose();
             loadData();
-        } catch (e) {
-            setModalError(e instanceof Error ? e.message : "Помилка з'єднання з сервером");
-        }
+        },
+        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
+    });
+
+    const deleteMutation = useMutation({
+        mutationFn: () => foremanApi.deleteWorker(worker.id),
+        onSuccess: () => {
+            onClose();
+            loadData();
+        },
+        onError: (e: Error) => setModalError(e.message || 'Помилка сервера'),
+    });
+
+    const overrideMutation = useMutation({
+        mutationFn: () => {
+            if (!overrideData) throw new Error('Немає даних для перезапису');
+            return directorApi.overrideDayAttendance(worker.id, attDate, {
+                is_present: overrideData.is_present,
+                hours: overrideData.is_present ? overrideData.hours || 0 : 0,
+                minutes: overrideData.is_present ? overrideData.minutes || 0 : 0,
+                absence_reason: overrideData.is_present
+                    ? null
+                    : overrideData.absence_reason || 'sick',
+            });
+        },
+        onSuccess: (res) => {
+            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            loadData();
+            onClose();
+        },
+        onError: (e: Error) => setModalError(e.message || 'Помилка перезапису'),
+    });
+
+    const handleSaveWorker = () => {
+        setModalError(null);
+        saveMutation.mutate();
     };
 
     const handleDeleteWorker = async () => {
@@ -266,39 +304,13 @@ export default function WorkerDossierModal({
             danger: true,
         });
         if (!ok) return;
-
-        try {
-            await foremanApi.deleteWorker(worker.id);
-            onClose();
-            loadData();
-        } catch (e) {
-            setModalError(e instanceof Error ? e.message : 'Помилка сервера');
-        }
+        deleteMutation.mutate();
     };
 
-    const handleOverrideSubmit = async () => {
+    const handleOverrideSubmit = () => {
         if (!overrideData) return;
-        setIsOverriding(true);
         setModalError(null);
-
-        try {
-            const res = await directorApi.overrideDayAttendance(worker.id, attDate, {
-                is_present: overrideData.is_present,
-                hours: overrideData.is_present ? overrideData.hours || 0 : 0,
-                minutes: overrideData.is_present ? overrideData.minutes || 0 : 0,
-                absence_reason: overrideData.is_present
-                    ? null
-                    : overrideData.absence_reason || 'sick',
-            });
-            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
-            loadData();
-            onClose();
-        } catch (e) {
-            setModalError(e instanceof Error ? e.message : 'Помилка перезапису');
-        } finally {
-            setIsOverriding(false);
-        }
+        overrideMutation.mutate();
     };
 
     // The durable change log: who reset or overrode this worker's days.
@@ -310,14 +322,21 @@ export default function WorkerDossierModal({
 
     const footer = (
         <div className="flex w-full gap-3">
-            <Button variant="primary" className="flex-[2]" onClick={handleSaveWorker}>
+            <Button
+                variant="primary"
+                className="flex-[2]"
+                onClick={handleSaveWorker}
+                isLoading={saveMutation.isPending}
+                disabled={deleteMutation.isPending}
+            >
                 <Save size={16} aria-hidden="true" />
                 Зберегти
             </Button>
             <Button
                 variant="danger"
                 className="flex-1"
-                disabled={worker.system_role === 'super_admin'}
+                disabled={worker.system_role === 'super_admin' || saveMutation.isPending}
+                isLoading={deleteMutation.isPending}
                 onClick={handleDeleteWorker}
             >
                 {worker.system_role === 'super_admin' ? (
@@ -559,7 +578,7 @@ export default function WorkerDossierModal({
                         variant="outline"
                         className="mt-5 w-full"
                         onClick={handleOverrideSubmit}
-                        isLoading={isOverriding}
+                        isLoading={overrideMutation.isPending}
                     >
                         Перезаписати явку в усіх бригадирів
                     </Button>

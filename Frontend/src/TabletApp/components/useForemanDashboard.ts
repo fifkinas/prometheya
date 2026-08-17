@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } from '@/types';
+import { foremanKeys } from '@/api/queryKeys';
 import { get, set as setIDB } from 'idb-keyval';
 import { todayLocalISO } from '@/lib/date';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
@@ -91,7 +92,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     // OPTIMISTIC UPDATE (the UI changes before the server answers)
     const updateCacheOptimistically = useCallback(
         (workerId: number, updater: (prev: AttendanceRecord) => AttendanceRecord) => {
-            queryClient.setQueryData<CurrentShift>(['foreman', 'shift', 'current'], (oldData) => {
+            queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) => {
                 if (!oldData) return oldData;
                 const attendances = oldData.attendances || [];
 
@@ -295,7 +296,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 queue.push(payload);
                 await setIDB('pending_shifts', queue);
-                queryClient.setQueryData<CurrentShift>(['foreman', 'shift', 'current'], (old) =>
+                queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (old) =>
                     old ? { ...old, shift_status: 'closed' as const } : old,
                 );
                 useForemanStore.getState().setSearchQuery('');

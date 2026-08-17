@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
 import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useAuthStore } from '@/store/useAuthStore';
 import { adminApi, type StaffMember } from '@/api/admin.api';
+import { staffApi } from '@/api/staff.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
@@ -85,6 +86,23 @@ export function AdminDashboard({
         scrollMargin: listOffset,
     });
 
+    // The assignable posts, from the server dictionary rather than the static
+    // list — same source the dossier uses (owner decision D-5). The static one
+    // offered management roles the backend refuses, so choosing one only ever
+    // produced an error.
+    const { data: dictionary = [] } = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        staleTime: 1000 * 60 * 60,
+    });
+    const specOptions = useMemo(
+        () => [
+            { value: '', label: 'Без посади' },
+            ...dictionary.map((s) => ({ value: s.value, label: s.label })),
+        ],
+        [dictionary],
+    );
+
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
     const valueOf = (worker: StaffMember, field: EditableField): string | number =>
         drafts[worker.id]?.[field] ?? worker[field];
@@ -123,6 +141,10 @@ export function AdminDashboard({
         },
     });
 
+    // Which card is mid-save. The mutation is shared by the whole roster, so
+    // its own isPending would freeze every card at once.
+    const savingWorkerId = saveMutation.isPending ? saveMutation.variables?.worker.id : undefined;
+
     const exportMutation = useMutation({
         mutationFn: () => adminApi.exportDailyShift(reportDate),
         onError: (error: Error) => toast.error(error.message, 6000),
@@ -152,12 +174,8 @@ export function AdminDashboard({
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">
             {/* Header */}
             <div className="text-center mb-10">
-                <p className="text-sm text-ink-muted font-semibold mb-3">
-                    Панель керування
-                </p>
-                <h1 className="text-4xl font-semibold text-ink mb-4 leading-tight">
-                    {workerName}
-                </h1>
+                <p className="text-sm text-ink-muted font-semibold mb-3">Панель керування</p>
+                <h1 className="text-4xl font-semibold text-ink mb-4 leading-tight">{workerName}</h1>
                 <Badge tone="accent">
                     {role === 'sub_admin' ? `Бригадир · ID ${workerNumber}` : 'Керівник'}
                 </Badge>
@@ -209,6 +227,8 @@ export function AdminDashboard({
                                         valueOf={valueOf}
                                         setDraft={setDraft}
                                         hasDraft={Boolean(drafts[w.id])}
+                                        isSaving={savingWorkerId === w.id}
+                                        specOptions={specOptions}
                                         onSave={(worker) => saveMutation.mutate({ worker })}
                                         onPrint={(code) => onPrintClick(code)}
                                     />

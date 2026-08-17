@@ -27,7 +27,22 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
 
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    // The countdown that hands the screen back to the QR after a print
+    // outcome. It was fire-and-forget: two prints inside five seconds and the
+    // FIRST timer yanked the screen away mid-flow, and on a tablet that runs
+    // for weeks it also fired after unmount. Held in a ref so the next outcome
+    // replaces it and the cleanup can cancel it.
+    const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
+
+    const scheduleReset = useCallback((run: () => void) => {
+        if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+        resetTimerRef.current = setTimeout(() => {
+            resetTimerRef.current = null;
+            if (isUnmounted.current) return;
+            run();
+        }, 5000);
+    }, []);
 
     // Latest-ref so the socket connects exactly once: the handlers object is
     // rebuilt every render, and putting it in the connection effect's
@@ -67,18 +82,18 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
                         break;
                     case 'print_success':
                         handlersRef.current.onPrintSuccess();
-                        setTimeout(() => {
+                        scheduleReset(() => {
                             // Closes over THIS socket: after a reconnect the old
                             // one is not OPEN, and the fresh QR request is skipped
                             // rather than sent into a session the server replaced.
                             if (ws.readyState === WebSocket.OPEN)
                                 ws.send(JSON.stringify({ action: 'get_qr' }));
                             handlersRef.current.resetToStart();
-                        }, 5000);
+                        });
                         break;
                     case 'print_error':
                         handlersRef.current.onPrintError(data.message);
-                        setTimeout(() => handlersRef.current.resetToStart(), 5000);
+                        scheduleReset(() => handlersRef.current.resetToStart());
                         break;
                 }
             };
@@ -99,9 +114,10 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
         return () => {
             isUnmounted.current = true;
             if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+            if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
             wsRef.current?.close();
         };
-    }, []);
+    }, [scheduleReset]);
 
     // Reissuing the QR code on a timer.
     // On the server the session is single-use and lives for QR_SESSION_TTL (120 s by
