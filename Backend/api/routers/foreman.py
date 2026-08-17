@@ -45,7 +45,11 @@ class ChangePinRequest(BaseModel):
 
 
 class ComplainRequest(BaseModel):
-    text: str
+    # Bounded like BroadcastRequest: the text is forwarded verbatim into a
+    # manager's private Telegram chat on the plant's live bot token, so an
+    # unbounded field is a free megaphone (and Telegram would refuse the
+    # message anyway — its own limit is 4096 characters).
+    text: str = Field(min_length=1, max_length=1000)
 
 
 class WorkerResponse(BaseModel):
@@ -101,7 +105,14 @@ async def check_auth_status(
     return {"status": status}
 
 
-@router.get("/check-session")
+@router.get(
+    "/check-session",
+    # The one auth route without a limiter. It reads the database on every
+    # call and answers name, role and permissions — generous enough that an
+    # unthrottled loop is both an oracle and a load generator. The ceiling is
+    # high because the panel polls it legitimately.
+    dependencies=[Depends(RateLimit("check_session", limit=240, window=600))],
+)
 async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession = Depends(get_db)):
     if not worker_code:
         return {"status": "error", "detail": "Немає токена (Cookie)"}
@@ -214,6 +225,7 @@ async def update_attendance(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
+    await foreman_service.assert_worker_on_roster(db, current_user, worker_id)
     await foreman_service.upsert_attendance(db, shift_id, worker_id, data)
     # Management panels already open learn about the edit immediately, instead of
     # re-fetching the whole dashboard on a 15-second loop.
@@ -229,6 +241,7 @@ async def add_work_log(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
+    await foreman_service.assert_worker_on_roster(db, current_user, data.worker_id)
     log_id = await foreman_service.create_work_log(db, shift_id, data)
     await manager.notify_dashboard("work_log")
     return {"status": "success", "log_id": log_id}
@@ -282,7 +295,13 @@ async def get_readonly_shift(
     return await foreman_service.get_readonly_shift_data(shift_id, db)
 
 
-@router.post("/shift/{shift_id}/complain")
+@router.post(
+    "/shift/{shift_id}/complain",
+    # Every complaint is a Telegram message into a manager's private chat, so
+    # the route is rate limited like the other senders. Disagreements about a
+    # day's marks arrive a handful at a time, not in a stream.
+    dependencies=[Depends(RateLimit("complain", limit=10, window=600))],
+)
 async def submit_complaint(
     shift_id: int,
     payload: ComplainRequest,

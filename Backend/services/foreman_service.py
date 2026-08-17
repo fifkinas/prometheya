@@ -2,7 +2,7 @@ import json
 import os
 import secrets
 import traceback
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -52,6 +52,11 @@ SHIFT_SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
 # in Telegram is far too wide a window for an unfinished authentication.
 AUTH_SESSION_TTL = int(os.getenv("AUTH_SESSION_TTL", 300))
 
+# How far back the tablet's offline queue may replay a shift. Wide enough for a
+# tablet that spent a long weekend without wifi, narrow enough that «any date in
+# history» is not an option -- see process_offline_sync.
+SYNC_BACKDATE_DAYS = int(os.getenv("SYNC_BACKDATE_DAYS", 14))
+
 
 async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -> Shift:
     """
@@ -98,6 +103,20 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
 
     result = await db.execute(stmt)
     return list(result.scalars().all())
+
+
+async def assert_worker_on_roster(db: AsyncSession, foreman: Worker, worker_id: int) -> None:
+    """Refuse a mark for someone this foreman's roster does not contain.
+
+    The roster is a filtered list — `is_hidden` is the director's stealth
+    switch, and a senior solderer only sees solderers — but the write routes
+    took `worker_id` straight from the URL and never checked it against the
+    list. So the visibility feature undid itself: anyone could mark a hidden
+    worker, or a person outside their own specialization, by editing the id.
+    """
+    allowed = await get_allowed_workers(db, foreman)
+    if worker_id not in {w.id for w in allowed}:
+        raise HTTPException(status_code=403, detail="Цього працівника немає у вашому списку")
 
 
 async def process_auth_request(
@@ -683,6 +702,23 @@ async def process_complaint(
     if not shift:
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
+    # A complaint is «our marks for this day disagree», so it only makes sense
+    # from someone who worked the same day. Any shift id is an ordinary integer
+    # and there was no check at all: the route was a channel for writing
+    # arbitrary text into a named manager's private chat, over the plant's live
+    # bot token, from any account holding SUBMIT_REPORTS.
+    if shift.foreman_id == complainer.id:
+        raise HTTPException(status_code=400, detail="Не можна поскаржитись на власний звіт")
+
+    same_day = await db.execute(
+        select(Shift.id).where(Shift.date == shift.date, Shift.foreman_id == complainer.id).limit(1)
+    )
+    if (
+        same_day.scalar_one_or_none() is None
+        and complainer.system_role not in SHIFT_SUPERVISOR_ROLES
+    ):
+        raise HTTPException(status_code=403, detail="У вас немає зміни за цю дату")
+
     res_a = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
     author = res_a.scalar_one_or_none()
     if not author or not author.tg_chat_id:
@@ -939,6 +975,18 @@ async def process_offline_sync(
     # payload.foreman_code stays in the schema for compatibility with old drafts
     # in IndexedDB on the tablets, but no longer affects anything.
     foreman = current_user
+
+    # The date came straight from the request body with no bound at all, so a
+    # foreman could write a shift for any day in history — including one whose
+    # report is already on Drive and whose numbers someone was paid from. The
+    # window is generous on purpose: this endpoint IS the offline queue, and a
+    # tablet that spent the weekend without wifi must still be able to replay.
+    today = today_kyiv()
+    if not (today - timedelta(days=SYNC_BACKDATE_DAYS) <= payload.shift_date <= today):
+        raise ShiftStateError(
+            f"Дата зміни поза допустимим періодом (не раніше {SYNC_BACKDATE_DAYS} днів тому "
+            "і не в майбутньому)"
+        )
 
     shift = await _get_or_insert_shift(db, foreman.id, payload.shift_date)
 

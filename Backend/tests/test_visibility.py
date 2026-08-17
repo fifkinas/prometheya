@@ -248,6 +248,98 @@ async def test_stealth_three_flags_persist_and_switching_back_clears(
     assert worker.show_in_status_when_hidden is False
 
 
+async def test_a_hidden_worker_cannot_be_marked_by_editing_the_url(
+    db, client, make_worker, auth_cookie
+):
+    """
+    The roster is filtered, the write routes were not: `worker_id` came
+    straight from the URL and was never checked against the list, so the
+    stealth switch undid itself for anyone willing to type an id.
+    """
+    foreman = await make_worker("sub_admin")
+    ghost = await make_worker("worker", is_hidden=True)
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+    shift_id = state.json()["shift_id"]
+
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{ghost.id}",
+        headers=auth_cookie(foreman),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+    assert marked.status_code == 403, marked.text
+    assert "немає у вашому списку" in marked.json()["detail"]
+
+    res = await db.execute(select(Attendance).where(Attendance.worker_id == ghost.id))
+    assert res.scalars().all() == [], "the refused mark still landed"
+
+
+async def test_output_cannot_be_logged_against_a_hidden_worker(client, make_worker, auth_cookie):
+    """Same hole on the output route — and this one reaches payroll."""
+    foreman = await make_worker("sub_admin")
+    ghost = await make_worker("worker", is_hidden=True)
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+    shift_id = state.json()["shift_id"]
+
+    logged = await client.post(
+        f"/api/v1/foreman/shift/{shift_id}/log",
+        headers=auth_cookie(foreman),
+        json={
+            "worker_id": ghost.id,
+            "battery_name": "6СТ-190",
+            "task_type": "Паяння",
+            "amount": 10,
+        },
+    )
+    assert logged.status_code == 403, logged.text
+
+
+async def test_a_senior_solderer_cannot_mark_a_welder(client, make_worker, auth_cookie):
+    """The roster narrowing keys off the `senior_solderer` SPECIALIZATION: that
+    foreman sees solderers only, so a welder is off his list either way."""
+    senior = await make_worker("sub_admin", specialization="senior_solderer")
+    welder = await make_worker("worker", specialization="welder")
+    solderer = await make_worker("worker", specialization="solderer")
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(senior))
+    shift_id = state.json()["shift_id"]
+
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{welder.id}",
+        headers=auth_cookie(senior),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+    assert marked.status_code == 403, marked.text
+
+    # His own trade is untouched.
+    allowed = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{solderer.id}",
+        headers=auth_cookie(senior),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+    assert allowed.status_code == 200, allowed.text
+
+
+async def test_a_visible_worker_is_still_markable(db, client, make_worker, auth_cookie):
+    """The guard must not cost the ordinary path anything."""
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker")
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+    shift_id = state.json()["shift_id"]
+
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{worker.id}",
+        headers=auth_cookie(foreman),
+        json={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "sick"},
+    )
+    assert marked.status_code == 200, marked.text
+
+    res = await db.execute(select(Attendance).where(Attendance.worker_id == worker.id))
+    assert res.scalars().first().is_present is False
+
+
 async def test_management_gets_no_default_attendance_row(db, client, make_worker, auth_cookie):
     """
     Opening a shift auto-fills 'present 9h' for the crew -- but not for

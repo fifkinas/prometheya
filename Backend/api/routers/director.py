@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.logger import logger
 from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
@@ -342,7 +343,10 @@ async def broadcast(
     try:
         await asyncio.to_thread(play_factory_announcement, payload.text)
     except Exception as e:
-        raise HTTPException(status_code=503, detail=f"Не вдалося озвучити: {e}")
+        # The exception text is logged, not returned: it carries file paths,
+        # binary names and PulseAudio socket details straight into a browser.
+        logger.error(f"[BROADCAST] Не вдалося озвучити оголошення: {e}")
+        raise HTTPException(status_code=503, detail="Не вдалося озвучити оголошення в цеху")
     return {"status": "success", "message": "Оголошення відтворено в цеху"}
 
 

@@ -28,8 +28,14 @@ class PrintRequest(BaseModel):
 
 
 class BatteryPrintRequest(BaseModel):
-    battery_type: str
-    date_str: str
+    # Both values are interpolated straight into the EZPL command stream sent
+    # to the Godex printer (services/printer_service.py). EZPL is a line
+    # protocol, so a newline in either field starts a new command — a free
+    # hand over printer configuration, up to and including a reset. The
+    # restriction is a pattern rather than an escape: battery names and dates
+    # have never needed anything outside it.
+    battery_type: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9 ._-]+$")
+    date_str: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9 ./-]+$")
     amount: int = Field(gt=0, le=1000)
 
 

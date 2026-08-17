@@ -362,11 +362,20 @@ jobs:
           # they are supposed to be.
           image=$(docker compose images -q backend | head -1)
           leaked=""
-          for f in /app/.env /app/token.json /app/credentials.json; do
+          # /app/secrets/ is where the Google keys actually live now — the
+          # loop below used to check only the legacy Backend-root copies, so
+          # it was blind to the one path that matters. The root paths stay:
+          # a stale token.json from an old deploy is still a leak.
+          for f in /app/.env /app/token.json /app/credentials.json \
+                   /app/secrets/token.json /app/secrets/credentials.json; do
             if docker run --rm --entrypoint sh "$image" -c "[ -e $f ]" 2>/dev/null; then
               leaked="$leaked $f"
             fi
           done
+          # Anything else that snuck into the secrets folder counts too.
+          if docker run --rm --entrypoint sh "$image" -c "[ -n \"\$(ls -A /app/secrets 2>/dev/null)\" ]" 2>/dev/null; then
+            leaked="$leaked /app/secrets/*"
+          fi
           if [ -n "$leaked" ]; then
             echo "❌ У образ потрапили секрети:$leaked"
             echo "Перевірте Backend/.dockerignore"

@@ -6,11 +6,16 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.netpolicy import WORKER_LOGIN_LAN_ONLY_DETAIL, connection_on_factory_lan
+from core.netpolicy import (
+    WORKER_LOGIN_LAN_ONLY_DETAIL,
+    WORKERS_LAN_ONLY_DETAIL,
+    connection_on_factory_lan,
+)
 from core.ratelimit import RateLimit
 from core.schemas import WorkerRegistration
 from core.security import (
     COOKIE_PARAMS,
+    PASSWORD_2FA_ROLES,
     create_session_token,
     permissions_for,
     session_expire_minutes,
@@ -117,6 +122,7 @@ async def login_worker(
 
 @router.get("/check", dependencies=[Depends(RateLimit("auth_check", limit=240, window=600))])
 async def check_session(
+    request: Request,
     response: Response,
     session_id: str | None = None,
     worker_code: str | None = Cookie(default=None),
@@ -149,6 +155,22 @@ async def check_session(
     # so the phone falls back to the login form instead of an error screen.
     if worker and not session_matches(worker, token_version):
         worker = None
+
+    # The fourth place the LAN policy has to hold, and the one it was missing:
+    # get_current_user, the QR login routes and /ws all check it, but this
+    # route answered a worker cookie from anywhere — confirming it valid and
+    # returning name, payroll number, role and the full permission list, and
+    # with a session_id it unlocked the tablet and issued a print token.
+    # A worker's whole credential is a QR scan, so it is honoured on the plant
+    # LAN only; management (password + Telegram 2FA) works from anywhere.
+    # The cookie is NOT cleared: the same worker walking back into the plant
+    # must find their session intact, exactly as get_current_user leaves it.
+    if (
+        worker
+        and worker.system_role not in PASSWORD_2FA_ROLES
+        and not connection_on_factory_lan(request)
+    ):
+        raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
     if worker:
         if session_id:

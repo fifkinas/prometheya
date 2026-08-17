@@ -118,6 +118,64 @@ async def test_login_from_the_lan_still_checks_the_qr(client):
 
 
 # ---------------------------------------------------------------------------
+# /auth/check — the fourth place the policy has to hold
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_auth_check_confirms_a_worker_on_the_lan(client, make_worker, auth_cookie):
+    worker = await make_worker("worker")
+    resp = await client.get("/api/v1/auth/check", headers=auth_cookie(worker))
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_auth_check_refuses_a_worker_cookie_from_outside(client, make_worker, auth_cookie):
+    """
+    The route used to answer any valid worker cookie from anywhere, handing an
+    off-site holder the name, payroll number, role and full permission list.
+    """
+    worker = await make_worker("worker")
+    resp = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(worker)))
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+
+
+@pytest.mark.asyncio
+async def test_auth_check_does_not_clear_the_cookie_when_it_refuses(
+    client, make_worker, auth_cookie
+):
+    """
+    Refused off-site is not "logged out": the same worker walking back into the
+    plant must find the session intact, exactly as get_current_user leaves it.
+    """
+    worker = await make_worker("worker")
+    refused = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(worker)))
+    assert refused.status_code == 403
+    assert "set-cookie" not in refused.headers
+
+    back_inside = await client.get("/api/v1/auth/check", headers=auth_cookie(worker))
+    assert back_inside.json()["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_auth_check_still_answers_management_from_outside(client, make_worker, auth_cookie):
+    director = await make_worker("director")
+    resp = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(director)))
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_auth_check_without_a_cookie_is_unaffected_off_site(client):
+    """No cookie means no session to protect — the phone still gets the form."""
+    resp = await client.get("/api/v1/auth/check", headers=_wan())
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "not_authorized"
+
+
+# ---------------------------------------------------------------------------
 # Address attribution (the spoofing surface)
 # ---------------------------------------------------------------------------
 

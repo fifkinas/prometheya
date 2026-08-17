@@ -38,11 +38,14 @@ class WorkerRole(str, Enum):
 
 
 class WorkerRegistration(BaseModel):
-    session_id: str
-    full_name: str
-    email: str  # 🔥 FIX: changed from EmailStr to str. Prevents a crash when email-validator is absent.
-    phone: str
-    role: str
+    # Bounded: these land in the database and in every Excel export, and the
+    # route is reachable by anyone who scanned the tablet QR.
+    session_id: str = Field(max_length=64)
+    full_name: str = Field(min_length=3, max_length=120)
+    # 🔥 FIX: changed from EmailStr to str. Prevents a crash when email-validator is absent.
+    email: str = Field(max_length=254)
+    phone: str = Field(max_length=32)
+    role: str = Field(max_length=64)
 
 
 class PrintRequest(BaseModel):
@@ -60,7 +63,7 @@ class AttendanceUpdate(BaseModel):
     is_present: bool
     hours: int = Field(default=0, ge=0, le=24)
     minutes: int = Field(default=0, ge=0, le=59)
-    absence_reason: str | None = None
+    absence_reason: str | None = Field(default=None, max_length=200)
     # None (field absent) = leave the stored note alone; "" = clear it.
     # A mark toggle therefore never eats a comment written earlier.
     comment: str | None = Field(default=None, max_length=500)
@@ -72,7 +75,7 @@ class AttendanceItem(AttendanceUpdate):
 
 class WorkLogCreate(BaseModel):
     worker_id: int
-    battery_name: str = "Невідомо"
+    battery_name: str = Field(default="Невідомо", max_length=100)
     order_id: int | None = None
     # Validated with an enum at the boundary: an unknown phase now yields 422 rather
     # than an unhandled ValueError -> 500 inside the router.
@@ -89,8 +92,12 @@ class WorkLogItem(WorkLogCreate):
 class SyncShiftRequest(BaseModel):
     shift_date: date
     foreman_code: str
-    attendances: list[AttendanceItem]
-    work_logs: list[WorkLogItem]
+    # Bounded for the same reason the roster is: a few hundred rows is the
+    # whole plant, and an unbounded list is a free memory-and-database bill on
+    # an endpoint every foreman can call. (The date window is enforced in
+    # process_offline_sync, where «today» is Kyiv's today.)
+    attendances: list[AttendanceItem] = Field(max_length=500)
+    work_logs: list[WorkLogItem] = Field(max_length=2000)
 
 
 # Warehouse quantities are Decimal all the way in, not float.
@@ -101,27 +108,34 @@ class SyncShiftRequest(BaseModel):
 # the frontend contract does not change. (A `response_model` carrying a Decimal
 # field would serialise it as a *string* -- none of the warehouse routes declare
 # one, and none should start.)
+#
+# allow_inf_nan=False on EVERY one of them. Decimal("NaN") passes `ge=0` and
+# `gt=0` silently -- every comparison against NaN is False, so the guard does
+# not fire -- and Postgres sorts NaN ABOVE every finite value, so the stock
+# balance check in the WHERE clause and ck_materials_stock_non_negative both
+# pass too. One such transaction leaves the material's stock permanently NaN,
+# and no later arithmetic can bring it back.
 class MaterialCreate(BaseModel):
-    name: str
-    unit: str
-    initial_stock: Decimal = Field(default=Decimal(0), ge=0)
+    name: str = Field(min_length=1, max_length=120)
+    unit: str = Field(min_length=1, max_length=20)
+    initial_stock: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
 
 
 class MaterialTxCreate(BaseModel):
     material_id: int
-    amount: Decimal
+    amount: Decimal = Field(allow_inf_nan=False)
     # Was a free string checked inside the service. As a Literal it is rejected
     # at the boundary with the field named, and the set cannot drift away from
     # the CHECK constraint on the column without this line changing too.
     tx_type: Literal["IN", "OUT", "AUTO_SPEND"]
-    comment: str | None = None
+    comment: str | None = Field(default=None, max_length=500)
     target_foreman_id: int | None = None
 
 
 class BatterySpecCreate(BaseModel):
-    battery_name: str
+    battery_name: str = Field(min_length=1, max_length=100)
     material_id: int
     # gt=0, not ge=0: a bill of materials line saying a battery consumes nothing
     # is a slip of the finger, and it silently stops that material being charged
     # against production at all.
-    quantity_per_unit: Decimal = Field(gt=0)
+    quantity_per_unit: Decimal = Field(gt=0, allow_inf_nan=False)

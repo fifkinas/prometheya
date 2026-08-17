@@ -1,0 +1,156 @@
+"""
+What the request schemas refuse at the door.
+
+Every case here is a value that reached a service layer that had no answer for
+it: a `NaN` that survives `ge=0` and then poisons a material's stock forever, a
+sync payload with an arbitrary date or an arbitrary number of rows, an EZPL
+field carrying a newline. A boundary rule belongs in the schema — the service
+gets to assume the value makes sense (invariant 9, one level up from the
+database).
+"""
+
+from datetime import timedelta
+
+import pytest
+from fastapi import BackgroundTasks
+from pydantic import ValidationError
+
+from core.errors import ShiftStateError
+from core.schemas import (
+    AttendanceItem,
+    MaterialCreate,
+    MaterialTxCreate,
+    SyncShiftRequest,
+)
+from core.timeutils import today_kyiv
+
+pytestmark = pytest.mark.asyncio
+
+
+# ---------------------------------------------------------------------------
+# M-1 — NaN / Infinity in a warehouse quantity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity"])
+def test_a_non_finite_stock_is_refused(bad):
+    """
+    Decimal('NaN') passes `ge=0` — every comparison against NaN is False, so
+    the guard never fires — and Postgres then sorts NaN ABOVE every finite
+    value, so the balance WHERE clause and the non-negative CHECK pass too.
+    One such transaction leaves the material NaN permanently.
+    """
+    with pytest.raises(ValidationError):
+        MaterialCreate(name="Свинець", unit="кг", initial_stock=bad)
+
+
+@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity"])
+def test_a_non_finite_transaction_amount_is_refused(bad):
+    with pytest.raises(ValidationError):
+        MaterialTxCreate(material_id=1, amount=bad, tx_type="IN")
+
+
+def test_ordinary_decimals_still_pass():
+    """The fix must not cost the normal path: 0.1 stays exact, not 0.1000...055."""
+    material = MaterialCreate(name="Свинець", unit="кг", initial_stock="0.1")
+    assert str(material.initial_stock) == "0.1"
+
+
+# ---------------------------------------------------------------------------
+# M-2 — sync-shift: unbounded lists and an arbitrary date
+# ---------------------------------------------------------------------------
+
+
+def test_an_oversized_roster_is_refused():
+    with pytest.raises(ValidationError):
+        SyncShiftRequest(
+            shift_date=today_kyiv(),
+            foreman_code="T1",
+            attendances=[AttendanceItem(worker_id=i, is_present=True, hours=9) for i in range(501)],
+            work_logs=[],
+        )
+
+
+async def test_a_stale_backdated_sync_is_refused(db, make_worker):
+    """
+    The offline queue replays yesterday's shift, not last month's. Without a
+    window a foreman could post `shift_date` anywhere in the past and rewrite
+    a day whose report was uploaded and paid weeks ago.
+    """
+    from services.foreman_service import process_offline_sync
+
+    foreman = await make_worker(role="sub_admin")
+    payload = SyncShiftRequest(
+        shift_date=today_kyiv() - timedelta(days=60),
+        foreman_code=foreman.unique_code,
+        attendances=[],
+        work_logs=[],
+    )
+
+    with pytest.raises(ShiftStateError):
+        await process_offline_sync(payload, db, BackgroundTasks(), foreman)
+
+
+async def test_a_far_future_sync_is_refused(db, make_worker):
+    """A tablet with a wrong clock used to open a shift months ahead, where it
+    sat invisible until the calendar caught up."""
+    from services.foreman_service import process_offline_sync
+
+    foreman = await make_worker(role="sub_admin")
+    payload = SyncShiftRequest(
+        shift_date=today_kyiv() + timedelta(days=30),
+        foreman_code=foreman.unique_code,
+        attendances=[],
+        work_logs=[],
+    )
+
+    with pytest.raises(ShiftStateError):
+        await process_offline_sync(payload, db, BackgroundTasks(), foreman)
+
+
+async def test_yesterdays_sync_still_works(db, make_worker):
+    """The window is generous by design — an offline tablet may be days behind."""
+    from services.foreman_service import process_offline_sync
+
+    foreman = await make_worker(role="sub_admin")
+    payload = SyncShiftRequest(
+        shift_date=today_kyiv() - timedelta(days=1),
+        foreman_code=foreman.unique_code,
+        attendances=[],
+        work_logs=[],
+    )
+
+    await process_offline_sync(payload, db, BackgroundTasks(), foreman)
+
+
+# ---------------------------------------------------------------------------
+# EZPL injection — the printer speaks a line protocol
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "battery_type",
+    ["6s3p\r\nZ", "6s3p\n^@", "6s3p;Q", "«6s3p»", "6s3p" * 20],
+)
+def test_an_ezpl_control_sequence_is_refused(battery_type):
+    """Both fields are interpolated straight into the command stream, so a
+    newline starts a new EZPL command — a free hand over printer settings."""
+    from api.routers.print import BatteryPrintRequest
+
+    with pytest.raises(ValidationError):
+        BatteryPrintRequest(battery_type=battery_type, date_str="08.2026", amount=1)
+
+
+def test_the_real_print_payload_still_validates():
+    """Exactly what PrintPanel.tsx sends: a battery type and MM.YYYY."""
+    from api.routers.print import BatteryPrintRequest
+
+    req = BatteryPrintRequest(battery_type="6s3p", date_str="08.2026", amount=1)
+    assert req.battery_type == "6s3p"
+
+
+def test_a_newline_in_the_date_is_refused():
+    from api.routers.print import BatteryPrintRequest
+
+    with pytest.raises(ValidationError):
+        BatteryPrintRequest(battery_type="6s3p", date_str="08.2026\nZ", amount=1)

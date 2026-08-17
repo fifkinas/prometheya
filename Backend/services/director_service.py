@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from core.errors import ShiftStateError
 from core.schemas import ROLE_TRANSLATIONS
 from core.security import MANAGEMENT_ROLES
 from core.timesheet import manual_records
@@ -40,6 +41,26 @@ _EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 # The hardcoded label-keyed ROLE_PRIORITY dict that lived here is retired:
 # roster/report order now comes from the dictionary the director drag-orders
 # («Довідник посад») via services/spec_order.spec_priority_map.
+
+
+async def _assert_day_not_exported(db: AsyncSession, work_date: date) -> None:
+    """Refuse a timesheet write against a day that has already been exported.
+
+    The 17:40 export uploads the merged report and marks its shifts
+    `exported`; from that moment the numbers are a document someone was paid
+    from. Every other writer honours this (assert_can_edit_shift, the offline
+    replay, close_shift_and_notify) — the three director attendance paths did
+    not look at Shift.status at all, and they are gated on VIEW_ALL_LOGS,
+    which every foreman holds. Correcting a `closed` day is still fine: that
+    is what the override is for, and the export has not run yet.
+    """
+    res = await db.execute(
+        select(Shift.id).where(Shift.date == work_date, Shift.status == "exported").limit(1)
+    )
+    if res.scalar_one_or_none() is not None:
+        raise ShiftStateError(
+            f"Табель за {work_date.strftime('%d.%m.%Y')} вже експортовано — зміни неможливі"
+        )
 
 
 def _to_kyiv_time(dt: datetime) -> datetime:
@@ -391,6 +412,8 @@ async def override_day_attendance(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
+    await _assert_day_not_exported(db, work_date)
+
     shifts_res = await db.execute(select(Shift.id).where(Shift.date == work_date))
     shift_ids = list(shifts_res.scalars().all())
     if not shift_ids:
@@ -498,6 +521,11 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     if not att:
         raise HTTPException(status_code=404, detail="Відмітку не знайдено")
 
+    shift_res = await db.execute(select(Shift).where(Shift.id == att.shift_id))
+    shift = shift_res.scalar_one_or_none()
+    if shift is not None:
+        await _assert_day_not_exported(db, shift.date)
+
     new_hours = data.hours if data.is_present else 0
     new_minutes = data.minutes if data.is_present else 0
     new_reason = None if data.is_present else (data.absence_reason or "truancy")
@@ -560,6 +588,8 @@ async def reset_worker_attendance(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
+    await _assert_day_not_exported(db, work_date)
+
     result = await db.execute(
         delete(Attendance)
         .where(
@@ -613,6 +643,8 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
     and the whole line-worker roster is tombstoned, so each foreman starts
     the day's marking again from a clean sheet.
     """
+    await _assert_day_not_exported(db, work_date)
+
     marked_res = await db.execute(
         select(Attendance.worker_id)
         .where(
