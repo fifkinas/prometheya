@@ -36,7 +36,7 @@ async def test_the_assignable_list_is_served_from_the_dictionary(client, make_wo
 
     assert res.status_code == 200, res.text
     by_value = {row["value"]: row["label"] for row in res.json()["data"]}
-    assert by_value.get("solderer") == "Паяльщик", "посіяні посади мають бути в списку з перекладом"
+    assert by_value.get("solderer") == "Паяльник", "посіяні посади мають бути в списку з перекладом"
     assert "shift_supervisor" not in by_value
 
 

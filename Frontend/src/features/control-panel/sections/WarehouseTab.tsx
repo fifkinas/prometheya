@@ -155,9 +155,9 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
             />
 
             <div className="bg-surface border border-surface-raised p-5 rounded-lg flex justify-between items-center flex-wrap gap-4 shadow-md">
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                     <h2 className="text-lg font-semibold text-ink m-0">Управління складом</h2>
-                    <span className="bg-surface-hover px-2 py-1 rounded-md text-xs text-ink-muted font-semibold">
+                    <span className="shrink-0 whitespace-nowrap bg-surface-hover px-2 py-1 rounded-md text-xs text-ink-muted font-semibold">
                         {materials.length} поз.
                     </span>
                 </div>
@@ -196,15 +196,22 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                 key={mat.id}
                                 className="bg-canvas border border-line rounded-lg p-5 flex flex-col gap-4 transition-colors"
                             >
-                                <div className="flex justify-between items-start">
-                                    <h3 className="m-0 text-base text-ink font-semibold">
+                                <div className="flex justify-between items-start gap-2">
+                                    {/* break-words, not truncate: a material
+                                        name is what the card is about, and
+                                        «Електроліт сірчанокислий» has to be
+                                        readable in full even in one column. */}
+                                    <h3 className="m-0 min-w-0 break-words text-base text-ink font-semibold">
                                         {mat.name}
                                     </h3>
                                     {canWrite && (
+                                        // -m-2 keeps the pencil where the eye
+                                        // expects it while the tap target it
+                                        // sits in is a full 44px.
                                         <button
                                             onClick={() => openEditModal(mat)}
                                             aria-label={`Редагувати матеріал ${mat.name}`}
-                                            className="bg-transparent border-none text-ink-subtle hover:text-ink cursor-pointer transition-colors"
+                                            className="-m-2 flex h-11 w-11 shrink-0 items-center justify-center bg-transparent border-none text-ink-subtle hover:text-ink cursor-pointer transition-colors"
                                         >
                                             <Pencil size={16} aria-hidden="true" />
                                         </button>
@@ -222,7 +229,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                     >
                                         {mat.current_stock.toFixed(1)}
                                     </span>
-                                    <span className="text-ink-subtle font-semibold">
+                                    <span className="shrink-0 text-ink-subtle font-semibold">
                                         {mat.unit}
                                     </span>
                                 </div>

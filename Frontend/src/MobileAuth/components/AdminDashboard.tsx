@@ -175,7 +175,12 @@ export function AdminDashboard({
             {/* Header */}
             <div className="text-center mb-10">
                 <p className="text-sm text-ink-muted font-semibold mb-3">Панель керування</p>
-                <h1 className="text-4xl font-semibold text-ink mb-4 leading-tight">{workerName}</h1>
+                {/* break-words at a smaller phone size: a full name with a
+                    patronymic at a flat text-4xl took three lines and still
+                    reached past the edge on a 360px screen. */}
+                <h1 className="text-3xl sm:text-4xl font-semibold text-ink mb-4 leading-tight break-words">
+                    {workerName}
+                </h1>
                 <Badge tone="accent">
                     {role === 'sub_admin' ? `Бригадир · ID ${workerNumber}` : 'Керівник'}
                 </Badge>

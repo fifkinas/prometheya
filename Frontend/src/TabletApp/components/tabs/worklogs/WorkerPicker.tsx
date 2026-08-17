@@ -35,7 +35,9 @@ export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPi
     return (
         <div className="flex flex-col gap-3">
             <span className="overline border-b border-surface-hover pb-2">1 · Працівник</span>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+            {/* Five columns straight from two put «Зварювання» in a ~130px box on
+                a 768 tablet; the intermediate step keeps every tag readable. */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
                 {WORKER_TAGS.map(({ label }) => (
                     <Button
                         key={label}

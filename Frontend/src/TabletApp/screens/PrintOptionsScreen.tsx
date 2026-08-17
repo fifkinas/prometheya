@@ -18,13 +18,20 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
                 actions.handlePrint();
             }}
         >
-            <h1 className="mb-12 text-center text-5xl font-semibold text-ink">Параметри друку</h1>
+            <h1 className="mb-8 sm:mb-12 text-center text-3xl sm:text-5xl font-semibold text-ink">
+                Параметри друку
+            </h1>
 
-            <div className="mb-10 flex flex-col items-center gap-5">
-                <label htmlFor="print-amount" className="text-2xl font-semibold text-ink-muted">
+            <div className="mb-10 flex w-full flex-col items-center gap-5">
+                <label
+                    htmlFor="print-amount"
+                    className="text-xl sm:text-2xl font-semibold text-ink-muted"
+                >
                     Кількість наліпок
                 </label>
-                <div className="flex items-center gap-5">
+                {/* Two 80px steppers plus a 180px field plus 40px of gaps needed
+                    380px — more than a phone has. */}
+                <div className="flex w-full items-center justify-center gap-3 sm:gap-5">
                     <button
                         type="button"
                         aria-label="Зменшити кількість"
@@ -63,8 +70,11 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
                 </div>
             </div>
 
-            <div className="mb-12 flex flex-col items-center gap-5">
-                <label htmlFor="print-start" className="text-2xl font-semibold text-ink-muted">
+            <div className="mb-12 flex w-full flex-col items-center gap-5">
+                <label
+                    htmlFor="print-start"
+                    className="text-xl sm:text-2xl font-semibold text-ink-muted"
+                >
                     Почати з номера
                 </label>
                 <input

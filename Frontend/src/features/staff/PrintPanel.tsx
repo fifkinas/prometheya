@@ -17,7 +17,7 @@ import type { WorkerInfo } from '@/types';
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
-    { value: 'solderer', label: 'Паяльщик' },
+    { value: 'solderer', label: 'Паяльник' },
     { value: 'welder', label: 'Зварник' },
 ];
 

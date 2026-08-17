@@ -59,7 +59,7 @@ export const ThemeToggleButton: React.FC<{ className?: string }> = ({ className 
             onClick={toggle}
             aria-label={`Перемкнути на ${goingTo} тему`}
             title={`Перемкнути на ${goingTo} тему`}
-            className={`flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-lg text-ink-muted transition-colors hover:border-line-strong hover:text-ink ${className}`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-lg text-ink-muted transition-colors hover:border-line-strong hover:text-ink ${className}`}
         >
             <span aria-hidden="true">{resolved === 'dark' ? '☀' : '☾'}</span>
         </button>

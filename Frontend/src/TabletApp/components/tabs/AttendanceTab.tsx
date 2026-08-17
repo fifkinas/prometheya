@@ -43,7 +43,7 @@ const MACRO_CATS = [
         label: 'Керівництво',
         specs: ['director', 'super_admin', 'shift_supervisor', 'sub_admin', 'group_leader', 'hr'],
     },
-    { key: 'SOLDERERS', label: 'Паяльщики', specs: ['senior_solderer', 'solderer'] },
+    { key: 'SOLDERERS', label: 'Паяльники', specs: ['senior_solderer', 'solderer'] },
     { key: 'WELDERS', label: 'Зварники', specs: ['senior_welder', 'welder'] },
     { key: 'WORKERS', label: 'Інші', specs: [] },
 ];
@@ -267,7 +267,10 @@ export default function AttendanceTab({
                 {/* Groups */}
                 <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Групи посад</span>
-                    <div className="flex flex-row lg:flex-col gap-2 overflow-x-auto pb-1">
+                    {/* Wrap, don't scroll: a horizontal scroller on a phone is
+                        invisible, so the last chip simply looked cut off mid-word
+                        and nobody knew there was more past the edge. */}
+                    <div className="flex flex-row flex-wrap lg:flex-col lg:flex-nowrap gap-2 pb-1">
                         {MACRO_CATS.map((cat) => {
                             const isActive = isCategoryActive(cat.key);
                             return (
@@ -344,121 +347,146 @@ export default function AttendanceTab({
                                     // An unmarked row is highlighted so it cannot be
                                     // scrolled past: it is the one row still waiting
                                     // for a person's decision.
-                                    className={`flex min-h-[56px] items-center gap-3 rounded-md border px-3 ${
+                                    //
+                                    // Two storeys below `sm`, one line from `sm` up.
+                                    // As a single line on a phone the five zones
+                                    // (info, name, comment, clock, switch) needed
+                                    // ~330px of the ~366px available, so the name —
+                                    // the only reason this screen exists — was left
+                                    // with 36px and rendered as «Кв…».
+                                    className={`flex flex-col gap-2 rounded-md border px-3 py-2 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
                                         isUnmarked
                                             ? 'border-warning/50 bg-warning/5'
                                             : 'border-line bg-surface'
                                     }`}
                                 >
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label={`Картка працівника: ${w.full_name}`}
-                                        onClick={() => setInfoModalWorker(w)}
-                                    >
-                                        <Info size={16} aria-hidden="true" />
-                                    </Button>
+                                    {/* Upper storey: who this row is about. */}
+                                    <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="shrink-0"
+                                            aria-label={`Картка працівника: ${w.full_name}`}
+                                            onClick={() => setInfoModalWorker(w)}
+                                        >
+                                            <Info size={16} aria-hidden="true" />
+                                        </Button>
 
-                                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 py-2">
-                                        <span className="truncate text-base font-semibold text-ink">
-                                            {w.full_name}
-                                        </span>
-                                        <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs text-ink-muted">
-                                            {specLabel}
-                                        </span>
+                                        <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+                                            <span className="min-w-0 break-words text-base font-semibold text-ink sm:truncate">
+                                                {w.full_name}
+                                            </span>
+                                            {/* shrink-0 + nowrap: without them the badge
+                                                wrapped inside a container narrower than
+                                                itself and painted over the button beside
+                                                it. */}
+                                            <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
+                                                {specLabel}
+                                            </span>
+                                        </div>
+
+                                        <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className={`shrink-0 ${
+                                                record?.comment || othersByWorker[w.id]?.length
+                                                    ? 'text-accent-text'
+                                                    : 'text-ink-subtle'
+                                            }`}
+                                            aria-label={`Коментар: ${w.full_name}`}
+                                            // Accent when a note exists — the foreman's own or
+                                            // another foreman's — so it cannot be missed.
+                                            onClick={() => openCommentModal(w)}
+                                        >
+                                            <MessageSquare
+                                                size={16}
+                                                aria-hidden="true"
+                                                fill={
+                                                    record?.comment || othersByWorker[w.id]?.length
+                                                        ? 'currentColor'
+                                                        : 'none'
+                                                }
+                                            />
+                                        </Button>
                                     </div>
 
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        aria-label={`Коментар: ${w.full_name}`}
-                                        // Accent when a note exists — the foreman's own or
-                                        // another foreman's — so it cannot be missed.
-                                        className={
-                                            record?.comment || othersByWorker[w.id]?.length
-                                                ? 'text-accent-text'
-                                                : 'text-ink-subtle'
-                                        }
-                                        onClick={() => openCommentModal(w)}
-                                    >
-                                        <MessageSquare
-                                            size={16}
-                                            aria-hidden="true"
-                                            fill={
-                                                record?.comment || othersByWorker[w.id]?.length
-                                                    ? 'currentColor'
-                                                    : 'none'
-                                            }
-                                        />
-                                    </Button>
-
-                                    {isUnmarked ? (
-                                        <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold text-warning">
-                                            Не відмічено
-                                        </span>
-                                    ) : att.isPresent ? (
-                                        <div className="flex shrink-0 items-center gap-1">
-                                            <div className="w-16">
-                                                <Input
-                                                    inputSize="sm"
-                                                    aria-label={`Годин: ${w.full_name}`}
-                                                    type="text"
-                                                    inputMode="numeric"
-                                                    pattern="[0-9]*"
-                                                    value={att.hours}
-                                                    onChange={(e) =>
-                                                        handleHoursChange(w.id, e.target.value)
-                                                    }
-                                                    onBlur={() => handleHoursBlur(w.id)}
-                                                    className="tnum px-2 text-center"
-                                                />
-                                            </div>
-                                            <span
-                                                aria-hidden="true"
-                                                className="text-sm font-semibold text-ink-muted"
-                                            >
-                                                :
+                                    {/* Lower storey on a phone, the tail of the line
+                                        from `sm` up: what was decided about them. */}
+                                    <div className="flex shrink-0 items-center justify-end gap-2 pl-11 sm:gap-3 sm:pl-0">
+                                        {isUnmarked ? (
+                                            <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning">
+                                                Не відмічено
                                             </span>
-                                            <div className="w-[4.75rem]">
-                                                <Select
-                                                    selectSize="sm"
-                                                    aria-label={`Хвилин: ${w.full_name}`}
-                                                    value={att.minutes}
-                                                    onChange={(e) =>
-                                                        handleMinutesChange(
-                                                            w.id,
-                                                            parseInt(e.target.value),
-                                                        )
-                                                    }
-                                                    options={MINUTE_OPTIONS}
-                                                    className="tnum pl-2 pr-7 text-center"
-                                                />
+                                        ) : att.isPresent ? (
+                                            <div className="flex shrink-0 items-center gap-1">
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="mr-1 text-xs font-semibold text-ink-subtle sm:hidden"
+                                                >
+                                                    Годин
+                                                </span>
+                                                <div className="w-16">
+                                                    <Input
+                                                        inputSize="sm"
+                                                        aria-label={`Годин: ${w.full_name}`}
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        pattern="[0-9]*"
+                                                        value={att.hours}
+                                                        onChange={(e) =>
+                                                            handleHoursChange(w.id, e.target.value)
+                                                        }
+                                                        onBlur={() => handleHoursBlur(w.id)}
+                                                        className="tnum px-2 text-center"
+                                                    />
+                                                </div>
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="text-sm font-semibold text-ink-muted"
+                                                >
+                                                    :
+                                                </span>
+                                                <div className="w-[4.75rem]">
+                                                    <Select
+                                                        selectSize="sm"
+                                                        aria-label={`Хвилин: ${w.full_name}`}
+                                                        value={att.minutes}
+                                                        onChange={(e) =>
+                                                            handleMinutesChange(
+                                                                w.id,
+                                                                parseInt(e.target.value),
+                                                            )
+                                                        }
+                                                        options={MINUTE_OPTIONS}
+                                                        className="tnum pl-2 pr-7 text-center"
+                                                    />
+                                                </div>
                                             </div>
-                                        </div>
-                                    ) : (
-                                        <span
-                                            className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
-                                        >
-                                            {reason?.label ?? 'Відсутній'}
-                                        </span>
-                                    )}
+                                        ) : (
+                                            <span
+                                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${reason?.chip ?? 'bg-danger/15 text-danger'}`}
+                                            >
+                                                {reason?.label ?? 'Відсутній'}
+                                            </span>
+                                        )}
 
-                                    <Switch
-                                        className="shrink-0"
-                                        label={
-                                            <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
-                                        }
-                                        checked={isUnmarked ? false : att.isPresent}
-                                        onChange={() => {
-                                            // Unmarked: first tap records presence — the
-                                            // fallback `att` above is only a display
-                                            // default, not a mark to flip into absence.
-                                            if (isUnmarked) toggleAttendance(w.id);
-                                            else if (att.isPresent && onRequireAbsenceReason)
-                                                onRequireAbsenceReason(w);
-                                            else toggleAttendance(w.id);
-                                        }}
-                                    />
+                                        <Switch
+                                            className="shrink-0"
+                                            label={
+                                                <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
+                                            }
+                                            checked={isUnmarked ? false : att.isPresent}
+                                            onChange={() => {
+                                                // Unmarked: first tap records presence — the
+                                                // fallback `att` above is only a display
+                                                // default, not a mark to flip into absence.
+                                                if (isUnmarked) toggleAttendance(w.id);
+                                                else if (att.isPresent && onRequireAbsenceReason)
+                                                    onRequireAbsenceReason(w);
+                                                else toggleAttendance(w.id);
+                                            }}
+                                        />
+                                    </div>
                                 </div>
                             );
                         })}

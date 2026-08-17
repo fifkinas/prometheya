@@ -67,8 +67,13 @@ describe('system role ladder', () => {
 describe('normalizeRoleKey', () => {
     it('accepts the key, the Ukrainian label, and mixed case', () => {
         expect(normalizeRoleKey('solderer')).toBe('solderer');
-        expect(normalizeRoleKey('Паяльщик')).toBe('solderer');
+        expect(normalizeRoleKey('Паяльник')).toBe('solderer');
         expect(normalizeRoleKey('  SOLDERER ')).toBe('solderer');
+    });
+
+    it('still resolves the spelling the post carried before it was corrected', () => {
+        expect(normalizeRoleKey('Паяльщик')).toBe('solderer');
+        expect(normalizeRoleKey('Старший паяльщик')).toBe('senior_solderer');
     });
 
     it('passes unknown input through instead of losing it', () => {
@@ -80,7 +85,9 @@ describe('normalizeRoleKey', () => {
 describe('getRoleLabel', () => {
     it('returns the full label for a key or a stored label', () => {
         expect(getRoleLabel('assembler')).toBe('Оператор позиції комплектування');
-        expect(getRoleLabel('Паяльщик')).toBe('Паяльщик');
+        expect(getRoleLabel('Паяльник')).toBe('Паяльник');
+        // A legacy row holding the old spelling renders under the new one.
+        expect(getRoleLabel('Паяльщик')).toBe('Паяльник');
     });
 
     it('shows raw input for unknown roles and a placeholder for none', () => {

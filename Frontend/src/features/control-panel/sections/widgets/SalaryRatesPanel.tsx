@@ -46,7 +46,9 @@ export default function SalaryRatesPanel({
                             Змінити
                         </Button>
                     ) : (
-                        <div className="flex gap-3">
+                        // CardHeader already lays the action out as a wrapping
+                        // flex row, so the pair needs no wrapper of its own.
+                        <>
                             <Button
                                 variant="success"
                                 size="sm"
@@ -69,19 +71,22 @@ export default function SalaryRatesPanel({
                             >
                                 Скасувати
                             </Button>
-                        </div>
+                        </>
                     )
                 }
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <div className="bg-surface-raised/40 p-6 rounded-lg border border-accent/50 flex justify-between items-center shadow-inner">
-                    <div className="text-accent-text font-semibold text-sm">
+                {/* min-w-0 on the label, shrink-0 on the figure: the rate is
+                    the number, and it must not be what gives way when the two
+                    share a phone's width. */}
+                <div className="bg-surface-raised/40 p-4 sm:p-6 rounded-lg border border-accent/50 flex justify-between items-center gap-3 shadow-inner">
+                    <div className="min-w-0 text-accent-text font-semibold text-sm">
                         Висока ставка{' '}
                         <span className="block text-ink-muted text-xs mt-1.5">
                             (Паяння/Зварювання)
                         </span>
                     </div>
-                    <div className="flex items-end gap-2">
+                    <div className="flex shrink-0 items-end gap-2">
                         {editRates ? (
                             <Input
                                 type="number"
@@ -95,15 +100,17 @@ export default function SalaryRatesPanel({
                                 {rateHigh}
                             </span>
                         )}
-                        <span className="text-ink-muted font-semibold text-sm pb-1">грн/год</span>
+                        <span className="whitespace-nowrap text-ink-muted font-semibold text-sm pb-1">
+                            грн/год
+                        </span>
                     </div>
                 </div>
-                <div className="bg-surface-raised/40 p-6 rounded-lg border border-info/50 flex justify-between items-center shadow-inner">
-                    <div className="text-info font-semibold text-sm">
+                <div className="bg-surface-raised/40 p-4 sm:p-6 rounded-lg border border-info/50 flex justify-between items-center gap-3 shadow-inner">
+                    <div className="min-w-0 text-info font-semibold text-sm">
                         Низька ставка{' '}
                         <span className="block text-ink-muted text-xs mt-1.5">(Інші)</span>
                     </div>
-                    <div className="flex items-end gap-2">
+                    <div className="flex shrink-0 items-end gap-2">
                         {editRates ? (
                             <Input
                                 type="number"
@@ -117,7 +124,9 @@ export default function SalaryRatesPanel({
                                 {rateLow}
                             </span>
                         )}
-                        <span className="text-ink-muted font-semibold text-sm pb-1">грн/год</span>
+                        <span className="whitespace-nowrap text-ink-muted font-semibold text-sm pb-1">
+                            грн/год
+                        </span>
                     </div>
                 </div>
             </div>

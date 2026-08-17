@@ -32,7 +32,10 @@ export function Input({
     };
 
     return (
-        <div className="flex w-full flex-col gap-2">
+        // min-w-0: the wrapper is often a flex item, and an <input>/<select>
+        // carries an intrinsic width — from the `size` attribute or the widest
+        // option — that would otherwise keep it from shrinking at all.
+        <div className="flex w-full min-w-0 flex-col gap-2">
             {label && (
                 <label htmlFor={inputId} className="pl-2 overline">
                     {label}

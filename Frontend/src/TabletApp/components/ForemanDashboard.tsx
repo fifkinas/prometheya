@@ -111,7 +111,10 @@ export default function ForemanDashboard({
 
     return (
         <div className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans">
-            <div className="box-border flex w-full max-w-[900px] flex-col gap-4 px-3 pt-4 sm:px-6 sm:pt-6 animate-rise pb-24">
+            {/* 900 was a tablet-shaped cap applied to every screen. The attendance
+                tab lays out a 240px filter rail beside the roster from `lg` up, and
+                the two of them were sharing a column narrower than a laptop. */}
+            <div className="box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 sm:px-6 sm:pt-6 animate-rise pb-24">
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -195,15 +198,22 @@ export default function ForemanDashboard({
 
             {/* Sticky action bar — state + action as one unit, in thumb reach. */}
             <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur pb-[env(safe-area-inset-bottom)]">
-                <div className="mx-auto flex h-16 w-full max-w-[900px] items-center justify-between gap-3 px-3 sm:px-6">
-                    <span className="flex items-center gap-1.5 text-sm font-semibold text-ink-muted">
+                {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
+                    items in this bar, and on a 360px phone they used to overflow it
+                    sideways with no way to reach the last one. */}
+                <div className="mx-auto flex min-h-16 w-full max-w-[900px] lg:max-w-[1200px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6">
+                    {/* The label only restates what the button already says, so on a
+                        phone the button wins the room. */}
+                    <span className="hidden items-center gap-1.5 text-sm font-semibold text-ink-muted sm:flex">
                         <span
                             aria-hidden="true"
                             className={`h-1.5 w-1.5 rounded-full ${state.shiftStatus === 'closed' ? 'bg-success' : 'bg-accent'}`}
                         />
                         {state.shiftStatus === 'closed' ? 'Зміна: закрита' : 'Зміна: чернетка'}
                     </span>
-                    <span className="flex items-center gap-2">
+                    {/* ml-auto keeps the actions on the right once the label above
+                        is gone — justify-between alone would slide them left. */}
+                    <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         {state.shiftStatus === 'closed' && (
                             <Button
                                 variant="ghost"

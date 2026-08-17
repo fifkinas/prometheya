@@ -147,7 +147,7 @@ export default function LiveShiftsPanel({
                             <span className="truncate text-sm font-semibold text-ink">
                                 {shortenName(shift.foreman_name)}
                             </span>
-                            <span className="text-xs text-ink-subtle">
+                            <span className="truncate text-xs text-ink-subtle">
                                 {isInProgress(shift)
                                     ? `Остання дія: ${shift.last_activity}`
                                     : shift.submitted_at !== '-'

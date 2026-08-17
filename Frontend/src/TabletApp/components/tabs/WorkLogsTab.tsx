@@ -223,7 +223,9 @@ export default function WorkLogsTab() {
                     <span className="overline border-b border-surface-hover pb-2">
                         3 · Процес та кількість
                     </span>
-                    <div className="grid grid-cols-3 gap-2">
+                    {/* One column on a phone: «Зварювання» is eleven characters and
+                        a third of 360px is not enough for it at `lg` sizing. */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {TASK_TYPES.map((t) => (
                             <Button
                                 key={t}

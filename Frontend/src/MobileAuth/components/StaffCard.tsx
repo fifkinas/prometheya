@@ -51,7 +51,7 @@ export default function StaffCard({
         <Card padding="md" className="flex w-full flex-col gap-5">
             <div className="flex flex-col gap-1.5">
                 <h2 className="text-ink font-semibold text-xl leading-tight">{w.full_name}</h2>
-                <div className="text-ink-muted text-sm font-semibold flex items-center gap-2">
+                <div className="text-ink-muted text-sm font-semibold flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span>ID: {w.unique_code}</span>
                     <span className="text-ink-subtle">|</span>
                     <span>
@@ -61,17 +61,22 @@ export default function StaffCard({
             </div>
 
             <div className="flex gap-3 items-end w-full">
-                <Select
-                    aria-label={`Посада: ${w.full_name}`}
-                    value={String(valueOf(w, 'specialization') || '')}
-                    disabled={isSaving}
-                    onChange={(e) => {
-                        setDraft(w.id, 'specialization', e.target.value);
-                        onSave(w);
-                    }}
-                    options={specOptions}
-                    className={valueOf(w, 'specialization') ? 'text-success' : ''}
-                />
+                {/* A <select> takes its intrinsic width from its widest option —
+                    «Старший зварювальник» — so beside the print button it ran
+                    past the card. The wrapper is what lets it shrink. */}
+                <div className="min-w-0 flex-1">
+                    <Select
+                        aria-label={`Посада: ${w.full_name}`}
+                        value={String(valueOf(w, 'specialization') || '')}
+                        disabled={isSaving}
+                        onChange={(e) => {
+                            setDraft(w.id, 'specialization', e.target.value);
+                            onSave(w);
+                        }}
+                        options={specOptions}
+                        className={valueOf(w, 'specialization') ? 'text-success' : ''}
+                    />
+                </div>
 
                 <Button size="md" className="shrink-0" onClick={() => onPrint(w.unique_code)}>
                     <Printer size={16} aria-hidden="true" />

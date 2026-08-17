@@ -24,9 +24,9 @@ export const SPECIALIZATIONS = [
     { value: 'hr', label: 'HR-Менеджер' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
-    { value: 'senior_solderer', label: 'Старший паяльщик' },
+    { value: 'senior_solderer', label: 'Старший паяльник' },
     { value: 'senior_welder', label: 'Старший зварник' },
-    { value: 'solderer', label: 'Паяльщик' },
+    { value: 'solderer', label: 'Паяльник' },
     { value: 'welder', label: 'Зварник' },
     { value: 'assembler', label: 'Оператор позиції комплектування' },
     { value: 'preparator', label: 'Препаратор' },
@@ -48,7 +48,7 @@ export const SPECIALIZATIONS = [
  * product decision; until it is made, both dictionaries stay.
  */
 export const ROLE_TRANSLATIONS: Record<string, string> = {
-    solderer: 'Паяльщик',
+    solderer: 'Паяльник',
     welder: 'Зварник',
     handyman: 'Різноробочий',
     packer: 'Пакувальник',
@@ -61,11 +61,23 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     'Стажер паяльщик': 'Стажер паяльщик',
     'Стажер зварник': 'Стажер зварник',
     student: 'Студент',
-    senior_solderer: 'Ст. паяльщик',
+    senior_solderer: 'Ст. паяльник',
     senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',
+};
+
+/**
+ * Spellings that were the label before the posts were corrected to Ukrainian
+ * («Паяльщик» → «Паяльник»). Nothing renders them any more, but the label
+ * fallback below is exactly what a legacy free-text `specialization` relies
+ * on — drop these and such a worker's post silently becomes unknown.
+ */
+const RETIRED_LABELS: Record<string, string> = {
+    паяльщик: 'solderer',
+    'старший паяльщик': 'senior_solderer',
+    'ст. паяльщик': 'senior_solderer',
 };
 
 /**
@@ -79,7 +91,8 @@ export const normalizeRoleKey = (dbVal: string | null | undefined) => {
     const foundByValue = SPECIALIZATIONS.find((s) => s.value.toLowerCase() === safeVal);
     if (foundByValue) return foundByValue.value;
     const foundByLabel = SPECIALIZATIONS.find((s) => s.label.toLowerCase() === safeVal);
-    return foundByLabel ? foundByLabel.value : dbVal;
+    if (foundByLabel) return foundByLabel.value;
+    return RETIRED_LABELS[safeVal] ?? dbVal;
 };
 
 /** Full Ukrainian label for a role key (or label) as stored in the DB. */

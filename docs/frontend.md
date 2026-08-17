@@ -22,6 +22,22 @@ Two traps specific to Tailwind v4 here: `tailwind.config.js` is **not read** (no
 
 Hardcoded hex is gone from components: the only literals left in `src/` are the token definitions in `index.css` itself. `src/test/theme.test.ts` asserts the two themes declare an identical set of tokens — a token present in one theme and missing in the other leaves text with no colour, which breaks nothing at build time and everything on screen.
 
+## Responsive contract
+
+One codebase serves five very different pieces of glass, so "responsive" here is a fixed contract rather than a judgement call per screen. The breakpoints are Tailwind's defaults, read as devices: below `sm` (640) is a phone in a hand — the foreman's and the worker's (`/`); `md` (768) is the wall-mounted tablet, where `AppShell` drops the sidebar to an icon rail; `lg` (1024) is a desktop with the full sidebar; 1920 and up is the shop-floor display (`/tv`).
+
+**Text outranks controls.** A row of "some text plus some controls" splits into two storeys below `sm` — text on top, controls underneath — instead of letting the controls squeeze the text. This is not a stylistic preference: the foreman's attendance row packed five zones (info button, name, comment button, hours, switch) onto one line, which needed about 330px of a 390px phone, and the surnames the screen exists to show rendered as «Кв…», «Па…», «Ш…». `AttendanceTab`, `SpecializationsPanel` and `CardHeader` are the worked examples.
+
+**`min-w-0` on the text block, `shrink-0 whitespace-nowrap` on every badge and chip.** A flex item defaults to `min-width: auto`, so without `min-w-0` it refuses to shrink below its content and pushes its neighbours out; without `shrink-0` a badge is squeezed to a box narrower than itself, wraps inside it, and paints over whatever sits next to it — which is precisely how the post badge ended up on top of the comment button. The same applies to `<input>` and `<select>`: an input carries an intrinsic width from its `size` attribute and a select from its widest option, so both need a `min-w-0 flex-1` wrapper to shrink at all. `Input` and `Select` carry `min-w-0` on their own wrappers for this reason.
+
+**Fixed width only as `max-w-*`, or behind a breakpoint.** `w-[180px]` breaks a 360px screen; `w-full max-w-[180px]` does not, and `w-full sm:w-[200px]` is fine because the fixed value only applies where there is room. `src/test/responsive.test.ts` fails the build on an unprefixed `w-[…px]`.
+
+**A row of chips wraps, it does not scroll sideways.** The one exception is `Tabs`, where a horizontal scroller is an understood pattern. Everywhere else a horizontal scrollbar is invisible on a phone, so the last chip merely looks cut in half and nobody learns there is more past the edge.
+
+**Tap targets are at least 44px** on the kiosk and on a phone. Where the icon is smaller, give it a 44px box and pull the box back with a negative margin so nothing moves visually.
+
+Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified by hand in the device toolbar at 360 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken.
+
 ## State and API layer
 
 - Server state: TanStack Query, 30 s `staleTime`, `refetchOnWindowFocus`.

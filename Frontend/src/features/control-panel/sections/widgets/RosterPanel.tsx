@@ -328,18 +328,22 @@ export default function RosterPanel({
                     {/* All three filters were unlabelled: a date, a dropdown
                         and a text box with no name between them, and the
                         placeholder disappears the moment anything is typed. */}
+                    {/* min-w-0 on both: a date input and a select carry an
+                        intrinsic width — the select's comes from its widest
+                        option, «Старший зварювальник» — so on a phone they
+                        refused to shrink and ran past the card's edge. */}
                     <input
                         type="date"
                         aria-label="Дата явки"
                         value={attDate}
                         onChange={(e) => setAttDate(e.target.value)}
-                        className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
+                        className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
                     />
                     <select
                         aria-label="Посада"
                         value={selectedSpec}
                         onChange={(e) => setSelectedSpec(e.target.value)}
-                        className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
+                        className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
                     >
                         <option value="">Всі посади</option>
                         {uniqueSpecsRaw.map((s) => (
@@ -440,13 +444,21 @@ export default function RosterPanel({
                                                 className={`${entrance ? 'stagger-item ' : ''}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
                                             >
                                                 <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                                    <span className="truncate text-sm font-semibold leading-tight text-ink">
-                                                        {w.full_name}
+                                                    {/* The two markers below used to live INSIDE the
+                                                        truncating span, which carries white-space:nowrap
+                                                        and overflow:hidden — so «Конфлікт даних» was
+                                                        clipped by the very rule meant for the name.
+                                                        Truncation now applies to the name alone. */}
+                                                    <span className="flex min-w-0 flex-col gap-2">
+                                                        <span className="truncate text-sm font-semibold leading-tight text-ink">
+                                                            {w.full_name}
+                                                        </span>
                                                         {hasConflict && (
-                                                            <span className="mt-2 flex items-center gap-1 text-xs text-danger">
+                                                            <span className="flex items-center gap-1 text-xs text-danger">
                                                                 <AlertTriangle
                                                                     size={14}
                                                                     aria-hidden="true"
+                                                                    className="shrink-0"
                                                                 />
                                                                 Конфлікт даних
                                                             </span>
@@ -455,10 +467,11 @@ export default function RosterPanel({
                                             hides the person from «Статуси бригадирів» —
                                             without a cue the director can't tell why. */}
                                                         {w.is_hidden_from_status && (
-                                                            <span className="mt-2 flex items-center gap-1 text-xs text-accent-text">
+                                                            <span className="flex items-center gap-1 text-xs text-accent-text">
                                                                 <EyeOff
                                                                     size={14}
                                                                     aria-hidden="true"
+                                                                    className="shrink-0"
                                                                 />
                                                                 Стелс 1
                                                             </span>

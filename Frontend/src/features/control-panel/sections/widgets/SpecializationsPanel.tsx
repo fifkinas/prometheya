@@ -67,56 +67,67 @@ function SortableSpecRow({
         <div
             ref={setNodeRef}
             style={{ transform: CSS.Transform.toString(transform), transition }}
-            className={`flex items-center justify-between gap-3 rounded-md border border-line bg-canvas px-2 py-2.5 ${
+            // Two storeys below `sm`, one line from `sm` up. Six zones on one
+            // line — handle, name, info, switch, badge, button — needed over
+            // 400px of fixed width, so on a phone the post name was the one
+            // thing squeezed to nothing.
+            className={`flex flex-col gap-2 rounded-md border border-line bg-canvas px-2 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
                 isDragging ? 'z-10 opacity-80 shadow-2' : ''
             }`}
         >
-            {/* The handle takes the listeners, not the row: the row still
-                holds buttons and a switch that must stay clickable. */}
-            <button
-                type="button"
-                aria-label={`Перетягнути: ${spec.label}`}
-                className="shrink-0 cursor-grab touch-none rounded p-1.5 text-ink-subtle hover:text-ink active:cursor-grabbing"
-                {...attributes}
-                {...listeners}
-            >
-                <GripVertical size={16} aria-hidden="true" />
-            </button>
-            <span
-                className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
-            >
-                {spec.label}
-            </span>
-            <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={`Про посаду: ${spec.label}`}
-                onClick={() => onInfo(spec)}
-            >
-                <Info size={16} aria-hidden="true" />
-            </Button>
-            {/* The pay tier the salary report uses — a dictionary flag, not a
-                name match, so «Стажер паяльщик» can stay on the low rate. */}
-            <Switch
-                label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
-                checked={spec.is_high_rate}
-                disabled={ratePending}
-                onChange={(next) => onRate(spec, next)}
-                className="shrink-0"
-            />
-            <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
-                {spec.is_retired ? 'Виведена' : 'В ужитку'}
-            </Badge>
-            <Button
-                type="button"
-                variant={spec.is_retired ? 'secondary' : 'outline'}
-                size="sm"
-                disabled={retirePending}
-                onClick={() => onRetire(spec)}
-            >
-                {spec.is_retired ? 'Повернути' : 'Вивести'}
-            </Button>
+            <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
+                {/* The handle takes the listeners, not the row: the row still
+                    holds buttons and a switch that must stay clickable. */}
+                <button
+                    type="button"
+                    aria-label={`Перетягнути: ${spec.label}`}
+                    className="shrink-0 cursor-grab touch-none rounded p-1.5 text-ink-subtle hover:text-ink active:cursor-grabbing"
+                    {...attributes}
+                    {...listeners}
+                >
+                    <GripVertical size={16} aria-hidden="true" />
+                </button>
+                <span
+                    className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+                >
+                    {spec.label}
+                </span>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label={`Про посаду: ${spec.label}`}
+                    onClick={() => onInfo(spec)}
+                >
+                    <Info size={16} aria-hidden="true" />
+                </Button>
+            </div>
+            {/* Lower storey on a phone, the tail of the line from `sm` up. */}
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-9 sm:gap-3 sm:pl-0">
+                {/* The pay tier the salary report uses — a dictionary flag, not
+                    a name match, so «Стажер паяльщик» can stay on the low rate. */}
+                <Switch
+                    label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
+                    checked={spec.is_high_rate}
+                    disabled={ratePending}
+                    onChange={(next) => onRate(spec, next)}
+                    className="shrink-0"
+                />
+                <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
+                    {spec.is_retired ? 'Виведена' : 'В ужитку'}
+                </Badge>
+                <Button
+                    type="button"
+                    variant={spec.is_retired ? 'secondary' : 'outline'}
+                    size="sm"
+                    className="shrink-0 whitespace-nowrap"
+                    disabled={retirePending}
+                    onClick={() => onRetire(spec)}
+                >
+                    {spec.is_retired ? 'Повернути' : 'Вивести'}
+                </Button>
+            </div>
         </div>
     );
 }
@@ -239,7 +250,7 @@ export default function SpecializationsPanel() {
                         onChange={(e) => setNewName(e.target.value)}
                     />
                 </div>
-                <Button type="submit" isLoading={createMut.isPending}>
+                <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
                     Додати
                 </Button>
             </form>
@@ -322,22 +333,25 @@ export default function SpecializationsPanel() {
                     size="sm"
                     title={`Посада: ${infoSpec.label}`}
                 >
+                    {/* gap-3 + shrink-0: «Ставка у зарплатному звіті» is long
+                        enough that on a phone-width modal it pushed its own
+                        value off the row. The label wraps, the value doesn't. */}
                     <div className="flex flex-col gap-3 text-sm">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Статус</span>
                             <Badge tone={infoSpec.is_retired ? 'warning' : 'success'} size="sm">
                                 {infoSpec.is_retired ? 'Виведена з ужитку' : 'В ужитку'}
                             </Badge>
                         </div>
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Ставка у зарплатному звіті</span>
-                            <span className="font-semibold">
+                            <span className="shrink-0 font-semibold">
                                 {infoSpec.is_high_rate ? 'Висока' : 'Звичайна'}
                             </span>
                         </div>
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Осіб на посаді</span>
-                            <span className="font-semibold">{infoSpec.holders ?? 0}</span>
+                            <span className="shrink-0 font-semibold">{infoSpec.holders ?? 0}</span>
                         </div>
                     </div>
                 </Modal>

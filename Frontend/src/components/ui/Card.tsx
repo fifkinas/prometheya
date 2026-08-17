@@ -46,11 +46,14 @@ export const CardHeader: React.FC<{
     subtitle?: React.ReactNode;
     action?: React.ReactNode;
 }> = ({ title, subtitle, action }) => (
-    <div className="mb-4 flex items-start justify-between gap-4">
+    // Two storeys below `sm`. An action is usually a pair of buttons — «Зберегти»
+    // and «Скасувати» alone need ~220px, which a phone cannot spare beside a
+    // title. Above `sm` this is the same single row it always was.
+    <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
             <h3 className="truncate text-base font-semibold tracking-tight text-ink">{title}</h3>
             {subtitle && <p className="mt-0.5 text-sm text-ink-muted">{subtitle}</p>}
         </div>
-        {action}
+        {action && <div className="flex shrink-0 flex-wrap gap-2">{action}</div>}
     </div>
 );

@@ -438,11 +438,13 @@ export default function WorkerDossierModal({
                                     key={m.att_id}
                                     className={`bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
                                 >
-                                    <div className="flex justify-between items-center">
-                                        <span className="text-ink-muted text-sm font-semibold">
+                                    <div className="flex justify-between items-center gap-2">
+                                        <span className="min-w-0 truncate text-ink-muted text-sm font-semibold">
                                             {shortenName(m.foreman)}
                                         </span>
-                                        <span className="font-semibold text-sm">{b.text}</span>
+                                        <span className="shrink-0 whitespace-nowrap font-semibold text-sm">
+                                            {b.text}
+                                        </span>
                                     </div>
                                     {m.comment && (
                                         <div className="mt-1 text-xs text-ink-muted">
@@ -485,7 +487,7 @@ export default function WorkerDossierModal({
                                 className="bg-canvas px-4 py-2.5 rounded-md border-l-4 border-accent/60"
                             >
                                 <div className="flex justify-between items-center gap-2">
-                                    <span className="text-sm font-semibold">
+                                    <span className="min-w-0 truncate text-sm font-semibold">
                                         {shortenName(entry.actor_name)}
                                     </span>
                                     <span className="text-xs text-ink-muted font-semibold shrink-0">
@@ -605,16 +607,24 @@ export default function WorkerDossierModal({
                     type="button"
                     aria-expanded={showPersonalRates}
                     onClick={() => setShowPersonalRates(!showPersonalRates)}
-                    className="flex w-full select-none items-center justify-between rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className="flex w-full select-none items-center justify-between gap-2 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                    <span className="overline inline-flex items-center gap-2">
-                        <Wallet size={16} aria-hidden="true" />
+                    <span className="overline inline-flex min-w-0 items-center gap-2">
+                        <Wallet size={16} aria-hidden="true" className="shrink-0" />
                         Персональні фінанси (грн)
                     </span>
                     {showPersonalRates ? (
-                        <ChevronUp size={16} aria-hidden="true" className="text-ink-muted" />
+                        <ChevronUp
+                            size={16}
+                            aria-hidden="true"
+                            className="shrink-0 text-ink-muted"
+                        />
                     ) : (
-                        <ChevronDown size={16} aria-hidden="true" className="text-ink-muted" />
+                        <ChevronDown
+                            size={16}
+                            aria-hidden="true"
+                            className="shrink-0 text-ink-muted"
+                        />
                     )}
                 </button>
                 {showPersonalRates && (

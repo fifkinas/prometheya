@@ -74,7 +74,7 @@ describe('RoleSelectScreen', () => {
         const actions = makeActions();
         render(<RoleSelectScreen workerFullName="" actions={actions} />);
 
-        await userEvent.click(screen.getByRole('button', { name: 'Паяльщик' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Паяльник' }));
 
         expect(actions.setRole).toHaveBeenCalledWith('solderer');
         expect(actions.setCurrentStep).toHaveBeenCalledWith('AMOUNT_INPUT');

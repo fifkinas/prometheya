@@ -72,7 +72,7 @@ export function PrintModal({
                             setPrintStep('AMOUNT');
                         }}
                     >
-                        Паяльщик
+                        Паяльник
                     </Button>
                     <Button
                         size="xl"
@@ -98,11 +98,16 @@ export function PrintModal({
                     }}
                     className="flex flex-col gap-4"
                 >
-                    <div className="flex items-end gap-3">
+                    {/* The steppers hold their 44px; the field between them is
+                        what gives. An <input> carries an intrinsic width from
+                        its `size` attribute, so without the min-w-0 wrapper it
+                        refused to shrink and pushed «+» off the dialog. */}
+                    <div className="flex items-end gap-2 sm:gap-3">
                         <Button
                             type="button"
                             variant="secondary"
                             size="icon"
+                            className="shrink-0"
                             aria-label="Зменшити кількість"
                             onClick={() =>
                                 setPrintAmount((a) => clamp(String((parseInt(a) || 1) - 1)) || '1')
@@ -110,21 +115,24 @@ export function PrintModal({
                         >
                             −
                         </Button>
-                        <Input
-                            label="Кількість наліпок"
-                            type="tel"
-                            inputMode="numeric"
-                            inputSize="lg"
-                            className="text-center"
-                            value={printAmount}
-                            onChange={(e) => setPrintAmount(e.target.value.replace(/\D/g, ''))}
-                            onBlur={() => setPrintAmount(clamp(printAmount) || '1')}
-                            autoFocus
-                        />
+                        <div className="min-w-0 flex-1">
+                            <Input
+                                label="Кількість наліпок"
+                                type="tel"
+                                inputMode="numeric"
+                                inputSize="lg"
+                                className="text-center"
+                                value={printAmount}
+                                onChange={(e) => setPrintAmount(e.target.value.replace(/\D/g, ''))}
+                                onBlur={() => setPrintAmount(clamp(printAmount) || '1')}
+                                autoFocus
+                            />
+                        </div>
                         <Button
                             type="button"
                             variant="secondary"
                             size="icon"
+                            className="shrink-0"
                             aria-label="Збільшити кількість"
                             onClick={() =>
                                 setPrintAmount((a) => clamp(String((parseInt(a) || 0) + 1)) || '1')

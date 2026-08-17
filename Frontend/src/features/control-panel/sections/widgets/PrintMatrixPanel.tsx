@@ -27,11 +27,14 @@ export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
                             key={item.author}
                             className="bg-surface-raised/40 p-5 rounded-lg border border-line-strong"
                         >
-                            <div className="flex justify-between items-center mb-4 pb-4 border-b border-line-strong/50">
-                                <span className="font-semibold text-info text-base">
+                            {/* The nested rows below already carry min-w-0 /
+                                shrink-0; the header they sit under did not, so
+                                it was the one line that squeezed. */}
+                            <div className="flex justify-between items-center gap-3 mb-4 pb-4 border-b border-line-strong/50">
+                                <span className="min-w-0 truncate font-semibold text-info text-base">
                                     {shortenName(item.author)}
                                 </span>
-                                <span className="text-accent-text font-semibold text-xl">
+                                <span className="shrink-0 whitespace-nowrap text-accent-text font-semibold text-xl">
                                     {item.total_by_author}{' '}
                                     <span className="text-sm text-ink-muted">шт.</span>
                                 </span>
