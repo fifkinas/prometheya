@@ -24,7 +24,9 @@ from core.schemas import (
 )
 from core.timeutils import today_kyiv
 
-pytestmark = pytest.mark.asyncio
+# No module-level asyncio mark: pytest.ini runs in `asyncio_mode = auto`, and a
+# blanket mark makes pytest-asyncio warn once per synchronous test in the file —
+# and most of the tests here are synchronous schema checks.
 
 
 # ---------------------------------------------------------------------------
