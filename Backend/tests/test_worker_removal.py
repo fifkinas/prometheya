@@ -13,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.future import select
 
-from database.models import AdminActionLog, Attendance, PrintLog, Shift, WorkLog
+from database.models import AdminActionLog, Attendance, PrintLog, Shift, Worker, WorkLog
 from services.admin_service import get_daily_shift_data, remove_worker
 
 pytestmark = pytest.mark.db
@@ -130,3 +130,30 @@ async def test_a_foreman_cannot_delete_management(db, make_worker):
     with pytest.raises(HTTPException) as exc:
         await remove_worker(db, director.id, foreman)
     assert exc.value.status_code == 403
+
+
+async def test_a_director_deletes_another_director(db, make_worker):
+    """
+    The top tier manages its own: «Директор» and «Керівник» are level, so
+    either may remove the other. Before this, two directors could not correct
+    each other at all — the strictly-below ladder blocked both directions.
+    """
+    director = await make_worker(role="director", full_name="Директор Перший")
+    peer = await make_worker(role="director", full_name="Директор Другий")
+    peer_id = peer.id
+
+    await remove_worker(db, peer_id, director)
+    db.expire_all()
+
+    gone = (await db.execute(select(Worker).where(Worker.id == peer_id))).scalar_one_or_none()
+    assert gone is None, "директор мав бути видалений"
+
+
+async def test_a_director_cannot_delete_himself(db, make_worker):
+    """One of the two self-guards the owner chose to keep."""
+    director = await make_worker(role="director")
+
+    with pytest.raises(HTTPException) as exc:
+        await remove_worker(db, director.id, director)
+    assert exc.value.status_code == 400
+    assert "самого себе" in exc.value.detail

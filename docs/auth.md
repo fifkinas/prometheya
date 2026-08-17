@@ -84,6 +84,20 @@ The `Permission` enum + `ROLE_PERMISSIONS` map in `core/security.py`, enforced w
 
 Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
 
+## Who may edit whom (`ROLE_RANK`)
+
+Permissions say what a role may *do*; `ROLE_RANK` in `services/admin_service.py` says *to whom*. It guards `update_worker_profile`, `update_worker_role` and `remove_worker` through `_assert_can_manage`, and it is mirrored in `Frontend/src/lib/roles.ts` (`SYSTEM_ROLE_RANK`, `canManageRank`, `canAssignRank`) so the dossier never offers a role the server refuses. Ranks are comparative-only and never persisted, so renumbering is safe within one deploy — renumber both files together.
+
+**`director` and `super_admin` share rank 6 (`FULL_AUTHORITY_RANK`) — they are level with each other, by owner decision.** From that rank up, an actor manages peers as well as subordinates and may hand out any role up to their own, including «Директор» and «Керівник». Below it the strictly-below rule still stands, and it is not decoration: a `specialization` of `shift_supervisor` is read as a management role elsewhere, so letting foremen rewrite each other's post was a ladder to self-promotion.
+
+This is a **reversal of the original strictly-below-everywhere design**, which left a plant with two directors unable to correct either of them — neither could demote, re-post, or remove the other. Do not "fix" the equality back. What survives it:
+
+- **You cannot change your own role**, and **you cannot delete yourself** (403 / 400).
+- **The very first account (`super_admin` with `id == 1`) can never be deleted** — the last line of defence if two directors turn on each other. The frontend mirrors exactly this condition; it used to disable the delete button for *every* «Керівник», which the backend never did.
+- Promotion into `PASSWORD_2FA_ROLES` still needs Telegram linked first, and every role change still bumps `token_version`.
+
+The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
+
 ## Session revocation (token_version)
 
 The cookie payload is `{"sub": code, "ver": token_version}`, minted only via

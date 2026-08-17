@@ -68,7 +68,9 @@ const liveAttendance = [
     },
 ];
 
-function renderDossier() {
+function renderDossier(
+    overrides: { worker?: StaffMember; canGrantElite?: boolean; viewerRole?: string } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -81,9 +83,9 @@ function renderDossier() {
     );
     return render(
         <WorkerDossierModal
-            worker={worker}
-            canGrantElite={false}
-            viewerRole="director"
+            worker={overrides.worker ?? worker}
+            canGrantElite={overrides.canGrantElite ?? false}
+            viewerRole={overrides.viewerRole ?? 'director'}
             onClose={vi.fn()}
             loadData={vi.fn()}
             liveAttendance={liveAttendance}
@@ -135,6 +137,48 @@ describe('WorkerDossierModal change log', () => {
         // The marks block renders — the change log must not.
         expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
         expect(screen.queryByText('Історія змін явки')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The top tier manages its own (owner decision, batch 6).
+ *
+ * A director used to see another director's dossier read-only: the role select
+ * was hidden, «Директор» was missing from every dropdown, and the delete button
+ * was labelled «Творець» for every «Керівник». Only the very first account is
+ * meant to be untouchable.
+ */
+describe('WorkerDossierModal role ladder', () => {
+    const peerDirector = { ...worker, id: 9, system_role: 'director' };
+    const founder = { ...worker, id: 1, system_role: 'super_admin' };
+
+    it('lets a director change a peer director and offers the whole top tier', async () => {
+        renderDossier({ worker: peerDirector, canGrantElite: true });
+
+        const select = await screen.findByDisplayValue('Директор');
+        expect(select).toBeEnabled();
+        const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
+        expect(options).toContain('Директор');
+        expect(options).toContain('Керівник');
+        expect(options).toContain('Працівник');
+    });
+
+    it('still locks the section for a foreman looking at a peer foreman', async () => {
+        const peerForeman = { ...worker, id: 11, system_role: 'sub_admin' };
+        renderDossier({ worker: peerForeman, canGrantElite: true, viewerRole: 'sub_admin' });
+
+        expect(await screen.findByText(/Системна роль/)).toBeInTheDocument();
+        expect(screen.queryByDisplayValue('Бригадир')).not.toBeInTheDocument();
+        expect(screen.getByText(/може змінити лише вищий керівник/)).toBeInTheDocument();
+    });
+
+    it('offers deletion for a peer director but never for the very first account', async () => {
+        const { unmount } = renderDossier({ worker: peerDirector, canGrantElite: true });
+        expect(await screen.findByRole('button', { name: 'Видалити' })).toBeEnabled();
+        unmount();
+
+        renderDossier({ worker: founder, canGrantElite: true });
+        expect(await screen.findByRole('button', { name: 'Творець' })).toBeDisabled();
     });
 });
 

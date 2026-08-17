@@ -9,9 +9,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
     ASSIGNABLE_SPECIALIZATIONS,
+    FULL_AUTHORITY_RANK,
     SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
     SYSTEM_ROLE_RANK,
+    canAssignRank,
+    canManageRank,
     getRoleLabel,
     getWorkerSpec,
     normalizeRoleKey,
@@ -52,15 +55,35 @@ describe('system role ladder', () => {
             hr: 2,
             sub_admin: 3,
             shift_supervisor: 4,
-            director: 5,
+            // Level with each other by owner decision — the equal rank IS the
+            // rule, so neither outranks the other anywhere in the app.
+            director: 6,
             super_admin: 6,
         });
+        expect(FULL_AUTHORITY_RANK).toBe(6);
     });
 
     it('every ranked system role has a Ukrainian label', () => {
         for (const role of Object.keys(SYSTEM_ROLE_RANK)) {
             expect(SYSTEM_ROLE_LABELS[role], `label for "${role}"`).toBeTruthy();
         }
+    });
+
+    it('the top tier manages its equals, everyone below manages only inferiors', () => {
+        // A director and a «Керівник» both sit at 6.
+        expect(canManageRank(6, 6)).toBe(true);
+        expect(canManageRank(6, 4)).toBe(true);
+        // A shift supervisor still cannot touch a peer, only people under him.
+        expect(canManageRank(4, 4)).toBe(false);
+        expect(canManageRank(4, 3)).toBe(true);
+        expect(canManageRank(3, 6)).toBe(false);
+    });
+
+    it('the top tier hands out its own rank, everyone below stays under theirs', () => {
+        expect(canAssignRank(6, 6)).toBe(true);
+        expect(canAssignRank(6, 0)).toBe(true);
+        expect(canAssignRank(4, 4)).toBe(false);
+        expect(canAssignRank(4, 3)).toBe(true);
     });
 });
 

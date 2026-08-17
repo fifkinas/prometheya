@@ -106,7 +106,9 @@ async def get_leaderboard_data(db: AsyncSession):
         raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")
 
 
-# Role levels: you may only edit someone STRICTLY below you.
+# Role levels: below the top tier you may only edit someone STRICTLY below you.
+# `director` and `super_admin` share rank 6 on purpose — that equality IS the
+# owner's "вровень" decision, so neither outranks the other.
 # Mirrored in Frontend/src/lib/roles.ts SYSTEM_ROLE_RANK — renumber both
 # together. Ranks are comparative-only and never persisted (the JWT carries
 # sub + ver), so renumbering is safe within one deploy.
@@ -116,26 +118,45 @@ ROLE_RANK = {
     "hr": 2,
     "sub_admin": 3,
     "shift_supervisor": 4,
-    "director": 5,
+    "director": 6,
     "super_admin": 6,
 }
+
+# Directors and above hold full authority: they manage peers as well as
+# subordinates, and may hand out any role up to their own. Below this line
+# the strictly-below rule still stands -- it is what stops one foreman from
+# rewriting another's post and walking himself up the ladder.
+FULL_AUTHORITY_RANK = ROLE_RANK["director"]
+
+
+def _has_full_authority(actor: Worker) -> bool:
+    return ROLE_RANK.get(actor.system_role, 0) >= FULL_AUTHORITY_RANK
 
 
 def _assert_can_manage(actor: Worker, target: Worker) -> None:
     """
-    Forbids editing peers and superiors.
+    Forbids editing superiors, and peers for everyone below the top tier.
 
     Without this check a foreman (sub_admin) could rewrite anyone's specialization,
     including the director's. And since specialization == 'shift_supervisor' is
     treated as a management role, that was a direct route to self-promotion.
+
+    The top tier is exempt by owner decision: a director could not touch another
+    director at all — not the post, not the role, not deletion — so a plant with
+    two directors had no one able to correct either of them. Full-authority
+    actors therefore manage equals too; the guards against editing your OWN role
+    and deleting yourself stay, and so does the first «Творець» (id=1).
     """
     if actor.id == target.id:
         return
-    if ROLE_RANK.get(actor.system_role, 0) <= ROLE_RANK.get(target.system_role, 0):
-        raise HTTPException(
-            status_code=403,
-            detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
-        )
+    actor_rank = ROLE_RANK.get(actor.system_role, 0)
+    target_rank = ROLE_RANK.get(target.system_role, 0)
+    if actor_rank > target_rank or (_has_full_authority(actor) and actor_rank == target_rank):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою",
+    )
 
 
 # Management roles may never enter the specializations dictionary: creating a
@@ -414,7 +435,7 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 
-    if current_user.system_role == "super_admin":
+    if _has_full_authority(current_user):
         if data.unique_code and data.unique_code != worker.unique_code:
             c_res = await db.execute(select(Worker).where(Worker.unique_code == data.unique_code))
             if c_res.scalar_one_or_none():
@@ -429,9 +450,10 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         worker.rate_weld = data.rate_weld
         worker.rate_assemble = data.rate_assemble
 
-    # Stealth is the DIRECTOR'S switch, unlike codes and rates above: it used
-    # to sit inside the super_admin branch, so a director toggling it in the
-    # dossier had the change silently dropped. None means "not in this
+    # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
+    # branch, so a director toggling it in the dossier had the change silently
+    # dropped. Codes and rates above used to be super_admin-only for the same
+    # bad reason and now share this one boundary. None means "not in this
     # payload" -- only fields the caller actually sent are judged or written.
     stealth_labels = {
         "is_hidden": "рівень 2, повний",
@@ -442,7 +464,7 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         field: value for field in stealth_labels if (value := getattr(data, field)) is not None
     }
     if requested_stealth:
-        if current_user.system_role not in ("super_admin", "director"):
+        if not _has_full_authority(current_user):
             raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
         for field, value in requested_stealth.items():
             if getattr(worker, field) != value:
@@ -471,8 +493,10 @@ async def update_worker_role(
     Until now no endpoint ever wrote the column, so "demoting" a director in
     the dossier changed their specialization label while the director access
     stayed — the frontend then trusted a stale localStorage role on top of it.
-    The rules: you assign only roles STRICTLY below your own, only to people
-    strictly below you, never to yourself; a promotion into management needs
+    The rules: you assign only roles below your own and only to people below
+    you — but a full-authority actor (director and up) counts their own tier as
+    reachable, so one director may demote another and hand out «Директор»
+    itself. Never to yourself, in either case. A promotion into management needs
     Telegram linked first (the second factor). Every change bumps
     token_version, so the person's live cookie dies with the old role.
     """
@@ -489,7 +513,11 @@ async def update_worker_role(
 
     if new_role not in ROLE_RANK:
         raise HTTPException(status_code=422, detail="Невідома роль")
-    if ROLE_RANK[new_role] >= ROLE_RANK.get(current_user.system_role, 0):
+    actor_rank = ROLE_RANK.get(current_user.system_role, 0)
+    if _has_full_authority(current_user):
+        if ROLE_RANK[new_role] > actor_rank:
+            raise HTTPException(status_code=403, detail="Не можна призначити роль, вищу за вашу")
+    elif ROLE_RANK[new_role] >= actor_rank:
         raise HTTPException(
             status_code=403, detail="Не можна призначити роль, рівну вашій або вищу"
         )
@@ -542,12 +570,13 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
     _assert_can_manage(current_user, worker)
 
-    if (
-        worker.system_role in ["super_admin", "director", "shift_supervisor", "sub_admin", "hr"]
-        and current_user.system_role != "super_admin"
-    ):
+    # Management is deleted only from the top tier. _assert_can_manage stops
+    # peers and superiors, but `hr` ranks BELOW a foreman — without this line a
+    # foreman could delete the HR manager's account outright. The old message
+    # said «Бригадирам…» while the check also fired on the shift supervisor.
+    if worker.system_role in MANAGEMENT_ROLES and not _has_full_authority(current_user):
         raise HTTPException(
-            status_code=403, detail="Відмова: Бригадирам заборонено видаляти керівництво!"
+            status_code=403, detail="Відмова: видаляти керівництво може лише директор!"
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")

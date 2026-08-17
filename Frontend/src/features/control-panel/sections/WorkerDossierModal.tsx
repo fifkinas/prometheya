@@ -23,13 +23,20 @@ import {
     formatTime,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
-import { SYSTEM_ROLE_LABELS, SYSTEM_ROLE_RANK, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import {
+    SYSTEM_ROLE_LABELS,
+    SYSTEM_ROLE_RANK,
+    canAssignRank,
+    canManageRank,
+    getRoleLabel,
+    normalizeRoleKey,
+} from '@/lib/roles';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
     /** Whether the viewer holds manage_system — only they may flip the elite switch. */
     canGrantElite: boolean;
-    /** The viewer's own system role: only roles strictly below it are offered. */
+    /** The viewer's own system role: it decides which roles the Select offers. */
     viewerRole: string;
     onClose: () => void;
     loadData: () => void;
@@ -190,14 +197,20 @@ export default function WorkerDossierModal({
         onError: (error: Error) => toast.error(error.message),
     });
 
-    // The strictly-below ladder, mirrored from the backend: the Select offers
-    // only roles the server would accept, and the whole section turns
-    // read-only for a peer or superior.
+    // The ladder, mirrored from the backend through canManageRank/canAssignRank
+    // so the rule lives in one file: the Select offers only roles the server
+    // would accept, and the section turns read-only when it would refuse. A
+    // director sees peers here — «Директор» and «Керівник» are both on offer.
     const viewerRank = SYSTEM_ROLE_RANK[viewerRole] ?? 0;
     const targetRank = SYSTEM_ROLE_RANK[worker.system_role] ?? 0;
-    const canChangeRole = canGrantElite && targetRank < viewerRank;
+
+    // The one account nothing can remove, mirroring remove_worker's last guard.
+    // It used to read `system_role === 'super_admin'`, which locked the delete
+    // button on EVERY «Керівник» — the backend never went that far.
+    const isFounder = worker.system_role === 'super_admin' && worker.id === 1;
+    const canChangeRole = canGrantElite && canManageRank(viewerRank, targetRank);
     const roleOptions = Object.entries(SYSTEM_ROLE_RANK)
-        .filter(([, rank]) => rank < viewerRank)
+        .filter(([, rank]) => canAssignRank(viewerRank, rank))
         .map(([value]) => ({ value, label: SYSTEM_ROLE_LABELS[value] ?? value }));
 
     const roleMutation = useMutation({
@@ -304,8 +317,7 @@ export default function WorkerDossierModal({
 
     const handleDeleteWorker = async () => {
         setModalError(null);
-        if (worker.system_role === 'super_admin')
-            return setModalError('Неможливо видалити Творця.');
+        if (isFounder) return setModalError('Неможливо видалити найпершого Творця.');
         const ok = await confirm({
             title: `Видалити ${worker.full_name}?`,
             message:
@@ -346,11 +358,11 @@ export default function WorkerDossierModal({
             <Button
                 variant="danger"
                 className="flex-1"
-                disabled={worker.system_role === 'super_admin' || saveMutation.isPending}
+                disabled={isFounder || saveMutation.isPending}
                 isLoading={deleteMutation.isPending}
                 onClick={handleDeleteWorker}
             >
-                {worker.system_role === 'super_admin' ? (
+                {isFounder ? (
                     'Творець'
                 ) : (
                     <>
@@ -739,9 +751,9 @@ export default function WorkerDossierModal({
             )}
 
             {/* SYSTEM ROLE — access rights, not the trade. The Select offers
-                only roles strictly below the viewer (the server enforces the
-                same ladder, plus Telegram for management promotion), and the
-                section turns read-only for a peer or superior. */}
+                only roles the viewer may hand out (the server enforces the same
+                ladder, plus Telegram for management promotion); below the top
+                tier the section turns read-only for a peer or superior. */}
             {canGrantElite && (
                 <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
                     <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">

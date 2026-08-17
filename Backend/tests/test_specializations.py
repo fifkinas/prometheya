@@ -284,6 +284,43 @@ async def test_the_rate_flag_flips_without_touching_retirement(client, make_work
     assert row["is_retired"] is True
 
 
+async def test_a_director_rewrites_another_directors_post(client, db, make_worker, auth_cookie):
+    """
+    The complaint this rule change answers: a director could not move a peer
+    off «Директор» onto a shop-floor post, because _assert_can_manage refused
+    equals. The top tier manages its own now; everyone below still cannot.
+    """
+    director = await make_worker("director")
+    peer = await make_worker("director", specialization="director")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{peer.id}/specialization",
+        json={"specialization": "solderer", **PROFILE},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 200, resp.text
+
+    row = (await db.execute(select(Worker).where(Worker.id == peer.id))).scalar_one()
+    assert row.specialization == "solderer"
+
+
+async def test_a_foreman_still_cannot_rewrite_a_peers_post(client, make_worker, auth_cookie):
+    """
+    The reason the strictly-below rule survives below the top tier: a
+    specialization of 'shift_supervisor' is read as management elsewhere, so
+    letting foremen edit each other's post was a ladder to self-promotion.
+    """
+    foreman = await make_worker("sub_admin")
+    peer = await make_worker("sub_admin", specialization="solderer")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{peer.id}/specialization",
+        json={"specialization": "welder", **PROFILE},
+        headers=auth_cookie(foreman),
+    )
+    assert resp.status_code == 403, resp.text
+
+
 async def test_a_foreman_cannot_manage_the_dictionary(client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
 

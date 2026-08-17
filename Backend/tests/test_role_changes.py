@@ -4,16 +4,21 @@ Real system-role changes and the sessions they kill (Phase 7).
 Before this endpoint existed, NOTHING ever wrote workers.system_role: a
 "demoted" director kept director access because their row never changed, and
 the frontend trusted a stale localStorage role on top of that. The rules
-pinned here: MANAGE_SYSTEM only; you assign roles STRICTLY below your own,
-only to people strictly below you, never to yourself; management promotion
-requires Telegram (the second factor); and every change bumps token_version,
-so the victim's live cookie answers 401 — not 403 — on its next request.
+pinned here: MANAGE_SYSTEM only; below the top tier you assign roles STRICTLY
+below your own and only to people strictly below you, while a director or
+«Керівник» reaches their own tier too — they are level with each other, so one
+director may demote another and hand out «Директор» itself; never to yourself,
+in either case; management promotion requires Telegram (the second factor); and
+every change bumps token_version, so the victim's live cookie answers 401 — not
+403 — on its next request.
 """
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.future import select
 
 from database.models import AdminActionLog
+from services.admin_service import update_worker_role
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -73,24 +78,64 @@ async def test_a_foreman_cannot_change_roles(client, make_worker, auth_cookie):
     assert resp.status_code == 403, resp.text
 
 
-async def test_nobody_mints_an_equal_or_higher_role(client, make_worker, auth_cookie):
-    """A director may not create another director — strictly below only."""
+async def test_below_the_top_tier_nobody_mints_an_equal_role(db, make_worker):
+    """
+    The strictly-below rule as it still stands for everyone under a director.
+
+    Called on the service directly, not over HTTP: no role short of director
+    carries MANAGE_SYSTEM today, so a shift supervisor is stopped by the route
+    guard long before this line and the rule would go untested. It is what
+    keeps a middle role from minting its own peers the day one of them is
+    granted the right to touch roles at all.
+    """
+    supervisor = await make_worker("shift_supervisor")
+    target = await make_worker("worker", tg_chat_id="1000010")
+
+    with pytest.raises(HTTPException) as exc:
+        await update_worker_role(db, target.id, "shift_supervisor", supervisor)
+    assert exc.value.status_code == 403
+    assert "рівну вашій або вищу" in exc.value.detail
+
+
+async def test_a_director_demotes_another_director(client, db, make_worker, auth_cookie):
+    """
+    The complaint this batch answers: with a strictly-below ladder at the top,
+    a plant with two directors had nobody able to correct either of them.
+    """
     director = await make_worker("director")
-    target = await make_worker("sub_admin")
+    peer = await make_worker("director")
 
-    for role in ("director", "super_admin"):
-        resp = await _change_role(client, auth_cookie(director), target.id, role)
-        assert resp.status_code == 403, f"{role}: {resp.text}"
-        assert "рівну вашій або вищу" in resp.json()["detail"]
+    resp = await _change_role(client, auth_cookie(director), peer.id, "worker")
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(peer)
+    assert peer.system_role == "worker"
+    assert peer.token_version == 1, "демотований директор не має доїжджати на старій сесії"
 
 
-async def test_a_superiors_role_cannot_be_touched(client, make_worker, auth_cookie):
-    """The target must also be strictly below the actor, not only the new role."""
+async def test_a_director_demotes_a_kerivnyk(client, db, make_worker, auth_cookie):
+    """«Керівник» is level with «Директор», not above it — owner decision."""
     director = await make_worker("director")
     boss = await make_worker("super_admin")
 
     resp = await _change_role(client, auth_cookie(director), boss.id, "worker")
-    assert resp.status_code == 403, resp.text
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(boss)
+    assert boss.system_role == "worker"
+
+
+@pytest.mark.parametrize("role", ["director", "super_admin"])
+async def test_a_director_hands_out_the_top_tier(client, db, make_worker, auth_cookie, role):
+    """Up to their own rank, inclusive — «Директор» and «Керівник» both."""
+    director = await make_worker("director")
+    target = await make_worker("worker", tg_chat_id="1000011")
+
+    resp = await _change_role(client, auth_cookie(director), target.id, role)
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(target)
+    assert target.system_role == role
 
 
 async def test_own_role_is_off_limits(client, make_worker, auth_cookie):

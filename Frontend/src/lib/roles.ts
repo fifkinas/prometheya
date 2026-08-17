@@ -113,19 +113,37 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
 
 /**
  * SYSTEM roles — access rights, not trades. Mirrors the backend's ROLE_RANK
- * (services/admin_service.py): a manager may assign only roles ranked
- * strictly BELOW their own, and only to people ranked below them. Keep the
- * two ladders identical or the dossier will offer roles the server refuses.
+ * (services/admin_service.py): below the top tier a manager may assign only
+ * roles ranked strictly BELOW their own, and only to people ranked below them.
+ * `director` and `super_admin` share rank 6 — they are level with each other by
+ * owner decision. Keep the two ladders identical or the dossier will offer
+ * roles the server refuses.
  */
+const TOP_TIER = 6;
+
 export const SYSTEM_ROLE_RANK: Record<string, number> = {
     worker: 0,
     senior: 1,
     hr: 2,
     sub_admin: 3,
     shift_supervisor: 4,
-    director: 5,
-    super_admin: 6,
+    director: TOP_TIER,
+    super_admin: TOP_TIER,
 };
+
+/**
+ * From here up, an actor manages peers as well as subordinates and may hand
+ * out any role up to their own — mirrors FULL_AUTHORITY_RANK on the backend.
+ */
+export const FULL_AUTHORITY_RANK = TOP_TIER;
+
+/** May a viewer of this rank edit or delete someone of that rank? */
+export const canManageRank = (viewer: number, target: number): boolean =>
+    viewer >= FULL_AUTHORITY_RANK ? viewer >= target : viewer > target;
+
+/** May a viewer of this rank hand out a role of that rank? */
+export const canAssignRank = (viewer: number, role: number): boolean =>
+    viewer >= FULL_AUTHORITY_RANK ? role <= viewer : role < viewer;
 
 /** Ukrainian labels for SYSTEM roles (access), distinct from trade labels. */
 export const SYSTEM_ROLE_LABELS: Record<string, string> = {
