@@ -38,6 +38,19 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 
 Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified by hand in the device toolbar at 360 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken.
 
+## Window-virtualized lists
+
+Two long rosters scroll with the page rather than in a box of their own: «Персонал та явка» (`RosterPanel`) and the phone admin roster (`AdminDashboard`). `useWindowVirtualizer` positions every row absolutely inside a container and learns where that container begins from a single number, `scrollMargin`. **When that number disagrees with the container's real position, every row is displaced by exactly the difference** — the card reads as empty with the people far above or below it.
+
+**Get the offset from `useWindowListOffset` (`src/hooks/useWindowListOffset.ts`), never by hand.** Both screens rolled their own and both were wrong the same two ways:
+
+- **`offsetTop` is not a document position.** It is measured from `offsetParent` — the nearest positioned ancestor — and rounded to an integer. Nothing above these lists is positioned today, so it happens to agree; adding `relative` to a Card or a layout wrapper would break the roster while looking innocent. The hook uses `getBoundingClientRect().top + window.scrollY`.
+- **One `resize` listener is not enough.** The panels above the roster change height when text rewraps, when a dashboard push lands and when the column count flips, none of which fires `resize`. Browser zoom does fire it, but the handler measures synchronously, before the re-layout it triggered has settled. The hook uses a `ResizeObserver` on `document.body`, which is level-triggered and reports the value once the layout is at rest. **Its equality guard is a correctness requirement, not an optimization:** the list's own container grows as rows are measured, which changes body's height, which wakes the observer — without the guard that is an endless render loop.
+
+**A grid virtualized by row must put the column count in `getItemKey`.** Measured heights are cached under `getItemKey(index)` and the cache survives a change of `count`, so after the grid reflows 3 → 2 columns (which zoom does, by crossing the 1024/768 breakpoints) row 5 holds different people while the virtualizer still believes the old row 5's height — and every row below is placed from that. `RosterPanel` keys rows `` `${columns}:${index}` ``.
+
+jsdom reports zero geometry, so none of the placement can be tested there; `attendance-visibility.test.tsx` pins the re-chunking contract and `useWindowListOffset.test.tsx` pins the measurement and the loop guard. The placement itself is verified by hand: zoom from 50% to 200% and back, slowly, through every step, watching that the cards stay under the filter row.
+
 ## State and API layer
 
 - Server state: TanStack Query, 30 s `staleTime`, `refetchOnWindowFocus`.

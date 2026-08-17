@@ -1,7 +1,8 @@
-import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, EyeOff, MessageSquare, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
+import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -44,7 +45,13 @@ const getColumns = () =>
           ? 2
           : 1;
 
-/** A rough card height (content + row gap), corrected by measureElement. */
+/**
+ * The starting guess for a card row (content + row gap), corrected by
+ * measureElement. It is only a seed: once a row has been measured, the last
+ * measured height becomes the estimate for the rows nobody has looked at yet.
+ * A single fixed number was wrong by a lot for a card carrying a foreman's
+ * comment, and every unmeasured row below the fold inherited that error.
+ */
 const ESTIMATED_ROW_PX = 170;
 
 /** The «Персонал та Явка» card: filters, worker cards, and the stealth section. */
@@ -184,27 +191,43 @@ export default function RosterPanel({
     }, [filteredActiveWorkers, columns]);
 
     // The list scrolls with the page, so window virtualization needs to know
-    // where it starts. State, not a render-time ref read — Rules of React,
-    // and the React Compiler is on here.
+    // where it starts — and needs to be told again every time anything above
+    // it reflows, which is most of this screen. See the hook's own comment.
     const listRef = useRef<HTMLDivElement>(null);
-    const [listOffset, setListOffset] = useState(0);
     const hasRows = filteredActiveWorkers.length > 0;
-    useLayoutEffect(() => {
-        const measure = () => setListOffset(listRef.current?.offsetTop ?? 0);
-        measure();
-        // Everything above the grid reflows on rotation/resize; a stale
-        // offset shifts every card by that difference.
-        window.addEventListener('resize', measure);
-        return () => window.removeEventListener('resize', measure);
-    }, [hasRows]);
+    const listOffset = useWindowListOffset(listRef, hasRows);
+
+    // Grows towards the real thing as rows are measured; see ESTIMATED_ROW_PX.
+    const rowHeightGuess = useRef(ESTIMATED_ROW_PX);
 
     const virtualizer = useWindowVirtualizer({
         count: rows.length,
-        estimateSize: () => ESTIMATED_ROW_PX,
+        estimateSize: () => rowHeightGuess.current,
         overscan: 4,
         scrollMargin: listOffset,
+        // The column count belongs IN the key, not only in `count`. Measured
+        // heights are cached under getItemKey(index), and the cache survives a
+        // change of `count` — so after the grid reflowed 3 → 2 columns (which
+        // browser zoom does, by crossing the 1024/768 breakpoints), row 5 held
+        // different people while the virtualizer still believed the old row 5's
+        // height. Every row below it was then placed from that lie. Keying by
+        // column count makes the lookup miss and fall back to the estimate,
+        // and keeps the 3-column heights for when the zoom goes back.
+        getItemKey: useCallback((index: number) => `${columns}:${index}`, [columns]),
     });
     const virtualRows = virtualizer.getVirtualItems();
+
+    /** measureElement, plus the sample that feeds estimateSize. */
+    const measureRow = useCallback(
+        (el: HTMLElement | null) => {
+            if (el) {
+                const height = el.getBoundingClientRect().height;
+                if (height > 0) rowHeightGuess.current = height;
+            }
+            virtualizer.measureElement(el);
+        },
+        [virtualizer],
+    );
 
     // Status chips are dot + label (icons.md): the dot carries the tone token.
     const noMarkChip = (
@@ -374,12 +397,17 @@ export default function RosterPanel({
                             <div
                                 key={virtualRow.key}
                                 data-index={virtualRow.index}
-                                ref={virtualizer.measureElement}
+                                ref={measureRow}
                                 // pb-4 carries the old grid's row gap, so the
                                 // measured row height already includes it.
                                 className="absolute left-0 top-0 w-full pb-4"
                                 style={{
-                                    transform: `translateY(${virtualRow.start - listOffset}px)`,
+                                    // options.scrollMargin, not the local
+                                    // variable: identical by construction, but
+                                    // this way the render and the virtualizer
+                                    // cannot disagree for even one frame, and
+                                    // the dependency is visible in the code.
+                                    transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
                                 }}
                             >
                                 <div

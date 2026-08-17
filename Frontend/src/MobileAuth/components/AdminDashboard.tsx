@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
@@ -10,6 +10,7 @@ import { staffApi } from '@/api/staff.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
+import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
@@ -60,24 +61,19 @@ export function AdminDashboard({
 
     // The list scrolls with the page rather than in a box of its own — a nested
     // scroll area inside a phone screen is a well-known way to trap a thumb.
-    // Window virtualization needs to know where the list starts on the page;
-    // that offset lives in state because reading `ref.current` during render
-    // is a Rules of React violation and the React Compiler is enabled here.
+    // Window virtualization needs to know where the list starts on the page.
     const listRef = useRef<HTMLDivElement>(null);
-    const [listOffset, setListOffset] = useState(0);
 
     // Whether the list is on screen at all — the empty and loading states
     // render different markup above it, which moves where the list begins.
     const hasRows = !isLoading && filtered.length > 0;
 
-    useLayoutEffect(() => {
-        const measure = () => setListOffset(listRef.current?.offsetTop ?? 0);
-        measure();
-        // The header above the list reflows when the roster loads and when the
-        // phone rotates; a stale offset shifts every card by that difference.
-        window.addEventListener('resize', measure);
-        return () => window.removeEventListener('resize', measure);
-    }, [hasRows]);
+    // The header above the list reflows when the roster loads, when the phone
+    // rotates and when the page is zoomed; a stale offset shifts every card by
+    // that difference. This used to be a hand-rolled `offsetTop` + `resize`
+    // pair here and a second copy in the director's roster, and both were
+    // wrong the same way — see the hook.
+    const listOffset = useWindowListOffset(listRef, hasRows);
 
     const virtualizer = useWindowVirtualizer({
         count: filtered.length,
@@ -223,7 +219,11 @@ export function AdminDashboard({
                                     ref={virtualizer.measureElement}
                                     className="absolute left-0 top-0 w-full pb-5"
                                     style={{
-                                        transform: `translateY(${virtualRow.start - listOffset}px)`,
+                                        // options.scrollMargin, not the local
+                                        // variable: the same number, but this
+                                        // way render and virtualizer cannot
+                                        // disagree for a frame.
+                                        transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
                                     }}
                                 >
                                     <StaffCard

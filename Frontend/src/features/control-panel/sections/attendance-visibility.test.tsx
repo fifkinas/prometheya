@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import HRTab from './HRTab';
@@ -213,6 +213,81 @@ describe('RosterPanel filter chips', () => {
     it('has no accessibility violations', async () => {
         const { container } = render(<RosterHarness />);
         await expectNoA11yViolations(container);
+    });
+});
+
+/**
+ * Browser zoom crosses the grid's breakpoints, and the roster re-chunks its
+ * people into a different number of rows.
+ *
+ * That reflow is what exposed the virtualizer's cached row heights: they are
+ * keyed by row index, the cache survives a change of `count`, and after 3 → 1
+ * columns row 5 held different people at a different height. Every row below
+ * it was then placed from that stale number, which on the shop floor read as
+ * an empty roster with the cards far above or below where they belong.
+ *
+ * **jsdom reports zero geometry, so the height half of that cannot be
+ * reproduced here** — the fix (the column count inside getItemKey) is proven by
+ * the manual zoom pass in the plan. What these tests pin is the contract the
+ * fix depends on: the reflow re-chunks the rows and loses nobody.
+ */
+describe('RosterPanel column reflow', () => {
+    /** Drives getColumns(): 3 columns at ≥1024px, 2 at ≥768px, 1 below. */
+    const setViewport = (widthPx: number) => {
+        vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: widthPx >= Number(/\d+/.exec(query)?.[0] ?? 0),
+            media: query,
+            onchange: null,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+        }));
+    };
+
+    const rowCount = (container: HTMLElement) => container.querySelectorAll('[data-index]').length;
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('re-chunks the rows and keeps everyone when the columns change', () => {
+        setViewport(1280);
+        const { container } = render(<RosterHarness />);
+
+        // Four people over three columns: two rows.
+        expect(rowCount(container)).toBe(2);
+
+        setViewport(500);
+        act(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+
+        // One column now, so four rows — and nobody fell out on the way.
+        expect(rowCount(container)).toBe(4);
+        for (const w of WORKERS) {
+            expect(screen.getByText(w.full_name)).toBeInTheDocument();
+        }
+    });
+
+    it('keeps the row indices contiguous from zero after the reflow', () => {
+        setViewport(1280);
+        const { container } = render(<RosterHarness />);
+        const indexOf = () =>
+            [...container.querySelectorAll('[data-index]')].map((el) =>
+                el.getAttribute('data-index'),
+            );
+        expect(indexOf()).toEqual(['0', '1']);
+
+        setViewport(800);
+        act(() => {
+            window.dispatchEvent(new Event('resize'));
+        });
+
+        // Two columns is still two rows here, but they hold different people.
+        // measureElement identifies a row by data-index, so a gap or a repeat
+        // would mis-attribute a height to the wrong row.
+        expect(indexOf()).toEqual(['0', '1']);
+        expect(screen.getByText(UNMARKED.full_name)).toBeInTheDocument();
     });
 });
 
