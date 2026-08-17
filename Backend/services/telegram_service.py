@@ -1,8 +1,10 @@
 import asyncio
 import html
+import ipaddress
 import os
 import random
 from datetime import datetime
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -18,6 +20,46 @@ load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+
+def public_button_url(path: str = "") -> str | None:
+    """`FRONTEND_URL + path` if Telegram will accept it in a button, else None.
+
+    Telegram validates every inline-button URL and answers BUTTON_URL_INVALID
+    for a private or loopback host — and it rejects the WHOLE message, taking
+    any other button on the keyboard down with it. That is how every
+    shift-saved notification was lost: `notify_admins_about_shift` pairs a
+    report link with the «Відхилити» callback, and the refused link killed
+    both. Callers must build their keyboard from the result and put the link
+    in the message text when it is None.
+
+    A hostname that is not an IP literal counts as public: svarog.net.ua
+    resolves wherever Telegram happens to resolve it, and second-guessing DNS
+    here would only break the production case.
+    """
+    if not FRONTEND_URL:
+        return None
+
+    parsed = urlparse(FRONTEND_URL)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+
+    host = parsed.hostname.lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return None
+
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return f"{FRONTEND_URL.rstrip('/')}{path}"
+
+    # is_global covers the whole family in one go: RFC1918, loopback,
+    # link-local, carrier-grade NAT and the documentation ranges. Listing them
+    # by hand is how one gets missed.
+    if not address.is_global:
+        return None
+    return f"{FRONTEND_URL.rstrip('/')}{path}"
+
 
 # How many times we try to reach Telegram. Every message used to be sent exactly
 # once: the plant's connection blinked and the notification about a submitted
@@ -143,41 +185,32 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
     Sends the second factor. confirm_token exists ONLY in this message -- the
     client that started the login never sees it and cannot confirm itself.
 
+    The confirmation happens INSIDE Telegram, via callback buttons handled by
+    auth_bot.py. It used to be a URL button pointing at /foreman-confirm, and
+    that made a working login depend on FRONTEND_URL being a public address:
+    Telegram validates inline-button URLs and answers BUTTON_URL_INVALID for a
+    LAN host, so the whole login 502'd. Text fallbacks did not save it either
+    -- Telegram strips <a href> entities to private hosts, and its auto-linker
+    on a bare IP URL stops at the port, so the visible link opened the site
+    root. callback_data is never validated and never leaves Telegram.
+
+    The payload must fit Telegram's 64-byte callback_data limit: the prefixes
+    are 10 and 10 bytes, the token is 43 (token_urlsafe(32)).
+
     Returns whether Telegram accepted the message: the login flow refuses to
     tell the person «натисніть кнопку в Telegram» over a chat that stayed empty.
     """
-    confirm_url = f"{FRONTEND_URL}/foreman-confirm?session={confirm_token}"
-    warning = (
-        "🔒 Запит на вхід у панель бригадира!\n\n"
-        "Якщо це не ви — просто проігноруйте це повідомлення й нікому не пересилайте посилання.\n\n"
-    )
-    sent = await send_message(
-        chat_id,
-        warning + "Натисніть кнопку нижче для підтвердження:",
-        reply_markup={"inline_keyboard": [[{"text": "✅ Підтвердити вхід", "url": confirm_url}]]},
-        parse_mode=None,
-        context="TG 2FA",
-    )
-    if sent:
-        return True
-    # Telegram validates inline-button URLs and refuses non-public hosts
-    # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address). An explicit
-    # <a> entity is not validated AND carries the whole URL — the auto-linker
-    # applied to a bare IP URL stopped at the port, so tapping the visible
-    # link opened the site root instead of the confirm page.
-    sent = await send_message(
-        chat_id,
-        warning + f'<a href="{confirm_url}">✅ Підтвердити вхід</a>',
-        parse_mode="HTML",
-        context="TG 2FA",
-    )
-    if sent:
-        return True
-    # Belt and braces: if even the HTML entity is refused, a bare URL the
-    # person can copy into a browser is still better than a burnt login.
     return await send_message(
         chat_id,
-        warning + f"Відкрийте посилання для підтвердження:\n{confirm_url}",
+        "🔒 Запит на вхід у панель бригадира!\n\n"
+        "Якщо це не ви — натисніть «Це не я».\n\n"
+        "Підтвердіть вхід кнопкою нижче:",
+        reply_markup={
+            "inline_keyboard": [
+                [{"text": "✅ Підтвердити вхід", "callback_data": f"tg2fa_ok_{confirm_token}"}],
+                [{"text": "🚫 Це не я", "callback_data": f"tg2fa_no_{confirm_token}"}],
+            ]
+        },
         parse_mode=None,
         context="TG 2FA",
     )
@@ -226,20 +259,28 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
     else:
         time_str = datetime.now(KYIV_TZ).strftime("%H:%M")
 
-    report_link = f"{FRONTEND_URL}/read-only-shift/{shift_id}"
-
     # Plain text only, no Excel generators!
     message = (
         f"📝 <b>Бригадир {html.escape(foreman_name)} зберіг звіт!</b> (о {time_str})\n\n"
         f"Переглянути відмітки або відхилити звіт:"
     )
 
-    reply_markup = {
-        "inline_keyboard": [
-            [{"text": "👀 Переглянути звіт", "url": report_link}],
-            [{"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}],
-        ]
-    }
+    reject_row = [
+        {"text": "❌ Відхилити (В чернетку)", "callback_data": f"reject_shift_{shift_id}"}
+    ]
+    report_link = public_button_url(f"/read-only-shift/{shift_id}")
+    if report_link:
+        keyboard = [[{"text": "👀 Переглянути звіт", "url": report_link}], reject_row]
+    else:
+        # A refused URL kills the ENTIRE message, so the «Відхилити» button
+        # went down with it and this notification was silently lost on every
+        # closed shift. Without a public FRONTEND_URL the reject button ships
+        # alone and the link goes in the text, where Telegram does not
+        # validate it.
+        keyboard = [reject_row]
+        message += f"\n\n<code>{html.escape(FRONTEND_URL)}/read-only-shift/{shift_id}</code>"
+
+    reply_markup = {"inline_keyboard": keyboard}
 
     sent_chats = set()
     for admin in other_admins:

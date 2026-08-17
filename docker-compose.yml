@@ -91,6 +91,7 @@ services:
     container_name: prometheya_bot
     depends_on:
       - db
+      - redis
     restart: unless-stopped
     # ONLY the backend applies migrations. The bot shares the same image, so
     # its entrypoint is overridden -- otherwise two containers would run
@@ -108,6 +109,13 @@ services:
     environment:
       - PULSE_SERVER=unix:/run/pulse/native
       - PULSE_COOKIE=/root/.config/pulse/cookie
+      # Same reason as on `backend`, and now load-bearing: the 2FA confirmation
+      # buttons live in Telegram, so this process reads and writes the very
+      # `auth_confirm:` / `auth_session:` keys the backend wrote. Without this
+      # the shared core/redis_client singleton builds against localhost -- the
+      # bot's OWN container -- and every confirmation dies with a
+      # ConnectionError. Topology, not a secret, so it lives here.
+      - REDIS_URL=redis://redis:6379/0
     networks:
       - prometeya-network
   # -----------------------------------------------------

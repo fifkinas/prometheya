@@ -1,11 +1,13 @@
 # auth_bot.py
 import asyncio
 import html
+import json
 import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from fastapi import HTTPException
 from sqlalchemy import update
 from sqlalchemy.future import select
 from telebot.async_telebot import AsyncTeleBot
@@ -16,10 +18,13 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
+from core.redis_client import redis_client
 from core.security import PASSWORD_2FA_ROLES
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services.broadcast_service import play_factory_announcement
+from services.foreman_service import confirm_session, deny_session
+from services.telegram_service import public_button_url
 
 # ==========================================
 # ⚙️ INITIALISATION AND CONFIGURATION
@@ -209,6 +214,102 @@ async def callback_appeal(call):
     await bot.answer_callback_query(call.id)
 
 
+async def _foreign_2fa_press(confirm_token: str, chat_id: int) -> str | None:
+    """A Ukrainian refusal if this chat does not own the login request, else None.
+
+    The HTTP confirm route trusts the token's secrecy alone; here we can do
+    better for free. The token was delivered to exactly one chat, so a press
+    arriving from any other chat means the message was forwarded and must
+    change nothing.
+
+    A token that cannot be resolved is deliberately let through: the message
+    for that case («час підтвердження минув») belongs to confirm_session /
+    deny_session, and answering it here would tell a stranger whether a token
+    is live.
+    """
+    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    if not poll_token:
+        return None
+
+    data = await redis_client.get(f"auth_session:{poll_token}")
+    if not data:
+        return None
+
+    foreman_id = json.loads(data).get("foreman_id")
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(select(Worker).where(Worker.id == foreman_id))
+        worker = res.scalar_one_or_none()
+
+    if not worker or worker.tg_chat_id != str(chat_id):
+        return "❌ Цей запит на вхід належить іншому акаунту."
+    return None
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("tg2fa_"))
+async def callback_login_2fa(call):
+    """The account owner answered the login request sent to their chat.
+
+    The second factor is completed INSIDE Telegram. It used to be a URL button
+    to /foreman-confirm, which made the login depend on FRONTEND_URL being a
+    public address — see send_tg_confirmation. The web route still exists as a
+    fallback; this is the path people actually use.
+    """
+    try:
+        # maxsplit=2 matters: secrets.token_urlsafe emits [A-Za-z0-9_-], so the
+        # token itself CONTAINS underscores. A bare split("_")[2] truncates it
+        # at the first one and every confirmation answers «запит не знайдено».
+        parts = call.data.split("_", 2)
+        if len(parts) != 3 or parts[1] not in ("ok", "no"):
+            await bot.answer_callback_query(call.id, "⚠️ Невідома дія.", show_alert=True)
+            return
+
+        approve = parts[1] == "ok"
+        confirm_token = parts[2]
+
+        refusal = await _foreign_2fa_press(confirm_token, call.message.chat.id)
+        if refusal:
+            logger.warning(f"[BOT] Чужий дотик до 2FA-кнопки з чату {call.message.chat.id}")
+            await bot.answer_callback_query(call.id, refusal, show_alert=True)
+            return
+
+        try:
+            if approve:
+                await confirm_session(confirm_token)
+            else:
+                await deny_session(confirm_token)
+        except HTTPException as e:
+            await bot.answer_callback_query(call.id, f"⚠️ {e.detail}", show_alert=True)
+            return
+
+        stamp = "✅ <b>ВХІД ПІДТВЕРДЖЕНО</b>" if approve else "🚫 <b>ВХІД ВІДХИЛЕНО</b>"
+        # Strip the keyboard so the same request cannot be answered twice, the
+        # way callback_reject_shift does. Both tokens are single-use anyway;
+        # this is what the person sees.
+        try:
+            original_text = call.message.html_text if call.message.html_text else call.message.text
+            await bot.edit_message_text(
+                chat_id=call.message.chat.id,
+                message_id=call.message.message_id,
+                text=f"{original_text}\n\n{stamp}",
+                parse_mode="HTML",
+            )
+        except Exception as edit_e:
+            # The decision is already recorded in Redis; a failed edit must not
+            # turn a completed login into an error.
+            logger.warning(f"[BOT] Рішення 2FA збережено, але повідомлення не оновилось: {edit_e}")
+
+        await bot.answer_callback_query(
+            call.id,
+            "✅ Вхід підтверджено. Поверніться на сайт."
+            if approve
+            else "🚫 Спробу входу відхилено.",
+        )
+
+    except Exception as e:
+        logger.error(f"[BOT] Помилка підтвердження входу: {e}")
+        await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
+
+
 @bot.callback_query_handler(func=lambda call: call.data.startswith("confirm_tx_"))
 async def callback_confirm_tx(call):
     """The foreman pressed 'I received the material'"""
@@ -380,10 +481,17 @@ async def _link_and_congratulate(db, worker, chat_id):
     # The link above is already saved; the congratulation is decoration.
     # Telegram validates inline-button URLs and refuses non-public ones
     # (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address) — that must not
-    # turn a successful link into «Системна помилка збереження даних».
+    # turn a successful link into «Системна помилка збереження даних». The
+    # button is only offered when the address can pass; the try/except stays
+    # as the last line of defence.
+    site_url = public_button_url()
     try:
-        markup = InlineKeyboardMarkup()
-        markup.add(InlineKeyboardButton(text="🌐 Повернутися на сайт", url=FRONTEND_URL))
+        markup = None
+        if site_url:
+            markup = InlineKeyboardMarkup()
+            markup.add(InlineKeyboardButton(text="🌐 Повернутися на сайт", url=site_url))
+        else:
+            text += f"\n\n🌐 Сайт: <code>{html.escape(FRONTEND_URL)}</code>"
         await bot.send_message(chat_id, text, reply_markup=markup, parse_mode="HTML")
     except Exception as e:
         logger.error(f"[BOT] Прив'язку збережено, але привітання з кнопкою не пройшло: {e}")

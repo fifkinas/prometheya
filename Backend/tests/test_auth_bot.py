@@ -13,6 +13,7 @@ Two substitutions make it safe:
   rebound to the test's connection — every write rolls back with the test.
 """
 
+import json
 import os
 import uuid
 from decimal import Decimal
@@ -20,6 +21,7 @@ from types import SimpleNamespace
 
 import bcrypt
 import pytest
+import pytest_asyncio
 
 # auth_bot refuses to import without a token; in the container the real one is
 # in the environment already and setdefault leaves it alone. The fake bot below
@@ -29,6 +31,7 @@ os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import auth_bot
+from core.redis_client import redis_client
 from database.models import Material, MaterialTransaction
 
 pytestmark = pytest.mark.db
@@ -237,6 +240,103 @@ async def test_three_wrong_pins_cancel_the_link(db, fake_bot, make_worker):
     assert worker.tg_chat_id is None, "a failed link must leave the account untouched"
     assert "Невірний PIN-код 3 рази" in fake_bot.texts_for(chat)
     assert chat not in auth_bot.user_states
+
+
+# --------------------------------------------------------------------------
+# Login confirmation buttons — the second factor itself
+# --------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def fresh_redis_connections():
+    """
+    Each test runs in its own event loop, but the module-level redis client
+    pools connections bound to whichever loop used them first — reusing one
+    across loops raises «attached to a different loop». Dropping the pool's
+    connections makes every test dial Redis on its own loop.
+    """
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+async def _seed_pending_login(foreman_id: int) -> tuple[str, str]:
+    """The two Redis keys exactly as process_auth_request writes them.
+
+    The confirm token deliberately contains «_» and «-»: that is the
+    token_urlsafe alphabet, and a parser splitting on the first underscore
+    would truncate it and answer «запит не знайдено» for every real login.
+    """
+    poll_token = f"test-poll-{uuid.uuid4().hex}"
+    confirm_token = f"test_confirm-{uuid.uuid4().hex}_x"
+    await redis_client.setex(
+        f"auth_session:{poll_token}",
+        60,
+        json.dumps({"foreman_id": foreman_id, "status": "pending"}),
+    )
+    await redis_client.setex(f"auth_confirm:{confirm_token}", 60, poll_token)
+    return poll_token, confirm_token
+
+
+async def _session_status(poll_token: str) -> str | None:
+    data = await redis_client.get(f"auth_session:{poll_token}")
+    return json.loads(data)["status"] if data else None
+
+
+async def test_the_confirm_button_approves_the_login(
+    fake_bot, make_worker, fresh_redis_connections
+):
+    chat = _chat_id()
+    boss = await make_worker("director", tg_chat_id=str(chat))
+    poll_token, confirm_token = await _seed_pending_login(boss.id)
+
+    await auth_bot.callback_login_2fa(_callback(chat, f"tg2fa_ok_{confirm_token}"))
+
+    assert await _session_status(poll_token) == "approved"
+    # Single-use: the token is burnt, so the message cannot approve twice.
+    assert await redis_client.get(f"auth_confirm:{confirm_token}") is None
+    assert any("ПІДТВЕРДЖЕНО" in (t or "") for t in fake_bot.edited)
+
+
+async def test_the_deny_button_burns_the_request(fake_bot, make_worker, fresh_redis_connections):
+    chat = _chat_id()
+    boss = await make_worker("super_admin", tg_chat_id=str(chat))
+    poll_token, confirm_token = await _seed_pending_login(boss.id)
+
+    await auth_bot.callback_login_2fa(_callback(chat, f"tg2fa_no_{confirm_token}"))
+
+    assert await _session_status(poll_token) == "denied"
+    assert await redis_client.get(f"auth_confirm:{confirm_token}") is None
+    assert any("ВІДХИЛЕНО" in (t or "") for t in fake_bot.edited)
+
+
+async def test_a_press_from_another_chat_changes_nothing(
+    fake_bot, make_worker, fresh_redis_connections
+):
+    # The HTTP route trusts the token's secrecy alone; the bot knows which chat
+    # the token was delivered to, so a forwarded message must approve nothing.
+    boss = await make_worker("director", tg_chat_id=str(_chat_id()))
+    poll_token, confirm_token = await _seed_pending_login(boss.id)
+    stranger = _chat_id()
+
+    await auth_bot.callback_login_2fa(_callback(stranger, f"tg2fa_ok_{confirm_token}"))
+
+    assert await _session_status(poll_token) == "pending"
+    assert await redis_client.get(f"auth_confirm:{confirm_token}") == poll_token
+    assert any("іншому акаунту" in (t or "") for t in fake_bot.answered)
+
+
+async def test_an_expired_request_says_the_window_passed(fake_bot, fresh_redis_connections):
+    await auth_bot.callback_login_2fa(_callback(_chat_id(), f"tg2fa_ok_gone-{uuid.uuid4().hex}"))
+
+    assert any("час підтвердження минув" in (t or "") for t in fake_bot.answered)
+    assert not fake_bot.edited, "nothing was decided, so nothing may be restyled"
+
+
+async def test_an_unknown_action_is_refused(fake_bot, fresh_redis_connections):
+    await auth_bot.callback_login_2fa(_callback(_chat_id(), "tg2fa_maybe_whatever"))
+
+    assert any("Невідома дія" in (t or "") for t in fake_bot.answered)
 
 
 # --------------------------------------------------------------------------

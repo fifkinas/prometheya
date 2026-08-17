@@ -28,6 +28,7 @@ from core.errors import DomainError
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
+from services import telegram_service
 from services.printer_service import print_worker
 from services.scheduler_service import scheduler, start_scheduler
 
@@ -181,6 +182,19 @@ if not CORS_ORIGINS:
         CORS_ORIGINS = DEFAULT_CORS_ORIGINS
 
 logger.info(f"[CORS] Дозволені origin: {', '.join(CORS_ORIGINS) or '(жодного)'}")
+
+# FRONTEND_URL is what every Telegram link points at. Telegram validates
+# inline-button URLs and refuses private hosts (BUTTON_URL_INVALID) — and it
+# refuses the WHOLE message, so «Бригадир зберіг звіт» disappeared together
+# with its «Відхилити» button and nobody knew why. Logging in no longer
+# depends on it (the 2FA buttons are callbacks), but this stays loud: the
+# .env is rebuilt from GitHub secrets on every deploy, so a hand-edit on the
+# server does not survive and the value can only be fixed in one place.
+if not telegram_service.public_button_url():
+    logger.critical(
+        f"[TG] FRONTEND_URL={os.getenv('FRONTEND_URL') or '(порожній)'} — Telegram не прийме "
+        "кнопки-посилання з такою адресою. Задайте публічний домен у секреті GitHub FRONTEND_URL."
+    )
 
 app.add_middleware(
     CORSMiddleware,

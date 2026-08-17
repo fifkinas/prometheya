@@ -132,6 +132,88 @@ async def test_no_token_means_no_request_at_all(telegram, monkeypatch):
     assert transport.requests == []
 
 
+# --------------------------------------------------------------------------
+# Link buttons Telegram will actually accept
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "frontend_url,expected",
+    [
+        ("https://svarog.net.ua", "https://svarog.net.ua/x"),
+        ("https://svarog.net.ua/", "https://svarog.net.ua/x"),
+        ("http://93.184.216.34:3000", "http://93.184.216.34:3000/x"),
+        ("http://192.168.0.109:3000", None),
+        ("http://10.0.0.5", None),
+        ("http://172.16.4.4", None),
+        ("http://127.0.0.1:3000", None),
+        ("http://localhost:3000", None),
+        ("http://203.0.113.7", None),  # TEST-NET-3, not routable either
+        ("", None),
+        ("not a url", None),
+    ],
+)
+def test_only_a_reachable_address_becomes_a_button(monkeypatch, frontend_url, expected):
+    """
+    Telegram validates inline-button URLs and answers BUTTON_URL_INVALID for a
+    private or loopback host — refusing the WHOLE message, not just the one
+    button. A hostname that is not an IP literal is trusted: second-guessing
+    DNS here would break the production domain.
+    """
+    monkeypatch.setattr(tg, "FRONTEND_URL", frontend_url)
+    assert tg.public_button_url("/x") == expected
+
+
+@pytest.mark.db
+async def test_the_shift_notification_keeps_its_reject_button_without_a_public_url(
+    monkeypatch, make_worker
+):
+    """
+    The report link and the «Відхилити» button used to share one keyboard, so
+    a refused link took the reject button — and the entire notification — with
+    it. Every closed shift went unannounced and nobody knew why.
+    """
+    monkeypatch.setattr(tg, "FRONTEND_URL", "http://192.168.0.109:3000")
+    sent: list[tuple[str, dict | None]] = []
+
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        sent.append((text, reply_markup))
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    monkeypatch.setattr(tg, "BOT_TOKEN", "test-token")
+    admin = await make_worker("super_admin", tg_chat_id="1000042")
+
+    await tg.notify_admins_about_shift("Іван Петренко", 77, None, [admin])
+
+    assert len(sent) == 1, "the notification must still go out"
+    text, markup = sent[0]
+    buttons = [b for row in markup["inline_keyboard"] for b in row]
+    assert all("url" not in b for b in buttons), "a refused URL would kill the whole message"
+    assert buttons[0]["callback_data"] == "reject_shift_77"
+    assert "/read-only-shift/77" in text, "the link belongs in the text, where it is not validated"
+
+
+@pytest.mark.db
+async def test_the_shift_notification_ships_the_link_button_when_it_can(monkeypatch, make_worker):
+    monkeypatch.setattr(tg, "FRONTEND_URL", "https://svarog.net.ua")
+    sent: list[dict] = []
+
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        sent.append(reply_markup)
+        return True
+
+    monkeypatch.setattr(tg, "send_message", record)
+    monkeypatch.setattr(tg, "BOT_TOKEN", "test-token")
+    admin = await make_worker("super_admin", tg_chat_id="1000043")
+
+    await tg.notify_admins_about_shift("Іван Петренко", 77, None, [admin])
+
+    buttons = [b for row in sent[0]["inline_keyboard"] for b in row]
+    assert buttons[0]["url"] == "https://svarog.net.ua/read-only-shift/77"
+    assert buttons[1]["callback_data"] == "reject_shift_77"
+
+
 async def test_scheduled_notifications_go_through_the_retrying_sender():
     """
     Structural, because the property cannot be expressed as behaviour: nothing

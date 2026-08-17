@@ -378,46 +378,62 @@ async def test_a_failed_telegram_send_fails_the_login_loudly(client, make_worker
     assert "Telegram" in resp.json()["detail"]
 
 
-async def test_the_2fa_message_falls_back_to_a_text_link_when_buttons_die(monkeypatch):
+async def test_the_2fa_message_carries_no_url_at_all(monkeypatch):
     """
-    Telegram validates inline-button URLs and refuses non-public hosts
-    (BUTTON_URL_INVALID when FRONTEND_URL is a LAN address); an explicit <a>
-    entity is not validated and carries the whole URL — auto-linking of a bare
-    IP URL stops at the port and tapping it opened the site root. The second
-    send keeps the login alive; the token still travels only through Telegram.
+    The whole login used to hang off FRONTEND_URL being a public address:
+    Telegram validates inline-button URLs and answers BUTTON_URL_INVALID for a
+    LAN host, so the button was refused and request-auth 502'd. Text fallbacks
+    did not save it either — <a href> to a private host is stripped, and the
+    auto-linker on a bare IP URL stops at the port, so the visible link opened
+    the site root. callback_data is never validated, so the message must not
+    contain a URL anywhere.
     """
     import services.telegram_service as tg
 
     calls: list[tuple[str, dict | None]] = []
 
-    async def refuse_buttons(chat_id, text, reply_markup=None, **kwargs):
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
         calls.append((text, reply_markup))
-        return reply_markup is None
+        return True
 
-    monkeypatch.setattr(tg, "send_message", refuse_buttons)
+    monkeypatch.setattr(tg, "send_message", record)
 
     assert await tg.send_tg_confirmation("1000001", "tok-secret-1") is True
-    assert len(calls) == 2, "the button message must be retried as a text link"
-    assert calls[1][1] is None
-    assert 'href="' in calls[1][0], "the retry must be an explicit anchor, not auto-linked text"
-    assert "tok-secret-1" in calls[1][0], "the anchor must carry the confirm URL"
+    assert len(calls) == 1, "one message, no fallback chain"
+
+    text, markup = calls[0]
+    assert "http" not in text, "no URL may appear in the message body"
+    buttons = [b for row in markup["inline_keyboard"] for b in row]
+    assert all("url" not in b for b in buttons), "no URL button may survive"
+    assert [b["callback_data"] for b in buttons] == [
+        "tg2fa_ok_tok-secret-1",
+        "tg2fa_no_tok-secret-1",
+    ]
 
 
-async def test_the_2fa_message_degrades_to_a_bare_url_when_html_dies_too(monkeypatch):
+async def test_the_2fa_callback_payload_fits_telegrams_limit(monkeypatch):
+    """
+    Telegram caps callback_data at 64 bytes and rejects the whole message
+    above it. The real token is secrets.token_urlsafe(32) — 43 characters —
+    so the prefix budget is 21 and there is no room to grow it casually.
+    """
+    import secrets
+
     import services.telegram_service as tg
 
-    calls: list[tuple[str, dict | None, str | None]] = []
+    sent: list[dict] = []
 
-    async def only_plain_text(chat_id, text, reply_markup=None, parse_mode="HTML", **kwargs):
-        calls.append((text, reply_markup, parse_mode))
-        return reply_markup is None and parse_mode is None
+    async def record(chat_id, text, *, reply_markup=None, **kwargs):
+        sent.append(reply_markup)
+        return True
 
-    monkeypatch.setattr(tg, "send_message", only_plain_text)
+    monkeypatch.setattr(tg, "send_message", record)
 
-    assert await tg.send_tg_confirmation("1000001", "tok-secret-2") is True
-    assert len(calls) == 3, "button, then anchor, then the bare URL"
-    assert calls[2][1] is None and calls[2][2] is None
-    assert "tok-secret-2" in calls[2][0], "the bare message must still carry the confirm URL"
+    await tg.send_tg_confirmation("1000001", secrets.token_urlsafe(32))
+
+    for row in sent[0]["inline_keyboard"]:
+        for button in row:
+            assert len(button["callback_data"].encode()) <= 64
 
 
 async def test_a_management_login_issues_the_long_cookie(client, make_worker, monkeypatch):
@@ -428,11 +444,11 @@ async def test_a_management_login_issues_the_long_cookie(client, make_worker, mo
     import services.telegram_service as tg
     from core.security import MANAGEMENT_SESSION_EXPIRE_MINUTES
 
-    sent_urls: list[str] = []
+    sent_payloads: list[str] = []
 
     async def record(chat_id, text, *, reply_markup=None, **kwargs):
         if reply_markup:
-            sent_urls.append(reply_markup["inline_keyboard"][0][0]["url"])
+            sent_payloads.append(reply_markup["inline_keyboard"][0][0]["callback_data"])
         return True
 
     monkeypatch.setattr(tg, "send_message", record)
@@ -446,8 +462,8 @@ async def test_a_management_login_issues_the_long_cookie(client, make_worker, mo
     assert resp.status_code == 200, resp.text
     poll_token = resp.json()["poll_token"]
 
-    # The confirm token exists only inside the Telegram button URL.
-    confirm_token = sent_urls[0].split("session=")[1]
+    # The confirm token exists only inside the Telegram button's payload.
+    confirm_token = sent_payloads[0].split("_", 2)[2]
     confirmed = await client.post(f"/api/v1/foreman/confirm-auth/{confirm_token}")
     assert confirmed.status_code == 200, confirmed.text
 

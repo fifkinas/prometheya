@@ -301,6 +301,20 @@ jobs:
           fi
           echo "✅ Усі обов'язкові секрети на місці"
 
+          # A warning, not a failure: the site still works without it, so a
+          # blocking gate would stop every deploy. But the consequence is
+          # invisible until someone complains, hence the noise here.
+          # FRONTEND_URL is what Telegram messages link to. It is not needed
+          # to LOG IN any more (the 2FA buttons are callbacks, which Telegram
+          # never validates), but a private or empty address means the
+          # «Переглянути звіт» button cannot be shipped and the link degrades
+          # to text that has to be copied by hand.
+          if ! grep -q "^FRONTEND_URL=https\?://" ./Backend/.env; then
+            echo "::warning::FRONTEND_URL не заданий у секретах GitHub — кнопки-посилання в Telegram будуть замінені на текст."
+          elif grep -qE "^FRONTEND_URL=https?://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)" ./Backend/.env; then
+            echo "::warning::FRONTEND_URL вказує на локальну адресу — Telegram відхиляє такі кнопки (BUTTON_URL_INVALID). Пропишіть публічний домен."
+          fi
+
       - name: 🔑 Inject Google Drive Tokens (token.json & credentials.json)
         run: |
           echo "================================================="
