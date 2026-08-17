@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, EyeOff, MessageSquare, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
+import { useVirtualScaleReset } from '@/hooks/useVirtualScaleReset';
 import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import {
     ABSENCE_REASONS,
@@ -205,17 +206,18 @@ export default function RosterPanel({
         estimateSize: () => rowHeightGuess.current,
         overscan: 4,
         scrollMargin: listOffset,
-        // The column count belongs IN the key, not only in `count`. Measured
-        // heights are cached under getItemKey(index), and the cache survives a
-        // change of `count` — so after the grid reflowed 3 → 2 columns (which
-        // browser zoom does, by crossing the 1024/768 breakpoints), row 5 held
-        // different people while the virtualizer still believed the old row 5's
-        // height. Every row below it was then placed from that lie. Keying by
-        // column count makes the lookup miss and fall back to the estimate,
-        // and keeps the 3-column heights for when the zoom goes back.
-        getItemKey: useCallback((index: number) => `${columns}:${index}`, [columns]),
     });
     const virtualRows = virtualizer.getVirtualItems();
+
+    // Measured row heights outlive the layout they were measured in — nothing
+    // in the virtualizer drops them by itself. Zoom the page, fold the sidebar
+    // or cross a column breakpoint and every row below the fold keeps a height
+    // from the old layout, so the list ends where its rows do not. This throws
+    // them away and carries the estimate across; see the hook.
+    const rescaleRowGuess = useCallback((ratio: number) => {
+        rowHeightGuess.current *= ratio;
+    }, []);
+    useVirtualScaleReset(listRef, virtualizer, rescaleRowGuess, hasRows);
 
     /** measureElement, plus the sample that feeds estimateSize. */
     const measureRow = useCallback(

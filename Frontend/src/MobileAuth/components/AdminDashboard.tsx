@@ -10,6 +10,7 @@ import { staffApi } from '@/api/staff.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
+import { useVirtualScaleReset } from '@/hooks/useVirtualScaleReset';
 import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
@@ -81,6 +82,12 @@ export function AdminDashboard({
         overscan: 4,
         scrollMargin: listOffset,
     });
+
+    // Turning the phone sideways makes every card wider and therefore shorter,
+    // but the heights measured in portrait survive the rotation — the
+    // virtualizer never drops them on its own. No rescale callback here: the
+    // estimate above is a constant, so there is nothing to carry across.
+    useVirtualScaleReset(listRef, virtualizer, undefined, hasRows);
 
     // The assignable posts, from the server dictionary rather than the static
     // list — same source the dossier uses (owner decision D-5). The static one
