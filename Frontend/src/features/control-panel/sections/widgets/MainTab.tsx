@@ -1,7 +1,8 @@
-import { useState, lazy, Suspense } from 'react';
-import { TrendingUp } from 'lucide-react';
+import { useCallback, useRef, useState, lazy, Suspense } from 'react';
+import { CalendarDays, TrendingUp } from 'lucide-react';
 
-import { Card, CardHeader } from '@/components/ui';
+import { Card, CardHeader, Switch } from '@/components/ui';
+import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
 // the metrics or the worker cards. Loading it separately lets the dashboard
@@ -31,6 +32,9 @@ interface MainTabProps {
     loadData: () => void;
     attDate: string;
     setAttDate: (date: string) => void;
+    /** «Показати чернетки» — see useDirectorData. */
+    showDrafts: boolean;
+    setShowDrafts: (show: boolean) => void;
     rateHigh: number;
     setRateHigh: (rate: number) => void;
     rateLow: number;
@@ -45,6 +49,8 @@ export default function MainTab({
     loadData,
     attDate,
     setAttDate,
+    showDrafts,
+    setShowDrafts,
     rateHigh,
     setRateHigh,
     rateLow,
@@ -53,6 +59,23 @@ export default function MainTab({
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
     const [selectedWorker, setSelectedWorker] = useState<StaffMember | null>(null);
+
+    // The roster's attendance filter lives here, not inside RosterPanel: the
+    // counters above drive it, and a counter cannot reach state below itself.
+    const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
+    const rosterRef = useRef<HTMLDivElement>(null);
+
+    const focusRoster = useCallback((filter: RosterStatusFilter) => {
+        setStatusFilter(filter);
+        rosterRef.current?.scrollIntoView({
+            // docs/frontend.md: an animated jump is exactly what this setting
+            // asks us not to do, and it can make a person motion-sick.
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'auto'
+                : 'smooth',
+            block: 'start',
+        });
+    }, []);
 
     // No client-side stealth filter here anymore: the backend excludes both
     // stealth levels from /director/shifts/live itself (is_hidden and
@@ -75,7 +98,35 @@ export default function MainTab({
                 />
             )}
 
-            <StatsRow data={data} live={live} />
+            {/* The date used to be buried inside the roster card, though it
+                governs the counters and the HR calendar too. Both controls
+                that decide *which day's data this whole screen shows* now sit
+                together, above the first thing they change. */}
+            <Card padding="md">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+                    <label className="flex min-w-0 flex-col gap-2">
+                        <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                            <CalendarDays size={16} aria-hidden="true" />
+                            Дані за день
+                        </span>
+                        <input
+                            type="date"
+                            value={attDate}
+                            onChange={(e) => setAttDate(e.target.value)}
+                            className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
+                        />
+                    </label>
+                    <Switch
+                        checked={showDrafts}
+                        onChange={setShowDrafts}
+                        label="Показати чернетки"
+                        description="Явка бригад, які ще не натиснули «Зберегти зміну»"
+                        className="sm:max-w-[420px]"
+                    />
+                </div>
+            </Card>
+
+            <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
 
             <Card padding="lg">
                 <CardHeader
@@ -120,13 +171,17 @@ export default function MainTab({
                 permission that gates the final merge on the backend. */}
             <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
 
-            <RosterPanel
-                workers={workers}
-                liveAttendance={liveAttendance}
-                attDate={attDate}
-                setAttDate={setAttDate}
-                onSelectWorker={setSelectedWorker}
-            />
+            {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
+                parks the card's title underneath it. */}
+            <div ref={rosterRef} className="scroll-mt-[80px]">
+                <RosterPanel
+                    workers={workers}
+                    liveAttendance={liveAttendance}
+                    onSelectWorker={setSelectedWorker}
+                    statusFilter={statusFilter}
+                    setStatusFilter={setStatusFilter}
+                />
+            </div>
 
             <SpecializationsPanel />
 

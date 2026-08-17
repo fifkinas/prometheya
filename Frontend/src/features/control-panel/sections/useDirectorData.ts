@@ -40,8 +40,12 @@ export interface DashboardData {
  */
 const FALLBACK_POLL_MS = 120_000;
 
-export const useDirectorData = (workerCode: string | null, attDate: string) => {
-    const queryKey = directorKeys.dashboard(attDate);
+/**
+ * @param showDrafts «Показати чернетки» — pull in shifts the foremen have not
+ *   submitted yet. Attendance only; every other panel here is unaffected.
+ */
+export const useDirectorData = (workerCode: string | null, attDate: string, showDrafts = false) => {
+    const queryKey = directorKeys.dashboard(attDate, showDrafts);
 
     // Push updates only make sense once there is a session to authorize them.
     const isLive = useDashboardChannel(queryKey, !!workerCode);
@@ -57,7 +61,9 @@ export const useDirectorData = (workerCode: string | null, attDate: string) => {
                 await Promise.all([
                     directorApi.getLiveShifts().catch(() => [] as ShiftLiveStatus[]),
                     directorApi.getAnalytics().catch(() => null),
-                    directorApi.getLiveAttendance(attDate).catch(() => [] as LiveAttendanceRow[]),
+                    directorApi
+                        .getLiveAttendance(attDate, showDrafts)
+                        .catch(() => [] as LiveAttendanceRow[]),
                     adminApi.getStaff().catch(() => [] as StaffMember[]),
                     directorApi.getPhasesAnalytics().catch(() => [] as PhasePoint[]),
                     directorApi.getMaterials().catch(() => [] as Material[]),

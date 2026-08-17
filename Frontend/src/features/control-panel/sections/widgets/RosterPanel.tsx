@@ -2,7 +2,15 @@ import { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } fr
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, EyeOff, MessageSquare, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
-import { shortenName, formatTime } from '@/features/control-panel/sections/director.utils';
+import {
+    ABSENCE_REASONS,
+    ROSTER_STATE_FILTERS,
+    formatTime,
+    matchesStatusFilter,
+    resolveAttendanceStatus,
+    shortenName,
+    type RosterStatusFilter,
+} from '@/features/control-panel/sections/director.utils';
 import { normalizeRoleKey, getRoleLabel } from '@/lib/roles';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
@@ -10,9 +18,13 @@ import type { StaffMember } from '@/api/admin.api';
 interface RosterPanelProps {
     workers: StaffMember[];
     liveAttendance: LiveAttendanceRow[];
-    attDate: string;
-    setAttDate: (date: string) => void;
     onSelectWorker: (worker: StaffMember) => void;
+    /**
+     * Lifted to MainTab so the «На зміні» and «Відсутні» counters can drive it —
+     * a counter has nothing to point at while the filter lives down here.
+     */
+    statusFilter: RosterStatusFilter;
+    setStatusFilter: (filter: RosterStatusFilter) => void;
 }
 
 /* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
@@ -35,52 +47,16 @@ const getColumns = () =>
 /** A rough card height (content + row gap), corrected by measureElement. */
 const ESTIMATED_ROW_PX = 170;
 
-const ABSENCE_FILTERS = [
-    {
-        id: 'sick',
-        label: 'Лікарняний',
-        color: 'text-info',
-        bg: 'bg-info/10',
-        border: 'border-info/30',
-        dot: 'bg-info',
-    },
-    {
-        id: 'vacation',
-        label: 'Відпустка',
-        color: 'text-success',
-        bg: 'bg-success/10',
-        border: 'border-success/30',
-        dot: 'bg-success',
-    },
-    {
-        id: 'personal',
-        label: 'Відгул',
-        color: 'text-accent-text',
-        bg: 'bg-accent/10',
-        border: 'border-accent/30',
-        dot: 'bg-accent',
-    },
-    {
-        id: 'truancy',
-        label: 'Прогул',
-        color: 'text-danger',
-        bg: 'bg-danger/15',
-        border: 'border-danger/30',
-        dot: 'bg-danger',
-    },
-];
-
 /** The «Персонал та Явка» card: filters, worker cards, and the stealth section. */
 export default function RosterPanel({
     workers,
     liveAttendance,
-    attDate,
-    setAttDate,
     onSelectWorker,
+    statusFilter,
+    setStatusFilter,
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
-    const [activeAbsenceFilter, setActiveAbsenceFilter] = useState<string | null>(null);
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -129,18 +105,19 @@ export default function RosterPanel({
             if (selectedSpec)
                 res = res.filter((w) => normalizeRoleKey(w.specialization) === selectedSpec);
 
-            if (activeAbsenceFilter) {
-                res = res.filter((w) => {
-                    const record = attendanceById.get(w.id);
-                    const latestMark = record?.marks[0];
-                    if (!latestMark || latestMark.is_present) return false;
-                    const actualReason = latestMark.absence_reason || 'truancy';
-                    return actualReason === activeAbsenceFilter;
-                });
+            // «Всі» is not a no-op filter that happens to pass everything: it
+            // is the default, and it is the one the roster used to lack.
+            if (statusFilter !== 'all') {
+                res = res.filter((w) =>
+                    matchesStatusFilter(
+                        resolveAttendanceStatus(attendanceById.get(w.id)),
+                        statusFilter,
+                    ),
+                );
             }
             return res;
         },
-        [searchQuery, selectedSpec, activeAbsenceFilter, attendanceById],
+        [searchQuery, selectedSpec, statusFilter, attendanceById],
     );
 
     const sortWorkers = useCallback(
@@ -237,46 +214,41 @@ export default function RosterPanel({
         </span>
     );
 
+    // The shift is still a draft, so «Показати чернетки» must be on: the number
+    // can change with the foreman's next autosave and is not his final word.
+    const preliminaryChip = (
+        <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
+            Попередньо
+        </span>
+    );
+
+    /**
+     * The chip on a worker card. What the status *is* comes from
+     * resolveAttendanceStatus (shared with the HR calendar); this only paints it.
+     */
     const getAttendanceStatus = (workerId: number) => {
-        const record = attendanceById.get(workerId);
-        if (!record || record.marks.length === 0)
-            return { badge: noMarkChip, marker: null, commentTip: null };
+        const status = resolveAttendanceStatus(attendanceById.get(workerId));
+        const { commentTip } = status;
 
-        // Every foreman's note on this person, for the 💬 tooltip on the card.
-        const comments = record.marks
-            .filter((m) => m.comment)
-            .map((m) => `${shortenName(m.foreman)}: ${m.comment}`);
-        const commentTip = comments.length > 0 ? comments.join('\n') : null;
+        if (status.kind === 'unmarked') {
+            return { badge: noMarkChip, marker: null, commentTip };
+        }
 
-        const mark = record.marks[0];
-        if (!mark) return { badge: noMarkChip, marker: null, commentTip };
-        const displayHours = mark.live_hours !== undefined ? mark.live_hours : mark.hours;
-        const displayMinutes = mark.live_minutes !== undefined ? mark.live_minutes : mark.minutes;
-        const isStandard = mark.hours >= 9;
-
-        if (!mark.is_present) {
-            const reasonKey = mark.absence_reason || 'truancy';
-            const reasonData = ABSENCE_FILTERS.find((f) => f.id === reasonKey);
-            const labelText = reasonData ? reasonData.label : 'Прогул';
-
+        if (status.kind === 'absent') {
             return {
                 badge: (
                     <span
-                        className={`flex items-center gap-1.5 text-xs font-semibold ${reasonData?.color ?? 'text-danger'}`}
+                        className={`flex items-center gap-1.5 text-xs font-semibold ${status.reason?.color ?? 'text-danger'}`}
                     >
                         <span
                             aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${reasonData?.dot ?? 'bg-danger'}`}
+                            className={`h-1.5 w-1.5 rounded-full ${status.reason?.dot ?? 'bg-danger'}`}
                         />
-                        {labelText}
-                        {mark.is_preliminary && (
-                            <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
-                                Попередньо
-                            </span>
-                        )}
+                        {status.reason?.label ?? 'Прогул'}
+                        {status.isPreliminary && preliminaryChip}
                     </span>
                 ),
-                marker: mark.foreman,
+                marker: status.foreman,
                 commentTip,
             };
         }
@@ -284,31 +256,25 @@ export default function RosterPanel({
         return {
             badge: (
                 <span
-                    className={`flex items-center gap-1.5 text-xs font-semibold ${isStandard ? 'text-success' : 'text-accent-text'}`}
+                    className={`flex items-center gap-1.5 text-xs font-semibold ${status.isStandard ? 'text-success' : 'text-accent-text'}`}
                 >
                     <span
                         aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${isStandard ? 'bg-success' : 'bg-accent'}`}
+                        className={`h-1.5 w-1.5 rounded-full ${status.isStandard ? 'bg-success' : 'bg-accent'}`}
                     />
-                    {formatTime(displayHours, displayMinutes)}
+                    {formatTime(status.hours, status.minutes)}
                     {/* The foreman's own submit-generated presence: any manual
                         mark outranks it in the merge, so the director should
                         see it is a default, not a person's judgement. */}
-                    {mark.is_auto && (
+                    {status.mark?.is_auto && (
                         <span className="rounded bg-surface-raised px-1 text-[10px] font-semibold text-ink-subtle">
                             Авто
                         </span>
                     )}
-                    {/* The shift is still a draft: the number can change with
-                        the foreman's next autosave. */}
-                    {mark.is_preliminary && (
-                        <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
-                            Попередньо
-                        </span>
-                    )}
+                    {status.isPreliminary && preliminaryChip}
                 </span>
             ),
-            marker: mark.foreman,
+            marker: status.foreman,
             commentTip,
         };
     };
@@ -325,20 +291,15 @@ export default function RosterPanel({
             />
             <div className="mb-6">
                 <div className="flex flex-wrap items-center gap-3 w-full">
-                    {/* All three filters were unlabelled: a date, a dropdown
-                        and a text box with no name between them, and the
-                        placeholder disappears the moment anything is typed. */}
-                    {/* min-w-0 on both: a date input and a select carry an
-                        intrinsic width — the select's comes from its widest
-                        option, «Старший зварювальник» — so on a phone they
+                    {/* Both filters were unlabelled: a dropdown and a text box
+                        with no name between them, and the placeholder
+                        disappears the moment anything is typed. The date that
+                        used to sit here moved to «Дані за день» above — it
+                        drives the HR calendar and the counters too, and
+                        hiding it inside this one card said otherwise. */}
+                    {/* min-w-0: the select carries an intrinsic width from its
+                        widest option, «Старший зварювальник», so on a phone it
                         refused to shrink and ran past the card's edge. */}
-                    <input
-                        type="date"
-                        aria-label="Дата явки"
-                        value={attDate}
-                        onChange={(e) => setAttDate(e.target.value)}
-                        className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
-                    />
                     <select
                         aria-label="Посада"
                         value={selectedSpec}
@@ -363,20 +324,34 @@ export default function RosterPanel({
                 </div>
             </div>
 
-            <div className="mb-6 flex flex-wrap gap-2">
-                <button
-                    onClick={() => setActiveAbsenceFilter(null)}
-                    aria-pressed={activeAbsenceFilter === null}
-                    className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${activeAbsenceFilter === null ? 'border-line-strong bg-surface-hover text-ink' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
-                >
-                    Всі відсутні
-                </button>
-                {ABSENCE_FILTERS.map((f) => (
+            {/* Three states, then the four reasons that refine «Відсутні». The
+                row used to be reasons only, with the reset button labelled
+                «Всі відсутні» — so the whole card read as a list of absentees
+                and there was no way to ask for the people who are here. */}
+            <div
+                role="group"
+                aria-label="Фільтр за явкою"
+                className="mb-6 flex flex-wrap items-center gap-2"
+            >
+                {ROSTER_STATE_FILTERS.map((f) => (
                     <button
                         key={f.id}
-                        onClick={() => setActiveAbsenceFilter(f.id)}
-                        aria-pressed={activeAbsenceFilter === f.id}
-                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${activeAbsenceFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                        type="button"
+                        onClick={() => setStatusFilter(f.id)}
+                        aria-pressed={statusFilter === f.id}
+                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? 'border-line-strong bg-surface-hover text-ink' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                    >
+                        {f.label}
+                    </button>
+                ))}
+                <span aria-hidden="true" className="h-5 w-px bg-line" />
+                {ABSENCE_REASONS.map((f) => (
+                    <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setStatusFilter(f.id)}
+                        aria-pressed={statusFilter === f.id}
+                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                     >
                         {f.label}
                     </button>

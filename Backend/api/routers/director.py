@@ -65,6 +65,10 @@ async def get_live_shifts_status(
 @router.get("/shifts/live-attendance")
 async def get_live_attendance_board(
     target_date_str: str = Query(None, alias="date"),
+    # Off by default: a shift reaches this board when the foreman submits it,
+    # not while he is still filling the panel. «Показати чернетки» in the
+    # control panel is the one thing that turns it on.
+    drafts: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
@@ -78,7 +82,7 @@ async def get_live_attendance_board(
     else:
         target_date = datetime.now(KYIV_TZ).date()
     # 🔥 The router just calls the service
-    is_empty, data = await director_service.get_live_attendance_board(db, target_date)
+    is_empty, data = await director_service.get_live_attendance_board(db, target_date, drafts)
     return {"status": "success", "is_empty": is_empty, "data": data}
 
 

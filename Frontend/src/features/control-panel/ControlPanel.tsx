@@ -112,6 +112,10 @@ export default function ControlPanel() {
 
     const [storedTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(todayLocalISO());
+    // Persisted, like the salary rates: it is a standing preference about how
+    // this director wants to read the day, not a per-visit choice. Off by
+    // default — an unsubmitted shift is the foreman's, not the board's.
+    const [showDrafts, setShowDrafts] = usePersistentState<boolean>('director_show_drafts', false);
 
     const {
         data: dashboardData,
@@ -120,7 +124,7 @@ export default function ControlPanel() {
         isLive,
         dataUpdatedAt,
         refetch: loadData,
-    } = useDirectorData(adminCode || '', attDate);
+    } = useDirectorData(adminCode || '', attDate, showDrafts);
 
     // The persisted tab may name a section this session cannot see (e.g.
     // «Журнал» remembered from before manage_system was revoked) — fall back
@@ -288,6 +292,8 @@ export default function ControlPanel() {
                         loadData={loadData}
                         attDate={attDate}
                         setAttDate={setAttDate}
+                        showDrafts={showDrafts}
+                        setShowDrafts={setShowDrafts}
                         rateHigh={rateHigh}
                         setRateHigh={setRateHigh}
                         rateLow={rateLow}
@@ -306,7 +312,7 @@ export default function ControlPanel() {
                 )}
             </TabPanel>
             <TabPanel id="hr" active={activeTab}>
-                {dashboardData && <HRTab data={dashboardData} />}
+                {dashboardData && <HRTab data={dashboardData} showDrafts={showDrafts} />}
             </TabPanel>
             <TabPanel id="batteries" active={activeTab}>
                 <BatteriesTab />

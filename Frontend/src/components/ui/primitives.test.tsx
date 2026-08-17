@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { Badge, Button, Card, Input, Select, Switch, TabPanel, Tabs } from './index';
+import { Badge, Button, Card, Input, Select, StatCard, Switch, TabPanel, Tabs } from './index';
 import { expectNoA11yViolations } from '@/test/a11y';
 
 describe('Input', () => {
@@ -175,6 +175,64 @@ describe('Tabs', () => {
     it('has no accessibility violations', async () => {
         const { container } = render(<Harness />);
         await expectNoA11yViolations(container);
+    });
+});
+
+describe('StatCard', () => {
+    it('stays a plain figure when there is nothing to open', () => {
+        const { container } = render(<StatCard label="Друк сьогодні" value={42} />);
+        expect(container.querySelector('button')).toBeNull();
+    });
+
+    it('becomes a real button when it filters something', async () => {
+        // A <div onClick> is unreachable by Tab and silent to a screen reader,
+        // which is how «На зміні» ended up being a number nobody could open.
+        const onClick = vi.fn();
+        const user = userEvent.setup();
+        render(
+            <StatCard
+                label="На зміні"
+                value={7}
+                onClick={onClick}
+                ariaLabel="Показати присутніх у списку персоналу"
+            />,
+        );
+
+        const card = screen.getByRole('button', { name: 'Показати присутніх у списку персоналу' });
+        await user.click(card);
+        expect(onClick).toHaveBeenCalledOnce();
+    });
+
+    it('is reachable from the keyboard', async () => {
+        const onClick = vi.fn();
+        const user = userEvent.setup();
+        render(<StatCard label="Відсутні" value={2} onClick={onClick} ariaLabel="Відсутні" />);
+
+        await user.tab();
+        await user.keyboard('{Enter}');
+        expect(onClick).toHaveBeenCalledOnce();
+    });
+
+    it('does not suppress the focus indicator', () => {
+        const { container } = render(<StatCard label="Відсутні" value={2} onClick={() => {}} />);
+        const cls = container.querySelector('button')!.className;
+        expect(cls).toContain('focus-visible:outline');
+    });
+
+    it('has no accessibility violations either way', async () => {
+        const plain = render(<StatCard label="Друк сьогодні" value={42} hint="шт." />);
+        await expectNoA11yViolations(plain.container);
+        plain.unmount();
+
+        const pressable = render(
+            <StatCard
+                label="На зміні"
+                value={7}
+                onClick={() => {}}
+                ariaLabel="Показати присутніх"
+            />,
+        );
+        await expectNoA11yViolations(pressable.container);
     });
 });
 

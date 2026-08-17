@@ -48,7 +48,13 @@ export const directorKeys = {
      * under the same prefix as the rest.
      */
     all: ['director'] as const,
-    dashboard: (attDate: string) => ['director', 'dashboard', attDate] as const,
+    /**
+     * `showDrafts` is part of the key, not just of the request: the two views
+     * are different data, and «Показати чернетки» has to produce a refetch
+     * rather than re-serve the cached submitted-only board.
+     */
+    dashboard: (attDate: string, showDrafts: boolean) =>
+        ['director', 'dashboard', attDate, showDrafts] as const,
     actionLogs: () => ['director', 'action-logs'] as const,
     batteries: () => ['director', 'batteries'] as const,
     materials: () => ['director', 'materials'] as const,

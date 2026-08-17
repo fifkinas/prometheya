@@ -8,9 +8,13 @@ profile (A-36 tail).
 
 Activity: every tablet edit (attendance PUT, work-log POST/DELETE, a sync
 replay) stamps Shift.last_activity_at. The status board turns that into
-«Бригадир в процесі: остання дія HH:MM», and the board now includes draft
-shifts -- their marks flagged is_preliminary, so the director watches the day
-being filled instead of a blank screen until the first submit.
+«Бригадир в процесі: остання дія HH:MM» -- which is all management sees of a
+shift in progress.
+
+Visibility: the marks themselves stay with the foreman until he presses
+«Зберегти зміну». The board reads submitted statements by default; `drafts=true`
+is the explicit ask behind «Показати чернетки», and only then do marks come
+back flagged is_preliminary.
 """
 
 import pytest
@@ -56,11 +60,14 @@ async def test_same_named_workers_stay_separate_rows(db, make_worker, make_shift
     assert by_id[double.id]["marks"][0]["absence_reason"] == "sick"
 
 
-async def _board(client, headers):
+async def _board(client, headers, drafts=False):
+    params = {"date": today_kyiv().isoformat()}
+    if drafts:
+        params["drafts"] = "true"
     response = await client.get(
         "/api/v1/director/shifts/live-attendance",
         headers=headers,
-        params={"date": today_kyiv().isoformat()},
+        params=params,
     )
     assert response.status_code == 200, response.text
     return response.json()["data"]
@@ -147,14 +154,8 @@ async def test_the_status_board_reports_the_last_activity_time(
     assert rows[idle.id]["last_activity"] == "-", "an untouched draft claims activity"
 
 
-async def test_draft_marks_reach_the_board_flagged_preliminary(
-    db, client, make_worker, make_shift, auth_cookie
-):
-    """
-    The board used to show closed shifts only, so the director saw nothing all
-    day and everything at 17:00. Draft marks now appear, badged «Попередньо».
-    """
-    director = await make_worker("director")
+async def _two_marks_one_draft_one_closed(db, make_worker, make_shift):
+    """One worker marked by two foremen: one still drafting, one submitted."""
     drafting = await make_worker("sub_admin")
     finished = await make_worker("sub_admin")
     worker = await make_worker("worker", full_name="Робітник Попередній")
@@ -180,8 +181,38 @@ async def test_draft_marks_reach_the_board_flagged_preliminary(
         ]
     )
     await db.flush()
+    return drafting, finished, worker
+
+
+async def test_the_board_shows_submitted_statements_and_not_drafts(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """
+    The default view is what management is entitled to: shifts their foremen
+    have actually handed in. A draft is still being typed -- its numbers move
+    under the reader, and «Зберегти зміну» would decide nothing if they were
+    already upstairs.
+    """
+    director = await make_worker("director")
+    drafting, finished, worker = await _two_marks_one_draft_one_closed(db, make_worker, make_shift)
 
     board = await _board(client, auth_cookie(director))
+    row = next(r for r in board if r["worker_id"] == worker.id)
+    foremen = {m["foreman"] for m in row["marks"]}
+
+    assert finished.full_name in foremen, "a submitted statement is missing from the board"
+    assert drafting.full_name not in foremen, "an unsubmitted draft reached the board"
+    assert all(m["is_preliminary"] is False for m in row["marks"])
+
+
+async def test_drafts_true_brings_them_back_flagged_preliminary(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """«Показати чернетки»: the director asks for the day in progress on purpose."""
+    director = await make_worker("director")
+    drafting, finished, worker = await _two_marks_one_draft_one_closed(db, make_worker, make_shift)
+
+    board = await _board(client, auth_cookie(director), drafts=True)
     row = next(r for r in board if r["worker_id"] == worker.id)
     flags = {m["foreman"]: m["is_preliminary"] for m in row["marks"]}
 
@@ -189,9 +220,11 @@ async def test_draft_marks_reach_the_board_flagged_preliminary(
     assert flags[finished.full_name] is False, "a submitted mark is wrongly preliminary"
 
 
-async def test_a_day_of_only_drafts_is_not_an_empty_board(
+async def test_a_day_of_only_drafts_reads_as_an_empty_board(
     db, client, make_worker, make_shift, auth_cookie
 ):
+    """Nobody has submitted yet, so as far as management is concerned the day
+    has not started -- and asking for the drafts fills it in."""
     director = await make_worker("director")
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
@@ -206,5 +239,8 @@ async def test_a_day_of_only_drafts_is_not_an_empty_board(
     )
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["is_empty"] is False, "a drafts-only day still renders as an empty board"
-    assert any(r["worker_id"] == worker.id for r in body["data"])
+    assert body["is_empty"] is True, "an unsubmitted day is not an empty board"
+    assert body["data"] == []
+
+    with_drafts = await _board(client, auth_cookie(director), drafts=True)
+    assert any(r["worker_id"] == worker.id for r in with_drafts)

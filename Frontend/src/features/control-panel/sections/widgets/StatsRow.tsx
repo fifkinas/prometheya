@@ -1,14 +1,21 @@
 import { StatCard } from '@/components/ui';
+import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 interface StatsRowProps {
     data: DashboardData;
     /** The push channel is up — the «На зміні» card gets the live dot. */
     live: boolean;
+    /**
+     * Filter the roster below to the people behind a number and scroll to it.
+     * «На зміні» and «Відсутні» were figures with nobody attached — the panel
+     * knew who they were and offered no way to ask.
+     */
+    onFocusRoster: (filter: RosterStatusFilter) => void;
 }
 
 /** The four top-level numbers of the «Огляд» section, all from DashboardData. */
-export default function StatsRow({ data, live }: StatsRowProps) {
+export default function StatsRow({ data, live, onFocusRoster }: StatsRowProps) {
     const { liveAttendance, workers, analytics, liveShifts } = data;
 
     const present = liveAttendance.filter((r) => r.marks.some((m) => m.is_present)).length;
@@ -25,13 +32,21 @@ export default function StatsRow({ data, live }: StatsRowProps) {
                 value={present}
                 hint={`з ${listed} за списком`}
                 live={live}
+                onClick={() => onFocusRoster('present')}
+                ariaLabel="Показати присутніх у списку персоналу"
             />
             <StatCard
                 label="Друк сьогодні"
                 value={analytics?.global_trends?.today ?? 0}
                 hint="шт."
             />
-            <StatCard label="Відсутні" value={absent} tone={absent > 0 ? 'danger' : 'default'} />
+            <StatCard
+                label="Відсутні"
+                value={absent}
+                tone={absent > 0 ? 'danger' : 'default'}
+                onClick={() => onFocusRoster('absent')}
+                ariaLabel="Показати відсутніх у списку персоналу"
+            />
             <StatCard
                 label="Активні зміни"
                 value={activeShifts}

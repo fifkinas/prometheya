@@ -12,6 +12,19 @@ Several foremen each get their **own** `Shift` row for the same date and indepen
 
 **The merge rule lives in `core/timesheet.py` and nowhere else.** Presence comes from the **most recently submitted** record; hours come from the **minimum among the records that say present**. That last qualifier is the whole subtlety: a minimum over *all* records would let an earlier absence's zero win, so a worker marked present for a full day by the foreman who closed last would be paid nothing, with the timesheet still showing them present. `consolidate_attendance` was written twice — once in the 17:40 export and once in the admin's on-demand export — and the two copies happened to agree while nothing kept them agreeing. They are the same day's payroll in two documents. `tests/test_timesheet_merge.py` pins the rule and asserts neither service has grown its own copy again.
 
+## A draft belongs to the foreman
+
+**Attendance reaches management when the foreman submits the shift, not while he is filling it in.** `director_service.get_live_attendance_board(db, target_date, include_drafts=False)` reads `closed`/`exported` only; `GET /director/shifts/live-attendance?drafts=true` is the explicit ask behind «Показати чернетки» in the control panel, and only then do marks come back flagged `is_preliminary`. The same split already governs the day merge (`admin_service._day_shifts`) and the salary report.
+
+This is a **reversal of an earlier owner decision** — drafts used to be included unconditionally, on purpose. The numbers moved under the director's eyes as the foreman typed, and «Зберегти зміну» decided nothing because everything was already upstairs. The docstring on `get_live_attendance_board` says so; do not "fix" the default back. `tests/test_live_attendance.py` pins both halves.
+
+Two consequences worth knowing before they surprise someone:
+
+- **«На зміні» reads 0 for most of the day**, until the brigades submit. That is the intended behaviour, not a broken counter.
+- A director override on a draft row used to lose a race against the foreman's very next autosave `PUT`. By default that row is no longer visible to override — but «Корекція явки» in the dossier still works, because it writes by `worker_id` + date and never depended on what the board shows.
+
+Deliberately unchanged: **output (`Виробіток`) still flows live.** `get_phases_analytics` and `get_live_shifts_status` are untouched, so the phases chart and «Бригадир в процесі» keep moving during the day — only the marks are held back.
+
 ## Closing a shift
 
 Closing goes through `POST /foreman/sync-shift`, not `POST /shift/{id}/close` — no client calls the latter. Its payload replaces the shift's output **only when it actually carries `work_logs`**; an empty list means "leave the output alone", because the panel records output during the shift via `/shift/{id}/log` and sends `work_logs: []` at close. Treating that empty list as authoritative deleted every output row on the shift, so the act of closing a shift erased what it had produced — and the «Виробіток» sheet came out empty again, this time with the rows genuinely gone rather than merely unjoined. `tests/test_shift_close.py`.

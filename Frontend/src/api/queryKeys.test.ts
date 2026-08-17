@@ -16,7 +16,9 @@ describe('directorKeys', () => {
         // ['director_dashboard', date] -- its own namespace -- so invalidateQueries(['director'])
         // after registering a worker refreshed the battery list and the action log,
         // but NOT the dashboard: the one screen that was supposed to change.
-        expect(invalidates(directorKeys.all, directorKeys.dashboard('2026-08-07'))).toBe(true);
+        expect(invalidates(directorKeys.all, directorKeys.dashboard('2026-08-07', false))).toBe(
+            true,
+        );
     });
 
     it('invalidating the `director` prefix reaches every other management screen', () => {
@@ -30,8 +32,20 @@ describe('directorKeys', () => {
     });
 
     it('dashboards for different dates are separate cache entries', () => {
-        expect(directorKeys.dashboard('2026-08-06')).not.toEqual(
-            directorKeys.dashboard('2026-08-07'),
+        expect(directorKeys.dashboard('2026-08-06', false)).not.toEqual(
+            directorKeys.dashboard('2026-08-07', false),
+        );
+    });
+
+    it('the drafts view is a separate cache entry from the submitted one', () => {
+        // «Показати чернетки» asks the server a different question. Sharing one
+        // key would serve the submitted-only board straight back from cache and
+        // the toggle would appear to do nothing.
+        expect(directorKeys.dashboard('2026-08-07', true)).not.toEqual(
+            directorKeys.dashboard('2026-08-07', false),
+        );
+        expect(invalidates(directorKeys.all, directorKeys.dashboard('2026-08-07', true))).toBe(
+            true,
         );
     });
 });
@@ -64,7 +78,9 @@ describe('foremanKeys', () => {
     });
 
     it('the foreman prefix does not reach the management screens', () => {
-        expect(invalidates(foremanKeys.all, directorKeys.dashboard('2026-08-07'))).toBe(false);
+        expect(invalidates(foremanKeys.all, directorKeys.dashboard('2026-08-07', false))).toBe(
+            false,
+        );
     });
 });
 

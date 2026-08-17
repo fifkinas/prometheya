@@ -12,6 +12,15 @@ export interface StatCardProps {
     icon?: ReactNode; // 16px lucide, optional
     /** lg — the worker cabinet's hero stat. */
     size?: 'md' | 'lg';
+    /**
+     * Makes the card an action: it renders a real <button>, not a <div> with a
+     * handler, so it is reachable by Tab and announced as pressable. Used by
+     * «На зміні» / «Відсутні», which filter the roster to the people behind
+     * the number — a figure nobody could open was the original complaint.
+     */
+    onClick?: () => void;
+    /** What the button does, when the label alone does not say it. */
+    ariaLabel?: string;
 }
 
 const toneClass = {
@@ -28,12 +37,14 @@ export function StatCard({
     tone = 'default',
     icon,
     size = 'md',
+    onClick,
+    ariaLabel,
 }: StatCardProps) {
     const numeric = typeof value === 'number';
     const animated = useCountUp(numeric ? value : 0);
 
-    return (
-        <Card padding="md" className="flex flex-col gap-1">
+    const body = (
+        <>
             <div className="flex items-center justify-between gap-2">
                 <span className="overline">{label}</span>
                 {live && (
@@ -50,6 +61,28 @@ export function StatCard({
                 {numeric ? animated.toLocaleString('uk-UA') : value}
             </span>
             {hint && <span className="text-sm text-ink-muted">{hint}</span>}
-        </Card>
+        </>
+    );
+
+    if (!onClick) {
+        return (
+            <Card padding="md" className="flex flex-col gap-1">
+                {body}
+            </Card>
+        );
+    }
+
+    // The Card treatment on a real <button>, the same pattern the roster's
+    // worker cards use. Not <Card onClick>: a div with a handler is invisible
+    // to the keyboard and silent to a screen reader.
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            aria-label={ariaLabel}
+            className="flex cursor-pointer flex-col gap-1 rounded-lg border border-line bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:border-line-strong hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+            {body}
+        </button>
     );
 }

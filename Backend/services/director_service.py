@@ -137,17 +137,29 @@ async def get_live_shifts_status(db: AsyncSession):
     return result
 
 
-async def get_live_attendance_board(db: AsyncSession, target_date: date):
-    # Drafts included on purpose (owner request): a foreman still filling his
-    # panel should show on the board as preliminary data, not as a blank day.
-    # Each mark carries is_preliminary so the UI can badge it «Попередньо».
-    #
-    # Accepted race: a director override on a draft row can be overwritten by
-    # the foreman's very next autosave PUT -- the row is his until he submits.
+async def get_live_attendance_board(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+):
+    """The management board for one day. Submitted statements only, by default.
+
+    Drafts used to be included unconditionally, so the board showed a foreman's
+    marks as he typed them, badged «Попередньо». The owner reversed that: a
+    draft belongs to the foreman until he presses «Зберегти зміну», and until
+    then management has no business reading it — the numbers moved under the
+    director's eyes and the submit button decided nothing. Do not restore the
+    old default; `include_drafts` is how someone asks for the draft on purpose,
+    and the UI exposes it as «Показати чернетки».
+
+    The same split already governs the day merge (admin_service._day_shifts)
+    and the salary report — both read `closed`/`exported` only.
+
+    Note what falls out with the drafts: a director override on a draft row
+    used to lose a race against the foreman's very next autosave PUT. By
+    default that row is no longer visible to override in the first place.
+    """
+    statuses = ["draft", "closed", "exported"] if include_drafts else ["closed", "exported"]
     res_shifts = await db.execute(
-        select(Shift).where(
-            Shift.date == target_date, Shift.status.in_(["draft", "closed", "exported"])
-        )
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(statuses))
     )
     day_shifts = res_shifts.scalars().all()
     if not day_shifts:

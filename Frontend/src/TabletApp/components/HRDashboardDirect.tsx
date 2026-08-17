@@ -61,7 +61,10 @@ export default function HRDashboardDirect() {
                 </div>
             )}
 
-            {dashboardData && <HRTab data={dashboardData} />}
+            {/* No «Показати чернетки» here: this screen is a fixed HR view with
+                no controls of its own, so it reads submitted statements only —
+                the same thing the backend returns by default. */}
+            {dashboardData && <HRTab data={dashboardData} showDrafts={false} />}
         </AppShell>
     );
 }

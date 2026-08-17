@@ -166,10 +166,21 @@ export const directorApi = {
         return validate(DirectorAnalyticsSchema, res, 'director/analytics/prints');
     },
 
-    getLiveAttendance: async (dateStr: string): Promise<LiveAttendanceRow[]> => {
+    /**
+     * The attendance board for one day.
+     *
+     * `includeDrafts` is «Показати чернетки» and nothing else. A foreman's marks
+     * belong to him until he presses «Зберегти зміну»; the server sends
+     * submitted statements only unless this asks otherwise, and what comes back
+     * under it is flagged `is_preliminary`.
+     */
+    getLiveAttendance: async (
+        dateStr: string,
+        includeDrafts = false,
+    ): Promise<LiveAttendanceRow[]> => {
         const res = await api.get<{ status: string; is_empty: boolean; data: unknown }>(
             '/api/v1/director/shifts/live-attendance',
-            { params: { date: dateStr } },
+            { params: { date: dateStr, drafts: includeDrafts } },
         );
         return validateList(LiveAttendanceRowSchema, res.data ?? [], 'director/live-attendance');
     },
