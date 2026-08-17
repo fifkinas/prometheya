@@ -41,7 +41,7 @@ export default function WarehouseMaterialModal({
                         onClick={onSubmit}
                         isLoading={isSubmitting}
                     >
-                        ЗБЕРЕГТИ
+                        Зберегти
                     </Button>
                 </div>
             }

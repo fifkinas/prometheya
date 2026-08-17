@@ -156,9 +156,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
 
             <div className="bg-surface border border-surface-raised p-5 rounded-lg flex justify-between items-center flex-wrap gap-4 shadow-md">
                 <div className="flex items-center gap-3">
-                    <h2 className="text-lg font-semibold text-ink m-0">
-                        Управління складом
-                    </h2>
+                    <h2 className="text-lg font-semibold text-ink m-0">Управління складом</h2>
                     <span className="bg-surface-hover px-2 py-1 rounded-md text-xs text-ink-muted font-semibold">
                         {materials.length} поз.
                     </span>
@@ -199,7 +197,9 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                 className="bg-canvas border border-line rounded-lg p-5 flex flex-col gap-4 transition-colors"
                             >
                                 <div className="flex justify-between items-start">
-                                    <h3 className="m-0 text-base text-ink font-semibold">{mat.name}</h3>
+                                    <h3 className="m-0 text-base text-ink font-semibold">
+                                        {mat.name}
+                                    </h3>
                                     {canWrite && (
                                         <button
                                             onClick={() => openEditModal(mat)}
@@ -222,13 +222,15 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                     >
                                         {mat.current_stock.toFixed(1)}
                                     </span>
-                                    <span className="text-ink-subtle font-semibold">{mat.unit}</span>
+                                    <span className="text-ink-subtle font-semibold">
+                                        {mat.unit}
+                                    </span>
                                 </div>
                                 {canWrite && (
                                     <div className="flex gap-2 mt-auto">
                                         <button
                                             onClick={() => openTxModal(mat, 'IN')}
-                                            className="flex-1 inline-flex items-center justify-center gap-2 bg-surface text-success hover:bg-surface-hover border border-surface-raised py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
+                                            className="flex-1 inline-flex min-h-11 items-center justify-center gap-2 bg-surface text-success hover:bg-surface-hover border border-surface-raised py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
                                         >
                                             <ArrowDownToLine size={16} aria-hidden="true" />
                                             Прийом
@@ -236,7 +238,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                                         <button
                                             onClick={() => openTxModal(mat, 'OUT')}
                                             disabled={isOut}
-                                            className={`flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-md font-semibold text-xs transition-colors border border-surface-raised cursor-pointer disabled:opacity-50 ${isOut ? 'bg-surface text-ink-muted' : 'bg-surface text-danger hover:bg-surface-hover'}`}
+                                            className={`flex-1 inline-flex min-h-11 items-center justify-center gap-2 py-2.5 rounded-md font-semibold text-xs transition-colors border border-surface-raised cursor-pointer disabled:opacity-50 ${isOut ? 'bg-surface text-ink-muted' : 'bg-surface text-danger hover:bg-surface-hover'}`}
                                         >
                                             <ArrowUpFromLine size={16} aria-hidden="true" />
                                             Видача

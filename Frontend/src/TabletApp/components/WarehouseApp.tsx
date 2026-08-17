@@ -8,7 +8,7 @@ import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
-import { FullScreenLoader, useToast } from '@/components/ui';
+import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
@@ -109,7 +109,7 @@ export default function WarehouseApp() {
                 <input
                     type="text"
                     aria-label="Пошук матеріалів"
-                    placeholder="Пошук матеріалів..."
+                    placeholder="Пошук матеріалів…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="w-40 bg-canvas text-ink border border-line-strong rounded-md p-2 text-sm font-semibold outline-none focus:border-accent transition-colors md:w-72"
@@ -122,6 +122,21 @@ export default function WarehouseApp() {
             onLogout={() => clearAuth()}
             permissions={permissions}
         >
+            {/* A filter that matches nothing, or a warehouse with no materials
+                yet, used to render an empty grid — a blank page with a search
+                box, and no way to tell which of the two had happened. */}
+            {filteredMaterials?.length === 0 && (
+                <EmptyState
+                    icon={<Package size={20} aria-hidden="true" />}
+                    title={searchQuery ? 'Нічого не знайдено' : 'Матеріалів ще немає'}
+                    description={
+                        searchQuery
+                            ? `За запитом «${searchQuery}» немає жодного матеріалу.`
+                            : 'Додайте матеріали у панелі керування, і вони з’являться тут.'
+                    }
+                />
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 mb-6">
                 {filteredMaterials?.map((mat) => {
                     const isOut = mat.current_stock <= 0;
@@ -137,7 +152,9 @@ export default function WarehouseApp() {
                                 >
                                     {mat.current_stock.toFixed(1)}
                                 </span>
-                                <span className="text-ink-muted font-semibold text-lg">{mat.unit}</span>
+                                <span className="text-ink-muted font-semibold text-lg">
+                                    {mat.unit}
+                                </span>
                             </div>
                             <div className="flex gap-3 mt-auto pt-4">
                                 <button

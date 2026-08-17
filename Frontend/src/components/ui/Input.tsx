@@ -34,10 +34,7 @@ export function Input({
     return (
         <div className="flex w-full flex-col gap-2">
             {label && (
-                <label
-                    htmlFor={inputId}
-                    className="pl-2 overline"
-                >
+                <label htmlFor={inputId} className="pl-2 overline">
                     {label}
                 </label>
             )}

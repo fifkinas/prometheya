@@ -53,8 +53,7 @@ export const directorKeys = {
     batteries: () => ['director', 'batteries'] as const,
     materials: () => ['director', 'materials'] as const,
     /** The dossier's «Історія змін явки» for one worker. */
-    attendanceHistory: (workerId: number) =>
-        ['director', 'attendance-history', workerId] as const,
+    attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
 };
 
 export const publicKeys = {

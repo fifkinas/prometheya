@@ -56,7 +56,8 @@ export function useManagementSession(requiredPermission?: string) {
             } else if (data.detail?.includes('Telegram')) {
                 const openBot = await confirm({
                     title: "Прив'яжіть Telegram",
-                    message: "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
+                    message:
+                        "Панель керівника захищена другим фактором. Відкрийте бота й надішліть /start, щоб завершити прив'язку.",
                     confirmLabel: 'Відкрити бота',
                 });
                 if (openBot) {

@@ -23,21 +23,14 @@ export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInf
                 >
                     <User size={40} />
                 </div>
-                <h2 className="mb-2 text-xl font-semibold text-ink">
-                    {worker.full_name}
-                </h2>
+                <h2 className="mb-2 text-xl font-semibold text-ink">{worker.full_name}</h2>
                 <p className="mb-1 text-sm font-semibold text-accent-text">
                     {getWorkerSpec(worker)}
                 </p>
                 <p className="mb-8 text-sm font-medium text-ink-muted">ID: {worker.unique_code}</p>
 
                 <div className="flex flex-col gap-3">
-                    <Button
-                        variant="secondary"
-                        size="lg"
-                        onClick={onClose}
-                        className="w-full"
-                    >
+                    <Button variant="secondary" size="lg" onClick={onClose} className="w-full">
                         Закрити
                     </Button>
                     <Button

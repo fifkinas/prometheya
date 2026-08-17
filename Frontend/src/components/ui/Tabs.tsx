@@ -95,7 +95,15 @@ export function Tabs({ tabs, active, onChange, className = '' }: TabsProps) {
     );
 }
 
-export function TabPanel({ id, active, children }: { id: string; active: string; children: ReactNode }) {
+export function TabPanel({
+    id,
+    active,
+    children,
+}: {
+    id: string;
+    active: string;
+    children: ReactNode;
+}) {
     if (id !== active) return null;
     return (
         <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>

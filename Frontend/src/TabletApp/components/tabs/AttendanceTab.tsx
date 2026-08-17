@@ -219,7 +219,7 @@ export default function AttendanceTab({
                         <textarea
                             aria-label="Текст коментаря"
                             className="w-full h-[100px] resize-none rounded-md border border-line bg-surface-raised p-3 text-base text-ink outline-none focus:border-accent"
-                            placeholder="Наприклад: запізнився на годину..."
+                            placeholder="Наприклад: запізнився на годину…"
                             maxLength={500}
                             value={commentDraft}
                             onChange={(e) => setCommentDraft(e.target.value)}
@@ -302,7 +302,7 @@ export default function AttendanceTab({
                         </div>
                         <Input
                             aria-label="Пошук працівника"
-                            placeholder="Пошук працівника (напр. Іван)..."
+                            placeholder="Пошук працівника (напр. Іван)…"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             className="pl-11"

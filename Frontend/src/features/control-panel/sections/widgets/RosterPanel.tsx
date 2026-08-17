@@ -325,13 +325,18 @@ export default function RosterPanel({
             />
             <div className="mb-6">
                 <div className="flex flex-wrap items-center gap-3 w-full">
+                    {/* All three filters were unlabelled: a date, a dropdown
+                        and a text box with no name between them, and the
+                        placeholder disappears the moment anything is typed. */}
                     <input
                         type="date"
+                        aria-label="Дата явки"
                         value={attDate}
                         onChange={(e) => setAttDate(e.target.value)}
                         className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"
                     />
                     <select
+                        aria-label="Посада"
                         value={selectedSpec}
                         onChange={(e) => setSelectedSpec(e.target.value)}
                         className="px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
@@ -345,7 +350,8 @@ export default function RosterPanel({
                     </select>
                     <input
                         type="text"
-                        placeholder="Пошук (Ім'я, ID)..."
+                        aria-label="Пошук працівника за іменем або номером"
+                        placeholder="Пошук (Ім'я, ID)…"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         className="flex-1 min-w-[200px] px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors shadow-sm"

@@ -1,0 +1,69 @@
+import { render, screen } from '@testing-library/react';
+import { Boxes, Users } from 'lucide-react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+
+import { expectNoA11yViolations } from '@/test/a11y';
+import Sidebar from './Sidebar';
+import type { NavItem } from './types';
+
+const nav: NavItem[] = [
+    { id: 'main', label: 'Огляд', icon: Boxes },
+    { id: 'hr', label: 'Персонал', icon: Users, permission: 'MANAGE_STAFF' },
+];
+
+function renderSidebar(permissions: string[] = ['MANAGE_STAFF']) {
+    return render(
+        // useNavigate drives the foreman-panel button, so a router has to wrap it.
+        <MemoryRouter>
+            <Sidebar
+                nav={nav}
+                active="main"
+                onSelect={vi.fn()}
+                userName="Директор"
+                roleLabel="Директор"
+                onLogout={vi.fn()}
+                permissions={permissions}
+            />
+        </MemoryRouter>,
+    );
+}
+
+describe('Sidebar', () => {
+    it('names every button even though the labels are hidden on the narrow rail', () => {
+        renderSidebar();
+
+        // Between 768 and 1023 the label span is display:none and the icon is
+        // aria-hidden, so without aria-label these buttons announce as nothing.
+        expect(screen.getByRole('button', { name: 'Огляд' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Персонал' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Панель бригадира' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
+    });
+
+    it('offers a theme toggle outside the wide-rail block', () => {
+        const { container } = renderSidebar();
+
+        // Two toggles: one in the lg-only identity row, one in the lg:hidden
+        // strip that the wall tablets are the only device to see. Drop the
+        // second and those tablets lose theme switching entirely.
+        const toggles = screen.getAllByRole('button', { name: /Перемкнути на .* тему/ });
+        expect(toggles).toHaveLength(2);
+
+        const narrowOnly = container.querySelector('.lg\\:hidden.flex.justify-center');
+        expect(narrowOnly).not.toBeNull();
+        expect(narrowOnly).toContainElement(toggles[1]!);
+    });
+
+    it('hides a section the session has no permission for', () => {
+        renderSidebar([]);
+
+        expect(screen.queryByRole('button', { name: 'Персонал' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Огляд' })).toBeInTheDocument();
+    });
+
+    it('has no accessibility violations', async () => {
+        const { container } = renderSidebar();
+        await expectNoA11yViolations(container);
+    });
+});

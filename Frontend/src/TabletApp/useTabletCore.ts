@@ -82,7 +82,7 @@ export function useTabletCore() {
         },
         onPrintProcessing: () => {
             setCurrentStep('PRINTING');
-            setStatusMessage('Друк...');
+            setStatusMessage('Друк…');
         },
         onPrintSuccess: () => {
             vibrate([200]);

@@ -122,7 +122,7 @@ describe('MobileAuth management login entry', () => {
         expect(screen.getByLabelText('Пароль або PIN-код')).toBeInTheDocument();
         expect(screen.getByLabelText('Табельний номер')).toBeInTheDocument();
 
-        await user.click(screen.getByText('← Скасувати'));
+        await user.click(screen.getByText('Скасувати'));
         expect(screen.queryByLabelText('Пароль або PIN-код')).not.toBeInTheDocument();
         expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
     });

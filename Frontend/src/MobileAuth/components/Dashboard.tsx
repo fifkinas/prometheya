@@ -1,4 +1,4 @@
-import { Printer } from 'lucide-react';
+import { Printer, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api/authService';
@@ -25,7 +25,12 @@ function Trend({ value }: { value: number }) {
     const up = value > 0;
     return (
         <Badge tone={up ? 'success' : 'danger'} size="sm">
-            {up ? '▲' : '▼'} {Math.abs(value)}%
+            {up ? (
+                <TrendingUp size={12} aria-hidden="true" />
+            ) : (
+                <TrendingDown size={12} aria-hidden="true" />
+            )}
+            {Math.abs(value)}%
         </Badge>
     );
 }

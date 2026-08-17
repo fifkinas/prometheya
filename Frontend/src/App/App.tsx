@@ -70,7 +70,10 @@ export default function App() {
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
                         <Route path="/control-panel" element={<ControlPanel />} />
                         {/* Old bookmarks and muscle memory: the "/director" URL lives on as a redirect. */}
-                        <Route path="/director" element={<Navigate to="/control-panel" replace />} />
+                        <Route
+                            path="/director"
+                            element={<Navigate to="/control-panel" replace />}
+                        />
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route path="/tv" element={<ShopDashboard />} />
                         <Route path="/hr-dashboard" element={<HRDashboardDirect />} />

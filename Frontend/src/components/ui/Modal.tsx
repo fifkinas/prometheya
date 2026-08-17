@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 
 export interface ModalProps {
     isOpen: boolean;
@@ -222,11 +223,14 @@ export const Modal: React.FC<ModalProps> = ({
                                         type="button"
                                         onClick={onClose}
                                         aria-label="Закрити"
-                                        className="-mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
+                                        // 44px, the touch minimum Button's
+                                        // `icon` size already uses. This one
+                                        // was 36 — and it is the close button
+                                        // of every modal in the app, tapped on
+                                        // a wall tablet with gloves on.
+                                        className="-mr-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink"
                                     >
-                                        <span aria-hidden="true" className="text-xl leading-none">
-                                            ×
-                                        </span>
+                                        <X size={18} aria-hidden="true" />
                                     </button>
                                 )}
                             </div>

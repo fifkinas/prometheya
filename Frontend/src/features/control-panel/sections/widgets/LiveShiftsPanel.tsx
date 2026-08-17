@@ -68,8 +68,7 @@ export default function LiveShiftsPanel({
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
         },
-        onError: (error: Error) =>
-            toast.error(error.message || 'Не вдалося відкликати звіт', 6000),
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося відкликати звіт', 6000),
     });
 
     const handleReopen = async (shift: ShiftLiveStatus) => {
@@ -138,7 +137,11 @@ export default function LiveShiftsPanel({
                         key={shift.foreman_id}
                         data-flash={flashedIds.has(shift.foreman_id) || undefined}
                         className={`${entrance ? 'stagger-item ' : ''}flex min-h-[56px] items-center justify-between gap-3 rounded-md border border-line bg-canvas px-4 py-2`}
-                        style={entrance ? { animationDelay: `${Math.min(index, 8) * 25}ms` } : undefined}
+                        style={
+                            entrance
+                                ? { animationDelay: `${Math.min(index, 8) * 25}ms` }
+                                : undefined
+                        }
                     >
                         <div className="flex min-w-0 flex-col">
                             <span className="truncate text-sm font-semibold text-ink">

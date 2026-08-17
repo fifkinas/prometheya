@@ -17,7 +17,17 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
-import { Badge, Button, Card, CardHeader, Input, Modal, Switch, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    CardHeader,
+    EmptyState,
+    Input,
+    Modal,
+    Switch,
+    useToast,
+} from '@/components/ui';
 import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import { SYSTEM_ROLE_LABELS } from '@/lib/roles';
@@ -249,6 +259,15 @@ export default function SpecializationsPanel() {
                         strategy={verticalListSortingStrategy}
                     >
                         <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto">
+                            {/* A dictionary that has been emptied out rendered
+                                as a bare gap under the form, with nothing to
+                                say the list was empty rather than broken. */}
+                            {dictionary.length === 0 && (
+                                <EmptyState
+                                    title="Посад ще немає"
+                                    description="Додайте першу посаду у формі вище."
+                                />
+                            )}
                             {dictionary.map((spec) => (
                                 <SortableSpecRow
                                     key={spec.id}

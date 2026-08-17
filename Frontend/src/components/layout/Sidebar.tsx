@@ -30,9 +30,7 @@ export default function Sidebar({
     permissions,
 }: SidebarProps) {
     const navigate = useNavigate();
-    const visible = nav.filter(
-        (item) => !item.permission || permissions.includes(item.permission),
-    );
+    const visible = nav.filter((item) => !item.permission || permissions.includes(item.permission));
 
     return (
         <aside className="hidden md:flex md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">
@@ -55,9 +53,15 @@ export default function Sidebar({
                         <button
                             key={id}
                             title={label}
+                            // Between 768 and 1023 the label span is hidden and
+                            // the icon is aria-hidden, so `title` was the only
+                            // name left — and a touch device never surfaces a
+                            // title. On the wide rail it repeats the visible
+                            // text, which is exactly what an accessible name is.
+                            aria-label={label}
                             aria-current={selected ? 'page' : undefined}
                             onClick={() => onSelect(id)}
-                            className={`flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors duration-100 ${
+                            className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors duration-100 ${
                                 selected
                                     ? 'bg-accent/10 text-accent-text'
                                     : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
@@ -73,8 +77,9 @@ export default function Sidebar({
             <div className="flex flex-col gap-1 border-t border-line p-2 lg:p-3">
                 <button
                     title="Панель бригадира"
+                    aria-label="Панель бригадира"
                     onClick={() => navigate('/foreman-dashboard')}
-                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
+                    className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
                 >
                     <ClipboardCheck size={20} aria-hidden="true" className="shrink-0" />
                     <span className="hidden lg:inline">Панель бригадира</span>
@@ -86,10 +91,17 @@ export default function Sidebar({
                     </div>
                     <ThemeToggleButton />
                 </div>
+                {/* The wall tablets sit at 768–1023, where the block above is
+                    hidden — so on the one device that lives under changing
+                    shop-floor light there was no way to switch theme at all. */}
+                <div className="flex justify-center py-1 lg:hidden">
+                    <ThemeToggleButton />
+                </div>
                 <button
                     title="Вийти"
+                    aria-label="Вийти"
                     onClick={onLogout}
-                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-danger"
+                    className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-danger"
                 >
                     <LogOut size={20} aria-hidden="true" className="shrink-0" />
                     <span className="hidden lg:inline">Вийти</span>

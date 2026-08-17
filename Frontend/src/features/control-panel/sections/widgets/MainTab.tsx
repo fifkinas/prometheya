@@ -89,8 +89,12 @@ export default function MainTab({
                         // The old top-level trend cards, demoted to two quiet
                         // figures — still visible, no longer competing for space.
                         <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm text-ink-muted">
-                            <span>Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0} шт.</span>
-                            <span>За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.</span>
+                            <span>
+                                Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0} шт.
+                            </span>
+                            <span>
+                                За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.
+                            </span>
                         </div>
                     }
                 />

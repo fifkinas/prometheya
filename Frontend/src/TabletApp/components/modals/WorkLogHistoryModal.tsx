@@ -48,9 +48,7 @@ export default function WorkLogHistoryModal({
             description={`${aggLog.battery_name} (${aggLog.task_type})`}
         >
             <div className="scrollbar-hide mb-5 max-h-[200px] overflow-y-auto rounded-md border border-surface-hover bg-canvas p-3">
-                <div className="overline mb-2">
-                    Історія записів:
-                </div>
+                <div className="overline mb-2">Історія записів:</div>
                 {aggLog.history.map((log) => (
                     <div
                         key={log.id}
@@ -82,15 +80,13 @@ export default function WorkLogHistoryModal({
             </div>
 
             <div className="rounded-md border border-danger/30 bg-danger/15 p-4">
-                <div className="overline mb-3">
-                    Зафіксувати брак
-                </div>
+                <div className="overline mb-3">Зафіксувати брак</div>
                 <div className="flex items-start gap-3">
                     <Input
                         type="number"
                         inputMode="numeric"
                         aria-label="Кількість браку"
-                        placeholder="Кількість..."
+                        placeholder="Кількість…"
                         value={defectAmount}
                         onChange={(e) => setDefectAmount(e.target.value)}
                         className="text-center text-lg font-semibold"

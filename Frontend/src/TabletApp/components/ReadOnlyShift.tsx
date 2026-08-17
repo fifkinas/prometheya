@@ -63,9 +63,7 @@ export default function ReadOnlyShift() {
         return (
             <div className="min-h-screen bg-canvas flex flex-col justify-center items-center">
                 <Spinner size="lg" className="mb-5" label="Завантаження звіту" />
-                <div className="text-ink-muted font-semibold text-lg">
-                    Завантаження звіту...
-                </div>
+                <div className="text-ink-muted font-semibold text-lg">Завантаження звіту...</div>
             </div>
         );
     }
@@ -119,7 +117,7 @@ export default function ReadOnlyShift() {
                         <textarea
                             id="complaint-text"
                             className="mb-5 h-[120px] resize-none text-ink w-full rounded-md border border-line bg-surface-raised p-3 text-base"
-                            placeholder="Наприклад: Артем вказав 8 годин замість 9..."
+                            placeholder="Наприклад: Артем вказав 8 годин замість 9…"
                             value={complaintText}
                             onChange={(e) => setComplaintText(e.target.value)}
                             disabled={isSubmitting}
@@ -247,9 +245,7 @@ export default function ReadOnlyShift() {
                                         <div className="text-xl font-semibold text-accent-text leading-none">
                                             {wl.amount} <span className="text-sm">шт.</span>
                                         </div>
-                                        <div className="overline mt-1.5">
-                                            {wl.task_type}
-                                        </div>
+                                        <div className="overline mt-1.5">{wl.task_type}</div>
                                     </div>
                                 </div>
                             ))

@@ -34,7 +34,7 @@ export const Spinner: React.FC<SpinnerProps> = ({
     </span>
 );
 
-export const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Завантаження...' }) => (
+export const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Завантаження…' }) => (
     <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-canvas">
         <Spinner size="lg" label={label} />
         <p className="overline">{label}</p>

@@ -9,8 +9,7 @@ export interface PhasePoint {
 // JS-driven recharts feature, so it must honor reduced motion itself
 // (the global CSS kill switch cannot reach it).
 const REDUCED_MOTION =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Split out purely so recharts can be code-split away from the dashboard shell.

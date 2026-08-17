@@ -1,4 +1,4 @@
-import { Printer } from 'lucide-react';
+import { CornerDownRight, Printer } from 'lucide-react';
 
 import { Card, CardHeader } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
@@ -42,8 +42,15 @@ export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
                                         key={t.target}
                                         className="flex justify-between text-sm font-semibold text-ink-muted pl-3 border-l-2 border-line-strong"
                                     >
-                                        <span className="truncate pr-3">
-                                            ↳ для {shortenName(t.target)}
+                                        <span className="inline-flex min-w-0 items-center gap-1.5 pr-3">
+                                            <CornerDownRight
+                                                size={14}
+                                                aria-hidden="true"
+                                                className="shrink-0"
+                                            />
+                                            <span className="truncate">
+                                                для {shortenName(t.target)}
+                                            </span>
                                         </span>
                                         <span className="text-ink font-semibold shrink-0">
                                             {t.amount}

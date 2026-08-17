@@ -267,7 +267,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const executeCloseShift = useCallback(async () => {
         if (!foremanCode) return;
         setModalConfig({ show: false, type: null });
-        showStatus('Збереження...', 'warning');
+        showStatus('Збереження…', 'warning');
 
         const attPayload = Object.entries(attendance).map(([wId, data]) => ({
             worker_id: parseInt(wId),

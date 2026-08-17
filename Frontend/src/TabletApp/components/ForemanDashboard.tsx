@@ -26,10 +26,42 @@ import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 const TABS = [
-    { id: 'ATTENDANCE', label: <><ClipboardCheck size={16} aria-hidden="true" />Явка</> },
-    { id: 'WORK_LOGS', label: <><Hammer size={16} aria-hidden="true" />Виробіток</> },
-    { id: 'PRINT', label: <><Printer size={16} aria-hidden="true" />Друк</> },
-    { id: 'STAFF', label: <><Users size={16} aria-hidden="true" />Штат</> },
+    {
+        id: 'ATTENDANCE',
+        label: (
+            <>
+                <ClipboardCheck size={16} aria-hidden="true" />
+                Явка
+            </>
+        ),
+    },
+    {
+        id: 'WORK_LOGS',
+        label: (
+            <>
+                <Hammer size={16} aria-hidden="true" />
+                Виробіток
+            </>
+        ),
+    },
+    {
+        id: 'PRINT',
+        label: (
+            <>
+                <Printer size={16} aria-hidden="true" />
+                Друк
+            </>
+        ),
+    },
+    {
+        id: 'STAFF',
+        label: (
+            <>
+                <Users size={16} aria-hidden="true" />
+                Штат
+            </>
+        ),
+    },
 ];
 
 export default function ForemanDashboard({

@@ -1,4 +1,4 @@
-import { Globe, Smartphone } from 'lucide-react';
+import { ArrowLeft, Globe, Smartphone } from 'lucide-react';
 
 import { useForemanLogin } from '@/TabletApp/components/useForemanLogin';
 import { Button, Card, Input, Spinner } from '@/components/ui';
@@ -93,7 +93,8 @@ export default function ForemanLogin({
                                 onClick={handleLocalBack}
                                 disabled={state.isLoading}
                             >
-                                ← Скасувати
+                                <ArrowLeft size={16} aria-hidden="true" />
+                                Скасувати
                             </Button>
                         </form>
                     </Card>
@@ -148,7 +149,8 @@ export default function ForemanLogin({
                                 Telegram Web
                             </a>
                             <Button variant="ghost" onClick={handleLocalBack}>
-                                ← Назад до вводу
+                                <ArrowLeft size={16} aria-hidden="true" />
+                                Назад до вводу
                             </Button>
                         </div>
                     </Card>

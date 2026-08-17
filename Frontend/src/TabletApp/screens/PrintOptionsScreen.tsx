@@ -18,15 +18,10 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
                 actions.handlePrint();
             }}
         >
-            <h1 className="mb-12 text-center text-5xl font-semibold text-ink">
-                Параметри друку
-            </h1>
+            <h1 className="mb-12 text-center text-5xl font-semibold text-ink">Параметри друку</h1>
 
             <div className="mb-10 flex flex-col items-center gap-5">
-                <label
-                    htmlFor="print-amount"
-                    className="text-2xl font-semibold text-ink-muted"
-                >
+                <label htmlFor="print-amount" className="text-2xl font-semibold text-ink-muted">
                     Кількість наліпок
                 </label>
                 <div className="flex items-center gap-5">
@@ -69,10 +64,7 @@ export default function PrintOptionsScreen({ state, actions }: PrintOptionsScree
             </div>
 
             <div className="mb-12 flex flex-col items-center gap-5">
-                <label
-                    htmlFor="print-start"
-                    className="text-2xl font-semibold text-ink-muted"
-                >
+                <label htmlFor="print-start" className="text-2xl font-semibold text-ink-muted">
                     Почати з номера
                 </label>
                 <input

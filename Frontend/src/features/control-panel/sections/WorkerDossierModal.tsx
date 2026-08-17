@@ -1,6 +1,17 @@
 import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eraser, EyeOff, FileText, RefreshCw, Save, Trash2, UserCog, Wallet } from 'lucide-react';
+import {
+    ChevronDown,
+    ChevronUp,
+    Eraser,
+    EyeOff,
+    FileText,
+    RefreshCw,
+    Save,
+    Trash2,
+    UserCog,
+    Wallet,
+} from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
@@ -600,9 +611,11 @@ export default function WorkerDossierModal({
                         <Wallet size={16} aria-hidden="true" />
                         Персональні фінанси (грн)
                     </span>
-                    <span aria-hidden="true" className="text-ink-muted">
-                        {showPersonalRates ? '▲' : '▼'}
-                    </span>
+                    {showPersonalRates ? (
+                        <ChevronUp size={16} aria-hidden="true" className="text-ink-muted" />
+                    ) : (
+                        <ChevronDown size={16} aria-hidden="true" className="text-ink-muted" />
+                    )}
                 </button>
                 {showPersonalRates && (
                     <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">

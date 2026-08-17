@@ -50,7 +50,7 @@ export default function BroadcastPanel() {
                 <textarea
                     aria-label="Текст оголошення"
                     className="flex-1 h-[60px] px-5 py-4 rounded-lg bg-surface-raised/50 text-ink border border-line text-base font-medium resize-none outline-none focus:border-accent transition-colors"
-                    placeholder="Введіть текст оголошення..."
+                    placeholder="Введіть текст оголошення…"
                     value={broadcastText}
                     onChange={(e) => setBroadcastText(e.target.value)}
                     disabled={isBroadcasting}

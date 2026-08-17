@@ -18,9 +18,9 @@ import HistoryList, { type AggregatedLog } from '@/TabletApp/components/tabs/wor
 import { Button, useConfirm, useToast } from '@/components/ui';
 
 const PERIODS = [
-    { id: 'MORNING', label: 'РАНОК' },
-    { id: 'AFTERNOON', label: 'ДЕНЬ' },
-    { id: 'EVENING', label: 'ВЕЧІР' },
+    { id: 'MORNING', label: 'Ранок' },
+    { id: 'AFTERNOON', label: 'День' },
+    { id: 'EVENING', label: 'Вечір' },
 ] as const;
 
 export default function WorkLogsTab() {
@@ -238,9 +238,12 @@ export default function WorkLogsTab() {
 
                     <div className="flex flex-col sm:flex-row gap-3 w-full mt-2">
                         <div className="flex-1 bg-canvas rounded-lg border border-surface-hover overflow-hidden flex items-center">
+                            {/* The foreman's output field: the one number on
+                                this screen, and it had no name at all. */}
                             <input
                                 type="tel"
                                 inputMode="numeric"
+                                aria-label="Кількість виробітку, шт."
                                 value={amount}
                                 onChange={(e) => setInputAmount(e.target.value)}
                                 className="tnum w-full h-[64px] bg-transparent text-center text-3xl font-semibold text-ink outline-none placeholder:text-ink-muted"

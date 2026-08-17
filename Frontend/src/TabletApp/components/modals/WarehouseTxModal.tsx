@@ -111,7 +111,7 @@ export default function WarehouseTxModal({
                     inputSize="sm"
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
-                    placeholder="Хто привіз / Кому видано..."
+                    placeholder="Хто привіз / Кому видано…"
                 />
             </div>
         </Modal>

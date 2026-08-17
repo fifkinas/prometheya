@@ -1,9 +1,19 @@
 import { useState } from 'react';
-import { Save } from 'lucide-react';
+import { BatteryCharging, Plus, Save } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type BatteryConfig, type BatteryConfigPayload } from '@/api/director.api';
-import { Badge, Button, Card, Input, Modal, Switch, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    Modal,
+    Skeleton,
+    Switch,
+    useToast,
+} from '@/components/ui';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 
 /** A blank battery, pre-filled with the prefix every model here starts with. */
@@ -22,7 +32,7 @@ export default function BatteriesTab() {
     const [modalOpen, setModalOpen] = useState(false);
     const [editData, setEditData] = useState(emptyDraft());
 
-    const { data: batteries = [] } = useQuery({
+    const { data: batteries = [], isLoading } = useQuery({
         queryKey: directorKeys.batteries(),
         queryFn: () => directorApi.getBatteries(),
     });
@@ -60,7 +70,7 @@ export default function BatteriesTab() {
         <div className="animate-fade-in">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="m-0 text-xl font-semibold tracking-tight text-accent-text">
-                    База Батарей
+                    База батарей
                 </h2>
                 <Button
                     variant="success"
@@ -70,9 +80,23 @@ export default function BatteriesTab() {
                         setModalOpen(true);
                     }}
                 >
-                    + Нова Батарея
+                    <Plus size={16} aria-hidden="true" />
+                    Нова батарея
                 </Button>
             </div>
+
+            {/* On a fresh install this screen was a heading and nothing else —
+                no spinner while the list loaded, no word about what to do once
+                it came back empty. */}
+            {isLoading && <Skeleton lines={3} className="h-[110px]" />}
+
+            {!isLoading && batteries.length === 0 && (
+                <EmptyState
+                    icon={<BatteryCharging size={20} aria-hidden="true" />}
+                    title="Батарей ще немає"
+                    description="Додайте першу модель — бригадири обиратимуть її у виробітку."
+                />
+            )}
 
             <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                 {batteries.map((b) => (

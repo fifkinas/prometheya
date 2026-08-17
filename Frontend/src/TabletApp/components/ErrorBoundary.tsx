@@ -70,18 +70,14 @@ export class ErrorBoundary extends Component<Props, State> {
                         >
                             <XCircle size={40} />
                         </div>
-                        <h1 className="mb-2 text-2xl font-semibold text-danger">
-                            Системний збій
-                        </h1>
+                        <h1 className="mb-2 text-2xl font-semibold text-danger">Системний збій</h1>
                         <p className="mb-6 text-ink-muted">
                             Щось пішло не так. Натисніть кнопку, щоб продовжити роботу.
                         </p>
 
                         {this.state.eventId && (
                             <div className="mb-6 rounded-md bg-canvas p-4">
-                                <p className="mb-1 overline">
-                                    Код помилки для адміністратора
-                                </p>
+                                <p className="mb-1 overline">Код помилки для адміністратора</p>
                                 <code className="select-all break-all font-mono text-sm text-ink">
                                     {this.state.eventId}
                                 </code>

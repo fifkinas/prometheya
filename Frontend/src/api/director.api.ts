@@ -187,15 +187,12 @@ export const directorApi = {
      * override left the other foremen's marks standing, and the payroll
      * merge re-opened the argument the director had already settled.
      */
-    overrideDayAttendance: (
-        workerId: number,
-        targetDate: string,
-        data: DirectorAttendanceUpdate,
-    ) =>
-        api.put<{ status: string; message: string }>(
-            '/api/v1/director/attendance/override-day',
-            { worker_id: workerId, target_date: targetDate, ...data },
-        ),
+    overrideDayAttendance: (workerId: number, targetDate: string, data: DirectorAttendanceUpdate) =>
+        api.put<{ status: string; message: string }>('/api/v1/director/attendance/override-day', {
+            worker_id: workerId,
+            target_date: targetDate,
+            ...data,
+        }),
 
     /** The dossier's «Історія змін явки», newest first. */
     getAttendanceHistory: async (workerId: number): Promise<AttendanceHistoryEntry[]> => {

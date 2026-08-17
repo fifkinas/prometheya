@@ -2,7 +2,19 @@ import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { Button } from '@/components/ui';
 
-const WORKER_TAGS = ['УСІ', 'ПАЯННЯ', 'ЗВАРЮВАННЯ', 'ЗБІРКА', 'ІНШІ'];
+// Label and filter are separate fields on purpose: the label used to BE the
+// key, so shouting it in caps was load-bearing and the caps could not be
+// dropped without breaking the filter.
+const WORKER_TAGS: { label: string; spec: string | null }[] = [
+    { label: 'Усі', spec: null },
+    { label: 'Паяння', spec: 'solderer' },
+    { label: 'Зварювання', spec: 'welder' },
+    { label: 'Збірка', spec: 'assembler' },
+    { label: 'Інші', spec: 'handyman' },
+];
+
+/** The «show everything» tag, and the initial selection. */
+const ALL_TAG = 'Усі';
 
 interface WorkerPickerProps {
     workers: WorkerInfo[];
@@ -12,37 +24,27 @@ interface WorkerPickerProps {
 
 /** Step 1 of the output form: specialization tags plus one button per worker. */
 export default function WorkerPicker({ workers, selectedId, onSelect }: WorkerPickerProps) {
-    const [activeTag, setActiveTag] = useState<string>('УСІ');
+    const [activeTag, setActiveTag] = useState<string>(ALL_TAG);
 
     const filteredWorkers = useMemo(() => {
-        let res = workers;
-        if (activeTag !== 'УСІ') {
-            const map: Record<string, string> = {
-                ПАЯННЯ: 'solderer',
-                ЗВАРЮВАННЯ: 'welder',
-                ЗБІРКА: 'assembler',
-                ІНШІ: 'handyman',
-            };
-            const specNeedle = map[activeTag];
-            if (specNeedle) res = res.filter((w) => (w.specialization || '').includes(specNeedle));
-        }
-        return res;
+        const specNeedle = WORKER_TAGS.find((t) => t.label === activeTag)?.spec;
+        if (!specNeedle) return workers;
+        return workers.filter((w) => (w.specialization || '').includes(specNeedle));
     }, [workers, activeTag]);
 
     return (
         <div className="flex flex-col gap-3">
-            <span className="overline border-b border-surface-hover pb-2">
-                1 · Працівник
-            </span>
+            <span className="overline border-b border-surface-hover pb-2">1 · Працівник</span>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                {WORKER_TAGS.map((tag) => (
+                {WORKER_TAGS.map(({ label }) => (
                     <Button
-                        key={tag}
+                        key={label}
                         size="sm"
-                        variant={activeTag === tag ? 'primary' : 'secondary'}
-                        onClick={() => setActiveTag(tag)}
+                        aria-pressed={activeTag === label}
+                        variant={activeTag === label ? 'primary' : 'secondary'}
+                        onClick={() => setActiveTag(label)}
                     >
-                        {tag}
+                        {label}
                     </Button>
                 ))}
             </div>

@@ -1,5 +1,6 @@
 import React, { createContext, use, useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
@@ -121,9 +122,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                                         type="button"
                                         onClick={() => dismiss(t.id)}
                                         aria-label="Приховати сповіщення"
-                                        className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
+                                        // Was 28px — the smallest tap target in
+                                        // the app, and it appears over whatever
+                                        // the person is working on.
+                                        className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-surface-hover hover:text-ink"
                                     >
-                                        <span aria-hidden="true">×</span>
+                                        <X size={16} aria-hidden="true" />
                                     </button>
                                 </div>
                             );

@@ -97,7 +97,7 @@ export default function HRTab({ data }: HRTabProps) {
                             type="search"
                             inputSize="sm"
                             aria-label="Пошук за прізвищем"
-                            placeholder="Пошук..."
+                            placeholder="Пошук…"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                         />

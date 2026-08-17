@@ -51,9 +51,7 @@ describe('AttendanceTab comments', () => {
         const onSaveComment = vi.fn();
         renderTab({ attendance: { 5: markedRecord }, onSaveComment });
 
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Коментар: Іван Коментований' }),
-        );
+        await userEvent.click(screen.getByRole('button', { name: 'Коментар: Іван Коментований' }));
         const box = screen.getByLabelText('Текст коментаря');
         expect(box).toHaveValue('запізнився');
 
@@ -72,9 +70,7 @@ describe('AttendanceTab comments', () => {
             onSaveComment,
         });
 
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Коментар: Іван Коментований' }),
-        );
+        await userEvent.click(screen.getByRole('button', { name: 'Коментар: Іван Коментований' }));
 
         // No mark, no textarea — a note attaches to a mark, never creates one.
         expect(screen.queryByLabelText('Текст коментаря')).not.toBeInTheDocument();

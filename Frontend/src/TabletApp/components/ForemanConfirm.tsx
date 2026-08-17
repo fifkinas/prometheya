@@ -86,13 +86,11 @@ export default function ForemanConfirm() {
                         >
                             <ShieldQuestion size={40} className="text-accent-text" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-semibold text-ink">
-                            Запит на вхід
-                        </h1>
+                        <h1 className="mb-4 text-3xl font-semibold text-ink">Запит на вхід</h1>
                         <p className="mb-8 text-lg leading-relaxed text-ink-muted">
                             Хтось намагається увійти в{' '}
-                            <span className="font-semibold text-accent-text">панель бригадира</span> з
-                            планшета на виробництві. Це ви?
+                            <span className="font-semibold text-accent-text">панель бригадира</span>{' '}
+                            з планшета на виробництві. Це ви?
                         </p>
 
                         <div className="flex flex-col gap-3">
@@ -109,9 +107,7 @@ export default function ForemanConfirm() {
                 {status === 'loading' && (
                     <div className="flex flex-col items-center gap-5 py-8">
                         <Spinner size="lg" label="Підтверджуємо вхід" />
-                        <h2 className="text-2xl font-semibold text-accent-text">
-                            Підтвердження…
-                        </h2>
+                        <h2 className="text-2xl font-semibold text-accent-text">Підтвердження…</h2>
                     </div>
                 )}
 
@@ -123,14 +119,14 @@ export default function ForemanConfirm() {
                         >
                             <CheckCircle2 size={40} className="text-success" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-semibold text-success">
-                            Успішно
-                        </h1>
+                        <h1 className="mb-4 text-3xl font-semibold text-success">Успішно</h1>
                         <p className="text-lg leading-relaxed text-ink-muted">
                             Вхід дозволено, планшет уже розблоковано.
                             <br />
                             <br />
-                            <span className="font-semibold text-ink">Можете закрити цю сторінку.</span>
+                            <span className="font-semibold text-ink">
+                                Можете закрити цю сторінку.
+                            </span>
                         </p>
                     </div>
                 )}
@@ -143,9 +139,7 @@ export default function ForemanConfirm() {
                         >
                             <Ban size={40} className="text-danger" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-semibold text-danger">
-                            Заблоковано
-                        </h1>
+                        <h1 className="mb-4 text-3xl font-semibold text-danger">Заблоковано</h1>
                         <p className="text-lg leading-relaxed text-ink-muted">
                             Вхід відхилено, посилання більше не діє.
                             <br />
@@ -165,9 +159,7 @@ export default function ForemanConfirm() {
                         >
                             <XCircle size={40} className="text-danger" />
                         </div>
-                        <h1 className="mb-4 text-3xl font-semibold text-danger">
-                            Відмовлено
-                        </h1>
+                        <h1 className="mb-4 text-3xl font-semibold text-danger">Відмовлено</h1>
                         <p className="rounded-md border border-dashed border-danger bg-canvas p-4 text-lg leading-relaxed text-ink-muted">
                             {errorMessage}
                         </p>

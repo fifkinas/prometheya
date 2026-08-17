@@ -23,7 +23,10 @@ export function ConnectionBadge({ isLive, isError, updatedAt }: ConnectionBadgeP
                 className="flex items-center gap-1.5 text-sm font-semibold text-success"
                 role="status"
             >
-                <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-success" />
+                <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-success"
+                />
                 Наживо
             </span>
         );

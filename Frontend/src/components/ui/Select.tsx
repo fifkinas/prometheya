@@ -42,10 +42,7 @@ export function Select({
     return (
         <div className="flex w-full flex-col gap-2">
             {label && (
-                <label
-                    htmlFor={selectId}
-                    className="pl-2 overline"
-                >
+                <label htmlFor={selectId} className="pl-2 overline">
                     {label}
                 </label>
             )}

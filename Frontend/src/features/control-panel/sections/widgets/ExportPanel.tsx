@@ -170,9 +170,7 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                     <Button
                         variant="ghost"
                         disabled={isBusy}
-                        onClick={() =>
-                            downloadMutation.mutate({ kind: 'output', mode: 'preview' })
-                        }
+                        onClick={() => downloadMutation.mutate({ kind: 'output', mode: 'preview' })}
                     >
                         <Download size={16} aria-hidden="true" />
                         Проміжний Виробіток (з чернетками)

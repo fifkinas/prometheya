@@ -96,7 +96,9 @@ export default function RegisterWorkerPanel() {
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">Новий працівник</h2>
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                    Новий працівник
+                </h2>
                 <p className="mb-5 text-sm text-ink-muted">
                     Табельний номер система призначить сама. QR-код не потрібен.
                 </p>

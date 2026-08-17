@@ -82,10 +82,9 @@ export const adminApi = {
      * (token_version bump), so their next request answers 401.
      */
     updateWorkerRole: (workerId: number, systemRole: string) =>
-        api.put<{ status: string; system_role: string }>(
-            `/api/v1/admin/worker/${workerId}/role`,
-            { system_role: systemRole },
-        ),
+        api.put<{ status: string; system_role: string }>(`/api/v1/admin/worker/${workerId}/role`, {
+            system_role: systemRole,
+        }),
 
     exportDailyShift: (targetDate: string) =>
         api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {

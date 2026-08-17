@@ -5,8 +5,7 @@ const DURATION_MS = 600;
 const easeSwift = (t: number) => 1 - Math.pow(1 - t, 3);
 
 const prefersReducedMotion = () =>
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Animates toward `target` from the previously rendered value, so a refetch

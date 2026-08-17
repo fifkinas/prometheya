@@ -184,7 +184,7 @@ export function AdminDashboard({
             {/* Search */}
             <div className="mb-8 w-full">
                 <Input
-                    placeholder="Пошук (ім'я або ID)..."
+                    placeholder="Пошук (ім'я або ID)…"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                 />
