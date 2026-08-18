@@ -27,6 +27,37 @@ Naming the string a worker actually sees is the clearest way to describe it. Tex
 
 Outside test names, the checker never reads a string literal: those are the UI and are supposed to be Ukrainian. Ukrainian *inside* a test stays Ukrainian too — `getByText('ЗМІНУ ЗАКРИТО')` is asserting real UI text.
 
+## House style for the Ukrainian itself
+
+The checker only decides *which* language a line is in. These are the rules for
+what the Ukrainian says, kept from the redesign's shared glossary because the
+wording is the plant's, not a translator's, and re-deciding it per screen is how
+one panel ends up called three things.
+
+**Sentence case, never caps.** `.overline` in `index.css` is the only sanctioned
+uppercase, and it does it in CSS — write «Присутній» in JSX, never «ПРИСУТНІЙ».
+A screaming string literal is a bug the sweep looks for.
+
+| Where | The string | Not |
+|---|---|---|
+| The management screen | Панель керування | «КОМАНДНИЙ ЦЕНТР» |
+| Its brand block | Прометея | |
+| The foreman's screen | Панель бригадира | |
+| Navigation | Огляд · Склад · HR-календар · Батареї · Штат · Друк · Журнал | «Головна»; the audit section's own heading is the full «Журнал дій» |
+| Actions | Зарплата · Вийти · Зберегти зміну · Перезаписати зміну | any of them with a leading emoji |
+| Live state | Наживо · Оновлено {HH:MM} · Немає зв'язку | «⚠️ Втрачено зв'язок із сервером.» |
+| A refused permission | Недостатньо прав | — the backend says exactly this, and the toast must match it word for word |
+| Empty states | Даних поки немає · Журнал порожній | «Історія порожня» |
+| Absence reasons | Лікарняний · Відпустка · Відгул · Прогул | the same words with 🏥 🌴 🚫 in front — the chips carry tone tokens instead |
+| Attendance | Присутній · Відсутній | the uppercase pair |
+
+Job titles and task types were Russian jargon until the language migration
+(«Пайщик» → «Паяльник», «Сварка» → «Зварювання»); the live spellings are in
+`core/schemas.py` (`ROLE_TRANSLATIONS`) and `lib/roles.ts`. Those two files are
+the dictionary — a screen that needs a job title reads it from there rather than
+writing its own copy, which is what left four different spellings of the same
+post on four different screens.
+
 ## Where the line runs
 
 **English** — everything only developers ever read:

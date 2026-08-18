@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
-import { AlertTriangle, ClipboardCheck, KeyRound } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, ClipboardCheck, KeyRound, Printer } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
@@ -10,8 +11,17 @@ import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
+import { foremanKeys } from '@/api/queryKeys';
+import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useAuthStore } from '@/store/useAuthStore';
-import { Button, EmptyState, FullScreenLoader, ThemeToggleButton, useToast } from '@/components/ui';
+import {
+    Button,
+    EmptyState,
+    FullScreenLoader,
+    Modal,
+    ThemeToggleButton,
+    useToast,
+} from '@/components/ui';
 
 export default function MobileAuth() {
     const [searchParams] = useSearchParams();
@@ -25,12 +35,32 @@ export default function MobileAuth() {
     // from anywhere without a QR code; workers keep the QR-only path).
     const [managementLogin, setManagementLogin] = useState(false);
 
+    // «Етикетки для стажерів» from the phone. The right comes from the session,
+    // not from the role in the store: the director hands this one out from
+    // «Системні ролі» now, so a list of roles on the client would be a copy of
+    // a rule that changes without a deploy. check-session answers only for
+    // people who sign in with a password, which is precisely the group that
+    // could hold it — an ordinary worker gets nothing and sees no button.
+    const [traineePrintOpen, setTraineePrintOpen] = useState(false);
+
     const { status, message, workerNumber, workerName, role, isSubmitting, login, register } =
         useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
     });
+
+    const { data: session } = useQuery({
+        queryKey: foremanKeys.session(),
+        queryFn: () => foremanApi.checkSession(),
+        retry: false,
+        staleTime: 0,
+        gcTime: 0,
+        enabled: status === 'success',
+    });
+    const canPrintForTrainees =
+        session?.status === 'success' &&
+        (session.permissions ?? []).includes('print_trainee_labels');
 
     const finishManagementLogin = async () => {
         // The 2FA poll has just set the cookie; ask the backend who it belongs
@@ -86,6 +116,16 @@ export default function MobileAuth() {
 
         return (
             <div className="min-h-screen w-full bg-canvas">
+                <Modal
+                    isOpen={traineePrintOpen}
+                    onClose={() => setTraineePrintOpen(false)}
+                    title="Етикетки для стажерів"
+                    description="Для того, хто ще не оформлений — номер вписують від руки."
+                    placement="bottom"
+                >
+                    <TraineePrintForm onPrinted={() => setTraineePrintOpen(false)} />
+                </Modal>
+
                 {printLogic.isPrintModalOpen && (
                     <PrintModal
                         printStep={printLogic.printStep}
@@ -99,6 +139,19 @@ export default function MobileAuth() {
                         onPrint={printLogic.executePrint}
                         onClose={printLogic.resetAndClose}
                     />
+                )}
+
+                {canPrintForTrainees && (
+                    <div className="px-5 pt-5">
+                        <Button
+                            size="lg"
+                            variant="secondary"
+                            onClick={() => setTraineePrintOpen(true)}
+                        >
+                            <Printer size={16} aria-hidden="true" />
+                            Етикетки для стажерів
+                        </Button>
+                    </div>
                 )}
 
                 {role === 'sub_admin' || role === 'shift_supervisor' ? (

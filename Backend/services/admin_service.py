@@ -851,8 +851,15 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
         data.append(
             {
                 "ID Операції": log.id,
-                "Код співробітника": worker.unique_code if worker else "???",
-                "Співробітник": worker.full_name if worker else "Видалений/Невідомий",
+                # A print with no worker is not always a hole in the data: a
+                # trainee has no worker card at all, so the number typed at the
+                # printer is the only name this row will ever have. Reading
+                # «Видалений/Невідомий» there would send the director looking
+                # for a worker who never existed.
+                "Код співробітника": worker.unique_code if worker else (log.trainee_code or "???"),
+                "Співробітник": worker.full_name
+                if worker
+                else (f"Стажер {log.trainee_code}" if log.trainee_code else "Видалений/Невідомий"),
                 "Час": local_time,
                 "Роль": ROLE_TRANSLATIONS.get(log.role, log.role),
                 "Кількість етикеток": log.amount,

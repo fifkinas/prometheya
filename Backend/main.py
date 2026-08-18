@@ -107,6 +107,7 @@ CONSTRAINT_MESSAGES = {
     "ck_attendances_minutes": "Хвилин має бути від 0 до 59",
     "ck_work_logs_amount": "Кількість виробітку не може бути від'ємною",
     "ck_print_logs_amount": "Кількість етикеток не може бути від'ємною",
+    "ck_print_logs_trainee": "Друк для стажера має вказувати його номер",
     "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",
     "ck_material_transactions_tx_type": "Невідомий тип складської операції",
     "ck_shifts_status": "Невідомий статус зміни",

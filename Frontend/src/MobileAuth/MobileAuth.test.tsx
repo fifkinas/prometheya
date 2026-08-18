@@ -1,11 +1,17 @@
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MobileAuth from './MobileAuth';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
+import { foremanApi } from '@/api/foreman.api';
 import { ToastProvider } from '@/components/ui';
+
+vi.mock('@/api/foreman.api', () => ({
+    foremanApi: { checkSession: vi.fn() },
+}));
 
 vi.mock('@/features/auth/hooks/useWorkerAuth.ts', () => ({
     useWorkerAuth: vi.fn(),
@@ -41,6 +47,21 @@ vi.mock('@/MobileAuth/components/Dashboard', () => ({
     Dashboard: () => <div>worker-dashboard-stub</div>,
 }));
 
+/** What GET /foreman/check-session answers for whoever is on the phone. */
+function withSession(permissions: string[] | null) {
+    vi.mocked(foremanApi.checkSession).mockResolvedValue(
+        permissions === null
+            ? { status: 'error', detail: 'Недостатньо прав' }
+            : {
+                  status: 'success',
+                  worker_id: '042',
+                  full_name: 'Тест Людина',
+                  role: 'senior',
+                  permissions,
+              },
+    );
+}
+
 function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
     vi.mocked(useWorkerAuth).mockReturnValue({
         status: 'success',
@@ -54,16 +75,22 @@ function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
         ...auth,
     } as unknown as ReturnType<typeof useWorkerAuth>);
 
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
     return render(
-        <ToastProvider>
-            <MemoryRouter initialEntries={['/']}>
-                <Routes>
-                    <Route path="/" element={<MobileAuth />} />
-                    <Route path="/control-panel" element={<div>control-panel-page</div>} />
-                    <Route path="/hr-dashboard" element={<div>hr-dashboard-page</div>} />
-                </Routes>
-            </MemoryRouter>
-        </ToastProvider>,
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <MemoryRouter initialEntries={['/']}>
+                    <Routes>
+                        <Route path="/" element={<MobileAuth />} />
+                        <Route path="/control-panel" element={<div>control-panel-page</div>} />
+                        <Route path="/hr-dashboard" element={<div>hr-dashboard-page</div>} />
+                    </Routes>
+                </MemoryRouter>
+            </ToastProvider>
+        </QueryClientProvider>,
     );
 }
 
@@ -72,6 +99,10 @@ function renderWithRole(role: string) {
 }
 
 describe('MobileAuth role routing', () => {
+    beforeEach(() => {
+        withSession(null);
+    });
+
     it.each(['super_admin', 'director'])('sends %s to the control panel', (role) => {
         renderWithRole(role);
         expect(screen.getByText('control-panel-page')).toBeInTheDocument();
@@ -108,7 +139,49 @@ describe('MobileAuth role routing', () => {
     });
 });
 
+describe('«Етикетки для стажерів» on the phone', () => {
+    // The right is data the director edits from «Системні ролі», so the button
+    // may not be drawn from the role in the store — that copy of the rule is
+    // exactly what once locked the director out of a panel built for them.
+    it('appears for whoever the session says holds the right', async () => {
+        withSession(['print_labels', 'print_trainee_labels']);
+        renderWithRole('senior');
+
+        await waitFor(() => expect(screen.getByText('Етикетки для стажерів')).toBeInTheDocument());
+    });
+
+    it('stays hidden for a worker whose session carries no such right', async () => {
+        withSession(['print_labels']);
+        renderWithRole('worker');
+
+        await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
+        expect(screen.queryByText('Етикетки для стажерів')).not.toBeInTheDocument();
+    });
+
+    it('stays hidden when the session cannot be read at all', async () => {
+        withSession(null);
+        renderWithRole('worker');
+
+        await waitFor(() => expect(foremanApi.checkSession).toHaveBeenCalled());
+        expect(screen.queryByText('Етикетки для стажерів')).not.toBeInTheDocument();
+    });
+
+    it('opens the form in a dialog', async () => {
+        const user = userEvent.setup();
+        withSession(['print_trainee_labels']);
+        renderWithRole('senior');
+
+        await user.click(await screen.findByText('Етикетки для стажерів'));
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(screen.getByText('Друкувати для стажера')).toBeInTheDocument();
+    });
+});
+
 describe('MobileAuth management login entry', () => {
+    beforeEach(() => {
+        withSession(null);
+    });
+
     it('always offers the management login on the idle page', () => {
         renderWithAuth({ status: 'needs_interaction' });
         expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();

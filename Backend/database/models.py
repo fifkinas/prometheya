@@ -563,6 +563,11 @@ class PrintLog(Base):
         Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )  # 🔥 Who pressed the button
     role = Column(String)
+    # Which trainee the labels were for, zero-padded like a worker's code («021»).
+    # A trainee has no worker card -- a trial day is not a hire -- so such a row
+    # carries worker_id NULL and would otherwise read as «Видалений/Невідомий»
+    # in the director's journal. printed_by_id still names who pressed print.
+    trainee_code = Column(String(8), nullable=True)
     # get_today_prints sums this to work out where the label counter should start,
     # so a NULL or a negative here mis-numbers the next batch of labels.
     amount = Column(Integer, server_default="0", nullable=False)
@@ -576,6 +581,14 @@ class PrintLog(Base):
         # Print analytics over a period, and the shop leaderboard.
         Index("ix_print_logs_timestamp", "timestamp"),
         CheckConstraint("amount >= 0", name="ck_print_logs_amount"),
+        # The two halves of a trainee print travel together or not at all. Written
+        # NULL-safe with IS DISTINCT FROM so the years of rows with role NULL and
+        # no trainee code pass without a repair pass.
+        CheckConstraint(
+            "(role = 'trainee' AND trainee_code IS NOT NULL) "
+            "OR (role IS DISTINCT FROM 'trainee' AND trainee_code IS NULL)",
+            name="ck_print_logs_trainee",
+        ),
     )
 
 

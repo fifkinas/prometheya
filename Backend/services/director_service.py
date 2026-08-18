@@ -313,8 +313,18 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     Author = aliased(Worker)  # noqa: N806
 
     res_logs = await db.execute(
-        select(PrintLog.role, PrintLog.amount, Target.full_name, Author.full_name)
-        .join(Target, PrintLog.worker_id == Target.id)
+        select(
+            PrintLog.role,
+            PrintLog.amount,
+            PrintLog.trainee_code,
+            Target.full_name,
+            Author.full_name,
+        )
+        # outerjoin, not join (invariant 3). Labels for a trainee are printed for
+        # nobody -- worker_id stays NULL -- and an inner join dropped that row
+        # entirely, hiding from the director the one kind of print they cannot
+        # check any other way. A deleted worker's prints used to vanish here too.
+        .outerjoin(Target, PrintLog.worker_id == Target.id)
         .outerjoin(Author, PrintLog.printed_by_id == Author.id)
         .where(PrintLog.timestamp >= today_start)
     )
@@ -322,10 +332,12 @@ async def get_print_analytics(db: AsyncSession) -> dict:
     worker_totals: dict = {}
     matrix: dict = {}
 
-    for role, amount, target_name, author_name in res_logs.all():
+    for role, amount, code, target_name, author_name in res_logs.all():
         amount = amount or 0
         role = role or "—"
-        target_name = target_name or "Невідомий"
+        # A trainee has no worker card, so there is no name to fall back to: the
+        # number IS the identity, and the row reads «Стажер 021».
+        target_name = target_name or (f"Стажер {code}" if code else "Невідомий")
         # A print from the tablet has no author -- show it as a self-service print.
         author_name = author_name or target_name
 

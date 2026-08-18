@@ -116,6 +116,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         # an empty list, so those users got a 403 on every protected route.
         permissions=[
             Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
             Permission.DOWNLOAD_EXCEL,
@@ -136,6 +137,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         long_session=True,
         permissions=[
             Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
             Permission.DOWNLOAD_EXCEL,
@@ -160,6 +162,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         long_session=True,
         permissions=[
             Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
             Permission.DOWNLOAD_EXCEL,
@@ -176,6 +179,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         long_session=True,
         permissions=[
             Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
             Permission.DOWNLOAD_EXCEL,
@@ -198,17 +202,23 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.REGISTER_WORKERS,
         ],
     ),
-    # A senior's rights are a worker's rights — the bundle exists only to carry
-    # the password login (long_session). It is deliberately NOT management:
-    # seniors stay line workers everywhere else — «авто-явка» default rows, no
-    # elite/control-panel, absent from «Статуси бригадирів» and broadcasts.
+    # A senior's rights are a worker's rights plus the trainee series — the
+    # bundle exists to carry the password login (long_session). It is
+    # deliberately NOT management: seniors stay line workers everywhere else —
+    # «авто-явка» default rows, no elite/control-panel, and absent both from
+    # «Статуси бригадирів» and from broadcasts. The trainee labels are here
+    # because the senior solderer is who a trainee is handed to on day one.
     "senior": RoleRecord(
         code="senior",
         label_uk="Старший (вхід без QR)",
         rank=1,
         display_order=60,
         long_session=True,
-        permissions=[Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
+        permissions=[
+            Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
+            Permission.VIEW_OWN_LOGS,
+        ],
     ),
     "worker": RoleRecord(
         code="worker",

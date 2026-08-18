@@ -323,7 +323,7 @@ export default function ControlPanel() {
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}
             <TabPanel id="print" active={activeTab}>
-                <PrintPanel foremanCode={adminCode || ''} />
+                <PrintPanel foremanCode={adminCode || ''} permissions={permissions} />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab />

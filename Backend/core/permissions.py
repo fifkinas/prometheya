@@ -19,6 +19,11 @@ from enum import Enum
 
 class Permission(str, Enum):
     PRINT_LABELS = "print_labels"
+    # Labels for a trainee who has no worker card yet — a trial day is not a
+    # hire, so nobody registers them. Separate from PRINT_LABELS because that
+    # one is held by every worker for their OWN labels, and a trainee series is
+    # printed for nobody: the number is typed by hand.
+    PRINT_TRAINEE_LABELS = "print_trainee_labels"
     VIEW_OWN_LOGS = "view_own_logs"
     VIEW_ALL_LOGS = "view_all_logs"
     DOWNLOAD_EXCEL = "download_excel"
@@ -55,6 +60,7 @@ def ordered_permissions(permissions: Iterable[Permission]) -> tuple[Permission, 
 # raw English code in the director's panel.
 PERMISSION_LABELS = {
     Permission.PRINT_LABELS: "Друкує етикетки",
+    Permission.PRINT_TRAINEE_LABELS: "Друкує етикетки для стажерів",
     Permission.VIEW_OWN_LOGS: "Бачить власний виробіток",
     Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх, коригує явку",
     Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",

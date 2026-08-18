@@ -61,3 +61,33 @@ async def get_worker_by_contact(db: AsyncSession, contact_info: str) -> Worker |
     stmt = select(Worker).where(or_(Worker.phone == contact_info, Worker.email == contact_info))
     res = await db.execute(stmt)
     return res.scalar_one_or_none()
+
+
+async def create_trainee_print_log(
+    db: AsyncSession, trainee_code: str, amount: int, printed_by_id: int
+) -> PrintLog | None:
+    """Records a label run for a trainee, who has no worker card.
+
+    Deliberately not a branch inside create_print_log: that function's whole
+    body is "find the worker or give up", and a trainee print has no worker to
+    find. `worker_id` stays NULL, so the row never reaches a leaderboard, the
+    QR counter or anyone's piece rate -- but `printed_by_id` still names who
+    sent 500 labels to the printer, which is the question this log exists for.
+    """
+    new_log = PrintLog(
+        worker_id=None,
+        printed_by_id=printed_by_id,
+        role="trainee",
+        trainee_code=trainee_code,
+        amount=amount,
+    )
+    db.add(new_log)
+
+    try:
+        await db.commit()
+        await db.refresh(new_log)
+        return new_log
+    except SQLAlchemyError as e:
+        await db.rollback()
+        logger.error(f"[БАЗА ДАНИХ] Помилка при збереженні логу друку стажера: {e}")
+        return None

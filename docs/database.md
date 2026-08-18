@@ -52,6 +52,12 @@ Migration `f2a6c9b4d817` turns the access map into two tables: `roles` (`uq_role
 - **`specializations.default_role_code`** — the bundle a person is given when registered onto that post. Every existing post is seeded with `worker`, which is exactly what a post granted before.
 - The migration follows invariant 10 end to end: create → seed the seven bundles and their rights from `BUILTIN_ROLES` → seed `default_role_code` → **repair** orphaned `workers.system_role` values by parking them on `worker` and logging each one → only then add the FK. `scripts/check_migration_repairs.py` proves it on a database that already has an orphan.
 
+### A print that belongs to nobody (`print_logs.trainee_code`)
+
+A trainee on a trial day has no worker card — nobody is registered for a day — but the batteries they build still need labels. Such a print row carries `worker_id NULL`, `printed_by_id` naming the senior who pressed the button, `role = 'trainee'` and `trainee_code` — the hand-typed number, zero-padded like a worker's code, that goes on the sticker as «Ст_021». `ck_print_logs_trainee` keeps the two halves together: a trainee row must have a number, and any other row must not. It is written with `IS DISTINCT FROM` so that years of existing rows (role «welder» or NULL, no code) satisfy it untouched — there was nothing to repair, and `check_migration_repairs.py` seeds a legacy print row to prove exactly that.
+
+The consequence to remember is in the reports: a row with no worker is dropped by an inner join, so `get_print_analytics` uses `outerjoin` (invariant 3) and the Excel log labels the row «Стажер 021» instead of «Видалений/Невідомий». Leaderboards and `get_today_prints` do join `workers` and drop these rows on purpose — a trainee is not on the leaderboard and has no counter to pre-fill.
+
 A wiped `roles` table does not lock the plant out: `core/role_registry.py` falls back to the map that ships in the image (`docs/auth.md`).
 
 ## Indexes and performance

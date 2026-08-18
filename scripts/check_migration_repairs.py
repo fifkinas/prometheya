@@ -53,6 +53,11 @@ BEFORE = "b41d9e2c7a58"
 # the drift below possible to simulate honestly — see LATE_DAMAGE.
 MIDPOINT = "c4e8b7d3f2a6"
 
+# Where the roles table exists but the trainee right does not yet — the only
+# window in which a bundle of the director's own can be planted for
+# b7d1c93a0f45 to find.
+ROLES_ARE_DATA = "f2a6c9b4d817"
+
 failures: list[str] = []
 
 
@@ -176,6 +181,20 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
 """
 
 
+# --------------------------------------------------------------------------
+# The third round, applied at ROLES_ARE_DATA. From batch 10 onwards the
+# director invents permission bundles from the panel, so every later migration
+# that grants a right meets rows nobody in this repository wrote. Seeding one
+# here is the only way to prove b7d1c93a0f45 leaves them alone.
+# --------------------------------------------------------------------------
+DIRECTOR_MADE_BUNDLE = """
+INSERT INTO roles (code, label_uk, rank, display_order, is_builtin) VALUES
+    ('night_lead', 'Нічний старший', 2, 90, false);
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('night_lead', 'view_own_logs');
+"""
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -193,23 +212,29 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/6] schema at {BEFORE}")
+        print(f"[1/7] schema at {BEFORE}")
         subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[2/6] seeding a thoroughly broken database")
+        print("[2/7] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/6] alembic upgrade {MIDPOINT}")
+        print(f"[3/7] alembic upgrade {MIDPOINT}")
         subprocess.run(["alembic", "upgrade", MIDPOINT], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[4/6] drifting the schema the way production has drifted before")
+        print("[4/7] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
-        print("[5/6] alembic upgrade head")
+        print(f"[5/7] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
+        subprocess.run(["alembic", "upgrade", ROLES_ARE_DATA], cwd=backend, env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(DIRECTOR_MADE_BUNDLE)
+
+        print("[6/7] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
                                 capture_output=True, text=True)
         print(result.stdout.rstrip())
@@ -219,7 +244,7 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[6/6] checking what it did")
+        print("[7/7] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
@@ -367,8 +392,12 @@ def verify(conn: psycopg.Connection) -> None:
     print("\n roles became data")
     check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
           "the seven bundles the code shipped with are rows now")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 10,
-          "«Керівник» kept every right it held in the hardcoded map")
+    # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45.
+    # The number is spelled out on purpose: a bundle that silently gains a right
+    # in a migration is the one thing this file exists to catch.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 11,
+          "«Керівник» kept every right it held in the hardcoded map, and gained only the "
+          "trainee labels")
     check(one("SELECT rank FROM roles WHERE code = 'director'")
           == one("SELECT rank FROM roles WHERE code = 'super_admin'"),
           "«Директор» and «Керівник» are still level with each other")
@@ -383,6 +412,21 @@ def verify(conn: psycopg.Connection) -> None:
               "WHERE conname = 'fk_workers_system_role'") == "r",
           "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish")
 
+    print("\n labels for a trainee")
+    check(one("SELECT count(*) FROM print_logs WHERE id IN (9501, 9502) "
+              "AND trainee_code IS NULL") == 2,
+          "years of print rows pass ck_print_logs_trainee untouched — the CHECK is "
+          "NULL-safe, so there was nothing to repair and nothing was invented")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE permission_code = 'print_trainee_labels'") == 5,
+          "the right reached exactly the five builtin bundles whose holders meet trainees")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = "
+              "'print_trainee_labels' AND role_code IN ('worker', 'hr')") == 0,
+          "and not the line worker, who prints only their own labels, nor hr")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead'") == 1,
+          "a bundle the director invented was left exactly as found — who prints for "
+          "trainees is their decision to make, not a migration's")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -392,7 +436,8 @@ def verify(conn: psycopg.Connection) -> None:
         "uq_battery_specs_name_material", "ck_shifts_status", "uq_roles_code",
         "ck_roles_rank", "uq_role_permissions_role_perm",
         "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
-        "ck_print_logs_amount", "ck_materials_stock_non_negative",
+        "ck_print_logs_amount", "ck_print_logs_trainee",
+        "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
         "ck_workers_stealth_reason",
     }

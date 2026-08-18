@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import { Button, Card, Input, Select, useToast } from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
+import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
 import type { WorkerInfo } from '@/types';
 
@@ -29,7 +30,15 @@ const clampAmount = (raw: string): number => {
     return Math.min(1000, Math.max(1, parseInt(digits, 10)));
 };
 
-export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
+export default function PrintPanel({
+    foremanCode,
+    permissions = [],
+}: {
+    foremanCode: string;
+    // From the session, never from a role name on the client: gating on roles
+    // here is what once locked the director out of a panel built for them.
+    permissions?: string[];
+}) {
     const toast = useToast();
     const { data: workers = [] } = useWorkersQuery(foremanCode);
 
@@ -155,6 +164,18 @@ export default function PrintPanel({ foremanCode }: { foremanCode: string }) {
                     </Button>
                 </form>
             </Card>
+
+            {permissions.includes('print_trainee_labels') && (
+                <Card padding="lg">
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Етикетки для стажерів
+                    </h2>
+                    <p className="mb-5 text-sm text-ink-muted">
+                        Для того, хто ще не оформлений — номер вписують від руки.
+                    </p>
+                    <TraineePrintForm />
+                </Card>
+            )}
 
             <Card padding="lg">
                 <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">

@@ -200,7 +200,7 @@ export default function ForemanDashboard({
                     <WorkLogsTab />
                 </TabPanel>
                 <TabPanel id="PRINT" active={foremanStep}>
-                    <PrintPanel foremanCode={foremanCode} />
+                    <PrintPanel foremanCode={foremanCode} permissions={permissions} />
                 </TabPanel>
                 <TabPanel id="STAFF" active={foremanStep}>
                     <RegisterWorkerPanel />

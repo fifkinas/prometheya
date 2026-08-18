@@ -137,13 +137,23 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
         assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
 
 
-def test_senior_rights_are_exactly_a_workers():
+# The one right a senior holds that a line worker does not, granted on the
+# owner's instruction in batch 11: a trainee turns up for a trial day and is
+# handed to the senior solderer, who has to put a number on what they build.
+SENIOR_EXTRAS = {Permission.PRINT_TRAINEE_LABELS}
+
+
+def test_senior_rights_are_a_workers_plus_one_named_extra():
     """
-    The senior role exists only to carry the password login. The moment its
-    permission list drifts from the worker's, it has silently become a fourth
-    management tier nobody designed.
+    The senior role carries the password login and nothing else that management
+    has. The moment its permission list drifts further from the worker's than
+    the line above admits, it has silently become a fourth management tier
+    nobody designed — so the difference is spelled out rather than allowed.
     """
-    assert ROLE_PERMISSIONS["senior"] == ROLE_PERMISSIONS["worker"]
+    extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
+    assert extra == SENIOR_EXTRAS
+    # And nothing was taken away: a senior is still a worker first.
+    assert set(ROLE_PERMISSIONS["worker"]) <= set(ROLE_PERMISSIONS["senior"])
 
 
 def test_senior_stays_out_of_management_roles():

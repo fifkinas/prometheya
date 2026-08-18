@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.crud import create_print_log
+from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
 from core.security import Permission, permissions_for
 from database.models import Worker
@@ -36,13 +36,24 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
     return default_mock
 
 
+# What goes before the number on a person's label, and where that text starts.
+# A table rather than the `"Св" if welder else "П"` this used to be: that
+# conditional printed EVERY unknown role as a solderer, so a third kind of
+# label could not exist. «Ст» is two glyphs like «Св» and shares its offset;
+# the second letter is what tells a trainee's label from a welder's on the
+# shop floor, which is why the trainee prefix is not a bare «С».
+LABEL_PREFIXES = {
+    "welder": ("Св", 7),
+    "solderer": ("П", 26),
+    "trainee": ("Ст", 7),
+}
+
+
 def generate_ezpl_command(
     unique_code: str, role: str, amount: int, start_from: int = 1
 ) -> tuple[bytes, str]:
-    is_it_welder = role == "welder"
-    short_name = "Св" if is_it_welder else "П"
+    short_name, specific_x = LABEL_PREFIXES.get(role, LABEL_PREFIXES["solderer"])
     final_text = f"{short_name}_{unique_code}"
-    specific_x = 7 if is_it_welder else 26
     setup_commands = "^G1\r\n^Q20,2,0\r\n^W30\r\n^H12\r\n^P1\r\n^S5\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
     labels_commands = ""
     for i in range(start_from, amount + start_from):
@@ -198,6 +209,48 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
         f"для {worker.full_name} ({worker.unique_code})"
     )
     return worker.full_name
+
+
+def trainee_code(number: int) -> str:
+    """«21» on the screen becomes «021» on the label.
+
+    Three digits because that is what a worker's code is (auth_service, and
+    admin_service when a director types one in), and the two kinds of label
+    hang side by side on the same rack.
+    """
+    return f"{number:03d}"
+
+
+async def submit_trainee_print_job(db: AsyncSession, request, current_user: Worker) -> str:
+    """Queues a label run for a trainee and returns the code it will carry.
+
+    The trainee has no worker card, so there is nobody to look up and nobody to
+    404 on: the number IS the identity, and the caller's right to invent one is
+    the whole guard (Permission.PRINT_TRAINEE_LABELS, checked in the router).
+    """
+    code = trainee_code(request.trainee_number)
+
+    new_log = await create_trainee_print_log(db, code, request.amount, current_user.id)
+    if not new_log:
+        raise HTTPException(status_code=500, detail="Не вдалося зберегти журнал друку")
+
+    await print_queue.put(
+        {
+            "job_type": "workers",
+            "worker_name": f"Стажер {code}",
+            "unique_code": code,
+            "role": "trainee",
+            "amount": request.amount,
+            "start_from": request.start_from,
+            "log_id": new_log.id,
+        }
+    )
+
+    logger.info(
+        f"[ДРУК] {current_user.full_name} поставив у чергу {request.amount} етикеток "
+        f"для стажера {code}"
+    )
+    return code
 
 
 async def submit_battery_print_job(request) -> None:

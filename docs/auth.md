@@ -84,11 +84,15 @@ The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePe
 
 Since batch 10 access is **three layers**, and only the middle one is data:
 
-1. **Rights** — the ten atomic verbs of `Permission`. They stay in code: they are the names of what the code actually checks, so a right that is not in the enum guards nothing.
+1. **Rights** — the atomic verbs of `Permission`. They stay in code: they are the names of what the code actually checks, so a right that is not in the enum guards nothing. Each one needs a Ukrainian label in `PERMISSION_LABELS`, or the director is offered a checkbox with no name; a structural test fails on a right without one.
 2. **A «набір прав»** — a named bundle, a row in `roles` (`code`, `label_uk`, `rank`, `display_order`, `is_builtin`, `is_management`, `long_session`) with its rights in `role_permissions`. Created and edited from the control panel; `POST/PUT/DELETE /admin/roles`, service in `services/role_service.py`.
 3. **A post carries a default bundle** — `specializations.default_role_code`. Registering somebody onto a post gives them that bundle; it never re-rights the people already on it.
 
 `workers.system_role` is still the bundle's **code as a string** — fourteen places compare it to a literal, so an id would have meant fourteen rewrites. What replaced `ck_workers_system_role` is an FK to `roles.code` (ON DELETE RESTRICT).
+
+Adding a right is the one thing that still takes a deploy — it is code — but *handing it out* does not. `print_trainee_labels` (batch 11) is the worked example: the enum entry, its Ukrainian label and the five builtin bundles that get it ship together in `b7d1c93a0f45`, and from then on the director grants or revokes it in «Системні ролі» without one. The migration seeds only bundles marked `is_builtin`; a bundle the director invented is theirs, and a later migration must not reach into it.
+
+Note what the right is *not*: `PRINT_LABELS` is held by every worker, for their own labels. A trainee's number belongs to nobody and is typed by hand, which is a different decision about a different person — so it is a right of its own rather than a role check bolted onto the first one.
 
 ### The registry, and why an empty table is survivable
 

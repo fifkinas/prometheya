@@ -252,6 +252,16 @@ export const staffApi = {
             target_worker_code: targetWorkerCode,
         }),
 
+    // A trainee has no worker card, so there is nobody to name: the number IS
+    // the identity and it goes as a number, not a string. The label carries
+    // «Ст_021» — two letters, because a single «С» is «Св» at arm's length.
+    printTraineeLabels: (traineeNumber: number, amount: number, startFrom: number) =>
+        api.post<{ status: string; message: string }>('/api/v1/print/trainee', {
+            trainee_number: traineeNumber,
+            amount,
+            start_from: startFrom,
+        }),
+
     printBatteryLabels: (batteryType: string, dateStr: string, amount: number) =>
         api.post<{ status: string; message: string }>('/api/v1/print/battery', {
             battery_type: batteryType,
