@@ -63,7 +63,7 @@ Which workers a foreman may see is decided by `foreman_service.get_allowed_worke
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -82,6 +82,10 @@ A shift reopened for a correction is `closed`, so it lands in that report rather
 ## Stealth expiry (03:05)
 
 `services/stealth_expiry.expire_stealth` is the only writer of `workers.stealth_until`. It clears the stealth flags — and the reason, author and deadline with them — for everyone whose deadline is behind us (`stealth_until < today_kyiv()`, so the deadline day itself is still a hidden day), logs each one to `AdminActionLog` under «Система», and Telegrams the list to director/super_admin. Nothing else reads the deadline: keeping it out of the six visibility filters is the whole reason it is a column. Five minutes after the retention pass so their log lines do not interleave. `tests/test_stealth_metadata.py`.
+
+## Permission-bundle refresh (every 60 s)
+
+`services/role_service.reload_role_registry` reloads the in-process role snapshot. It is a **safety net, not the path**: the API refreshes its own registry after every edit, so this exists to catch a row changed straight in the database and to bound how long a just-restarted process can run on the shipped fallback map. Same interval as `ROLE_CACHE_TTL_SECONDS`, which is what `auth_bot.py` — a separate process that sees none of those writes — uses to catch up. Why the fallback exists at all: `docs/auth.md`.
 
 ## Known rough spot
 

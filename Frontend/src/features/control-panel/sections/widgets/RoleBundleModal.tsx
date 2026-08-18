@@ -1,0 +1,343 @@
+import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import {
+    Badge,
+    Button,
+    Input,
+    Modal,
+    Select,
+    Switch,
+    useConfirm,
+    useToast,
+    type SelectOption,
+} from '@/components/ui';
+import {
+    staffApi,
+    type PermissionInfo,
+    type SystemRole,
+    type SystemRolesPayload,
+} from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
+import { roleCodeFromLabel } from '@/lib/roles';
+
+/**
+ * Creating and editing one «набір прав» (batch 10).
+ *
+ * The rights are data now, so this dialog is the one place they can be switched
+ * off — including the click that would lock the plant out of its own system.
+ * Every guard the server enforces is mirrored here, not to protect the server
+ * (it refuses regardless) but so the director sees WHY a row is grey instead of
+ * meeting a 403 after filling the form in:
+ *
+ * - «Керівник» is the break-glass account: no edit, no deletion, ever.
+ * - A bundle at or above your own level is read-only.
+ * - A right you do not hold yourself cannot be handed to anyone.
+ * - A bundle somebody wears, or a post hands out, cannot be deleted.
+ */
+
+interface RoleBundleModalProps {
+    /** The bundle being edited; `null` opens the dialog in create mode. */
+    bundle: SystemRole | null;
+    /** Everything GET /admin/roles said — the columns, the ladder, the limits. */
+    payload: SystemRolesPayload;
+    onClose: () => void;
+    /** Called with the saved bundle's code, so a caller can select it. */
+    onSaved?: (code: string) => void;
+}
+
+/**
+ * «Рівень 3 — як «Бригадир»»: the number alone means nothing to a director.
+ * Derived from the bundles that actually sit on that step rather than from a
+ * table of names — a hardcoded one would be wrong the day a bundle moves.
+ */
+function rankOptions(roles: SystemRole[], viewerRank: number, currentRank: number): SelectOption[] {
+    const namesByRank = new Map<number, string[]>();
+    for (const role of roles) {
+        namesByRank.set(role.rank, [...(namesByRank.get(role.rank) ?? []), role.label]);
+    }
+    const highest = Math.max(viewerRank - 1, currentRank, 0);
+    const options: SelectOption[] = [];
+    for (let rank = 0; rank <= highest; rank += 1) {
+        const peers = namesByRank.get(rank) ?? [];
+        options.push({
+            value: String(rank),
+            label: peers.length ? `Рівень ${rank} — як «${peers.join('», «')}»` : `Рівень ${rank}`,
+            // Only reachable when the bundle already sits above the viewer, in
+            // which case the whole form is read-only anyway.
+            disabled: rank >= viewerRank,
+        });
+    }
+    return options;
+}
+
+export default function RoleBundleModal({
+    bundle,
+    payload,
+    onClose,
+    onSaved,
+}: RoleBundleModalProps) {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const queryClient = useQueryClient();
+
+    const [label, setLabel] = useState(bundle?.label ?? '');
+    // Touched once by hand, the code stops following the name: renaming a
+    // bundle must never silently propose a different code.
+    const [code, setCode] = useState(bundle?.role ?? '');
+    const [codeTouched, setCodeTouched] = useState(Boolean(bundle));
+    const [rank, setRank] = useState(bundle?.rank ?? 0);
+    const [isManagement, setIsManagement] = useState(bundle?.is_management ?? false);
+    const [longSession, setLongSession] = useState(bundle?.long_session ?? false);
+    const [granted, setGranted] = useState<string[]>(
+        () => bundle?.permissions.map((p) => p.code) ?? [],
+    );
+
+    const isNew = bundle === null;
+    const editable = isNew || (!bundle.is_protected && bundle.rank < payload.viewer_rank);
+    const usage = bundle ? bundle.holders + bundle.posts : 0;
+    const removed = useMemo(
+        () => (bundle?.permissions ?? []).filter((p) => !granted.includes(p.code)),
+        [bundle, granted],
+    );
+
+    const refresh = () => {
+        void queryClient.invalidateQueries({ queryKey: staffKeys.systemRoles() });
+        // Posts carry a bundle each, and the roster shows the role people wear.
+        void queryClient.invalidateQueries({ queryKey: staffKeys.specializations() });
+        void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+    };
+
+    // The two calls answer differently — a creation has no sessions to end —
+    // so the mutation normalises them into the one shape onSuccess reads.
+    const saveMut = useMutation({
+        mutationFn: async (): Promise<{ code: string; sessionsEnded: number }> => {
+            if (isNew) {
+                const res = await staffApi.createSystemRole({
+                    code: code.trim(),
+                    label: label.trim(),
+                    rank,
+                    permissions: granted,
+                    is_management: isManagement,
+                    long_session: longSession,
+                });
+                return { code: res.data.code, sessionsEnded: 0 };
+            }
+            const res = await staffApi.updateSystemRole(bundle.role, {
+                label: label.trim(),
+                rank,
+                permissions: granted,
+                is_management: isManagement,
+                long_session: longSession,
+            });
+            return { code: bundle.role, sessionsEnded: res.data.sessions_ended };
+        },
+        onSuccess: ({ code: savedCode, sessionsEnded }) => {
+            toast.success(
+                isNew
+                    ? `Набір прав «${label.trim()}» створено`
+                    : sessionsEnded > 0
+                      ? `Набір прав збережено. Активних сесій завершено: ${sessionsEnded}`
+                      : 'Набір прав збережено',
+            );
+            refresh();
+            onSaved?.(savedCode);
+            onClose();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const deleteMut = useMutation({
+        mutationFn: () => staffApi.deleteSystemRole(bundle?.role ?? ''),
+        onSuccess: () => {
+            toast.success('Набір прав видалено');
+            refresh();
+            onClose();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const toggle = (permission: PermissionInfo, next: boolean) =>
+        setGranted((current) =>
+            next
+                ? [...current, permission.code]
+                : current.filter((existing) => existing !== permission.code),
+        );
+
+    const submit = async () => {
+        if (label.trim().length < 2) {
+            toast.error('Вкажіть назву набору прав');
+            return;
+        }
+        if (isNew && code.trim().length < 2) {
+            toast.error('Вкажіть код набору — малі латинські літери, цифри та підкреслення');
+            return;
+        }
+        // Taking a right away logs its holders out. That is the point, but it
+        // happens the moment «Зберегти» is pressed and it is not undoable by
+        // pressing it again — so it is said out loud first.
+        if (removed.length > 0 && (bundle?.holders ?? 0) > 0) {
+            const ok = await confirm({
+                title: 'Забрати права?',
+                message:
+                    `Набір «${label.trim()}» втрачає права: ${removed.map((p) => p.label).join(', ')}. ` +
+                    `Осіб із цим набором: ${bundle?.holders ?? 0} — їхні активні сесії буде завершено, ` +
+                    'увійти доведеться заново.',
+                confirmLabel: 'Забрати права',
+                danger: true,
+            });
+            if (!ok) return;
+        }
+        saveMut.mutate();
+    };
+
+    const handleDelete = async () => {
+        const ok = await confirm({
+            title: 'Видалити набір прав?',
+            message: `«${bundle?.label}» зникне зі списку. Люди й посади на ньому цього не переживуть, тому набір видаляється лише коли його ніхто не носить.`,
+            confirmLabel: 'Видалити',
+            danger: true,
+        });
+        if (!ok) return;
+        deleteMut.mutate();
+    };
+
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            size="md"
+            title={isNew ? 'Новий набір прав' : `Набір прав: ${bundle.label}`}
+        >
+            <div className="flex flex-col gap-4">
+                {!editable && (
+                    <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
+                        {bundle?.is_protected
+                            ? '«Керівник» — аварійний доступ до системи. Його права не змінюються і він не видаляється: це той обліковий запис, яким систему відновлюють.'
+                            : 'Цей набір прав на вашому рівні або вище — змінити його може лише вищий керівник.'}
+                    </p>
+                )}
+
+                <Input
+                    label="Назва"
+                    placeholder="напр. «Контролер якості»"
+                    value={label}
+                    maxLength={60}
+                    disabled={!editable}
+                    onChange={(e) => {
+                        setLabel(e.target.value);
+                        if (!codeTouched) setCode(roleCodeFromLabel(e.target.value));
+                    }}
+                />
+
+                {isNew ? (
+                    <Input
+                        label="Код (латиницею)"
+                        placeholder="quality_control"
+                        value={code}
+                        maxLength={40}
+                        onChange={(e) => {
+                            setCodeTouched(true);
+                            setCode(e.target.value.toLowerCase());
+                        }}
+                        hint="Технічна назва, яку бачить лише система. Заповнюється сама з назви; змінити її після створення не можна."
+                    />
+                ) : (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                        <span>Код: </span>
+                        <code className="rounded bg-surface-raised px-1.5 py-0.5">
+                            {bundle.role}
+                        </code>
+                        <Badge tone={bundle.is_builtin ? 'info' : 'neutral'} size="sm">
+                            {bundle.is_builtin ? 'Вбудований' : 'Створений вручну'}
+                        </Badge>
+                        <span>
+                            Носять: {bundle.holders} · Посад за замовчуванням: {bundle.posts}
+                        </span>
+                    </div>
+                )}
+
+                <Select
+                    label="Рівень"
+                    value={String(rank)}
+                    disabled={!editable}
+                    options={rankOptions(payload.data, payload.viewer_rank, rank)}
+                    onChange={(e) => setRank(Number(e.target.value))}
+                    hint="Рівень вирішує, хто кого може редагувати. Створити набір на своєму рівні або вище не можна — саме це й не дає обійти керівника."
+                />
+
+                <Switch
+                    checked={isManagement}
+                    disabled={!editable}
+                    onChange={setIsManagement}
+                    label="Керівний набір"
+                    description="Людина зникає зі списків бригадира й авто-явки: керівник не стоїть на позиції"
+                    className="rounded-lg border border-line px-3 py-2.5"
+                />
+                <Switch
+                    checked={longSession}
+                    disabled={!editable}
+                    onChange={setLongSession}
+                    label="Вхід із паролем і Telegram"
+                    description="Замість сканування QR на планшеті. Такому набору потрібен прив'язаний Telegram, інакше людина не увійде взагалі"
+                    className="rounded-lg border border-line px-3 py-2.5"
+                />
+
+                <div className="border-t border-line pt-4">
+                    <h4 className="mb-1 text-sm font-semibold text-ink">Права</h4>
+                    <p className="mb-3 text-xs text-ink-muted">
+                        Видати право, якого немає у вас, не можна — такі рядки неактивні.
+                    </p>
+                    <div className="flex flex-col gap-2">
+                        {payload.all_permissions.map((permission) => {
+                            const held = payload.viewer_permissions.includes(permission.code);
+                            return (
+                                <Switch
+                                    key={permission.code}
+                                    checked={granted.includes(permission.code)}
+                                    disabled={!editable || !held}
+                                    onChange={(next) => toggle(permission, next)}
+                                    label={permission.label}
+                                    description={held ? undefined : 'Цього права немає у вас'}
+                                    className="rounded-md bg-surface-raised px-3 py-2"
+                                />
+                            );
+                        })}
+                    </div>
+                </div>
+
+                <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
+                    {bundle && !bundle.is_builtin && editable ? (
+                        <Button
+                            type="button"
+                            variant="danger"
+                            // The server refuses either way (FK RESTRICT); saying
+                            // it here names the obstacle instead of a 409.
+                            disabled={usage > 0 || deleteMut.isPending}
+                            isLoading={deleteMut.isPending}
+                            onClick={() => void handleDelete()}
+                        >
+                            {usage > 0 ? 'Видалити (спочатку звільніть)' : 'Видалити'}
+                        </Button>
+                    ) : (
+                        <span />
+                    )}
+                    <div className="flex gap-2">
+                        <Button type="button" variant="ghost" onClick={onClose}>
+                            Закрити
+                        </Button>
+                        {editable && (
+                            <Button
+                                type="button"
+                                isLoading={saveMut.isPending}
+                                onClick={() => void submit()}
+                            >
+                                {isNew ? 'Створити' : 'Зберегти'}
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </Modal>
+    );
+}

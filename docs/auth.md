@@ -80,13 +80,47 @@ Setup order, port forwarding and rollback: `docs/https-runbook.md`.
 
 ## Authorization
 
-The `Permission` enum + `ROLE_PERMISSIONS` map in `core/security.py`, enforced with `Depends(RequirePermission(Permission.X))`. Roles: `worker`, `sub_admin` (бригадир), `super_admin`, `shift_supervisor`, `director`, `hr` — all six have explicit entries. `MANAGEMENT_ROLES` is the set that may hold a password and must have Telegram linked. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
+The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePermission(Permission.X))`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
+
+Since batch 10 access is **three layers**, and only the middle one is data:
+
+1. **Rights** — the ten atomic verbs of `Permission`. They stay in code: they are the names of what the code actually checks, so a right that is not in the enum guards nothing.
+2. **A «набір прав»** — a named bundle, a row in `roles` (`code`, `label_uk`, `rank`, `display_order`, `is_builtin`, `is_management`, `long_session`) with its rights in `role_permissions`. Created and edited from the control panel; `POST/PUT/DELETE /admin/roles`, service in `services/role_service.py`.
+3. **A post carries a default bundle** — `specializations.default_role_code`. Registering somebody onto a post gives them that bundle; it never re-rights the people already on it.
+
+`workers.system_role` is still the bundle's **code as a string** — fourteen places compare it to a literal, so an id would have meant fourteen rewrites. What replaced `ck_workers_system_role` is an FK to `roles.code` (ON DELETE RESTRICT).
+
+### The registry, and why an empty table is survivable
+
+`core/role_registry.py` holds the snapshot. `BUILTIN_ROLES` in that module is a **complete, working access map** — it ships in the image, the migration seeds the table from it, and every lookup falls back to it when `roles` is empty or unreadable. A wiped table is a factory running on this morning's rules, not a factory nobody can log into. `refresh_roles` also keeps the last good snapshot when the query *raises*: a database hiccup must not demote every logged-in manager for the length of one request.
+
+`permissions_for()` stays **synchronous** and reads that module-level snapshot — six call sites (`RequirePermission`, `/session`, the websocket subscribe check, `printer_service`, `stats_service`, `foreman.py`) have no database session to hand.
+
+**This assumes one backend replica.** The API refreshes after every write and on a 60 s scheduler job; `auth_bot.py` is a separate process and catches up through `ensure_roles_fresh` (same 60 s TTL). A second API replica would need a version key in Redis to invalidate the other process's cache. Today there is one.
+
+### The five guards on editing a bundle
+
+Rights that are data can be switched off with a click, including the click that locks out the last director. `services/role_service.py`:
+
+- **«Керівник» (`super_admin`) cannot be edited or deleted** — the break-glass account.
+- **You cannot hand out a right you do not hold** — otherwise anyone assembles a bundle stronger than themselves and then wears it.
+- **You cannot create or edit a bundle at or above your own rank** — the same ladder as assigning roles to people, applied one level up.
+- **A bundle somebody wears cannot be deleted.** The FK is RESTRICT, so this survives a hand-written UPDATE too.
+- **Revoking a right bumps `token_version` for every holder.** A right taken away at 16:00 that keeps working until the cookie expires is not taken away.
+
+`GET /admin/roles` ships `viewer_rank` **and** `viewer_permissions` so the panel can grey a checkbox out instead of letting the save come back 403 — the client never guesses the viewer's rights from their role code.
+
+### Sets derived from the registry, not from lists
+
+`MANAGEMENT_ROLES`, `PASSWORD_2FA_ROLES` (a superset — `senior` logs in with a password and is not management) and the rank ladder all read the registry now, so a new bundle takes effect without editing a list.
+
+Notification audiences follow the same rule with one deliberate exception. Most are derived from a **right** (`roles_with(Permission.X)`). Shift paperwork — submitted, recalled, disputed — is derived from **rank** (`SUPERVISOR_RANK = 4`, `supervisor_roles()`), because no right separates «Керівник зміни» from «Бригадир» in that direction: a foreman holds strictly *more* rights (`DELETE_WORKERS`) and still must not be told about every brigade's paperwork. Today's audience is unchanged by the move, and a test pins that.
 
 Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
 
-## Who may edit whom (`ROLE_RANK`)
+## Who may edit whom (rank)
 
-Permissions say what a role may *do*; `ROLE_RANK` in `services/admin_service.py` says *to whom*. It guards `update_worker_profile`, `update_worker_role` and `remove_worker` through `_assert_can_manage`, and it is mirrored in `Frontend/src/lib/roles.ts` (`SYSTEM_ROLE_RANK`, `canManageRank`, `canAssignRank`) so the dossier never offers a role the server refuses. Ranks are comparative-only and never persisted, so renumbering is safe within one deploy — renumber both files together.
+Permissions say what a role may *do*; its **rank** says *to whom*. Rank is a column on `roles`, read through `role_rank()`; it guards `update_worker_profile`, `update_worker_role`, `set_worker_elite` and `remove_worker` through `_assert_can_manage`, and it guards bundle editing itself (see above). `Frontend/src/lib/roles.ts` still carries `SYSTEM_ROLE_RANK`/`canManageRank`/`canAssignRank`, but as the **shipped fallback**: every screen that can reach `GET /admin/roles` takes ranks and labels from the server, and only the login gate and the pre-fetch render fall back to the static map. Ranks are comparative-only and never persisted in a token, so renumbering is safe within one deploy.
 
 **`director` and `super_admin` share rank 6 (`FULL_AUTHORITY_RANK`) — they are level with each other, by owner decision.** From that rank up, an actor manages peers as well as subordinates and may hand out any role up to their own, including «Директор» and «Керівник». Below it the strictly-below rule still stands, and it is not decoration: a `specialization` of `shift_supervisor` is read as a management role elsewhere, so letting foremen rewrite each other's post was a ladder to self-promotion.
 
@@ -100,7 +134,7 @@ The power is mutual and has no undo short of database access. `tests/test_role_c
 
 `set_worker_elite` goes through `_assert_can_manage` too. It changes nothing today — `MANAGE_SYSTEM` is held only by director and super_admin, who are level anyway — but the moment a role carrying it can exist lower down, handing a peer the control panel is exactly the sideways promotion the ladder refuses.
 
-**The order roles are LISTED in is `ROLE_DISPLAY_ORDER`, not `ROLE_RANK`.** Since director and super_admin share a rank, sorting by rank left the tie to whatever order `ROLE_PERMISSIONS` happened to be written in, which put «Керівник» above «Директор» in three separate places. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above the director.
+**The order roles are LISTED in is `display_order`, not rank.** Since director and super_admin share a rank, sorting by rank left the tie to whatever order the role map happened to be written in, which put «Керівник» above «Директор» in three separate places. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above the director.
 
 ## Session revocation (token_version)
 

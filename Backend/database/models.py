@@ -73,10 +73,20 @@ class Worker(Base):
     # they only ever sign in through the tablet's QR code.
     password_hash = Column(String, nullable=True)
 
-    # NOT NULL with a server default. A NULL here reaches
-    # ROLE_PERMISSIONS.get(role, []) as an empty permission list, so the account
-    # is silently locked out of everything and the reason is invisible.
-    system_role = Column(String, default="worker", server_default="worker", nullable=False)
+    # NOT NULL with a server default. A NULL here reaches the permission lookup
+    # as an empty list, so the account is silently locked out of everything and
+    # the reason is invisible.
+    #
+    # Still a string code, not an id: fourteen places compare it to a literal
+    # («'super_admin'», «.in_([...])»), and an FK to roles.code buys referential
+    # integrity without touching a single one of them.
+    system_role = Column(
+        String,
+        ForeignKey("roles.code", name="fk_workers_system_role", ondelete="RESTRICT"),
+        default="worker",
+        server_default="worker",
+        nullable=False,
+    )
     specialization = Column(String, nullable=True)
 
     hourly_rate = Column(Integer, default=0)
@@ -153,15 +163,12 @@ class Worker(Base):
         Index("ix_workers_spec_hidden", "specialization", "is_hidden"),
         # Finding Telegram notification recipients.
         Index("ix_workers_tg_chat_id", "tg_chat_id"),
-        # The closed set from ROLE_PERMISSIONS. Constrained -- unlike
-        # specialization, which is free text describing the job -- because this
-        # column decides authorization, and a value the map does not know grants
-        # nothing while looking like a role.
-        CheckConstraint(
-            "system_role IN ('worker', 'senior', 'sub_admin', 'super_admin', "
-            "'shift_supervisor', 'director', 'hr')",
-            name="ck_workers_system_role",
-        ),
+        # This used to be a CHECK naming the seven roles. Roles became data in
+        # batch 10, so the closed set moved into `roles` and the guarantee is
+        # now fk_workers_system_role (declared on the column above). It is
+        # RESTRICT for the same reason the CHECK existed: a value nothing knows
+        # about grants nothing while still looking like a role, and deleting a
+        # bundle out from under its wearers is exactly how that happens.
         # The reason is a rule about what the data may be, so it lives here and
         # not only in update_worker_profile (invariant 9). Hiding a person is
         # the one edit nobody can see the result of: they simply stop being in
@@ -172,6 +179,72 @@ class Worker(Base):
             "OR stealth_reason IS NOT NULL",
             name="ck_workers_stealth_reason",
         ),
+    )
+
+
+class Role(Base):
+    """A named permission bundle («набір прав») — see core/role_registry.py.
+
+    `code` is the exact string stored in workers.system_role, which is why it
+    carries the unique constraint the FK points at. The seven builtin rows are
+    seeded by migration `f2a6c9b4d817` from BUILTIN_ROLES and marked
+    `is_builtin`; the director creates the rest from «Системні ролі».
+
+    Three flags are behaviour, not decoration, and each one is read somewhere
+    that has nothing to do with permissions:
+
+    - `is_management` — no «авто-явка» row, off the foreman's worker list, out
+      of the line broadcasts.
+    - `long_session` — signs in with a password + Telegram instead of a QR
+      scan, must have a Telegram account, and works off the factory LAN.
+    - `rank` — who may edit whom, and who hears about shift paperwork.
+    """
+
+    __tablename__ = "roles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(40), nullable=False)
+    label_uk = Column(String(60), nullable=False)
+    rank = Column(Integer, server_default="0", nullable=False)
+    display_order = Column(Integer, server_default="999", nullable=False)
+    # Builtin bundles may be re-permissioned but never renamed away or deleted:
+    # the code compares against these literals in fourteen places, and
+    # `super_admin` is the break-glass account.
+    is_builtin = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_management = Column(Boolean, default=False, server_default="false", nullable=False)
+    long_session = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_roles_code"),
+        # The ladder is comparative and small; a rank outside it is a typo that
+        # would silently put a storekeeper above the director.
+        CheckConstraint("rank >= 0 AND rank <= 6", name="ck_roles_rank"),
+    )
+
+
+class RolePermission(Base):
+    """One right held by one bundle.
+
+    A join table rather than an array column: the rights matrix in the panel
+    ticks and unticks single cells, and `permission_code` is validated against
+    the Permission enum on the way in — an unknown code here is skipped with a
+    warning when the registry loads, never granted.
+    """
+
+    __tablename__ = "role_permissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    role_code = Column(
+        String(40),
+        ForeignKey("roles.code", name="fk_role_permissions_role_code", ondelete="CASCADE"),
+        nullable=False,
+    )
+    permission_code = Column(String(40), nullable=False)
+
+    __table_args__ = (
+        # The panel sends the whole row of the matrix on every save, so a
+        # double-click used to be able to insert the same right twice.
+        UniqueConstraint("role_code", "permission_code", name="uq_role_permissions_role_perm"),
     )
 
 
@@ -201,6 +274,18 @@ class Specialization(Base):
     # Lives in the dictionary, not as a substring match on the label:
     # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
     is_high_rate = Column(Boolean, default=False, server_default="false", nullable=False)
+    # The permission bundle a person gets when they are registered onto this
+    # post — the one field that joins «що людина робить» to «що вона може».
+    # NOT NULL with 'worker' as the floor: a post whose rights are unspecified
+    # would have to be resolved by guessing, and the guess would be a security
+    # decision. Deliberately a DEFAULT and not a lock — the dossier can still
+    # give one solderer the foreman's bundle without inventing a post for him.
+    default_role_code = Column(
+        String(40),
+        ForeignKey("roles.code", name="fk_specializations_default_role_code", ondelete="RESTRICT"),
+        server_default="worker",
+        nullable=False,
+    )
 
     __table_args__ = (
         # Named so the central IntegrityError handler can translate a race

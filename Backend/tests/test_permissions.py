@@ -1,13 +1,21 @@
 """
-The permission matrix. Pure Python, no database.
+The permission matrix as it SHIPS. Pure Python, no database.
 
 These checks look trivial, but each one corresponds to a real hole found during
 the audit -- and this is exactly the kind of mistake that a single "harmless"
 edit to a dictionary brings straight back.
+
+Since batch 10 the live map is a pair of tables the director edits, and what is
+pinned here is BUILTIN_ROLES: the map baked into the image, seeded into `roles`
+by migration f2a6c9b4d817, and fallen back to whenever that table is empty or
+unreadable. It is the floor the plant stands on when the data goes wrong, so it
+is exactly the thing worth pinning. The editing rules live in
+tests/test_role_registry.py.
 """
 
 import pytest
 
+from core.role_registry import UNORDERED_ROLE, role_display_order, role_rank
 from core.security import (
     MANAGEMENT_ROLES,
     PASSWORD_2FA_ROLES,
@@ -16,7 +24,6 @@ from core.security import (
     permissions_for,
 )
 from database.models import Worker
-from services.admin_service import ROLE_DISPLAY_ORDER, ROLE_RANK, UNORDERED_ROLE
 
 
 @pytest.fixture
@@ -86,7 +93,7 @@ def test_every_role_has_a_place_in_the_list():
     word. The panel is read as the hierarchy, so a new role gets its place
     deliberately or not at all.
     """
-    missing = [role for role in ROLE_PERMISSIONS if role not in ROLE_DISPLAY_ORDER]
+    missing = [role for role in ROLE_PERMISSIONS if role_display_order(role) == UNORDERED_ROLE]
     assert not missing, f"ролі без порядку відображення: {missing}"
 
 
@@ -98,17 +105,18 @@ def test_the_director_heads_the_list_though_the_ranks_are_level():
     ever separate them: the order fell out of however ROLE_PERMISSIONS happened
     to be written. That is what display order exists to say out loud.
     """
-    assert ROLE_RANK["director"] == ROLE_RANK["super_admin"]
-    assert ROLE_DISPLAY_ORDER["director"] < ROLE_DISPLAY_ORDER["super_admin"]
+    assert role_rank("director") == role_rank("super_admin")
+    assert role_display_order("director") < role_display_order("super_admin")
 
 
 def test_no_two_roles_share_a_place():
     """A tie here is the same tie the ranks already failed to break."""
-    assert len(set(ROLE_DISPLAY_ORDER.values())) == len(ROLE_DISPLAY_ORDER)
+    places = [role_display_order(role) for role in ROLE_PERMISSIONS]
+    assert len(set(places)) == len(places)
 
 
 def test_an_unordered_role_sorts_below_every_named_one():
-    assert max(ROLE_DISPLAY_ORDER.values()) < UNORDERED_ROLE
+    assert max(role_display_order(role) for role in ROLE_PERMISSIONS) < UNORDERED_ROLE
 
 
 def test_management_roles_are_all_known():

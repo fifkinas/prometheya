@@ -11,6 +11,7 @@ Registered in scheduler_service under job_guard, and it re-raises (invariant
 without anyone deciding so.
 """
 
+from sqlalchemy import update
 from sqlalchemy.future import select
 
 from core.logger import logger
@@ -20,7 +21,7 @@ from database.models import AdminActionLog, Worker
 from services.telegram_service import notify_chats
 
 
-async def expire_stealth():
+async def expire_stealth() -> None:
     """Clears every stealth whose deadline is behind us.
 
     `< today`, not `<= today`: «до 20 серпня» means the twentieth is still a
@@ -37,33 +38,43 @@ async def expire_stealth():
         try:
             today = today_kyiv()
             res = await db.execute(
-                select(Worker).where(Worker.stealth_until.isnot(None), Worker.stealth_until < today)
+                select(Worker.id, Worker.full_name, Worker.stealth_until).where(
+                    Worker.stealth_until.isnot(None), Worker.stealth_until < today
+                )
             )
-            expired = list(res.scalars().all())
+            expired = res.all()
             if not expired:
                 return
 
-            names = []
-            for worker in expired:
-                names.append(worker.full_name)
-                until = worker.stealth_until
-                worker.is_hidden = False
-                worker.is_hidden_from_status = False
-                worker.show_in_status_when_hidden = False
-                worker.stealth_until = None
-                worker.stealth_reason = None
-                worker.stealth_set_by_id = None
-                worker.stealth_set_at = None
+            names = [full_name for _, full_name, _ in expired]
+            for _, full_name, until in expired:
                 db.add(
                     AdminActionLog(
                         admin_name="Система",
                         action_type="Стелс",
                         description=(
-                            f"Автоматично знято стелс-режим з '{worker.full_name}': "
+                            f"Автоматично знято стелс-режим з '{full_name}': "
                             f"термін дії закінчився {until.isoformat()}"
                         ),
                     )
                 )
+            # One UPDATE for the whole set rather than a write per instance: the
+            # rows were selected as columns (nothing is loaded into the identity
+            # map), so there is nothing to synchronise back.
+            await db.execute(
+                update(Worker)
+                .where(Worker.id.in_([worker_id for worker_id, _, _ in expired]))
+                .values(
+                    is_hidden=False,
+                    is_hidden_from_status=False,
+                    show_in_status_when_hidden=False,
+                    stealth_until=None,
+                    stealth_reason=None,
+                    stealth_set_by_id=None,
+                    stealth_set_at=None,
+                )
+                .execution_options(synchronize_session=False)
+            )
             await db.commit()
             logger.info("[СТЕЛС] Lifted expired stealth from %d worker(s)", len(expired))
 

@@ -78,6 +78,25 @@ def no_outbound_telegram(request, monkeypatch):
             monkeypatch.setattr(module, "send_message", swallow)
 
 
+@pytest.fixture(autouse=True)
+def fresh_role_registry():
+    """Every test starts on the shipped access map, and leaves it that way.
+
+    The registry (core/role_registry.py) is module-level state: `lifespan` fills
+    it in production, and ASGITransport does not run `lifespan`, so a test suite
+    normally runs on BUILTIN_ROLES — which is the point, since that is the
+    fallback everything must keep working on. But a test that edits a bundle
+    calls `refresh_roles`, and without this the next test would inherit whatever
+    that one left behind, including a role its own rolled-back transaction has
+    already deleted.
+    """
+    from core import role_registry
+
+    role_registry.reset_roles()
+    yield
+    role_registry.reset_roles()
+
+
 @pytest_asyncio.fixture
 async def db() -> AsyncSession:
     """A session inside a transaction that will be rolled back."""

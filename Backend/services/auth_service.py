@@ -8,8 +8,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.role_registry import password_2fa_roles
 from core.schemas import WorkerRegistration
-from core.security import PASSWORD_2FA_ROLES
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -187,10 +187,10 @@ async def process_login(
     # typing the director's phone number here handed out a full director
     # session, for 30 days, with no password and no second factor. Management
     # phone numbers are not secret (they are in the workers export, and the
-    # leaderboard is public), get_current_user exempts PASSWORD_2FA_ROLES from
+    # leaderboard is public), get_current_user exempts long-session roles from
     # the LAN check, and token_version never changes — so nothing revoked it.
     # Management has its own door and must use it.
-    if worker.system_role in PASSWORD_2FA_ROLES:
+    if worker.system_role in password_2fa_roles():
         raise HTTPException(
             status_code=403,
             detail="Для цього облікового запису вхід через QR недоступний. "

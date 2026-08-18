@@ -1,6 +1,6 @@
 import os
 from datetime import UTC, datetime, timedelta
-from enum import Enum
+from typing import cast
 
 import jwt
 from fastapi import Cookie, Depends, HTTPException, Request
@@ -11,6 +11,16 @@ from sqlalchemy.future import select
 # and the Telegram bot. The re-export stays for call-site compatibility.
 from core.netpolicy import WORKERS_LAN_ONLY_DETAIL, connection_on_factory_lan
 from core.passwords import hash_secret, verify_secret
+
+# The rights themselves live in core.permissions and the bundles that hold them
+# in core.role_registry; both are re-exported here, because every call site in
+# the repository says `from core.security import Permission`.
+from core.permissions import PERMISSION_LABELS, Permission  # noqa: F401
+from core.role_registry import (
+    BUILTIN_ROLES,
+    password_2fa_roles,
+    permissions_for_role,
+)
 from database.config import get_db
 from database.models import Worker
 
@@ -56,52 +66,23 @@ COOKIE_PARAMS = {
 }
 
 
-class Permission(str, Enum):
-    PRINT_LABELS = "print_labels"
-    VIEW_OWN_LOGS = "view_own_logs"
-    VIEW_ALL_LOGS = "view_all_logs"
-    DOWNLOAD_EXCEL = "download_excel"
-    REGISTER_WORKERS = "register_workers"
-    DELETE_WORKERS = "delete_workers"
-    SUBMIT_REPORTS = "submit_reports"
-    # Changing warehouse stock and catalogues. Writing to the warehouse used to be
-    # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
-    MANAGE_WAREHOUSE = "manage_warehouse"
-    MANAGE_SYSTEM = "manage_system"
-    # Opens the Control Panel («Панель керування») route. Granted by role to
-    # super_admin/director and per-person via workers.is_elite — the "elite
-    # foreman" mechanism. Deliberately NOT bundled into MANAGE_SYSTEM: an
-    # elite foreman may open the panel yet still cannot touch the audit log
-    # or system settings.
-    ACCESS_CONTROL_PANEL = "access_control_panel"
-
-
-# Ukrainian labels for the rights viewer («Системні ролі» in the control
-# panel). Lives beside the enum so the structural test can catch a new
-# Permission added without a label — an unlabeled right would render as its
-# raw English code in the director's panel.
-PERMISSION_LABELS = {
-    Permission.PRINT_LABELS: "Друкує етикетки",
-    Permission.VIEW_OWN_LOGS: "Бачить власний виробіток",
-    Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх, коригує явку",
-    Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
-    Permission.REGISTER_WORKERS: "Додає нових працівників",
-    Permission.DELETE_WORKERS: "Видаляє працівників",
-    Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
-    Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
-    Permission.MANAGE_SYSTEM: "Керує системою: посади, налаштування, скидання явки за день",
-    Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
-}
+# The access map as it ships in the image. Since batch 10 the live one is a
+# pair of tables the director edits (core/role_registry.py); these three names
+# are the fallback that table falls back TO, and they are what the migration
+# seeds it from. Production code must read the registry — `permissions_for`,
+# `password_2fa_roles()`, `management_roles()` — or a bundle created this
+# morning grants nothing. Structural tests read these to pin what ships.
+ROLE_PERMISSIONS = {code: list(role.permissions) for code, role in BUILTIN_ROLES.items()}
 
 # Roles for which a linked Telegram account is mandatory (the second factor).
-MANAGEMENT_ROLES = ("sub_admin", "super_admin", "shift_supervisor", "director", "hr")
+MANAGEMENT_ROLES = tuple(code for code, role in BUILTIN_ROLES.items() if role.is_management)
 
 # Roles that hold a password + Telegram 2FA and may work off the factory LAN.
 # `senior` («старший зварник/паяльщик») is deliberately here but NOT in
 # MANAGEMENT_ROLES: seniors log in like management, yet they stay line workers
 # everywhere else — «авто-явка» default rows, no elite/control-panel, absent from
 # «Статуси бригадирів» and management broadcasts.
-PASSWORD_2FA_ROLES = (*MANAGEMENT_ROLES, "senior")
+PASSWORD_2FA_ROLES = tuple(code for code, role in BUILTIN_ROLES.items() if role.long_session)
 
 
 def session_expire_minutes(system_role: str) -> int:
@@ -115,82 +96,26 @@ def session_expire_minutes(system_role: str) -> int:
     cookie max_age MUST come from here, or the browser and the token disagree
     about when the login died.
     """
-    if system_role in PASSWORD_2FA_ROLES:
+    if system_role in password_2fa_roles():
         return MANAGEMENT_SESSION_EXPIRE_MINUTES
     return ACCESS_TOKEN_EXPIRE_MINUTES
-
-
-ROLE_PERMISSIONS = {
-    "worker": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
-    # A senior's rights are a worker's rights — the role exists only to carry
-    # the password login (see PASSWORD_2FA_ROLES).
-    "senior": [Permission.PRINT_LABELS, Permission.VIEW_OWN_LOGS],
-    "sub_admin": [
-        Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS,
-        Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL,
-        Permission.REGISTER_WORKERS,
-        Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS,
-    ],
-    "super_admin": [
-        Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS,
-        Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL,
-        Permission.REGISTER_WORKERS,
-        Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS,
-        Permission.MANAGE_WAREHOUSE,
-        Permission.MANAGE_SYSTEM,
-        Permission.ACCESS_CONTROL_PANEL,
-    ],
-    # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
-    # shift's attendance, so denying them the ability to add the person they
-    # are marking present made no sense — it forced every new hire through the
-    # tablet QR flow, which needs the worker's own phone to be present.
-    "shift_supervisor": [
-        Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS,
-        Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL,
-        Permission.SUBMIT_REPORTS,
-        Permission.REGISTER_WORKERS,
-    ],
-    # The director and hr roles appeared in the data and in query filters but had no
-    # entry in ROLE_PERMISSIONS. `.get(role, [])` silently returned an empty list, so
-    # those users got a 403 on every protected route.
-    "director": [
-        Permission.PRINT_LABELS,
-        Permission.VIEW_OWN_LOGS,
-        Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL,
-        Permission.REGISTER_WORKERS,
-        Permission.DELETE_WORKERS,
-        Permission.SUBMIT_REPORTS,
-        Permission.MANAGE_WAREHOUSE,
-        Permission.MANAGE_SYSTEM,
-        Permission.ACCESS_CONTROL_PANEL,
-    ],
-    "hr": [
-        Permission.VIEW_OWN_LOGS,
-        Permission.VIEW_ALL_LOGS,
-        Permission.DOWNLOAD_EXCEL,
-        Permission.REGISTER_WORKERS,
-    ],
-}
 
 
 def permissions_for(user: "Worker") -> list[Permission]:
     """The single place effective permissions are computed.
 
-    Role grants + the per-person elite override. Every consumer — route
+    Bundle grants + the per-person elite override. Every consumer — route
     guards, the WebSocket subscribe check, session responses — must call
-    this rather than reading ROLE_PERMISSIONS, or the is_elite override
-    silently stops applying there.
+    this rather than reading a role map, or the is_elite override silently
+    stops applying there.
+
+    Synchronous, and it must stay that way: half its callers hold no database
+    session. It reads the registry cache, which the API refreshes after every
+    edit and on a 60 s timer.
     """
-    perms = list(ROLE_PERMISSIONS.get(user.system_role, []))
+    # cast: database.models still declares plain `Column()` without `Mapped[]`,
+    # so a type checker reads the loaded attribute as the column, not its value.
+    perms = list(permissions_for_role(cast(str, user.system_role)))
     if getattr(user, "is_elite", False) and Permission.ACCESS_CONTROL_PANEL not in perms:
         perms.append(Permission.ACCESS_CONTROL_PANEL)
     return perms
@@ -301,7 +226,10 @@ async def get_current_user(
     if not session_matches(user, token_version):
         raise HTTPException(status_code=401, detail="Сесія недійсна")
 
-    if user.system_role in PASSWORD_2FA_ROLES and not user.tg_chat_id:
+    # The live bundle list, not the shipped constant: a role created this
+    # morning with long_session must demand Telegram like the rest of them.
+    long_session_roles = password_2fa_roles()
+    if user.system_role in long_session_roles and not user.tg_chat_id:
         raise HTTPException(
             status_code=403, detail="БЕЗПЕКА: Профіль керівника має бути в Telegram!"
         )
@@ -309,7 +237,7 @@ async def get_current_user(
     # The geo-split: password + Telegram 2FA holders (management and seniors)
     # work from anywhere, but a plain worker's only credential is a QR scan on
     # the factory floor — so their cookie is honoured exclusively from the LAN.
-    if user.system_role not in PASSWORD_2FA_ROLES and not connection_on_factory_lan(request):
+    if user.system_role not in long_session_roles and not connection_on_factory_lan(request):
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
     return user

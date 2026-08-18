@@ -48,6 +48,11 @@ SCRATCH_DB = "migration_repair_check"
 # The revision that introduced the constraints, and the one before it.
 BEFORE = "b41d9e2c7a58"
 
+# Where the second round of damage goes in: the last revision before roles
+# became data. `ck_workers_system_role` still exists here, and it is what makes
+# the drift below possible to simulate honestly — see LATE_DAMAGE.
+MIDPOINT = "c4e8b7d3f2a6"
+
 failures: list[str] = []
 
 
@@ -155,6 +160,22 @@ INSERT INTO battery_specs (id, battery_name, material_id, quantity_per_unit) VAL
 """
 
 
+# --------------------------------------------------------------------------
+# The second round, applied at MIDPOINT. A role value nothing knows about
+# cannot be inserted while ck_workers_system_role exists — which is exactly why
+# it has to be dropped first. That is not a contrivance: the production schema
+# has drifted from the migration history before (see the comments in
+# c4e8b7d3f2a6), and a database restored from a hand-edited dump is the case
+# invariant 10 exists for. Without this, f2a6c9b4d817 would fail on the FK.
+# --------------------------------------------------------------------------
+LATE_DAMAGE = """
+ALTER TABLE workers DROP CONSTRAINT IF EXISTS ck_workers_system_role;
+UPDATE workers SET system_role = 'капітан' WHERE id = 9004;
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
+    (9008, 'Роль-Привид', 'D008', 'ghost_role', false);
+"""
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -172,15 +193,23 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/4] schema at {BEFORE}")
+        print(f"[1/6] schema at {BEFORE}")
         subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[2/4] seeding a thoroughly broken database")
+        print("[2/6] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print("[3/4] alembic upgrade head")
+        print(f"[3/6] alembic upgrade {MIDPOINT}")
+        subprocess.run(["alembic", "upgrade", MIDPOINT], cwd=backend, env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+
+        print("[4/6] drifting the schema the way production has drifted before")
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(LATE_DAMAGE)
+
+        print("[5/6] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
                                 capture_output=True, text=True)
         print(result.stdout.rstrip())
@@ -190,7 +219,7 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[4/4] checking what it did")
+        print("[6/6] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
@@ -253,6 +282,11 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT system_role FROM workers WHERE id = 9003") == "worker", "NULL role")
     check(one("SELECT system_role FROM workers WHERE id = 9004") == "worker",
           "unknown role -> least privilege, never more")
+    check(one("SELECT system_role FROM workers WHERE id = 9008") == "worker",
+          "a role invented after the CHECK was dropped -> «Працівник», not the FK failing")
+    check(one("SELECT count(*) FROM admin_action_logs WHERE action_type = 'Ролі' "
+              "AND description LIKE '%Роль-Привид%'") == 1,
+          "and the rescue is in the action log by name, not silent")
     check(one("SELECT tx_type FROM material_transactions WHERE id = 9701") == "IN",
           "unknown movement type with a positive amount -> IN")
     check(one("SELECT tx_type FROM material_transactions WHERE id = 9702") == "OUT",
@@ -330,13 +364,33 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT is_hidden_from_rating FROM workers WHERE id = 9002") is False,
           "the rating flag was backfilled false, not left NULL for a filter to miss")
 
+    print("\n roles became data")
+    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
+          "the seven bundles the code shipped with are rows now")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 10,
+          "«Керівник» kept every right it held in the hardcoded map")
+    check(one("SELECT rank FROM roles WHERE code = 'director'")
+          == one("SELECT rank FROM roles WHERE code = 'super_admin'"),
+          "«Директор» and «Керівник» are still level with each other")
+    check(one("SELECT display_order FROM roles WHERE code = 'director'")
+          < one("SELECT display_order FROM roles WHERE code = 'super_admin'"),
+          "and «Директор» still heads the list, which rank alone cannot decide")
+    check(one("SELECT count(*) FROM specializations WHERE default_role_code <> 'worker'") == 0,
+          "every existing post defaults to «Працівник» — exactly what it granted before")
+    check(one("SELECT count(*) FROM pg_constraint WHERE conname = 'ck_workers_system_role'") == 0,
+          "the CHECK naming seven roles is gone")
+    check(one("SELECT confdeltype FROM pg_constraint "
+              "WHERE conname = 'fk_workers_system_role'") == "r",
+          "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
           "the ledger is numeric, not double precision")
     expected = {
         "uq_shifts_foreman_date", "uq_attendances_shift_worker", "uq_specializations_code",
-        "uq_battery_specs_name_material", "ck_workers_system_role", "ck_shifts_status",
+        "uq_battery_specs_name_material", "ck_shifts_status", "uq_roles_code",
+        "ck_roles_rank", "uq_role_permissions_role_perm",
         "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
         "ck_print_logs_amount", "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",

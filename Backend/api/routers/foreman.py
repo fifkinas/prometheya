@@ -6,10 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.ratelimit import RateLimit
+from core.role_registry import password_2fa_roles
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
 from core.security import (
     COOKIE_PARAMS,
-    PASSWORD_2FA_ROLES,
     Permission,
     RequirePermission,
     create_session_token,
@@ -128,7 +128,7 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     # so a stale session must read as invalid, not as the old role.
     if worker and not session_matches(worker, token_version):
         return {"status": "error", "detail": "Сесія недійсна"}
-    if not worker or worker.system_role not in PASSWORD_2FA_ROLES:
+    if not worker or worker.system_role not in password_2fa_roles():
         return {"status": "error", "detail": "Недостатньо прав"}
     if not worker.tg_chat_id:
         return {"status": "error", "detail": "Telegram не прив'язано"}

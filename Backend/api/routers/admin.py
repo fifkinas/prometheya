@@ -1,6 +1,5 @@
 import asyncio
 from datetime import date
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -8,13 +7,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.permissions import PERMISSION_LABELS, Permission
+from core.role_registry import FULL_AUTHORITY_RANK, role_label, role_rank
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import PERMISSION_LABELS, ROLE_PERMISSIONS, Permission, RequirePermission
+from core.security import RequirePermission, permissions_for
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from services import admin_service
-from services.admin_service import ROLE_DISPLAY_ORDER, ROLE_RANK, UNORDERED_ROLE
+from services import admin_service, role_service
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 
@@ -57,6 +57,9 @@ class WorkerCreate(BaseModel):
 
 class SpecializationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
+    # «Набір прав» for whoever is registered onto the post later. Omitted
+    # means «Працівник» — what every post granted before posts had rights.
+    default_role_code: str | None = Field(default=None, max_length=40)
 
 
 class SpecializationUpdate(BaseModel):
@@ -64,6 +67,7 @@ class SpecializationUpdate(BaseModel):
     # a retire-only payload must not reset the pay tier, and vice versa.
     is_retired: bool | None = None
     is_high_rate: bool | None = None
+    default_role_code: str | None = Field(default=None, max_length=40)
 
 
 class EliteUpdate(BaseModel):
@@ -71,11 +75,11 @@ class EliteUpdate(BaseModel):
 
 
 class RoleUpdate(BaseModel):
-    # The closed set from ROLE_PERMISSIONS — anything else is a 422 before the
-    # service ever sees it; ck_workers_system_role is the schema backstop.
-    system_role: Literal[
-        "worker", "senior", "hr", "sub_admin", "shift_supervisor", "director", "super_admin"
-    ]
+    # No longer a Literal: bundles are rows now, so the closed set lives in
+    # `roles` and the checks are known_role() in the service (422) plus
+    # fk_workers_system_role in the schema (invariant 9). A Literal here
+    # would have made every new bundle unassignable until the next deploy.
+    system_role: str = Field(min_length=2, max_length=40)
 
 
 def _spec_label(code: str) -> str:
@@ -122,6 +126,8 @@ async def list_specializations_for_management(
                 "is_high_rate": row.is_high_rate,
                 "display_order": row.display_order,
                 "holders": holders.get(row.code, 0),
+                "default_role_code": row.default_role_code,
+                "default_role_label": role_label(row.default_role_code),
             }
             for row in rows
         ],
@@ -145,34 +151,88 @@ async def reorder_specializations(
     return {"status": "success"}
 
 
+class RoleCreate(BaseModel):
+    # Latin lowercase; the human-readable name is `label`. Validated again in
+    # the service against CODE_PATTERN — this bound only stops the absurd.
+    code: str = Field(min_length=2, max_length=40)
+    label: str = Field(min_length=2, max_length=60)
+    # 0..6 is the whole ladder (ck_roles_rank); the service additionally refuses
+    # anything at or above the caller's own rank.
+    rank: int = Field(ge=0, le=6)
+    permissions: list[str] = Field(default_factory=list)
+    is_management: bool = False
+    long_session: bool = False
+
+
+class RoleEdit(BaseModel):
+    # None = leave unchanged, the same partial-payload contract as everywhere
+    # else in this router. `permissions` is the exception in spirit only: the
+    # matrix sends the whole row, so a present list replaces the lot.
+    label: str | None = Field(default=None, max_length=60)
+    rank: int | None = Field(default=None, ge=0, le=6)
+    permissions: list[str] | None = None
+    is_management: bool | None = None
+    long_session: bool | None = None
+
+
 @router.get("/roles")
 async def list_system_roles(
+    db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """The read-only rights viewer: every system role with its permissions.
+    """The rights matrix: every permission bundle with what it grants.
 
-    Derived straight from ROLE_PERMISSIONS — this endpoint can never drift
-    from what the guards actually enforce. Labels for the role names live in
-    the frontend (SYSTEM_ROLE_LABELS); labels for the rights live here.
-
-    `display_order` is sent explicitly rather than left to the client to infer
-    from `rank`: two roles share the top rank, and a tie broken by dictionary
-    order is a tie broken by nothing — see ROLE_DISPLAY_ORDER.
+    Read from `roles`/`role_permissions` rather than from the registry cache —
+    this is the screen the director edits, and it must show what was just
+    saved. `all_permissions` ships the columns of the matrix so the client
+    never has to keep its own copy of the right codes, and `viewer_rank` plus
+    `viewer_permissions` tell it which rows and which columns this particular
+    director may touch — the same two guards `role_service` enforces, so the
+    panel can grey a checkbox out instead of letting the save come back 403.
     """
+    data = await role_service.list_roles(db)
     return {
         "status": "success",
-        "data": [
-            {
-                "role": role,
-                "rank": ROLE_RANK.get(role, 0),
-                "display_order": ROLE_DISPLAY_ORDER.get(role, UNORDERED_ROLE),
-                "permissions": [
-                    {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in perms
-                ],
-            }
-            for role, perms in ROLE_PERMISSIONS.items()
+        "data": data,
+        "all_permissions": [
+            {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
         ],
+        "viewer_rank": role_rank(current_user.system_role),
+        "viewer_permissions": [p.value for p in permissions_for(current_user)],
+        "full_authority_rank": FULL_AUTHORITY_RANK,
     }
+
+
+@router.post("/roles", status_code=201)
+async def create_system_role(
+    data: RoleCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    return {"status": "success", "data": await role_service.create_role(db, data, current_user)}
+
+
+@router.put("/roles/{code}")
+async def update_system_role(
+    code: str,
+    data: RoleEdit,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    return {
+        "status": "success",
+        "data": await role_service.update_role(db, code, data, current_user),
+    }
+
+
+@router.delete("/roles/{code}")
+async def delete_system_role(
+    code: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    await role_service.delete_role(db, code, current_user)
+    return {"status": "success"}
 
 
 @router.post("/specializations", status_code=201)
@@ -181,7 +241,9 @@ async def create_specialization(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    spec = await admin_service.create_specialization(db, data.name, current_user)
+    spec = await admin_service.create_specialization(
+        db, data.name, current_user, data.default_role_code
+    )
     return {
         "status": "success",
         "data": {"id": spec.id, "value": spec.code, "label": _spec_label(spec.code)},
@@ -196,7 +258,7 @@ async def update_specialization(
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     await admin_service.update_specialization_flags(
-        db, spec_id, data.is_retired, data.is_high_rate, current_user
+        db, spec_id, data.is_retired, data.is_high_rate, current_user, data.default_role_code
     )
     return {"status": "success"}
 

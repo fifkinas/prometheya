@@ -1,0 +1,365 @@
+"""Permission bundles as data: the registry, the guards, and the floor.
+
+Batch 10 moved the access map out of the code and into two tables the director
+edits from the panel. That buys the plant a role it can describe itself, and it
+buys a way to lock everyone out with a click. Everything here is about the
+second half.
+
+The suite runs without `lifespan`, so the registry starts empty in every test
+(see the `fresh_role_registry` fixture) and therefore on BUILTIN_ROLES — which
+is the fallback under test in `test_an_empty_roles_table_falls_back_to_the_code`
+and the reason the rest of the suite is unaffected by this batch at all.
+"""
+
+from datetime import timedelta
+
+import pytest
+
+from core import role_registry
+from core.permissions import Permission
+from core.role_registry import (
+    BUILTIN_ROLES,
+    permissions_for_role,
+    refresh_roles,
+    roles_snapshot,
+    supervisor_roles,
+)
+from core.security import create_access_token
+from database.models import Role, RolePermission, Specialization, Worker
+
+pytestmark = pytest.mark.asyncio
+
+BUNDLE = "testers"
+
+
+async def _make_bundle(
+    db,
+    code: str = BUNDLE,
+    label: str = "Контролери якості",
+    rank: int = 3,
+    permissions=(Permission.VIEW_ALL_LOGS,),
+    **flags,
+) -> None:
+    """A bundle straight into the tables, then into the registry.
+
+    Written directly rather than through the endpoint because most of these
+    tests are about what happens to a bundle that already exists; the endpoint
+    itself is exercised by the guard tests below.
+    """
+    db.add(
+        Role(
+            code=code,
+            label_uk=label,
+            rank=rank,
+            display_order=flags.pop("display_order", 80),
+            is_builtin=flags.pop("is_builtin", False),
+            is_management=flags.pop("is_management", False),
+            long_session=flags.pop("long_session", False),
+        )
+    )
+    for permission in permissions:
+        db.add(RolePermission(role_code=code, permission_code=permission.value))
+    await db.flush()
+    await refresh_roles(db)
+
+
+def _live_cookie(worker: Worker) -> dict:
+    """A cookie carrying the worker's CURRENT token_version.
+
+    The shared `auth_cookie` fixture omits the claim, which reads as version 0 —
+    fine everywhere else, useless here, where the whole point is watching a
+    version bump invalidate a session that was valid a moment ago.
+    """
+    token = create_access_token(
+        {"sub": worker.unique_code, "ver": worker.token_version or 0},
+        expires_delta=timedelta(minutes=30),
+    )
+    return {"Cookie": f"worker_code={token}"}
+
+
+async def test_an_empty_roles_table_falls_back_to_the_code(db, monkeypatch):
+    """A wiped table is a broken deploy, not a factory nobody can log into."""
+
+    async def nothing(_db):
+        return {}
+
+    monkeypatch.setattr(role_registry, "_read_roles", nothing)
+    await refresh_roles(db)
+
+    assert roles_snapshot() == BUILTIN_ROLES
+    assert Permission.MANAGE_SYSTEM in permissions_for_role("director")
+    assert role_registry.loaded_from_database() is False
+
+
+async def test_a_failed_read_keeps_the_last_good_map(db, monkeypatch):
+    """A database hiccup must not demote every manager for one request."""
+    await _make_bundle(db, permissions=(Permission.VIEW_ALL_LOGS,))
+    assert Permission.VIEW_ALL_LOGS in permissions_for_role(BUNDLE)
+
+    async def boom(_db):
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(role_registry, "_read_roles", boom)
+    await refresh_roles(db)
+
+    assert Permission.VIEW_ALL_LOGS in permissions_for_role(BUNDLE)
+
+
+async def test_a_permission_edit_reaches_the_very_next_request(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    await _make_bundle(db, permissions=(Permission.VIEW_ALL_LOGS,))
+    tester = await make_worker(BUNDLE)
+
+    res = await client.get("/api/v1/admin/leaderboard", headers=_live_cookie(tester))
+    assert res.status_code == 200, res.text
+
+    res = await client.put(
+        f"/api/v1/admin/roles/{BUNDLE}",
+        json={"permissions": [Permission.PRINT_LABELS.value]},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 200, res.text
+
+    await db.refresh(tester)
+    assert Permission.VIEW_ALL_LOGS not in permissions_for_role(BUNDLE)
+    assert Permission.PRINT_LABELS in permissions_for_role(BUNDLE)
+
+
+async def test_revoking_a_right_kills_the_holders_live_session(
+    client, db, make_worker, auth_cookie
+):
+    """A right taken away at 16:00 that works until the cookie expires is not
+    taken away. The bump is the same mechanism a role change already uses."""
+    director = await make_worker("super_admin")
+    await _make_bundle(db, permissions=(Permission.VIEW_ALL_LOGS,))
+    tester = await make_worker(BUNDLE)
+    cookie = _live_cookie(tester)
+
+    assert (await client.get("/api/v1/admin/leaderboard", headers=cookie)).status_code == 200
+
+    res = await client.put(
+        f"/api/v1/admin/roles/{BUNDLE}", json={"permissions": []}, headers=auth_cookie(director)
+    )
+    assert res.json()["data"]["sessions_ended"] == 1
+
+    # The bump is a bulk UPDATE, and every request in production opens its own
+    # session that reads the new token_version. Here the test and the app share
+    # one (expire_on_commit=False, see conftest), so its identity map would keep
+    # handing get_current_user the pre-bump row and the cookie would still pass.
+    db.expire_all()
+
+    # 401, not 403: the cookie itself is dead, so the person logs in again and
+    # finds out what they may do now.
+    assert (await client.get("/api/v1/admin/leaderboard", headers=cookie)).status_code == 401
+
+
+async def test_a_rename_leaves_the_sessions_alone(client, db, make_worker, auth_cookie):
+    """Only a change to what the bundle GRANTS is worth throwing people out for."""
+    director = await make_worker("super_admin")
+    await _make_bundle(db)
+    tester = await make_worker(BUNDLE)
+    cookie = _live_cookie(tester)
+
+    res = await client.put(
+        f"/api/v1/admin/roles/{BUNDLE}",
+        json={"label": "Контроль якості"},
+        headers=auth_cookie(director),
+    )
+    assert res.json()["data"]["sessions_ended"] == 0
+    assert (await client.get("/api/v1/admin/leaderboard", headers=cookie)).status_code == 200
+
+
+async def test_nobody_hands_out_a_right_they_do_not_hold(client, db, make_worker, auth_cookie):
+    """Otherwise somebody assembles a bundle stronger than themselves and wears it.
+
+    Unreachable while only the two top roles hold MANAGE_SYSTEM — they hold
+    everything else too. It becomes reachable the moment the panel can build a
+    bundle like the one below, which is precisely what this batch added.
+    """
+    await _make_bundle(
+        db,
+        code="sysadmin_lite",
+        label="Адміністратор системи",
+        rank=5,
+        permissions=(Permission.MANAGE_SYSTEM, Permission.ACCESS_CONTROL_PANEL),
+    )
+    admin = await make_worker("sysadmin_lite")
+
+    res = await client.post(
+        "/api/v1/admin/roles",
+        json={
+            "code": "quartermaster",
+            "label": "Комірник",
+            "rank": 2,
+            "permissions": [Permission.MANAGE_WAREHOUSE.value],
+        },
+        headers=_live_cookie(admin),
+    )
+    assert res.status_code == 403, res.text
+    assert "якого немає у вас" in res.json()["detail"]
+
+    # The same person may still build a bundle out of what they do hold.
+    res = await client.post(
+        "/api/v1/admin/roles",
+        json={
+            "code": "quartermaster",
+            "label": "Комірник",
+            "rank": 2,
+            "permissions": [Permission.MANAGE_SYSTEM.value],
+        },
+        headers=_live_cookie(admin),
+    )
+    assert res.status_code == 201, res.text
+
+
+async def test_a_director_cannot_build_a_bundle_at_their_own_level(
+    client, make_worker, auth_cookie
+):
+    director = await make_worker("director")
+
+    res = await client.post(
+        "/api/v1/admin/roles",
+        json={"code": "shadow_director", "label": "Тіньовий директор", "rank": 6},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 403, res.text
+    assert "рівний вашому" in res.json()["detail"]
+
+
+async def test_the_break_glass_bundle_cannot_be_touched(client, make_worker, auth_cookie):
+    """«Керівник» is how the plant is recovered. Nothing edits it, nothing
+    deletes it — including a director who outranks nobody but means well."""
+    director = await make_worker("director")
+
+    res = await client.put(
+        "/api/v1/admin/roles/super_admin",
+        json={"permissions": []},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 403, res.text
+
+    res = await client.delete("/api/v1/admin/roles/super_admin", headers=auth_cookie(director))
+    assert res.status_code == 403, res.text
+
+
+async def test_a_builtin_bundle_cannot_be_deleted(client, make_worker, auth_cookie):
+    """Their codes are compared against string literals in fourteen places."""
+    director = await make_worker("super_admin")
+
+    res = await client.delete("/api/v1/admin/roles/hr", headers=auth_cookie(director))
+    assert res.status_code == 403, res.text
+
+
+async def test_a_bundle_somebody_wears_cannot_be_deleted(client, db, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+    await _make_bundle(db)
+    await make_worker(BUNDLE)
+
+    res = await client.delete(f"/api/v1/admin/roles/{BUNDLE}", headers=auth_cookie(director))
+    assert res.status_code == 409, res.text
+    assert "переведіть" in res.json()["detail"]
+
+
+async def test_a_bundle_a_post_defaults_to_cannot_be_deleted(client, db, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+    await _make_bundle(db)
+    db.add(Specialization(code="Фрезерувальник", display_order=99, default_role_code=BUNDLE))
+    await db.flush()
+
+    res = await client.delete(f"/api/v1/admin/roles/{BUNDLE}", headers=auth_cookie(director))
+    assert res.status_code == 409, res.text
+
+
+async def test_registering_onto_a_post_applies_its_bundle(client, db, make_worker, auth_cookie):
+    """Create a post carrying a bundle, hire onto it, and the rights are already
+    there — the owner's own acceptance check for this batch."""
+    director = await make_worker("super_admin")
+    await _make_bundle(db, permissions=(Permission.PRINT_LABELS,))
+    db.add(Specialization(code="Фрезерувальник", display_order=99, default_role_code=BUNDLE))
+    await db.flush()
+
+    res = await client.post(
+        "/api/v1/admin/workers",
+        json={"full_name": "Іван Фрезерувальник", "specialization": "Фрезерувальник"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 201, res.text
+
+    hired = (
+        await db.execute(Worker.__table__.select().where(Worker.id == res.json()["worker"]["id"]))
+    ).one()
+    assert hired.system_role == BUNDLE
+
+
+async def test_a_post_cannot_default_to_a_password_login_bundle(
+    client, db, make_worker, auth_cookie
+):
+    """A new hire has no password and no Telegram, so such an account could not
+    sign in at all — get_current_user answers 403 for exactly that shape."""
+    director = await make_worker("super_admin")
+
+    res = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Технолог", "default_role_code": "sub_admin"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 422, res.text
+    assert "персонально" in res.json()["detail"]
+
+
+async def test_a_new_post_defaults_to_the_worker_bundle(client, db, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+
+    res = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Фрезерувальник"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 201, res.text
+
+    stored = (
+        await db.execute(
+            Specialization.__table__.select().where(Specialization.code == "Фрезерувальник")
+        )
+    ).one()
+    assert stored.default_role_code == "worker"
+
+
+async def test_todays_shift_supervisors_are_exactly_who_they_were(db):
+    """The notification audience moved off a hardcoded triple and onto the rank
+    ladder, so a bundle the director invents can supervise shifts. That is a
+    behavioural change, and this is the line it must not cross today."""
+    assert set(supervisor_roles()) == {"super_admin", "director", "shift_supervisor"}
+
+    await _make_bundle(db, code="night_boss", label="Нічний керівник", rank=4)
+    assert "night_boss" in supervisor_roles()
+
+
+async def test_a_new_bundle_can_be_assigned_to_a_person(client, db, make_worker, auth_cookie):
+    """The reason the closed set had to stop being a Literal in the router."""
+    director = await make_worker("super_admin")
+    await _make_bundle(db, permissions=(Permission.PRINT_LABELS,))
+    worker = await make_worker("worker")
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/role",
+        json={"system_role": BUNDLE},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 200, res.text
+    await db.refresh(worker)
+    assert worker.system_role == BUNDLE
+
+
+async def test_an_unknown_bundle_is_still_refused(client, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/role",
+        json={"system_role": "warlord"},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 422, res.text

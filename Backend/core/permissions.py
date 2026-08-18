@@ -1,0 +1,67 @@
+"""The atomic rights, and their Ukrainian names.
+
+These stay in the code on purpose. A permission is the *name of a branch* in a
+route guard — `RequirePermission(Permission.MANAGE_WAREHOUSE)` is a line of
+Python, not a row anywhere — so a right invented from the control panel would
+be a right nothing enforces. What became data in batch 10 is the level above:
+which rights a named bundle holds (`core/role_registry.py`, table `roles`).
+
+Split out of `core/security.py` for one reason: the registry needs the enum,
+and `core.security` needs the registry. Two modules importing each other at
+module level is an import cycle; one small leaf module both can import is not.
+Everything here is re-exported from `core.security`, so existing call sites are
+untouched.
+"""
+
+from collections.abc import Iterable
+from enum import Enum
+
+
+class Permission(str, Enum):
+    PRINT_LABELS = "print_labels"
+    VIEW_OWN_LOGS = "view_own_logs"
+    VIEW_ALL_LOGS = "view_all_logs"
+    DOWNLOAD_EXCEL = "download_excel"
+    REGISTER_WORKERS = "register_workers"
+    DELETE_WORKERS = "delete_workers"
+    SUBMIT_REPORTS = "submit_reports"
+    # Changing warehouse stock and catalogues. Writing to the warehouse used to be
+    # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
+    MANAGE_WAREHOUSE = "manage_warehouse"
+    MANAGE_SYSTEM = "manage_system"
+    # Opens the Control Panel («Панель керування») route. Granted by role to
+    # super_admin/director and per-person via workers.is_elite — the "elite
+    # foreman" mechanism. Deliberately NOT bundled into MANAGE_SYSTEM: an
+    # elite foreman may open the panel yet still cannot touch the audit log
+    # or system settings.
+    ACCESS_CONTROL_PANEL = "access_control_panel"
+
+
+# The declaration order above is the order rights are listed in everywhere —
+# the rights matrix in «Системні ролі», GET /admin/roles, the fallback map.
+# Sets have no order, and a matrix whose columns move between two requests is
+# a matrix a director cannot tick a box in.
+PERMISSION_ORDER = {permission: index for index, permission in enumerate(Permission)}
+
+
+def ordered_permissions(permissions: Iterable[Permission]) -> tuple[Permission, ...]:
+    """Deduplicate and put rights back into declaration order."""
+    return tuple(sorted(set(permissions), key=lambda p: PERMISSION_ORDER[p]))
+
+
+# Ukrainian labels for the rights matrix («Системні ролі» in the control
+# panel). Lives beside the enum so the structural test can catch a new
+# Permission added without a label — an unlabeled right would render as its
+# raw English code in the director's panel.
+PERMISSION_LABELS = {
+    Permission.PRINT_LABELS: "Друкує етикетки",
+    Permission.VIEW_OWN_LOGS: "Бачить власний виробіток",
+    Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх, коригує явку",
+    Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
+    Permission.REGISTER_WORKERS: "Додає нових працівників",
+    Permission.DELETE_WORKERS: "Видаляє працівників",
+    Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
+    Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
+    Permission.MANAGE_SYSTEM: "Керує системою: посади, налаштування, скидання явки за день",
+    Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
+}

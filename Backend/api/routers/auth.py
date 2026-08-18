@@ -12,10 +12,10 @@ from core.netpolicy import (
     connection_on_factory_lan,
 )
 from core.ratelimit import RateLimit
+from core.role_registry import password_2fa_roles
 from core.schemas import WorkerRegistration
 from core.security import (
     COOKIE_PARAMS,
-    PASSWORD_2FA_ROLES,
     create_session_token,
     permissions_for,
     session_expire_minutes,
@@ -167,7 +167,7 @@ async def check_session(
     # must find their session intact, exactly as get_current_user leaves it.
     if (
         worker
-        and worker.system_role not in PASSWORD_2FA_ROLES
+        and worker.system_role not in password_2fa_roles()
         and not connection_on_factory_lan(request)
     ):
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)

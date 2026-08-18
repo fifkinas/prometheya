@@ -8,7 +8,7 @@ So: **a rule about what the data may be belongs in the schema.** The service lay
 
 - **Natural keys**: `shifts(foreman_id, date)`, `attendances(shift_id, worker_id)`, `battery_specs(battery_name, material_id)`. Insert against these with `INSERT … ON CONFLICT` (`pg_insert` from `sqlalchemy.dialects.postgresql`), never select-then-insert. Two shifts for one foreman did not merely duplicate: both call sites read the shift with `scalar_one_or_none()`, so from that moment the panel answered **500 to every open and every close** of that day.
 - **Anything that violates a constraint reaches the user through `CONSTRAINT_MESSAGES` in `main.py`** as a Ukrainian sentence and a 409/422, not the generic 500. `tests/test_schema_contract.py` fails if a constraint is added without a message.
-- Value CHECKs cover `shifts.status`, `workers.system_role` and `material_transactions.tx_type` — closed sets, every writer of which is in this repository. **`work_logs.task_type` is deliberately not constrained**: today's code always writes a `TaskType` value, but the column has years of history written by code that did not, and a repair step would have to guess at content nobody here can see.
+- Value CHECKs cover `shifts.status` and `material_transactions.tx_type` — closed sets, every writer of which is in this repository. `workers.system_role` was one of them until batch 10; the set stopped being closed when the director gained the ability to create roles, so the CHECK became an FK (see below). **`work_logs.task_type` is deliberately not constrained**: today's code always writes a `TaskType` value, but the column has years of history written by code that did not, and a repair step would have to guess at content nobody here can see.
 - `default=` in a model is **client-side** — SQLAlchemy fills it in as the ORM builds the INSERT, and it does not exist in the database. Columns that matter carry `server_default` as well.
 
 ## Migrations
@@ -42,6 +42,17 @@ A stealth **level** is a name for a combination of flags and is never stored. Si
 `is_hidden_from_rating` (migration `c4e8b7d3f2a6`) is **not** a fourth level but a separate axis: its one reader is `get_public_leaderboard`, so the person keeps their place in every roster, timesheet and export and merely leaves the shop-floor TV board.
 
 The same migration adds the paperwork — `stealth_reason`, `stealth_set_by_id` (self-FK, SET NULL), `stealth_set_at`, `stealth_until`. `ck_workers_stealth_reason` requires a reason from any row with `is_hidden` or `is_hidden_from_status` set, because a hidden worker leaves no other trace of the decision; rows hidden before the column existed are backfilled with a placeholder first (invariant 10, proved in `scripts/check_migration_repairs.py`). `stealth_until` has exactly one writer, the 03:05 `expire_stealth` job — every reader stays the plain flag read it always was.
+
+## Roles as data (`roles`, `role_permissions`)
+
+Migration `f2a6c9b4d817` turns the access map into two tables: `roles` (`uq_roles_code`, `ck_roles_rank` bounding the ladder at 0..6) and `role_permissions` (`uq_role_permissions_role_perm`, FK to `roles.code` ON DELETE CASCADE). The rules that made it survivable:
+
+- **The code is the key, not the id.** `workers.system_role` still stores the bundle's `code`, which is why `roles.code` carries a unique constraint for the FK to point at — fourteen places compare that string to a literal.
+- **`ck_workers_system_role` is replaced by `fk_workers_system_role` ON DELETE RESTRICT.** The set stopped being closed the moment the director could invent a role; RESTRICT is also the guard that stops a worn bundle from being deleted, even by a hand-written DELETE.
+- **`specializations.default_role_code`** — the bundle a person is given when registered onto that post. Every existing post is seeded with `worker`, which is exactly what a post granted before.
+- The migration follows invariant 10 end to end: create → seed the seven bundles and their rights from `BUILTIN_ROLES` → seed `default_role_code` → **repair** orphaned `workers.system_role` values by parking them on `worker` and logging each one → only then add the FK. `scripts/check_migration_repairs.py` proves it on a database that already has an orphan.
+
+A wiped `roles` table does not lock the plant out: `core/role_registry.py` falls back to the map that ships in the image (`docs/auth.md`).
 
 ## Indexes and performance
 

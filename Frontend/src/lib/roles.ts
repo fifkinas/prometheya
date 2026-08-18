@@ -112,12 +112,17 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
 };
 
 /**
- * SYSTEM roles — access rights, not trades. Mirrors the backend's ROLE_RANK
- * (services/admin_service.py): below the top tier a manager may assign only
- * roles ranked strictly BELOW their own, and only to people ranked below them.
+ * SYSTEM roles — access rights, not trades. The SHIPPED FALLBACK, not the
+ * truth: since batch 10 the bundles are rows in `roles`, and every screen that
+ * can reach `GET /admin/roles` reads its ranks and labels from there
+ * (core/role_registry.py holds the identical fallback on the backend).
+ *
+ * The three maps below stay for the screens that have no such call — the login
+ * gate in useWorkerAuth, and the dossier before its roles query resolves — and
+ * for the rule itself: below the top tier a manager may assign only bundles
+ * ranked strictly BELOW their own, and only to people ranked below them.
  * `director` and `super_admin` share rank 6 — they are level with each other by
- * owner decision. Keep the two ladders identical or the dossier will offer
- * roles the server refuses.
+ * owner decision.
  */
 const TOP_TIER = 6;
 
@@ -200,6 +205,69 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',
     super_admin: 'Керівник',
+};
+
+/**
+ * Ukrainian → the latin code a «набір прав» is stored under.
+ *
+ * The director names the bundle «Контролер якості»; the code is what fourteen
+ * string comparisons in the backend and the session answer carry, and it is
+ * validated as `^[a-z][a-z0-9_]{1,39}$`. Nobody should have to type a latin
+ * transliteration by hand to create a role, so the form fills it in — the field
+ * stays editable, this is a suggestion and not a rule.
+ */
+const UK_TO_LATIN: Record<string, string> = {
+    а: 'a',
+    б: 'b',
+    в: 'v',
+    г: 'h',
+    ґ: 'g',
+    д: 'd',
+    е: 'e',
+    є: 'ie',
+    ж: 'zh',
+    з: 'z',
+    и: 'y',
+    і: 'i',
+    ї: 'i',
+    й: 'i',
+    к: 'k',
+    л: 'l',
+    м: 'm',
+    н: 'n',
+    о: 'o',
+    п: 'p',
+    р: 'r',
+    с: 's',
+    т: 't',
+    у: 'u',
+    ф: 'f',
+    х: 'kh',
+    ц: 'ts',
+    ч: 'ch',
+    ш: 'sh',
+    щ: 'shch',
+    ь: '',
+    ю: 'iu',
+    я: 'ia',
+    "'": '',
+    '’': '',
+};
+
+export const roleCodeFromLabel = (label: string): string => {
+    // replace() rather than spreading the string: the linter is right that
+    // spreading splits by code point, and a stray emoji in a role name would
+    // come apart. A single-character regex sweep has no such edge.
+    const latin = label
+        .toLowerCase()
+        .replace(/./gu, (ch) => UK_TO_LATIN[ch] ?? ch)
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+    if (!latin) return '';
+    // The pattern demands a letter first: «7 бригада» would otherwise produce a
+    // code the server refuses with a message about latin letters.
+    const safe = /^[a-z]/.test(latin) ? latin : `r_${latin}`;
+    return safe.slice(0, 40);
 };
 
 /**

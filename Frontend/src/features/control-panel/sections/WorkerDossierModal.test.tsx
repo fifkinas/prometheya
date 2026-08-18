@@ -8,7 +8,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerDossierModal from './WorkerDossierModal';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
-import { staffApi } from '@/api/staff.api';
+import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -25,7 +25,11 @@ vi.mock('@/api/admin.api', () => ({
     },
 }));
 vi.mock('@/api/staff.api', () => ({
-    staffApi: { getSpecializations: vi.fn() },
+    staffApi: {
+        getSpecializations: vi.fn(),
+        getSpecializationDictionary: vi.fn(),
+        getSystemRoles: vi.fn(),
+    },
 }));
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: { deleteWorker: vi.fn() },
@@ -96,9 +100,77 @@ function renderDossier(
     );
 }
 
+/** One «набір прав» as GET /admin/roles ships it. */
+function bundle(over: Partial<SystemRolesPayload['data'][number]> = {}) {
+    return {
+        role: 'worker',
+        label: 'Працівник',
+        rank: 0,
+        display_order: 70,
+        is_builtin: true,
+        is_management: false,
+        long_session: false,
+        is_protected: false,
+        holders: 0,
+        posts: 0,
+        permissions: [],
+        ...over,
+    };
+}
+
+/** The bundles as the server sends them — the dossier reads its ladder here. */
+const SERVER_ROLES: SystemRolesPayload = {
+    status: 'success',
+    data: [
+        bundle({
+            role: 'director',
+            label: 'Директор',
+            rank: 6,
+            display_order: 10,
+            is_management: true,
+            long_session: true,
+        }),
+        bundle({
+            role: 'super_admin',
+            label: 'Керівник',
+            rank: 6,
+            display_order: 20,
+            is_management: true,
+            long_session: true,
+        }),
+        bundle({
+            role: 'sub_admin',
+            label: 'Бригадир',
+            rank: 3,
+            display_order: 40,
+            is_management: true,
+            long_session: true,
+        }),
+        bundle(),
+    ],
+    all_permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
+    viewer_rank: 6,
+    viewer_permissions: ['print_labels', 'manage_system'],
+    full_authority_rank: 6,
+};
+
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(staffApi.getSystemRoles).mockResolvedValue(SERVER_ROLES);
+    vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
+        {
+            id: 1,
+            value: 'solderer',
+            label: 'Паяльник',
+            is_retired: false,
+            is_high_rate: true,
+            display_order: 1,
+            holders: 7,
+            default_role_code: 'worker',
+            default_role_label: 'Працівник',
+        },
+    ]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
 });
 
@@ -155,7 +227,11 @@ describe('WorkerDossierModal role ladder', () => {
     it('lets a director change a peer director and offers the whole top tier', async () => {
         renderDossier({ worker: peerDirector, canGrantElite: true });
 
-        const select = await screen.findByDisplayValue('Директор');
+        // The ladder lives behind «Інші права…» since batch 10: the post gives
+        // the rights, and the full list is for the case where it does not.
+        await userEvent.click(await screen.findByRole('button', { name: 'Інші права…' }));
+
+        const select = screen.getByDisplayValue('Директор');
         expect(select).toBeEnabled();
         const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
         expect(options).toContain('Директор');
@@ -171,8 +247,8 @@ describe('WorkerDossierModal role ladder', () => {
         const peerForeman = { ...worker, id: 11, system_role: 'sub_admin' };
         renderDossier({ worker: peerForeman, canGrantElite: true, viewerRole: 'sub_admin' });
 
-        expect(await screen.findByText(/Системна роль/)).toBeInTheDocument();
-        expect(screen.queryByDisplayValue('Бригадир')).not.toBeInTheDocument();
+        expect(await screen.findByText(/Права доступу/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Інші права…' })).not.toBeInTheDocument();
         expect(screen.getByText(/може змінити лише вищий керівник/)).toBeInTheDocument();
     });
 
@@ -215,6 +291,46 @@ describe('WorkerDossierModal post field', () => {
         // No management hint here: nothing about the system stops this post
         // being brought back — the director retired it and can un-retire it.
         expect(screen.queryByText(/Керівну посаду призначає/)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The rights follow the post — batch 10, «одна ручка».
+ *
+ * Two fields that had to agree («Посада» and «Системна роль») were two ways to
+ * get the same thing wrong. The post now carries a «набір прав», the dossier
+ * says whether the person is actually on it, and the whole ladder stays folded
+ * away for the one solderer who is also a foreman.
+ */
+describe('WorkerDossierModal rights follow the post', () => {
+    it('says the rights come from the post when they do', async () => {
+        renderDossier({ canGrantElite: true });
+
+        expect(await screen.findByText('Права: за посадою — Працівник')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Застосувати права посади' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('names the difference, and offers to close it in one click', async () => {
+        vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
+            status: 'success',
+            system_role: 'worker',
+        });
+        // A solderer wearing a foreman's rights: the post says «Працівник».
+        renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
+
+        expect(await screen.findByText('Права: Бригадир')).toBeInTheDocument();
+        // findBy, not getBy: the post's bundle arrives with its own query, and
+        // the rights line renders from the shipped fallback before it lands.
+        expect(await screen.findByText(/за замовчуванням дає «Працівник»/)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Застосувати права посади' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Змінити роль' }));
+
+        await waitFor(() => {
+            expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(7, 'worker');
+        });
     });
 });
 

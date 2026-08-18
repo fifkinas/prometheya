@@ -121,6 +121,10 @@ export default function WorkerDossierModal({
     });
     const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
+    // Collapsed by default, and that is the whole point of the section: the
+    // post decides the rights, and the full ladder is only unfolded for the one
+    // solderer who is also a foreman.
+    const [showOtherRights, setShowOtherRights] = useState(false);
 
     // The assignable posts come from the server dictionary (owner decision
     // D-5), not the static list: the director adds and retires posts at
@@ -130,6 +134,25 @@ export default function WorkerDossierModal({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
+    });
+
+    // The bundles as they are RIGHT NOW, not the map compiled into this build:
+    // since batch 10 a director can add one from «Довідник посад», and a
+    // dossier offering yesterday's list would refuse to hand out today's role.
+    // Both queries need manage_system, which is exactly what canGrantElite is.
+    const { data: rolesPayload } = useQuery({
+        queryKey: staffKeys.systemRoles(),
+        queryFn: staffApi.getSystemRoles,
+        enabled: canGrantElite,
+        staleTime: 1000 * 60,
+    });
+    // For one field only: which «набір прав» the person's post hands out. The
+    // manage view is the only one that carries it.
+    const { data: postDictionary = [] } = useQuery({
+        queryKey: staffKeys.specializationDictionary(),
+        queryFn: staffApi.getSpecializationDictionary,
+        enabled: canGrantElite,
+        staleTime: 1000 * 60,
     });
     // Whether the post this person holds is a management code rather than a
     // trade — the case the owner asked about, «що означає тут директор».
@@ -241,35 +264,62 @@ export default function WorkerDossierModal({
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
-    // The ladder, mirrored from the backend through canManageRank/canAssignRank
-    // so the rule lives in one file: the Select offers only roles the server
-    // would accept, and the section turns read-only when it would refuse. A
-    // director sees peers here — «Директор» and «Керівник» are both on offer.
-    const viewerRank = SYSTEM_ROLE_RANK[viewerRole] ?? 0;
-    const targetRank = SYSTEM_ROLE_RANK[worker.system_role] ?? 0;
+    // The ladder comes from the server, and falls back to the map shipped in
+    // this build — the same fallback core/role_registry.py keeps, for the same
+    // reason: an unreadable list of bundles must not turn every dossier into a
+    // read-only page. canManageRank/canAssignRank keep the rule itself in one
+    // file: the Select offers only roles the server would accept, and the
+    // section turns read-only when it would refuse. A director sees peers here
+    // — «Директор» and «Керівник» are both on offer.
+    const serverRoles = rolesPayload?.data ?? [];
+    const roleLabelOf = (code: string) =>
+        serverRoles.find((r) => r.role === code)?.label ?? SYSTEM_ROLE_LABELS[code] ?? code;
+    const roleRankOf = (code: string) =>
+        serverRoles.find((r) => r.role === code)?.rank ?? SYSTEM_ROLE_RANK[code] ?? 0;
+
+    const viewerRank = roleRankOf(viewerRole);
+    const targetRank = roleRankOf(worker.system_role);
+
+    // What the person's post hands out, and whether they are actually on it.
+    // The post is read from the FORM: a director who has just picked another
+    // post should see what that one grants before saving anything.
+    const postBundleCode =
+        postDictionary.find((s) => s.value === editData.specialization)?.default_role_code ?? null;
+    const rightsMatchPost = postBundleCode !== null && postBundleCode === worker.system_role;
 
     // The one account nothing can remove, mirroring remove_worker's last guard.
     // It used to read `system_role === 'super_admin'`, which locked the delete
     // button on EVERY «Керівник» — the backend never went that far.
     const isFounder = worker.system_role === 'super_admin' && worker.id === 1;
     const canChangeRole = canGrantElite && canManageRank(viewerRank, targetRank);
-    // Ordered explicitly. The list used to come out in the order the keys of
-    // SYSTEM_ROLE_RANK were typed, which put «Керівник» above «Директор» —
-    // they share a rank, so nothing was deciding that but the source file.
-    const roleOptions = Object.entries(SYSTEM_ROLE_RANK)
-        .filter(([, rank]) => canAssignRank(viewerRank, rank))
-        .sort(
-            ([a], [b]) =>
-                (SYSTEM_ROLE_ORDER[a] ?? UNORDERED_ROLE) - (SYSTEM_ROLE_ORDER[b] ?? UNORDERED_ROLE),
-        )
-        .map(([value]) => ({ value, label: SYSTEM_ROLE_LABELS[value] ?? value }));
+    // Ordered explicitly, by the server's display_order. The list used to come
+    // out in the order the keys of SYSTEM_ROLE_RANK were typed, which put
+    // «Керівник» above «Директор» — they share a rank, so nothing was deciding
+    // that but the source file.
+    const roleOptions = (
+        serverRoles.length > 0
+            ? serverRoles.map((r) => ({
+                  value: r.role,
+                  label: r.label,
+                  rank: r.rank,
+                  order: r.display_order,
+              }))
+            : Object.entries(SYSTEM_ROLE_RANK).map(([value, rank]) => ({
+                  value,
+                  label: SYSTEM_ROLE_LABELS[value] ?? value,
+                  rank,
+                  order: SYSTEM_ROLE_ORDER[value] ?? UNORDERED_ROLE,
+              }))
+    )
+        .filter((option) => canAssignRank(viewerRank, option.rank))
+        .sort((a, b) => a.order - b.order)
+        .map(({ value, label }) => ({ value, label }));
 
     const roleMutation = useMutation({
         mutationFn: (newRole: string) => adminApi.updateWorkerRole(worker.id, newRole),
         onSuccess: (_res, newRole) => {
             toast.success(
-                `Роль змінено: ${SYSTEM_ROLE_LABELS[newRole] ?? newRole}. ` +
-                    'Активну сесію користувача завершено.',
+                `Роль змінено: ${roleLabelOf(newRole)}. ` + 'Активну сесію користувача завершено.',
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
@@ -285,8 +335,7 @@ export default function WorkerDossierModal({
             title: 'Змінити системну роль?',
             message:
                 `${worker.full_name}: ` +
-                `${SYSTEM_ROLE_LABELS[worker.system_role] ?? worker.system_role} → ` +
-                `${SYSTEM_ROLE_LABELS[newRole] ?? newRole}. ` +
+                `${roleLabelOf(worker.system_role)} → ${roleLabelOf(newRole)}. ` +
                 'Активну сесію користувача буде завершено — увійти доведеться заново.',
             confirmLabel: 'Змінити роль',
             danger: true,
@@ -878,35 +927,79 @@ export default function WorkerDossierModal({
                 </div>
             )}
 
-            {/* SYSTEM ROLE — access rights, not the trade. The Select offers
-                only roles the viewer may hand out (the server enforces the same
-                ladder, plus Telegram for management promotion); below the top
-                tier the section turns read-only for a peer or superior. */}
+            {/* SYSTEM ROLE — access rights, not the trade, and normally not a
+                decision at all: the post carries a «набір прав» and the person
+                wears it. The full ladder is one click away for the one solderer
+                who is also a foreman. The Select offers only roles the viewer
+                may hand out (the server enforces the same ladder, plus Telegram
+                for management promotion); below the top tier the section turns
+                read-only for a peer or superior. */}
             {canGrantElite && (
                 <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
                     <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
                         <UserCog size={16} aria-hidden="true" />
-                        Системна роль (права доступу)
+                        Права доступу
                     </span>
                     {canChangeRole ? (
                         <>
-                            <Select
-                                selectSize="sm"
-                                className="font-semibold"
-                                value={worker.system_role}
-                                disabled={roleMutation.isPending}
-                                options={roleOptions}
-                                onChange={(e) => void handleRoleChange(e.target.value)}
-                            />
-                            <p className="mt-2 text-xs text-ink-muted">
-                                Роль керує правами доступу; посада вгорі — це професія у звітах.
-                                Після зміни активну сесію людини буде завершено.
+                            <p className="text-sm font-semibold text-ink">
+                                {rightsMatchPost
+                                    ? `Права: за посадою — ${roleLabelOf(worker.system_role)}`
+                                    : `Права: ${roleLabelOf(worker.system_role)}`}
                             </p>
+                            {!rightsMatchPost && postBundleCode && (
+                                <p className="mt-1 text-xs text-ink-muted">
+                                    {/* One template string, not three JSX children:
+                                        a sentence split across text nodes is a
+                                        sentence a screen reader reads in pieces. */}
+                                    {`Посада «${getRoleLabel(editData.specialization)}» за замовчуванням дає «${roleLabelOf(postBundleCode)}».`}
+                                </p>
+                            )}
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                {!rightsMatchPost &&
+                                    postBundleCode &&
+                                    canAssignRank(viewerRank, roleRankOf(postBundleCode)) && (
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={roleMutation.isPending}
+                                            onClick={() => void handleRoleChange(postBundleCode)}
+                                        >
+                                            Застосувати права посади
+                                        </Button>
+                                    )}
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setShowOtherRights((open) => !open)}
+                                >
+                                    {showOtherRights ? 'Згорнути' : 'Інші права…'}
+                                </Button>
+                            </div>
+                            {showOtherRights && (
+                                <>
+                                    <Select
+                                        selectSize="sm"
+                                        className="mt-3 font-semibold"
+                                        value={worker.system_role}
+                                        disabled={roleMutation.isPending}
+                                        options={roleOptions}
+                                        onChange={(e) => void handleRoleChange(e.target.value)}
+                                    />
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        Права окремо від посади — для людини, яка виконує ще й іншу
+                                        роботу. Посада вгорі лишається професією у звітах. Після
+                                        зміни активну сесію людини буде завершено.
+                                    </p>
+                                </>
+                            )}
                         </>
                     ) : (
                         <p className="text-sm text-ink-muted">
-                            {SYSTEM_ROLE_LABELS[worker.system_role] ?? worker.system_role} — роль,
-                            рівну вашій або вищу, може змінити лише вищий керівник.
+                            {roleLabelOf(worker.system_role)} — роль, рівну вашій або вищу, може
+                            змінити лише вищий керівник.
                         </p>
                     )}
                 </div>

@@ -35,6 +35,11 @@ export const ManagedSpecializationSchema = z.object({
     display_order: z.number().optional(),
     // How many people currently hold the post — for the info modal.
     holders: z.number().optional(),
+    // The «набір прав» anyone registered onto this post is given (batch 10).
+    // Not what the people already holding it have — changing a post's bundle
+    // never re-rights the people on it, that is a decision of its own.
+    default_role_code: z.string().optional(),
+    default_role_label: z.string().optional(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
@@ -43,9 +48,18 @@ const ManagedSpecializationsResponseSchema = z.object({
     data: z.array(ManagedSpecializationSchema),
 });
 
-/** A system role with its rights, straight from the backend's ROLE_PERMISSIONS. */
+export const PermissionInfoSchema = z.object({ code: z.string(), label: z.string() });
+export type PermissionInfo = z.infer<typeof PermissionInfoSchema>;
+
+/**
+ * A «набір прав» — one row of `roles` with everything the panel needs to edit
+ * it. Since batch 10 these are data, not a dictionary in the backend code, so
+ * the label and the rank come from the server and nothing here mirrors them.
+ */
 export const SystemRoleSchema = z.object({
     role: z.string(),
+    /** The Ukrainian name the director typed. Empty is impossible server-side. */
+    label: z.string(),
     rank: z.number(),
     /**
      * Where the role sits in the list, ascending. Sent by the server and not
@@ -55,14 +69,51 @@ export const SystemRoleSchema = z.object({
      * would hide the day the server stops sending it.
      */
     display_order: z.number(),
-    permissions: z.array(z.object({ code: z.string(), label: z.string() })),
+    /** Shipped with the code: its code is compared to a string literal somewhere. */
+    is_builtin: z.boolean(),
+    is_management: z.boolean(),
+    /** Signs in with a password + Telegram instead of scanning the tablet's QR. */
+    long_session: z.boolean(),
+    /** «Керівник» — the break-glass account; no edit and no deletion reach it. */
+    is_protected: z.boolean(),
+    /** How many people wear it, and how many posts hand it out. Both block deletion. */
+    holders: z.number(),
+    posts: z.number(),
+    permissions: z.array(PermissionInfoSchema),
 });
 export type SystemRole = z.infer<typeof SystemRoleSchema>;
 
 const SystemRolesResponseSchema = z.object({
     status: z.string(),
     data: z.array(SystemRoleSchema),
+    /** Every right that exists — the columns of the matrix, in the code's order. */
+    all_permissions: z.array(PermissionInfoSchema),
+    /** The viewer's own step on the ladder: they may only edit bundles below it. */
+    viewer_rank: z.number(),
+    /** And only hand out rights they hold themselves. */
+    viewer_permissions: z.array(z.string()),
+    full_authority_rank: z.number(),
 });
+export type SystemRolesPayload = z.infer<typeof SystemRolesResponseSchema>;
+
+/** A new «набір прав», as the create form sends it. */
+export interface SystemRoleCreatePayload {
+    code: string;
+    label: string;
+    rank: number;
+    permissions: string[];
+    is_management: boolean;
+    long_session: boolean;
+}
+
+/** A partial edit: an omitted field is left exactly as it was. */
+export interface SystemRoleUpdatePayload {
+    label?: string;
+    rank?: number;
+    permissions?: string[];
+    is_management?: boolean;
+    long_session?: boolean;
+}
 
 export const CreatedWorkerSchema = z.object({
     id: z.number(),
@@ -109,8 +160,16 @@ export const staffApi = {
         return res.data || [];
     },
 
-    createSpecialization: (name: string) =>
-        api.post<{ status: string }>('/api/v1/admin/specializations', { name }),
+    /**
+     * Add a post. `defaultRoleCode` is the «набір прав» whoever is registered
+     * onto it later receives; omitted means «Працівник», which is what every
+     * post granted before posts carried rights at all.
+     */
+    createSpecialization: (name: string, defaultRoleCode?: string) =>
+        api.post<{ status: string }>('/api/v1/admin/specializations', {
+            name,
+            default_role_code: defaultRoleCode ?? null,
+        }),
 
     /** Retire or restore a post. Never touches the workers holding it. */
     setSpecializationRetired: (id: number, isRetired: boolean) =>
@@ -124,18 +183,48 @@ export const staffApi = {
             is_high_rate: isHighRate,
         }),
 
+    /**
+     * Point the post at another «набір прав». Affects future registrations
+     * only — the people already on the post keep the rights they have.
+     */
+    setSpecializationDefaultRole: (id: number, defaultRoleCode: string) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            default_role_code: defaultRoleCode,
+        }),
+
     /** Persist the drag-order. Must name EVERY dictionary id, retired included. */
     reorderSpecializations: (orderedIds: number[]) =>
         api.put<{ status: string }>('/api/v1/admin/specializations/reorder', {
             ordered_ids: orderedIds,
         }),
 
-    /** The read-only rights viewer: every system role with its permissions. */
-    getSystemRoles: async (): Promise<SystemRole[]> => {
+    /**
+     * The rights matrix: every «набір прав», the full list of rights, and the
+     * two limits the server will enforce on this particular viewer.
+     */
+    getSystemRoles: async (): Promise<SystemRolesPayload> => {
         const data = await api.get<unknown>('/api/v1/admin/roles');
-        const res = validate(SystemRolesResponseSchema, data, 'admin/roles');
-        return res.data || [];
+        return validate(SystemRolesResponseSchema, data, 'admin/roles');
     },
+
+    createSystemRole: (payload: SystemRoleCreatePayload) =>
+        api.post<{ status: string; data: { code: string; label: string } }>(
+            '/api/v1/admin/roles',
+            payload,
+        ),
+
+    /**
+     * The answer carries `sessions_ended`: taking a right away logs its holders
+     * out, and the director should be told how many people that just was.
+     */
+    updateSystemRole: (code: string, payload: SystemRoleUpdatePayload) =>
+        api.put<{
+            status: string;
+            data: { code: string; changed: boolean; sessions_ended: number };
+        }>(`/api/v1/admin/roles/${encodeURIComponent(code)}`, payload),
+
+    deleteSystemRole: (code: string) =>
+        api.delete<{ status: string }>(`/api/v1/admin/roles/${encodeURIComponent(code)}`),
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {

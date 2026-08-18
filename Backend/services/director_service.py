@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.errors import ShiftStateError
+from core.role_registry import management_roles, supervisor_roles
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import MANAGEMENT_ROLES
 from core.timesheet import manual_records
 from core.timeutils import now_kyiv
 from database.models import (
@@ -33,11 +33,6 @@ from database.models import (
 )
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 from services.telegram_service import notify_chats
-
-# Who is told when a day's timesheet is unlocked after export. Not
-# MANAGEMENT_ROLES: that tuple includes every sub_admin, and a foreman on
-# another brigade has nothing to do with it.
-SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -681,7 +676,7 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
     # without the second group, a worker whose row had not been created yet
     # would pop back up auto-present the moment a foreman reloads the panel.
     eligible_res = await db.execute(
-        select(Worker.id).where(Worker.system_role.notin_(MANAGEMENT_ROLES))
+        select(Worker.id).where(Worker.system_role.notin_(management_roles()))
     )
     tombstone_ids = sorted(marked_ids | set(eligible_res.scalars().all()))
 
@@ -831,7 +826,10 @@ async def reopen_exported_day(
 
     res_chats = await db.execute(
         select(Worker.tg_chat_id).where(
-            Worker.system_role.in_(SUPERVISOR_ROLES),
+            # Every bundle at or above SUPERVISOR_RANK, not management_roles():
+            # that one includes every sub_admin, and a foreman on another
+            # brigade has nothing to do with an unlocked day.
+            Worker.system_role.in_(supervisor_roles()),
             Worker.id != director.id,
             Worker.tg_chat_id.isnot(None),
         )

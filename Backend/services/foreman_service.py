@@ -17,8 +17,8 @@ from core.errors import ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
+from core.role_registry import management_roles, password_2fa_roles, supervisor_roles
 from core.schemas import SyncShiftRequest
-from core.security import MANAGEMENT_ROLES, PASSWORD_2FA_ROLES
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -46,8 +46,11 @@ from services.telegram_service import (
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
-# Who is allowed to edit shifts other than their own.
-SHIFT_SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
+# Who is allowed to edit shifts other than their own, and who hears about the
+# paperwork. It was a hardcoded triple; it is now every bundle at or above
+# SUPERVISOR_RANK, so a role the director invents this afternoon can supervise
+# shifts without an edit here. Today's membership is identical — pinned by
+# tests/test_role_registry.py.
 
 # How long a login request lives. It was 3600 seconds -- an hour to press a button
 # in Telegram is far too wide a window for an unfinished authentication.
@@ -72,7 +75,7 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
     if not shift:
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
-    if user.system_role in SHIFT_SUPERVISOR_ROLES:
+    if user.system_role in supervisor_roles():
         return shift
 
     if shift.foreman_id != user.id:
@@ -147,7 +150,7 @@ async def process_auth_request(
     # the shift supervisor could not sign in at all -- even though the system
     # describes permissions for them. Seniors joined later: same password +
     # Telegram flow, worker rights everywhere else.
-    if not foreman or foreman.system_role not in PASSWORD_2FA_ROLES:
+    if not foreman or foreman.system_role not in password_2fa_roles():
         raise HTTPException(status_code=404, detail="Невірний номер або пароль")
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
@@ -472,10 +475,10 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         # visible in every roster would otherwise be recorded present 9h in
         # every foreman's shift nobody ever touched. They reach «Явка» only
         # when someone explicitly marks them -- or, for a foreman, when his own
-        # submit writes the auto-self row. Deliberately MANAGEMENT_ROLES and
-        # not PASSWORD_2FA_ROLES: a `senior` logs in like management but is a
+        # submit writes the auto-self row. Deliberately management_roles() and
+        # not password_2fa_roles(): a `senior` logs in like management but is a
         # line worker in the «табель» and MUST keep the «авто-явка» default.
-        default_rows = [w for w in allowed_workers if w.system_role not in MANAGEMENT_ROLES]
+        default_rows = [w for w in allowed_workers if w.system_role not in management_roles()]
         # A worker whose day a director reset stays unmarked until a person
         # marks them again — the default insert must not resurrect the row.
         if default_rows:
@@ -612,7 +615,7 @@ async def reopen_shift(
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
     is_owner = shift.foreman_id == current_user.id
-    if current_user.system_role not in SHIFT_SUPERVISOR_ROLES and not is_owner:
+    if current_user.system_role not in supervisor_roles() and not is_owner:
         raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
 
     was_exported = shift.status == "exported"
@@ -669,7 +672,7 @@ async def reopen_shift(
             # Supervisor roles, not MANAGEMENT_ROLES: that tuple includes every
             # sub_admin, and the other foremen have nothing to do with this.
             select(Worker.tg_chat_id).where(
-                Worker.system_role.in_(SHIFT_SUPERVISOR_ROLES), Worker.tg_chat_id.isnot(None)
+                Worker.system_role.in_(supervisor_roles()), Worker.tg_chat_id.isnot(None)
             )
         )
         chat_ids = {row[0] for row in res_m.all()}
@@ -765,10 +768,7 @@ async def process_complaint(
     same_day = await db.execute(
         select(Shift.id).where(Shift.date == shift.date, Shift.foreman_id == complainer.id).limit(1)
     )
-    if (
-        same_day.scalar_one_or_none() is None
-        and complainer.system_role not in SHIFT_SUPERVISOR_ROLES
-    ):
+    if same_day.scalar_one_or_none() is None and complainer.system_role not in supervisor_roles():
         raise HTTPException(status_code=403, detail="У вас немає зміни за цю дату")
 
     res_a = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
@@ -1100,7 +1100,7 @@ async def change_own_pin(
     db: AsyncSession, current_user: Worker, current_pin: str, new_pin: str
 ) -> None:
     """Changes the caller's own management/senior password."""
-    if current_user.system_role not in PASSWORD_2FA_ROLES:
+    if current_user.system_role not in password_2fa_roles():
         raise HTTPException(status_code=403, detail="Пароль мають лише облікові записи керівництва")
 
     # The same verification path as login: accepts bcrypt, and a legacy value once,

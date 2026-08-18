@@ -28,6 +28,8 @@ from core.errors import DomainError
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
+from core.role_registry import refresh_roles
+from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.printer_service import print_worker
 from services.scheduler_service import scheduler, start_scheduler
@@ -45,6 +47,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # cannot add columns to existing ones, so model changes silently never reached
     # production while the error was merely logged -- and the server came up with an
     # incompatible schema.
+
+    # Permission bundles into the in-process registry, before the first request
+    # can ask what anyone is allowed to do. A failure here is not fatal: the
+    # registry keeps the map that shipped in the image (core/role_registry.py),
+    # so a database that is up but has no `roles` table yet still lets the
+    # director in to fix it.
+    async with AsyncSessionLocal() as db:
+        await refresh_roles(db)
 
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
@@ -100,7 +110,13 @@ CONSTRAINT_MESSAGES = {
     "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",
     "ck_material_transactions_tx_type": "Невідомий тип складської операції",
     "ck_shifts_status": "Невідомий статус зміни",
-    "ck_workers_system_role": "Невідома роль користувача",
+    # ck_workers_system_role became fk_workers_system_role in f2a6c9b4d817 —
+    # the closed set of roles moved out of the code and into `roles`.
+    "fk_workers_system_role": "Невідома роль користувача",
+    "fk_specializations_default_role_code": "Невідомий набір прав для посади",
+    "uq_roles_code": "Набір прав із таким кодом уже існує",
+    "ck_roles_rank": "Рівень набору прав має бути від 0 до 6",
+    "uq_role_permissions_role_perm": "Це право вже входить у набір",
     "ck_workers_stealth_reason": "Вкажіть причину стелс-режиму",
     "uq_attendance_resets_worker_date": "Явку цього працівника за цю дату вже скинуто",
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",

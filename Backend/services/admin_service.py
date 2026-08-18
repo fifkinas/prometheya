@@ -8,10 +8,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
+from core.role_registry import (
+    DEFAULT_ROLE_CODE,
+    FULL_AUTHORITY_RANK,
+    get_role,
+    known_role,
+    management_roles,
+    password_2fa_roles,
+    role_label,
+    role_rank,
+)
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import MANAGEMENT_ROLES, PASSWORD_2FA_ROLES
 from core.timesheet import consolidate_attendance
 from core.timeutils import EPOCH, as_aware, now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -30,6 +39,7 @@ from database.models import (
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
 from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
+from services.role_service import default_role_for_specialization
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -120,53 +130,18 @@ async def get_leaderboard_data(db: AsyncSession):
         raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")
 
 
-# Role levels: below the top tier you may only edit someone STRICTLY below you.
-# `director` and `super_admin` share rank 6 on purpose — that equality IS the
-# owner's "вровень" decision, so neither outranks the other.
-# Mirrored in Frontend/src/lib/roles.ts SYSTEM_ROLE_RANK — renumber both
-# together. Ranks are comparative-only and never persisted (the JWT carries
-# sub + ver), so renumbering is safe within one deploy.
-ROLE_RANK = {
-    "worker": 0,
-    "senior": 1,
-    "hr": 2,
-    "sub_admin": 3,
-    "shift_supervisor": 4,
-    "director": 6,
-    "super_admin": 6,
-}
-
-# The order the roles are LISTED in. Presentation only, and deliberately not
-# ROLE_RANK: «Директор» and «Керівник» share rank 6, so sorting by rank alone
-# left the tie to be broken by whatever order ROLE_PERMISSIONS happens to be
-# written in — which put «Керівник» above «Директор» in the panel. The owner
-# reads that list as the hierarchy, and «Директор» belongs at its head.
-# Ascending, in tens, so a new role can be slotted between two without
-# renumbering. Ships to the client as `display_order` on GET /admin/roles;
-# becomes a column on `roles` when the roles themselves become data.
-ROLE_DISPLAY_ORDER = {
-    "director": 10,
-    "super_admin": 20,
-    "shift_supervisor": 30,
-    "sub_admin": 40,
-    "hr": 50,
-    "senior": 60,
-    "worker": 70,
-}
-
-# A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
-# unknown role above the director, which is the one place it must not be.
-UNORDERED_ROLE = 999
-
-# Directors and above hold full authority: they manage peers as well as
-# subordinates, and may hand out any role up to their own. Below this line
-# the strictly-below rule still stands -- it is what stops one foreman from
-# rewriting another's post and walking himself up the ladder.
-FULL_AUTHORITY_RANK = ROLE_RANK["director"]
+# The rank ladder, the listing order and the labels all moved into
+# core/role_registry.py in batch 10, because they became rows a director edits
+# rather than dictionaries a deploy edits. Read them through the registry —
+# role_rank(), ordered_roles() — so a bundle created this morning is on the
+# ladder too. FULL_AUTHORITY_RANK is what it always was: directors and above
+# manage peers as well as subordinates and may hand out any role up to their
+# own, while below that line the strictly-below rule still stands, which is
+# what stops one foreman from rewriting another's post and walking himself up.
 
 
 def _has_full_authority(actor: Worker) -> bool:
-    return ROLE_RANK.get(actor.system_role, 0) >= FULL_AUTHORITY_RANK
+    return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
 
 
 def _assert_can_manage(actor: Worker, target: Worker) -> None:
@@ -185,8 +160,8 @@ def _assert_can_manage(actor: Worker, target: Worker) -> None:
     """
     if actor.id == target.id:
         return
-    actor_rank = ROLE_RANK.get(actor.system_role, 0)
-    target_rank = ROLE_RANK.get(target.system_role, 0)
+    actor_rank = role_rank(actor.system_role)
+    target_rank = role_rank(target.system_role)
     if actor_rank > target_rank or (_has_full_authority(actor) and actor_rank == target_rank):
         return
     raise HTTPException(
@@ -213,14 +188,51 @@ async def get_specializations(
     return list((await db.execute(stmt)).scalars().all())
 
 
-async def create_specialization(db: AsyncSession, name: str, current_user: Worker):
+def _assert_usable_as_post_default(actor: Worker, code: str) -> None:
+    """May this bundle stand as a post's default?
+
+    Two refusals, and both of them are about the people the default will be
+    applied to rather than about the person setting it:
+
+    - a **long-session** bundle signs in with a password and a linked Telegram
+      account. A new hire has neither, so registering them onto such a post
+      would produce an account that cannot log in at all (get_current_user
+      answers 403 for a password role with no Telegram). Those bundles are
+      granted person by person, after the Telegram link exists.
+    - a bundle **at or above the setter's own rank** would let a supervisor
+      build a post that hands out more than they hold and then register people
+      onto it — the ladder rule from `_assert_can_manage`, one level up.
+    """
+    role = get_role(code)
+    if role is None:
+        raise ValidationError("Невідомий набір прав")
+    if role.long_session:
+        raise ValidationError(
+            f"«{role.label_uk}» входить за паролем — такий набір призначають персонально, "
+            "а не посадою за замовчуванням"
+        )
+    if role.rank >= role_rank(actor.system_role):
+        raise ForbiddenError("Не можна поставити посаді набір прав, рівний вашому або вищий")
+
+
+async def create_specialization(
+    db: AsyncSession, name: str, current_user: Worker, default_role_code: str | None = None
+):
     """A new assignable post. The director types it in Ukrainian; the code IS
-    the display string (reports already show unknown codes as-is)."""
+    the display string (reports already show unknown codes as-is).
+
+    `default_role_code` is «набір прав за замовчуванням» — what a person gets
+    when they are registered onto this post. It defaults to «Працівник», which
+    is what every post granted before posts carried rights at all.
+    """
     code = " ".join((name or "").split())
     if len(code) < 2:
         raise ValidationError("Вкажіть назву посади")
     if code in MANAGEMENT_SPECIALIZATIONS:
         raise ValidationError("Керівні посади призначаються не через довідник")
+
+    role_code = (default_role_code or DEFAULT_ROLE_CODE).strip()
+    _assert_usable_as_post_default(current_user, role_code)
 
     dup = await db.execute(
         select(Specialization).where(func.lower(Specialization.code) == code.lower())
@@ -239,13 +251,13 @@ async def create_specialization(db: AsyncSession, name: str, current_user: Worke
     max_order = (
         await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
     ).scalar_one()
-    spec = Specialization(code=code, display_order=max_order + 1)
+    spec = Specialization(code=code, display_order=max_order + 1, default_role_code=role_code)
     db.add(spec)
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Посади",
-            description=f"Додано посаду «{code}»",
+            description=f"Додано посаду «{code}», права: «{role_label(role_code)}»",
         )
     )
     # A race between two directors lands on uq_specializations_code and the
@@ -261,12 +273,19 @@ async def update_specialization_flags(
     retired: bool | None,
     high_rate: bool | None,
     current_user: Worker,
+    default_role_code: str | None = None,
 ):
-    """Retire/restore a post or flip its pay tier. Never touches holders (D-5).
+    """Retire/restore a post, flip its pay tier, or change the rights it grants.
+    Never touches holders (D-5).
 
     None means "leave unchanged" — the same partial-payload contract as the
     worker profile: an is_retired-only payload must not silently reset the
     rate flag, and vice versa.
+
+    Changing the bundle changes what the NEXT person registered onto the post
+    gets, and nothing else: people already holding the post keep the role they
+    were given. Re-permissioning a whole trade in one click is exactly the
+    silent, unreviewable change this batch exists to prevent.
     """
     res = await db.execute(select(Specialization).where(Specialization.id == spec_id))
     spec = res.scalar_one_or_none()
@@ -274,6 +293,22 @@ async def update_specialization_flags(
         raise NotFoundError("Посаду не знайдено")
 
     changed = False
+    if default_role_code is not None and spec.default_role_code != default_role_code:
+        _assert_usable_as_post_default(current_user, default_role_code)
+        old_label = role_label(spec.default_role_code)
+        spec.default_role_code = default_role_code
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Посади",
+                description=(
+                    f"Права посади «{spec.code}»: «{old_label}» → "
+                    f"«{role_label(default_role_code)}» (для нових призначень)"
+                ),
+            )
+        )
+        changed = True
+
     if retired is not None and bool(spec.is_retired) != retired:
         spec.is_retired = retired
         action = "Виведено з ужитку" if retired else "Повернуто в ужиток"
@@ -413,13 +448,20 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # must receive different payroll numbers.
         new_code = await get_next_worker_code_async(db)
 
+    # The post decides the rights (batch 10). Re-checked against the registrar's
+    # own rank rather than trusted from the dictionary: REGISTER_WORKERS is held
+    # by the shift supervisor and HR too, and a post whose default outranks them
+    # would otherwise be a way to mint an account above themselves.
+    granted_role = await default_role_for_specialization(db, data.specialization)
+    _assert_usable_as_post_default(current_user, granted_role)
+
     worker = Worker(
         full_name=full_name,
         unique_code=new_code,
         phone=phone,
         email=email,
         specialization=data.specialization,
-        system_role="worker",
+        system_role=granted_role,
         pin_code=None,
         password_hash=None,
         is_hidden=False,
@@ -430,7 +472,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             admin_name=current_user.full_name,
             action_type="Реєстрація",
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-            f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}",
+            f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}, "
+            f"права: «{role_label(granted_role)}»",
         )
     )
 
@@ -623,13 +666,13 @@ async def update_worker_role(
         raise HTTPException(status_code=403, detail="Не можна змінювати власну роль")
     _assert_can_manage(current_user, worker)
 
-    if new_role not in ROLE_RANK:
+    if not known_role(new_role):
         raise HTTPException(status_code=422, detail="Невідома роль")
-    actor_rank = ROLE_RANK.get(current_user.system_role, 0)
+    actor_rank = role_rank(current_user.system_role)
     if _has_full_authority(current_user):
-        if ROLE_RANK[new_role] > actor_rank:
+        if role_rank(new_role) > actor_rank:
             raise HTTPException(status_code=403, detail="Не можна призначити роль, вищу за вашу")
-    elif ROLE_RANK[new_role] >= actor_rank:
+    elif role_rank(new_role) >= actor_rank:
         raise HTTPException(
             status_code=403, detail="Не можна призначити роль, рівну вашій або вищу"
         )
@@ -637,9 +680,9 @@ async def update_worker_role(
     if new_role == worker.system_role:
         return worker
 
-    # PASSWORD_2FA_ROLES, not MANAGEMENT_ROLES: promoting to `senior` also
+    # password_2fa_roles(), not management_roles(): promoting to `senior` also
     # hands the person a password login, so Telegram must be linked first.
-    if new_role in PASSWORD_2FA_ROLES and not worker.tg_chat_id:
+    if new_role in password_2fa_roles() and not worker.tg_chat_id:
         raise HTTPException(
             status_code=409,
             detail="Спочатку прив'яжіть Telegram працівника — це другий фактор для керівних ролей",
@@ -654,10 +697,12 @@ async def update_worker_role(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Ролі",
+            # role_label, not ROLE_TRANSLATIONS: a bundle the director invented
+            # last week has no entry in the trade dictionary, and the log line
+            # is the only place the change is written down.
             description=(
                 f"Змінено роль '{worker.full_name}': "
-                f"{ROLE_TRANSLATIONS.get(old_role, old_role)} → "
-                f"{ROLE_TRANSLATIONS.get(new_role, new_role)}"
+                f"{role_label(old_role)} → {role_label(new_role)}"
             ),
         )
     )
@@ -686,7 +731,7 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     # peers and superiors, but `hr` ranks BELOW a foreman — without this line a
     # foreman could delete the HR manager's account outright. The old message
     # said «Бригадирам…» while the check also fired on the shift supervisor.
-    if worker.system_role in MANAGEMENT_ROLES and not _has_full_authority(current_user):
+    if worker.system_role in management_roles() and not _has_full_authority(current_user):
         raise HTTPException(
             status_code=403, detail="Відмова: видаляти керівництво може лише директор!"
         )
@@ -725,7 +770,7 @@ async def set_worker_elite(
     # because handing a peer the control panel is exactly the sideways
     # promotion this guard exists to refuse.
     _assert_can_manage(current_user, worker)
-    if worker.system_role not in MANAGEMENT_ROLES:
+    if worker.system_role not in management_roles():
         # A plain worker has no management session to carry the permission —
         # the switch is only offered for management roles in the UI, and the
         # backend refuses it outright rather than storing a dead flag.

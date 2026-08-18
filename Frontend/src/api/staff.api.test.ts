@@ -46,7 +46,17 @@ describe('createSpecialization', () => {
 
         const [url, payload] = vi.mocked(api.post).mock.calls[0]!;
         expect(url).toBe('/api/v1/admin/specializations');
-        expect(payload).toEqual({ name: 'Фрезерувальник' });
+        // Explicitly null, not omitted: the server reads null as «Працівник»,
+        // and the key's presence is what makes that a decision rather than a
+        // field the client forgot about.
+        expect(payload).toEqual({ name: 'Фрезерувальник', default_role_code: null });
+    });
+
+    it('carries the chosen «набір прав» when the director picked one', async () => {
+        await staffApi.createSpecialization('Фрезерувальник', 'testers');
+
+        const [, payload] = vi.mocked(api.post).mock.calls[0]!;
+        expect(payload).toEqual({ name: 'Фрезерувальник', default_role_code: 'testers' });
     });
 });
 

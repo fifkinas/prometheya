@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Briefcase, GripVertical, Info, ShieldCheck } from 'lucide-react';
+import { Briefcase, GripVertical, Info, Plus, ShieldCheck } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     DndContext,
@@ -25,12 +25,19 @@ import {
     EmptyState,
     Input,
     Modal,
+    Select,
     Switch,
     useToast,
 } from '@/components/ui';
 import { staffApi, type ManagedSpecialization, type SystemRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { SYSTEM_ROLE_LABELS } from '@/lib/roles';
+import RoleBundleModal from './RoleBundleModal';
+
+/** The bundle a post falls back to — the least privileged thing in the system. */
+const DEFAULT_ROLE_CODE = 'worker';
+
+/** The sentinel option that opens the create-a-bundle dialog from a dropdown. */
+const CREATE_BUNDLE = '__create__';
 
 /**
  * The dictionary of assignable posts (owner decision D-5).
@@ -87,10 +94,18 @@ function SortableSpecRow({
                 >
                     <GripVertical size={16} aria-hidden="true" />
                 </button>
-                <span
-                    className={`min-w-0 flex-1 truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
-                >
-                    {spec.label}
+                <span className="flex min-w-0 flex-1 flex-col">
+                    <span
+                        className={`truncate font-semibold ${spec.is_retired ? 'text-ink-subtle line-through' : 'text-ink'}`}
+                    >
+                        {spec.label}
+                    </span>
+                    {/* What a NEW hire on this post is given — not what the
+                        people already on it hold. Changing it never re-rights
+                        anyone; that is a decision of its own, in the dossier. */}
+                    <span className="truncate text-xs text-ink-muted">
+                        Права: {spec.default_role_label ?? 'Працівник'}
+                    </span>
                 </span>
                 <Button
                     type="button"
@@ -136,35 +151,73 @@ export default function SpecializationsPanel() {
     const toast = useToast();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
+    const [newRoleCode, setNewRoleCode] = useState(DEFAULT_ROLE_CODE);
     const [infoSpec, setInfoSpec] = useState<ManagedSpecialization | null>(null);
-    const [rightsRole, setRightsRole] = useState<SystemRole | null>(null);
+    // `null` in the tuple is create-mode; the outer null means the dialog is
+    // shut. A bare `SystemRole | null` could not tell those two apart.
+    const [bundleEdit, setBundleEdit] = useState<{ bundle: SystemRole | null } | null>(null);
 
     const { data: dictionary = [], isLoading } = useQuery({
         queryKey: staffKeys.specializationDictionary(),
         queryFn: staffApi.getSpecializationDictionary,
     });
 
-    // The rights viewer is read-only reference data — it changes only with a
-    // deploy, so a long staleTime spares the endpoint.
-    const { data: systemRoles = [] } = useQuery({
+    // Short staleTime, not the hour it used to be: since batch 10 the bundles
+    // are editable from this very screen, and a stale matrix would offer a
+    // right the director has just taken away.
+    const { data: rolesPayload } = useQuery({
         queryKey: staffKeys.systemRoles(),
         queryFn: staffApi.getSystemRoles,
-        staleTime: 1000 * 60 * 60,
+        staleTime: 1000 * 60,
     });
     // By the server's display_order, not by rank: «Директор» and «Керівник» are
     // level with each other (rank 6 both), so a rank sort is a tie the array's
     // own order silently decided — and it decided wrong.
-    const rolesInOrder = [...systemRoles].sort((a, b) => a.display_order - b.display_order);
+    const rolesInOrder = [...(rolesPayload?.data ?? [])].sort(
+        (a, b) => a.display_order - b.display_order,
+    );
+
+    /**
+     * A post hands its bundle to whoever is registered onto it, and such a
+     * person has neither a password nor a linked Telegram — so a `long_session`
+     * bundle would create an account that cannot log in at all. The server
+     * refuses it (422); the dropdown simply does not offer it.
+     */
+    const bundleOptions = [
+        ...rolesInOrder
+            .filter((role) => !role.long_session)
+            .map((role) => ({ value: role.role, label: role.label })),
+        { value: CREATE_BUNDLE, label: '+ Створити новий набір прав…' },
+    ];
 
     // The prefix covers both the dictionary view and the assignable dropdowns.
     const refresh = () =>
         void queryClient.invalidateQueries({ queryKey: staffKeys.specializations() });
 
     const createMut = useMutation({
-        mutationFn: staffApi.createSpecialization,
+        mutationFn: ({ name, roleCode }: { name: string; roleCode: string }) =>
+            staffApi.createSpecialization(name, roleCode),
         onSuccess: () => {
             toast.success(`Посаду «${newName.trim()}» додано`);
             setNewName('');
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const defaultRoleMut = useMutation({
+        mutationFn: ({ id, roleCode }: { id: number; roleCode: string }) =>
+            staffApi.setSpecializationDefaultRole(id, roleCode),
+        onSuccess: (_res, { roleCode }) => {
+            const label = rolesInOrder.find((r) => r.role === roleCode)?.label ?? roleCode;
+            toast.success(`Нові призначення на посаду отримають набір «${label}»`);
+            // The open modal holds its own copy of the row; keep it in step so
+            // the Select does not snap back to the previous bundle.
+            setInfoSpec((current) =>
+                current
+                    ? { ...current, default_role_code: roleCode, default_role_label: label }
+                    : current,
+            );
             refresh();
         },
         onError: (err: Error) => toast.error(err.message, 6000),
@@ -228,7 +281,16 @@ export default function SpecializationsPanel() {
             toast.error('Вкажіть назву посади');
             return;
         }
-        createMut.mutate(name);
+        createMut.mutate({ name, roleCode: newRoleCode });
+    };
+
+    /** The «створити новий набір…» item is an action, never a value. */
+    const pickBundle = (value: string, apply: (code: string) => void) => {
+        if (value === CREATE_BUNDLE) {
+            setBundleEdit({ bundle: null });
+            return;
+        }
+        apply(value);
     };
 
     return (
@@ -243,7 +305,9 @@ export default function SpecializationsPanel() {
                 subtitle="Перетягніть посади у потрібному порядку — саме так вони сортуються у табелях, звітах і списках. Виведена з ужитку посада лишається в людей, які її мають."
             />
 
-            <form onSubmit={submit} className="mb-5 flex gap-3">
+            {/* Two fields, because a post now decides two things: where it sorts
+                in every report, and what a person registered onto it may do. */}
+            <form onSubmit={submit} className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">
                     <Input
                         aria-label="Назва нової посади"
@@ -251,6 +315,14 @@ export default function SpecializationsPanel() {
                         value={newName}
                         maxLength={60}
                         onChange={(e) => setNewName(e.target.value)}
+                    />
+                </div>
+                <div className="min-w-0 sm:w-64">
+                    <Select
+                        aria-label="Набір прав для нової посади"
+                        value={newRoleCode}
+                        options={bundleOptions}
+                        onChange={(e) => pickBundle(e.target.value, setNewRoleCode)}
                     />
                 </div>
                 <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
@@ -302,29 +374,71 @@ export default function SpecializationsPanel() {
                 </DndContext>
             )}
 
-            {/* SYSTEM ROLES — read-only rights viewer. Roles are granted in the
-                dossier; this block only answers «а що ця роль може?». */}
+            {/* SYSTEM ROLES — the rights matrix itself. Read-only until batch
+                10: a role was a dictionary in the backend code, so adding one
+                meant a deploy and the plant could not describe a job the seven
+                hardcoded roles did not already describe. Who WEARS a bundle is
+                still decided in the dossier; what a bundle GRANTS is decided
+                here. */}
             <div className="mt-8 border-t border-line pt-6">
-                <h3 className="mb-1 flex items-center gap-2 text-base font-semibold text-ink">
-                    <ShieldCheck size={16} aria-hidden="true" />
-                    Системні ролі
-                </h3>
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-2 text-base font-semibold text-ink">
+                        <ShieldCheck size={16} aria-hidden="true" />
+                        Системні ролі (набори прав)
+                    </h3>
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!rolesPayload}
+                        onClick={() => setBundleEdit({ bundle: null })}
+                    >
+                        <Plus size={14} aria-hidden="true" />
+                        Додати набір прав
+                    </Button>
+                </div>
                 <p className="mb-4 text-xs text-ink-muted">
-                    Права доступу, не посади. Натисніть роль, щоб побачити її права; змінюються ролі
-                    у досьє працівника.
+                    Права доступу, не посади. Натисніть набір, щоб побачити і змінити його права.
+                    Кому саме дати набір — вирішується у досьє працівника.
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-col gap-2">
                     {rolesInOrder.map((role) => (
-                        <Button
+                        <button
                             key={role.role}
                             type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setRightsRole(role)}
+                            className="flex w-full flex-col gap-1 rounded-md border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent/50"
+                            onClick={() => setBundleEdit({ bundle: role })}
                         >
-                            {SYSTEM_ROLE_LABELS[role.role] ?? role.role}
-                        </Button>
+                            <span className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-ink">{role.label}</span>
+                                {role.is_protected && (
+                                    <Badge tone="warning" size="sm">
+                                        Аварійний доступ
+                                    </Badge>
+                                )}
+                                {role.long_session && (
+                                    <Badge tone="info" size="sm">
+                                        Вхід із паролем
+                                    </Badge>
+                                )}
+                                {!role.is_builtin && (
+                                    <Badge tone="accent" size="sm">
+                                        Створений вручну
+                                    </Badge>
+                                )}
+                            </span>
+                            <span className="text-xs text-ink-muted">
+                                Прав: {role.permissions.length} · Носять: {role.holders} · Посад:{' '}
+                                {role.posts}
+                            </span>
+                        </button>
                     ))}
+                    {rolesInOrder.length === 0 && (
+                        <EmptyState
+                            title="Набори прав не завантажилися"
+                            description="Оновіть сторінку — система працює на зашитій карті прав."
+                        />
+                    )}
                 </div>
             </div>
 
@@ -356,33 +470,37 @@ export default function SpecializationsPanel() {
                             <span className="text-ink-muted">Осіб на посаді</span>
                             <span className="shrink-0 font-semibold">{infoSpec.holders ?? 0}</span>
                         </div>
+                        <div className="border-t border-line pt-3">
+                            <Select
+                                label="Набір прав"
+                                selectSize="sm"
+                                value={infoSpec.default_role_code ?? DEFAULT_ROLE_CODE}
+                                disabled={defaultRoleMut.isPending}
+                                options={bundleOptions}
+                                onChange={(e) =>
+                                    pickBundle(e.target.value, (roleCode) =>
+                                        defaultRoleMut.mutate({ id: infoSpec.id, roleCode }),
+                                    )
+                                }
+                                hint="Права, які отримає той, кого зареєструють на цю посаду. Людей, які вже на ній, це не змінює — їхні права правляться в досьє."
+                            />
+                        </div>
                     </div>
                 </Modal>
             )}
 
-            {/* RIGHTS MODAL — what one system role may do. */}
-            {rightsRole && (
-                <Modal
-                    isOpen
-                    onClose={() => setRightsRole(null)}
-                    size="sm"
-                    title={`Права: ${SYSTEM_ROLE_LABELS[rightsRole.role] ?? rightsRole.role}`}
-                >
-                    {rightsRole.permissions.length === 0 ? (
-                        <p className="text-sm text-ink-muted">Роль не має окремих прав.</p>
-                    ) : (
-                        <ul className="flex list-none flex-col gap-2">
-                            {rightsRole.permissions.map((p) => (
-                                <li
-                                    key={p.code}
-                                    className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink"
-                                >
-                                    {p.label}
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </Modal>
+            {/* RIGHTS MATRIX — one «набір прав» in full, editable. */}
+            {bundleEdit && rolesPayload && (
+                <RoleBundleModal
+                    bundle={bundleEdit.bundle}
+                    payload={rolesPayload}
+                    onClose={() => setBundleEdit(null)}
+                    // Created from a post dropdown: the new bundle becomes the
+                    // answer to the question that opened the dialog.
+                    onSaved={(code) => {
+                        if (!bundleEdit.bundle) setNewRoleCode(code);
+                    }}
+                />
             )}
         </Card>
     );

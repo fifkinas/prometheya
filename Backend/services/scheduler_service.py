@@ -16,11 +16,13 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy.future import select
 
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import report
+from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.backup_job import auto_backup_database
@@ -30,6 +32,7 @@ from services.export_job import (
     draft_reminder_to_foremen,
     scheduled_daily_export,
 )
+from services.role_service import reload_role_registry
 from services.shift_cleanup import cleanup_old_shifts
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
@@ -123,6 +126,14 @@ def start_scheduler():
     # exactly what log_context was introduced to stop.
     scheduler.add_job(
         job_guard("Закінчення терміну стелсу")(expire_stealth), CronTrigger(hour=3, minute=5)
+    )
+    # The permission bundles, every minute. The API already refreshes its own
+    # registry after each edit, so this is a safety net rather than the path:
+    # it catches a row changed straight in the database, and it bounds how long
+    # a restarted worker process can run on the shipped fallback map.
+    scheduler.add_job(
+        job_guard("Оновлення наборів прав")(reload_role_registry),
+        IntervalTrigger(seconds=ROLE_CACHE_TTL_SECONDS),
     )
     # Hourly, not only at boot. The 17:40 export takes what is closed at 17:40;
     # a shift closed minutes later used to wait for the next redeploy to reach

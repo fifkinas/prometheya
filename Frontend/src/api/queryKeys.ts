@@ -33,7 +33,7 @@ export const staffKeys = {
     /** The director's dictionary view, retired posts included. Nested under
      *  `specializations` so one prefix invalidation refreshes both. */
     specializationDictionary: () => ['staff', 'specializations', 'manage'] as const,
-    /** The read-only rights viewer (ROLE_PERMISSIONS mirror). */
+    /** The «набори прав» and the rights matrix built from them (GET /admin/roles). */
     systemRoles: () => ['staff', 'system-roles'] as const,
 };
 

@@ -19,7 +19,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
 from core.redis_client import redis_client
-from core.security import PASSWORD_2FA_ROLES
+from core.role_registry import ensure_roles_fresh, password_2fa_roles
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services.broadcast_service import play_factory_announcement
@@ -484,7 +484,10 @@ async def process_id_step(message):
             # directors, HR and seniors: send_message auto-unlinks tg_chat_id
             # on a Telegram 403, and the bot then refused to re-link them —
             # a dead end only a manual database edit could undo.
-            if not worker or worker.system_role not in PASSWORD_2FA_ROLES:
+            # A separate process: it never sees the API's writes, so it
+            # catches up on the bundle list through the cache TTL.
+            await ensure_roles_fresh(db)
+            if not worker or worker.system_role not in password_2fa_roles():
                 await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
                 return
 

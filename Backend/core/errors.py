@@ -34,6 +34,17 @@ class ValidationError(DomainError):
     status_code = 422
 
 
+class ForbiddenError(DomainError):
+    """The caller is who they say they are and still may not do this.
+
+    Distinct from ValidationError on purpose: refusing to hand out a right the
+    caller does not hold is a decision, not a malformed payload, and a 422 would
+    invite the client to correct the fields and try again.
+    """
+
+    status_code = 403
+
+
 class ConflictError(DomainError):
     """The request collides with existing state (duplicate, taken, busy)."""
 

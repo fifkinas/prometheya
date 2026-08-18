@@ -1,15 +1,22 @@
 """
-The read-only rights viewer («Системні ролі» in the control panel).
+The rights matrix («Системні ролі» in the control panel).
 
-The endpoint derives from ROLE_PERMISSIONS at request time, so the one thing
-worth pinning is that it CANNOT drift: every role, every permission code, and
-a Ukrainian label for every Permission member — an unlabeled right would
-render as its raw English code in the director's panel.
+Since batch 10 the endpoint reads `roles`/`role_permissions` rather than a
+dictionary in the code, and a freshly migrated database is seeded from exactly
+that dictionary. So the thing worth pinning is that the two still agree: every
+bundle, every permission code in the same order, and a Ukrainian label for
+every Permission member — an unlabeled right renders as its raw English code
+in the director's panel.
+
+A divergence here means either the seed in f2a6c9b4d817 drifted from
+BUILTIN_ROLES, or somebody edited a bundle in the shared test database and did
+not put it back.
 """
 
 import pytest
 
-from core.security import PERMISSION_LABELS, ROLE_PERMISSIONS, Permission
+from core.permissions import PERMISSION_LABELS, Permission
+from core.security import ROLE_PERMISSIONS
 
 pytestmark = pytest.mark.asyncio
 
@@ -21,13 +28,37 @@ async def test_the_roles_endpoint_mirrors_role_permissions(client, make_worker, 
     assert res.status_code == 200, res.text
     data = res.json()["data"]
 
-    assert {row["role"] for row in data} == set(ROLE_PERMISSIONS.keys())
+    # A superset, not equality: a bundle the plant invented is legitimate
+    # data, but every builtin one must still be there and still grant
+    # exactly what the fallback map says.
+    assert set(data_codes := {row["role"] for row in data}) >= set(ROLE_PERMISSIONS)
+    assert data_codes, "the roles table came back empty"
     for row in data:
+        if row["role"] not in ROLE_PERMISSIONS:
+            continue
         expected = [p.value for p in ROLE_PERMISSIONS[row["role"]]]
         assert [p["code"] for p in row["permissions"]] == expected, row["role"]
         assert all(p["label"] for p in row["permissions"]), (
             f"an unlabeled right leaked into role {row['role']}"
         )
+
+
+async def test_the_matrix_ships_the_viewers_own_rights(client, make_worker, auth_cookie):
+    """The panel greys out a column the viewer may not hand out, and it can
+    only do that if the server says which rights the viewer holds — guessing
+    from the role code would put the client's copy of the ladder back in play,
+    and role_service would answer 403 after the director had already clicked."""
+    director = await make_worker("director")
+
+    res = await client.get("/api/v1/admin/roles", headers=auth_cookie(director))
+    assert res.status_code == 200, res.text
+    body = res.json()
+
+    mine = set(body["viewer_permissions"])
+    assert mine == {p.value for p in ROLE_PERMISSIONS["director"]}
+    # The columns of the matrix are a superset of the viewer's own rights:
+    # anything else would offer a checkbox for a right that does not exist.
+    assert mine <= {p["code"] for p in body["all_permissions"]}
 
 
 async def test_the_rights_viewer_is_managements_only(client, make_worker, auth_cookie):
