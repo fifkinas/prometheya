@@ -38,6 +38,7 @@ from database.models import (
 from services import telegram_service
 from services.telegram_service import (
     notify_admins_about_shift,
+    notify_chats,
     send_complaint_to_tg,
     send_tg_alert,
     send_tg_confirmation,
@@ -579,13 +580,23 @@ async def reopen_shift(
     db: AsyncSession, shift_id: int, current_user: Worker, background_tasks
 ) -> None:
     """
-    «Відкликати звіти»: returns a submitted (closed) shift to draft.
+    «Відкликати звіти»: returns a submitted shift to draft.
 
     The HTTP twin of the bot's "reject report" button (auth_bot.py), with the
-    same state rules: an exported shift is already part of a report on Google
-    Drive and cannot be recalled; a draft has nothing to recall. submitted_at
-    is deliberately KEPT (bot parity) -- the merge orders records by it, and
-    the next submit overwrites it anyway.
+    same state rules for a closed shift; a draft has nothing to recall.
+    submitted_at is deliberately KEPT (bot parity) -- the merge orders records
+    by it, and the next submit overwrites it anyway.
+
+    An *exported* shift may be recalled by its own foreman only (owner
+    decision): the figures have already reached payroll, and if the person who
+    submitted them notices a mistake there has to be a way back that is not a
+    hand-written UPDATE in the database. Supervisors get no such shortcut here
+    -- an exported day belongs to a file on Drive, and unlocking one shift of
+    it from the outside would leave the rest of the day frozen and the file
+    half-true. That is what the director's whole-day unlock is for.
+
+    Recalling an exported shift stamps reopened_at, which keeps the hourly
+    catch-up off the date until somebody deliberately re-exports it.
 
     assert_can_edit_shift is NOT reused here: it raises for an owner on a
     closed shift, but reopening one's own closed shift is exactly the point.
@@ -595,23 +606,32 @@ async def reopen_shift(
     if not shift:
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
-    if (
-        current_user.system_role not in SHIFT_SUPERVISOR_ROLES
-        and shift.foreman_id != current_user.id
-    ):
+    is_owner = shift.foreman_id == current_user.id
+    if current_user.system_role not in SHIFT_SUPERVISOR_ROLES and not is_owner:
         raise HTTPException(status_code=403, detail="Це зміна іншого бригадира")
 
-    if shift.status == "exported":
-        raise ShiftStateError("Зміну вже вивантажено у звіт — відкликати неможливо")
+    was_exported = shift.status == "exported"
+    if was_exported and not is_owner:
+        raise ShiftStateError(
+            "Зміну вже вивантажено у звіт — відкликати може лише її бригадир. "
+            "Розблокуйте день цілком у панелі керівника"
+        )
     if shift.status == "draft":
         raise ShiftStateError("Зміну ще не здано — відкликати нічого")
 
     shift.status = "draft"
+    if was_exported:
+        shift.reopened_at = now_kyiv()
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Зміна",
-            description=f"Відкликано звіт (зміна #{shift.id}) у чернетку",
+            description=(
+                f"Відкликано вивантажений звіт (зміна #{shift.id}) у чернетку — "
+                f"потрібна корекція за {shift.date.strftime('%d.%m.%Y')}"
+                if was_exported
+                else f"Відкликано звіт (зміна #{shift.id}) у чернетку"
+            ),
         )
     )
     await db.commit()
@@ -619,7 +639,7 @@ async def reopen_shift(
     # The owner recalling his own shift is looking at the panel; a reopen by
     # management must reach the foreman in Telegram, or he never learns his
     # day needs resubmitting and the 17:40 export sails past the draft.
-    if shift.foreman_id and shift.foreman_id != current_user.id:
+    if shift.foreman_id and not is_owner:
         res_f = await db.execute(select(Worker).where(Worker.id == shift.foreman_id))
         foreman = res_f.scalar_one_or_none()
         if foreman and foreman.tg_chat_id:
@@ -630,6 +650,33 @@ async def reopen_shift(
                 f"відкликало ваш звіт за {shift.date.strftime('%d.%m.%Y')}!\n"
                 "Він знову переведений у статус <b>Чернетка</b>. Будь ласка, "
                 "виправте дані у Панелі Бригадира та здайте звіт повторно.",
+            )
+
+    # The other direction, and the one that matters more: a foreman has just
+    # pulled back figures that are already in a report on Drive and in payroll.
+    # Management learns about that immediately, not when the numbers stop
+    # matching at the end of the month.
+    #
+    # The chat ids are read here rather than inside the task: background tasks
+    # run after the response, when this request's session is gone.
+    if was_exported:
+        res_m = await db.execute(
+            # Supervisor roles, not MANAGEMENT_ROLES: that tuple includes every
+            # sub_admin, and the other foremen have nothing to do with this.
+            select(Worker.tg_chat_id).where(
+                Worker.system_role.in_(SHIFT_SUPERVISOR_ROLES), Worker.tg_chat_id.isnot(None)
+            )
+        )
+        chat_ids = {row[0] for row in res_m.all()}
+        if chat_ids:
+            background_tasks.add_task(
+                notify_chats,
+                chat_ids,
+                f"✏️ <b>ЗВІТ ВІДКЛИКАНО ПІСЛЯ ВИВАНТАЖЕННЯ</b>\n\n"
+                f"Бригадир <b>{current_user.full_name}</b> відкликав свою зміну за "
+                f"{shift.date.strftime('%d.%m.%Y')} — табель за цей день уже був на Google Drive.\n\n"
+                f"<i>Після виправлення натисніть «Фінальне зведення дня» — буде створено "
+                f"новий файл (корекцію), а попередній позначено застарілим.</i>",
             )
 
 

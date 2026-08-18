@@ -91,7 +91,11 @@ INSERT INTO shifts (id, date, foreman_id, status, submitted_at) VALUES
     (9101, DATE '2026-03-02', 9001, 'draft',  NULL),
     (9102, DATE '2026-03-02', 9001, 'closed', TIMESTAMPTZ '2026-03-02 17:05+02'),
     (9103, DATE '2026-03-03', 9001, NULL,     NULL),
-    (9104, DATE '2026-03-04', 9001, 'sent-to-accounting', NULL);
+    (9104, DATE '2026-03-04', 9001, 'sent-to-accounting', NULL),
+    -- A day exported long before day_exports existed. Its revision has to be
+    -- backfilled, or the first correction of that date would call itself
+    -- revision 1, build the very same file name and drop a duplicate on Drive.
+    (9105, DATE '2026-03-05', 9001, 'exported', TIMESTAMPTZ '2026-03-05 17:05+02');
 
 -- One worker on both halves of the duplicated shift, disagreeing, plus a
 -- straightforwardly duplicated row on the survivor.
@@ -298,6 +302,16 @@ def verify(conn: psycopg.Connection) -> None:
           "management roles stayed out of the dictionary")
     check(one("SELECT specialization FROM workers WHERE id = 9005") == 'мотальник',
           "the worker holding the legacy post was not mutated")
+
+    print("\n days exported before the export history existed")
+    check(one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-05'") == 1,
+          "an already-exported date was given a revision to count from")
+    check(one("SELECT revision FROM day_exports WHERE work_date = DATE '2026-03-05'") == 1,
+          "and that revision is 1, so the next export of the date is a correction")
+    check(one("SELECT drive_file_id IS NULL FROM day_exports WHERE work_date = DATE '2026-03-05'"),
+          "with no Drive file id invented for it — the links were only ever in Telegram")
+    check(one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-02'") == 0,
+          "a day that was never exported got no revision")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

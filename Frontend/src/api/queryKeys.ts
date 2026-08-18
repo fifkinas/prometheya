@@ -60,6 +60,8 @@ export const directorKeys = {
     materials: () => ['director', 'materials'] as const,
     /** The dossier's «Історія змін явки» for one worker. */
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
+    /** Which files a day has already produced, and whether it is frozen. */
+    dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
 };
 
 export const publicKeys = {

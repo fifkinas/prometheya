@@ -58,6 +58,31 @@ export const ShiftLiveStatusSchema = z.object({
 });
 export type ShiftLiveStatus = z.infer<typeof ShiftLiveStatusSchema>;
 
+export const DayExportRevisionSchema = z.object({
+    // 1 is the ordinary evening export; 2 and up are corrections.
+    revision: z.number(),
+    file_name: z.string().nullable(),
+    drive_link: z.string().nullable(),
+    worklog_file_name: z.string().nullable(),
+    worklog_link: z.string().nullable(),
+    // Absent on rows the migration backfilled for days exported before this
+    // history existed — those know their number and nothing else.
+    created_at: z.string().nullable(),
+});
+export type DayExportRevision = z.infer<typeof DayExportRevisionSchema>;
+
+export const DayExportStateSchema = z.object({
+    work_date: z.string(),
+    is_exported: z.boolean(),
+    /** Pulled back for a correction and not yet re-uploaded. */
+    is_reopened: z.boolean(),
+    closed_shifts: z.number(),
+    last_revision: z.number().nullable(),
+    next_revision: z.number(),
+    exports: z.array(DayExportRevisionSchema),
+});
+export type DayExportState = z.infer<typeof DayExportStateSchema>;
+
 export const PrintMatrixItemSchema = z.object({
     author: z.string(),
     printed_for: z.array(z.object({ target: z.string(), amount: z.number() })),
@@ -289,6 +314,29 @@ export const directorApi = {
         api.post<{ status: string; message: string }>('/api/v1/director/export/run-daily', {
             target_date: dateStr,
         }),
+
+    /**
+     * What has already gone to Drive for a date, and whether the day is frozen
+     * or waiting for a correction. Until this existed the only record of a
+     * day's files was a Telegram message.
+     */
+    getDayExportState: async (dateStr: string): Promise<DayExportState> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/timesheet/${dateStr}/exports`,
+        );
+        return validate(DayExportStateSchema, res.data, 'director/timesheet-exports');
+    },
+
+    /**
+     * Unfreeze an exported day so the timesheet can be corrected. MANAGE_SYSTEM
+     * only, and the reason goes into the action log verbatim — the figures have
+     * already been paid from.
+     */
+    reopenExportedDay: (dateStr: string, reason: string) =>
+        api.post<{ status: string; message: string }>(
+            `/api/v1/director/timesheet/${dateStr}/reopen`,
+            { reason },
+        ),
 
     // --- BATTERY CATALOGUE ---
 

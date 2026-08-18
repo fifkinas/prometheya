@@ -2,13 +2,29 @@ import io
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
 
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
 from core.logger import logger
+
+
+class DriveUpload(NamedTuple):
+    """What an upload leaves behind: a link for people, an id for us.
+
+    The id used to be logged and thrown away. Renaming the file a correction
+    supersedes needs it, and needs it to come from our own records rather than
+    from a search by name -- see mark_file_superseded.
+    """
+
+    link: str | None
+    file_id: str | None
+
+
+# Nothing was uploaded, or the upload failed for good.
+NO_UPLOAD = DriveUpload(None, None)
 
 # Filename prefix for the nightly dumps. Pruning of old copies keys off this and
 # nothing else -- so that nothing else in the folder is ever touched by accident.
@@ -27,15 +43,15 @@ TOKEN_FILE = SECRETS_DIR / "token.json"
 
 def upload_excel_to_drive(
     file_buffer: io.BytesIO, file_name: str, folder_id: str, max_retries: int = 3
-) -> str | None:
+) -> DriveUpload:
     """Uploads a file straight from memory into a specific Google Drive folder (with retries)"""
     if not folder_id:
         logger.error("[GDRIVE] Не вказано ID папки!")
-        return None
+        return NO_UPLOAD
 
     if not TOKEN_FILE.exists():
         logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
-        return None
+        return NO_UPLOAD
 
     creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
     service = build("drive", "v3", credentials=creds)
@@ -65,21 +81,69 @@ def upload_excel_to_drive(
             )
 
             link: str | None = file.get("webViewLink")
-            logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file.get('id')}")
+            file_id: str | None = file.get("id")
+            logger.info(f"[GDRIVE] Файл {file_name} успішно завантажено. ID: {file_id}")
 
             # Public access ('anyone') has been removed: the reports carry attendance by name,
             # sick leave and output. Access is governed by the folder's permissions.
 
-            return link
+            return DriveUpload(link, file_id)
 
         except Exception as e:
             logger.error(
                 f"[GDRIVE ERROR] Спроба {attempt + 1}/{max_retries} завантаження на диск провалилася: {e}"
             )
             if attempt == max_retries - 1:
-                return None
+                return NO_UPLOAD
             time.sleep(3)
-    return None
+    return NO_UPLOAD
+
+
+# Appended to a report a later correction has replaced. Ukrainian: it is read
+# by whoever opens the Drive folder.
+SUPERSEDED_SUFFIX = " (застаріло)"
+
+
+def mark_file_superseded(file_id: str, file_name: str) -> bool:
+    """Rename an already-uploaded report so the folder shows it is not current.
+
+    Called when a correction has just put a newer file next to it. Renaming,
+    not deleting (owner decision): the original figures were on somebody's desk
+    and in somebody's payroll, and a document that quietly disappears is worse
+    than a document marked stale.
+
+    Takes the id from our own `day_exports` row and never searches the folder
+    by name. That is the whole safety story: this is the only call in the
+    system that modifies a file it did not create, and it physically cannot
+    reach a file we did not record.
+
+    Returns whether the rename happened. A failure is not an error worth
+    stopping for -- the new file is already uploaded, which is the part that
+    matters.
+    """
+    if not file_id:
+        return False
+
+    if not TOKEN_FILE.exists():
+        logger.error(f"[GDRIVE] Файл {TOKEN_FILE} не знайдено!")
+        return False
+
+    if file_name.endswith(SUPERSEDED_SUFFIX):
+        return True
+
+    try:
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE), SCOPES)
+        service = build("drive", "v3", credentials=creds)
+        service.files().update(
+            fileId=file_id,
+            body={"name": f"{file_name}{SUPERSEDED_SUFFIX}"},
+            supportsAllDrives=True,
+        ).execute()
+        logger.info(f"[GDRIVE] Файл {file_name} позначено застарілим.")
+        return True
+    except Exception as e:
+        logger.error(f"[GDRIVE] Не вдалося позначити {file_name} застарілим: {e}")
+        return False
 
 
 def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:

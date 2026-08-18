@@ -85,11 +85,22 @@ export default function ForemanDashboard({
         null,
     );
 
+    // An exported shift is already inside a report on Google Drive. Its own
+    // foreman may still pull it back (owner decision) — that is the only way to
+    // fix a mistake noticed after the evening export — but he has to be told
+    // plainly what it costs, because the day then needs a fresh file.
+    const isExported = state.shiftStatus === 'exported';
+    const isSubmitted = state.shiftStatus === 'closed' || isExported;
+
     const handleReopenShift = async () => {
         if (!state.currentShiftId) return;
         const ok = await confirm({
-            title: 'Відкликати здані звіти?',
-            message: 'Зміна повернеться у чернетку — її треба буде здати повторно.',
+            title: isExported ? 'Відкликати вивантажений звіт?' : 'Відкликати здані звіти?',
+            message: isExported
+                ? 'Табель за цей день уже вивантажено на Google Drive. Зміна повернеться у ' +
+                  'чернетку, керівництво отримає сповіщення, і після ваших правок знадобиться ' +
+                  'нова корекція звіту.'
+                : 'Зміна повернеться у чернетку — її треба буде здати повторно.',
             confirmLabel: 'Відкликати',
             danger: true,
         });
@@ -207,14 +218,18 @@ export default function ForemanDashboard({
                     <span className="hidden items-center gap-1.5 text-sm font-semibold text-ink-muted sm:flex">
                         <span
                             aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${state.shiftStatus === 'closed' ? 'bg-success' : 'bg-accent'}`}
+                            className={`h-1.5 w-1.5 rounded-full ${isSubmitted ? 'bg-success' : 'bg-accent'}`}
                         />
-                        {state.shiftStatus === 'closed' ? 'Зміна: закрита' : 'Зміна: чернетка'}
+                        {isExported
+                            ? 'Зміна: вивантажена'
+                            : state.shiftStatus === 'closed'
+                              ? 'Зміна: закрита'
+                              : 'Зміна: чернетка'}
                     </span>
                     {/* ml-auto keeps the actions on the right once the label above
                         is gone — justify-between alone would slide them left. */}
                     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                        {state.shiftStatus === 'closed' && (
+                        {isSubmitted && (
                             <Button
                                 variant="ghost"
                                 size="sm"
@@ -222,24 +237,28 @@ export default function ForemanDashboard({
                                 isLoading={reopenShiftMut.isPending}
                             >
                                 <RotateCcw size={16} aria-hidden="true" />
-                                Відкликати звіти
+                                {isExported ? 'Відкликати звіт' : 'Відкликати звіти'}
                             </Button>
                         )}
                         <Button
-                            variant={state.shiftStatus === 'closed' ? 'danger' : 'primary'}
+                            variant={isSubmitted ? 'danger' : 'primary'}
                             size="sm"
                             className="px-6"
+                            // An exported shift refuses a re-close on the server
+                            // («повторне закриття неможливе»), so offering the
+                            // button here would only produce an error toast.
+                            // «Відкликати звіт» is the way out, and it is right
+                            // next to this one.
+                            disabled={isExported}
                             onClick={() =>
                                 setModalConfig({
                                     show: true,
-                                    type: state.shiftStatus === 'closed' ? 'overwrite' : 'initial',
+                                    type: isSubmitted ? 'overwrite' : 'initial',
                                 })
                             }
                         >
                             <Save size={16} aria-hidden="true" />
-                            {state.shiftStatus === 'closed'
-                                ? 'Перезаписати зміну'
-                                : 'Зберегти зміну'}
+                            {isSubmitted ? 'Перезаписати зміну' : 'Зберегти зміну'}
                         </Button>
                     </span>
                 </div>

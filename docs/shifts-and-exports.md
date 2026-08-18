@@ -12,6 +12,30 @@ Several foremen each get their **own** `Shift` row for the same date and indepen
 
 **The merge rule lives in `core/timesheet.py` and nowhere else.** Presence comes from the **most recently submitted** record; hours come from the **minimum among the records that say present**. That last qualifier is the whole subtlety: a minimum over *all* records would let an earlier absence's zero win, so a worker marked present for a full day by the foreman who closed last would be paid nothing, with the timesheet still showing them present. `consolidate_attendance` was written twice — once in the 17:40 export and once in the admin's on-demand export — and the two copies happened to agree while nothing kept them agreeing. They are the same day's payroll in two documents. `tests/test_timesheet_merge.py` pins the rule and asserts neither service has grown its own copy again.
 
+## Correcting a day that has already been exported
+
+Exported used to mean final. `_assert_day_not_exported` refuses all four director timesheet writers, `assert_can_edit_shift` refuses the foreman, and `reopen_shift` refused everyone — so a mistake noticed after 17:40 could only be undone with an `UPDATE` typed into the database by hand. There is now a way through, and it produces a **new file on Drive beside the old one**, never a silent overwrite.
+
+Two pieces of state carry it:
+
+- **`shifts.reopened_at`** — set when a shift is pulled back out of `exported`, cleared by the export that ships it again. It is the only thing separating "closed, waiting for its first export" from "closed again after a correction", and the two must not be confused: `catch_up_missed_exports` filters `reopened_at IS NULL`, so a day being corrected never re-exports on a timer. Deliberately **not** a fourth status value — `exported` is tested in fourteen places across six modules, and every one would have to learn the new name.
+- **`day_exports`** — one row per (date, revision) with the file names, links and **Drive file ids**. The ids used to be logged and thrown away; renaming the superseded file needs them, and needs them to come from our own table rather than from a search by name. `mark_file_superseded` is the only call in the system that modifies a file it did not create, and it physically cannot reach a file we did not record.
+
+Who may unlock what:
+
+- **A foreman may recall his own exported shift** (owner decision, 17.08.2026) from the tablet — `POST /foreman/shift/{id}/reopen`. Management is Telegrammed immediately and the action log names him: he has just pulled back figures somebody was paid from.
+- **A supervisor may not** recall someone else's exported shift. Unlocking one shift of an exported day would leave the rest of the date frozen and the uploaded file half-true.
+- **MANAGE_SYSTEM unlocks the whole day** — `POST /director/timesheet/{date}/reopen`, with a written reason that goes into `AdminActionLog` verbatim and out to the other supervisors. Back to `closed`, not `draft`: the data was submitted and only needs correcting, and the director's own write paths ask for nothing more than a day that is not `exported`.
+
+What the re-export does differently (`execute_export_for_date`):
+
+- Revision 1 keeps the historic file names exactly, so an ordinary evening export is unchanged. Revision ≥ 2 adds `_Корекція_{n}` to both workbook names and stamps «КОРЕКЦІЯ №N» into the sheet title.
+- **It consolidates every shift of the date, not only the ones it claimed.** The claim is still `WHERE status = 'closed'` (that is what resolves the 17:40-vs-catch-up race), but a correction re-exports a day whose other shifts are already `exported` — merging the claim alone would build a partial timesheet and then supersede the complete file with it.
+- A correction always prints, even as a catch-up: the paper copy on the office desk is the one being corrected. A plain catch-up still does not.
+- The previous revision's files are renamed «… (застаріло)», never deleted (owner decision). A backfilled revision 1 has no file id — its links only ever existed in a Telegram message — so the rename is skipped, and that is expected, not a failure.
+
+`tests/test_export_revisions.py`, `tests/test_exported_day_frozen.py`, `tests/test_shift_reopen.py`.
+
 ## A draft belongs to the foreman
 
 **Attendance reaches management when the foreman submits the shift, not while he is filling it in.** `director_service.get_live_attendance_board(db, target_date, include_drafts=False)` reads `closed`/`exported` only; `GET /director/shifts/live-attendance?drafts=true` is the explicit ask behind «Показати чернетки» in the control panel, and only then do marks come back flagged `is_preliminary`. The same split already governs the day merge (`admin_service._day_shifts`) and the salary report.
@@ -52,6 +76,8 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 `cleanup_old_shifts` (03:00) deletes shifts older than `SHIFT_RETENTION_DAYS` (60) **only when `status == 'exported'`**. A Shift carries the day's attendance, which is payroll, its output, which is piece rate, and an `attendance_audit` trail that cascades away with it.
 
 It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
+
+A shift reopened for a correction is `closed`, so it lands in that report rather than in the deletion — which is what we want, since its corrected figures exist in no file yet. The alert names those separately: closing the shift is not what is missing there, re-exporting the day is.
 
 ## Known rough spot
 

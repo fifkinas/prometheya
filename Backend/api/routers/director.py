@@ -221,14 +221,65 @@ async def run_daily_export_now(
     if not closed_count:
         raise HTTPException(status_code=409, detail="Немає закритих змін для фінального зведення")
 
+    # Read before the export, because the export writes the next one: this is
+    # the number the message has to name.
+    state_before = await director_service.get_day_export_state(db, payload.target_date)
+    revision = state_before["next_revision"]
+
     await export_job.execute_export_for_date(payload.target_date)
     await manager.notify_dashboard("daily_export")
-    return {
-        "status": "success",
-        "message": (
+
+    if revision > 1:
+        message = (
+            f"Корекцію №{revision} за {payload.target_date} сформовано: "
+            f"змін у злитті — {closed_count}. Новий файл на Google Drive, "
+            "попередній позначено застарілим."
+        )
+    else:
+        message = (
             f"Фінальне зведення за {payload.target_date} виконано: "
             f"змін у злитті — {closed_count}. Звіти вивантажено на Google Drive, "
             "вечірній автоекспорт цю дату пропустить."
+        )
+    return {"status": "success", "message": message}
+
+
+class ReopenDayRequest(BaseModel):
+    # Required, and it goes into the action log verbatim. Unfreezing a day the
+    # plant has already been paid from is not something anyone should be able
+    # to do without saying why.
+    reason: str = Field(min_length=3, max_length=300)
+
+
+@router.get("/timesheet/{work_date}/exports")
+async def get_timesheet_exports(
+    work_date: date,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """Which files this day has produced, and whether it is frozen right now."""
+    data = await director_service.get_day_export_state(db, work_date)
+    return {"status": "success", "data": data}
+
+
+@router.post("/timesheet/{work_date}/reopen")
+async def reopen_exported_timesheet(
+    work_date: date,
+    payload: ReopenDayRequest,
+    db: AsyncSession = Depends(get_db),
+    # MANAGE_SYSTEM, like the day-wide attendance reset: the whole day's
+    # payroll document is being reopened, not one person's row.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    unlocked = await director_service.reopen_exported_day(
+        db, work_date, payload.reason, current_user
+    )
+    await manager.notify_dashboard("timesheet_reopened")
+    return {
+        "status": "success",
+        "message": (
+            f"Табель за {work_date} розблоковано (змін: {unlocked}). "
+            "Після виправлень натисніть «Фінальне зведення дня» — буде створено корекцію."
         ),
     }
 

@@ -91,13 +91,21 @@ _ROLE_PRIORITY_FALLBACK = {
 }
 
 
-def generate_shift_report_buffer(att_data, log_data, target_date=None, role_priority=None):
+def generate_shift_report_buffer(
+    att_data, log_data, target_date=None, role_priority=None, revision: int = 1
+):
     if not target_date:
         # today_kyiv() rather than date.today(): the container may start with a different
         # TZ, and then after 22:00 the report was dated tomorrow.
         target_date = today_kyiv()
 
     date_str = target_date.strftime("%d.%m.%Y")
+
+    # A correction is a second sheet for the same day: it is printed and filed
+    # next to the first one, and on paper nothing else tells them apart. The
+    # office was meant to work from the newer figures, so the newer sheet has
+    # to say so itself.
+    correction_mark = "" if revision <= 1 else f" · КОРЕКЦІЯ №{revision}"
 
     if role_priority is None:
         role_priority = _ROLE_PRIORITY_FALLBACK
@@ -147,7 +155,9 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None, role_prio
 
             max_col_idx = len(df_att.columns) - 1
             last_col_letter = xl_col_to_name(max_col_idx)
-            ws_att.merge_range(f"A1:{last_col_letter}1", f"ЯВКА ЗА {date_str}", title_format)
+            ws_att.merge_range(
+                f"A1:{last_col_letter}1", f"ЯВКА ЗА {date_str}{correction_mark}", title_format
+            )
 
             ws_att.set_column("A:A", 35, cell_left)
             ws_att.set_column(f"B:{last_col_letter}", 20, cell_center)
@@ -204,7 +214,9 @@ def generate_shift_report_buffer(att_data, log_data, target_date=None, role_prio
             max_col_idx_log = len(df_log.columns) - 1
             last_col_letter_log = xl_col_to_name(max_col_idx_log)
             ws_log.merge_range(
-                f"A1:{last_col_letter_log}1", f"ВИРОБІТОК ЗА {date_str}", title_format
+                f"A1:{last_col_letter_log}1",
+                f"ВИРОБІТОК ЗА {date_str}{correction_mark}",
+                title_format,
             )
 
             ws_log.set_column("A:B", 30, cell_left)

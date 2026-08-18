@@ -201,6 +201,17 @@ class Shift(Base):
     # panel reads it as «Бригадир в процесі: остання дія HH:MM» -- submitted_at
     # alone could not tell an untouched draft from one being actively filled.
     last_activity_at = Column(DateTime(timezone=True), nullable=True)
+    # Set when this shift is pulled back out of `exported` to be corrected;
+    # cleared when it is exported again. This is the only thing that separates
+    # "closed, waiting for its first export" from "closed again after a
+    # correction", and the two must not be confused: the hourly
+    # catch_up_missed_exports would otherwise pick the date up and ship a file
+    # on its own, mid-correction and unasked.
+    #
+    # Deliberately not a fourth status value: `exported` is tested in fourteen
+    # places across six modules, and every one of them would have to learn the
+    # new name. A nullable column changes two queries.
+    reopened_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The evening export and the catch-up for missed ones: WHERE date = ? AND status = ?
@@ -587,4 +598,46 @@ class AdminActionLog(Base):
     __table_args__ = (
         # The log is always read as ORDER BY timestamp DESC LIMIT n.
         Index("ix_admin_action_logs_timestamp", "timestamp"),
+    )
+
+
+class DayExport(Base):
+    """
+    One row per file pair the daily export has put on Google Drive.
+
+    Until this table the links went out in a single Telegram message and were
+    kept nowhere, so nothing could answer "what has already been shipped for
+    this date" -- which is exactly what a correction needs to know. Two things
+    depend on it: the revision number that names the new file, and the file id
+    that lets us rename the superseded one.
+
+    `drive_file_id` is nullable because the backfill row for dates exported
+    before this table existed has no id to record; that row still holds the
+    revision number, and renaming is simply skipped for it.
+    """
+
+    __tablename__ = "day_exports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    work_date = Column(Date, nullable=False, index=True)
+    # 1 is the ordinary evening export; 2 and up are corrections.
+    revision = Column(Integer, nullable=False)
+
+    file_name = Column(String, nullable=True)
+    drive_link = Column(String, nullable=True)
+    drive_file_id = Column(String, nullable=True)
+
+    worklog_file_name = Column(String, nullable=True)
+    worklog_link = Column(String, nullable=True)
+    worklog_file_id = Column(String, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        # The revision number is computed as MAX(revision) + 1 for the date and
+        # then written back. Two exporters racing on one date -- the 17:40 job
+        # and the hourly catch-up have raced before -- would otherwise both
+        # claim the same number and put two files with one name on Drive.
+        UniqueConstraint("work_date", "revision", name="uq_day_exports_date_revision"),
+        CheckConstraint("revision >= 1", name="ck_day_exports_revision_positive"),
     )

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import xlsxwriter.utility
 from fastapi import HTTPException
-from sqlalchemy import case, delete, desc, func, or_, select
+from sqlalchemy import case, delete, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -16,6 +16,7 @@ from core.errors import ShiftStateError
 from core.schemas import ROLE_TRANSLATIONS
 from core.security import MANAGEMENT_ROLES
 from core.timesheet import manual_records
+from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -23,6 +24,7 @@ from database.models import (
     AttendanceHistory,
     AttendanceReset,
     BatteryConfig,
+    DayExport,
     PrintLog,
     Shift,
     Specialization,
@@ -30,6 +32,12 @@ from database.models import (
     WorkLog,
 )
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
+from services.telegram_service import notify_chats
+
+# Who is told when a day's timesheet is unlocked after export. Not
+# MANAGEMENT_ROLES: that tuple includes every sub_admin, and a foreman on
+# another brigade has nothing to do with it.
+SUPERVISOR_ROLES = ("super_admin", "director", "shift_supervisor")
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -727,6 +735,117 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
         await db.rollback()
         raise
     return removed
+
+
+# ==========================================
+# EXPORT UNLOCK AND HISTORY
+# ==========================================
+
+
+async def get_day_export_state(db: AsyncSession, work_date: date) -> dict:
+    """What has already been shipped for a date, and what state it is in now.
+
+    One call rather than three: the panel needs the history, whether the day is
+    frozen, and whether a correction is waiting to be uploaded — and all three
+    have to describe the same instant, or the button offered contradicts the
+    banner above it.
+    """
+    res_shifts = await db.execute(
+        select(Shift.status, Shift.reopened_at).where(Shift.date == work_date)
+    )
+    shifts = res_shifts.all()
+
+    res_exports = await db.execute(
+        select(DayExport)
+        .where(DayExport.work_date == work_date)
+        .order_by(DayExport.revision.desc())
+    )
+    exports = list(res_exports.scalars().all())
+
+    return {
+        "work_date": work_date.isoformat(),
+        "is_exported": any(status == "exported" for status, _ in shifts),
+        # Pulled back for a correction and not yet re-uploaded. The hourly
+        # catch-up leaves such a date alone, so this is also the flag that says
+        # "nothing will happen here until somebody presses the button".
+        "is_reopened": any(reopened_at is not None for _, reopened_at in shifts),
+        "closed_shifts": sum(1 for status, _ in shifts if status == "closed"),
+        "last_revision": exports[0].revision if exports else None,
+        "next_revision": (exports[0].revision + 1) if exports else 1,
+        "exports": [
+            {
+                "revision": row.revision,
+                "file_name": row.file_name,
+                "drive_link": row.drive_link,
+                "worklog_file_name": row.worklog_file_name,
+                "worklog_link": row.worklog_link,
+                "created_at": _to_kyiv_time(row.created_at),
+            }
+            for row in exports
+        ],
+    }
+
+
+async def reopen_exported_day(
+    db: AsyncSession, work_date: date, reason: str, director: Worker
+) -> int:
+    """Unfreeze a whole exported day so the timesheet can be corrected.
+
+    Until this existed an exported day was final: `_assert_day_not_exported`
+    refused every director write path and reopen_shift refused the foremen, so
+    a mistake spotted after 17:40 could only be undone with an UPDATE typed
+    into the database by hand. It is not a small act — the figures have already
+    been paid from — hence MANAGE_SYSTEM, a written reason, an entry in the
+    action log and a message to the other supervisors.
+
+    Back to `closed`, not `draft`: the data was submitted and only needs
+    correcting through the director's own paths, and those ask for nothing more
+    than a day that is not exported. Demoting to `draft` would additionally
+    demand that every foreman resubmit a shift he had already finished.
+    """
+    result = await db.execute(
+        update(Shift)
+        .where(Shift.date == work_date, Shift.status == "exported")
+        .values(status="closed", reopened_at=now_kyiv())
+        .execution_options(synchronize_session=False)
+    )
+    unlocked = result.rowcount or 0
+    if not unlocked:
+        raise HTTPException(status_code=409, detail="За цю дату немає вивантажених змін")
+
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Табель",
+            description=(
+                f"Розблокував вивантажений табель за {work_date.strftime('%d.%m.%Y')} "
+                f"(змін: {unlocked}). Причина: {reason}"
+            ),
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+    res_chats = await db.execute(
+        select(Worker.tg_chat_id).where(
+            Worker.system_role.in_(SUPERVISOR_ROLES),
+            Worker.id != director.id,
+            Worker.tg_chat_id.isnot(None),
+        )
+    )
+    await notify_chats(
+        {row[0] for row in res_chats.all()},
+        f"🔓 <b>ТАБЕЛЬ РОЗБЛОКОВАНО</b>\n\n"
+        f"<b>{director.full_name}</b> відкрив для виправлення табель за "
+        f"{work_date.strftime('%d.%m.%Y')} (змін: {unlocked}).\n"
+        f"Причина: {reason}\n\n"
+        f"<i>Після правок натисніть «Фінальне зведення дня» — буде створено новий файл "
+        f"(корекцію), а попередній у теці позначено застарілим.</i>",
+    )
+    return unlocked
 
 
 # ==========================================

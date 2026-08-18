@@ -42,6 +42,11 @@ async def cleanup_old_shifts():
 
     A shift old enough to delete but not exported is a signal, not garbage, so
     it is reported to the admins instead of being shredded.
+
+    A shift reopened for a correction is `closed`, so it lands in that report
+    rather than in the deletion — which is what we want, since its corrected
+    figures exist in no file yet. It needs different advice, though: closing it
+    is not what is missing, re-exporting the day is.
     """
     async with AsyncSessionLocal() as db:
         try:
@@ -49,7 +54,7 @@ async def cleanup_old_shifts():
 
             # Anything old and unexported: reported, never deleted.
             res_stuck = await db.execute(
-                select(Shift.date, Shift.status)
+                select(Shift.date, Shift.status, Shift.reopened_at)
                 .where(Shift.date <= cutoff_date, Shift.status != "exported")
                 .order_by(Shift.date)
             )
@@ -74,8 +79,15 @@ async def cleanup_old_shifts():
                 )
 
             if stuck:
-                dates = ", ".join(sorted({str(d) for d, _ in stuck})[:5])
+                dates = ", ".join(sorted({str(d) for d, _, _ in stuck})[:5])
                 more = "" if len(stuck) <= 5 else f" (та інші, всього {len(stuck)})"
+                reopened = sum(1 for _, _, reopened_at in stuck if reopened_at is not None)
+                correction_note = (
+                    f"\n\n<i>З них {reopened} відкрито для виправлення — таку зміну треба "
+                    f"вивантажити заново кнопкою «Фінальне зведення дня».</i>"
+                    if reopened
+                    else ""
+                )
                 logger.warning(
                     f"[ОЧИЩЕННЯ] Kept {len(stuck)} shift(s) older than {SHIFT_RETENTION_DAYS} "
                     f"days that were never exported: {dates}"
@@ -92,7 +104,7 @@ async def cleanup_old_shifts():
                     f"Знайдено змін, старших за {SHIFT_RETENTION_DAYS} дн., які так і не "
                     f"потрапили у звіт: <b>{len(stuck)}</b>{more}.\nДати: {dates}\n\n"
                     f"<i>Їх не видалено — у них зберігаються явка та виробіток. "
-                    f"Закрийте зміну, щоб вона потрапила у звіт.</i>",
+                    f"Закрийте зміну, щоб вона потрапила у звіт.</i>{correction_note}",
                 )
         except Exception:
             await db.rollback()

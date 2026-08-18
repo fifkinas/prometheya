@@ -22,9 +22,9 @@ from core.schemas import ROLE_TRANSLATIONS
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
-from database.models import Attendance, ProductionOrder, Shift, Worker, WorkLog
+from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
-from services.gdrive_service import upload_excel_to_drive
+from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
 from services.spec_order import spec_priority_map
 from services.telegram_service import notify_chats
 
@@ -258,35 +258,72 @@ async def _send_print_copy(output_buffer, file_name):
         logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}")
 
 
-async def _upload_reports_to_drive(output_buffer, file_name, log_data, target_date):
+def report_file_names(target_date: date, revision: int) -> tuple[str, str]:
+    """The two workbook names for a date's nth export.
+
+    Revision 1 keeps exactly the historic names, so an ordinary evening export
+    puts the same file in the same folder it always has. A correction adds its
+    number: the point of the whole feature is that it lands *beside* the file
+    it replaces rather than on top of it.
+    """
+    suffix = "" if revision <= 1 else f"_Корекція_{revision}"
+    return (
+        f"Глобальний_Звіт_{target_date}{suffix}.xlsx",
+        f"Виробіток_Цеху_{target_date}{suffix}.xlsx",
+    )
+
+
+async def _upload_reports_to_drive(
+    output_buffer, file_name, log_data, target_date, worklog_file_name, revision
+):
     """Upload the global report and, if there is output, the worklog report.
 
-    Returns (drive_link, worklog_drive_link); either may be None when the
-    matching folder id is unset or there is nothing to upload.
+    Returns (report_upload, worklog_upload); either may be empty when the
+    matching folder id is unset, there is nothing to upload, or Drive refused.
     """
-    drive_link = None
+    report_upload = NO_UPLOAD
     if GDRIVE_FOLDER_ID:
-        drive_link = await asyncio.to_thread(
+        report_upload = await asyncio.to_thread(
             upload_excel_to_drive,
             io.BytesIO(output_buffer.getvalue()),
             file_name,
             GDRIVE_FOLDER_ID,
         )
 
-    worklog_drive_link = None
+    worklog_upload = NO_UPLOAD
     if log_data and GDRIVE_WORKLOG_FOLDER_ID:
+        # The worklog sheet has no title row of its own to stamp, so the
+        # correction number rides in on the header this argument fills.
+        title = "Об'єднаний звіт" if revision <= 1 else f"Об'єднаний звіт · Корекція №{revision}"
         worklog_buffer = await asyncio.to_thread(
-            generate_corporate_worklog_buffer, log_data, target_date, "Об'єднаний звіт"
+            generate_corporate_worklog_buffer, log_data, target_date, title
         )
-        worklog_filename = f"Виробіток_Цеху_{target_date}.xlsx"
-        worklog_drive_link = await asyncio.to_thread(
+        worklog_upload = await asyncio.to_thread(
             upload_excel_to_drive,
             io.BytesIO(worklog_buffer.getvalue()),
-            worklog_filename,
+            worklog_file_name,
             GDRIVE_WORKLOG_FOLDER_ID,
         )
 
-    return drive_link, worklog_drive_link
+    return report_upload, worklog_upload
+
+
+async def _supersede_previous(previous: tuple[str | None, str | None, str | None, str | None]):
+    """Rename the files of the revision this one replaces.
+
+    Only ids this application recorded when it uploaded are used, so the rename
+    cannot wander onto a file somebody else put in the folder. The backfilled
+    revision 1 of a date exported before `day_exports` existed carries no ids —
+    nothing to rename, and that is expected, not a failure.
+
+    Returns whether anything was actually renamed; the Telegram message says so.
+    """
+    file_id, file_name, worklog_id, worklog_name = previous
+    renamed = False
+    for target_id, target_name in ((file_id, file_name), (worklog_id, worklog_name)):
+        if target_id and target_name:
+            renamed |= await asyncio.to_thread(mark_file_superseded, target_id, target_name)
+    return renamed
 
 
 async def _admin_chat_ids(db):
@@ -309,6 +346,8 @@ async def _notify_export_result(
     worklog_drive_link,
     conflict_flag,
     is_catchup,
+    revision=1,
+    superseded=False,
 ):
     """Tell management how the export went; attach the file if Drive failed."""
     conflict_warn = (
@@ -321,16 +360,37 @@ async def _notify_export_result(
         if is_catchup
         else ""
     )
+    is_correction = revision > 1
+    # A correction must not read like the evening report: whoever gets it has
+    # the previous file open and needs to be told, in the first line, that the
+    # figures they are looking at have been replaced.
+    if is_correction:
+        catchup_warn = (
+            f"✏️ <b>КОРЕКЦІЯ №{revision}:</b> Табель за {target_date} було виправлено "
+            "та вивантажено заново.\n\n"
+        )
+    supersede_note = (
+        "\n\n📁 Попередній файл у теці перейменовано на «(застаріло)» — актуальний саме цей."
+        if is_correction and superseded
+        else (
+            "\n\n⚠️ Попередній файл у теці перейменувати не вдалося — звертайте увагу на назву файлу."
+            if is_correction
+            else ""
+        )
+    )
 
     if drive_link or worklog_drive_link:
-        msg = f"{catchup_warn}🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>\n\nФінальні звіти за {target_date} вивантажено на Google Drive:{conflict_warn}\n"
+        headline = (
+            "✏️ <b>КОРЕКЦІЮ ВИВАНТАЖЕНО!</b>" if is_correction else "🟢 <b>ЗЛИТТЯ УСПІШНЕ!</b>"
+        )
+        msg = f"{catchup_warn}{headline}\n\nФінальні звіти за {target_date} вивантажено на Google Drive:{conflict_warn}\n"
 
         if drive_link:
             msg += f"\n📊 <a href='{drive_link}'>Глобальний звіт (Явка + Друк)</a>"
         if worklog_drive_link:
             msg += f"\n⚙️ <a href='{worklog_drive_link}'>Звіт Виробництва (Строгий)</a>"
 
-        await notify_chats(chat_ids, msg)
+        await notify_chats(chat_ids, msg + supersede_note)
     else:
         output_buffer.seek(0)
         await notify_chats(
@@ -344,6 +404,36 @@ async def _notify_export_result(
         )
 
 
+async def _next_revision(db, target_date):
+    """The number this export will carry, and the files it replaces.
+
+    Returns (revision, previous) where previous is None for a day's first
+    export and otherwise (file_id, file_name, worklog_id, worklog_name) — plain
+    values rather than the row, because they are read after the commit.
+    """
+    res = await db.execute(
+        select(
+            DayExport.revision,
+            DayExport.file_name,
+            DayExport.drive_file_id,
+            DayExport.worklog_file_name,
+            DayExport.worklog_file_id,
+        )
+        .where(DayExport.work_date == target_date)
+        .order_by(DayExport.revision.desc())
+        .limit(1)
+    )
+    row = res.first()
+    if row is None:
+        return 1, None
+    return row.revision + 1, (
+        row.drive_file_id,
+        row.file_name,
+        row.worklog_file_id,
+        row.worklog_file_name,
+    )
+
+
 async def execute_export_for_date(target_date: date, is_catchup: bool = False):
     async with AsyncSessionLocal() as db:
         try:
@@ -354,15 +444,31 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # blocks here until this transaction finishes, then claims zero rows
             # and leaves. On any failure the session rolls back and the shifts
             # return to 'closed' for the next catch-up (ledger A-10).
+            #
+            # reopened_at is cleared in the same statement: a shift pulled back
+            # for a correction has been re-exported the moment this succeeds,
+            # and leaving the mark would keep the catch-up away from the date
+            # for good.
             claimed = await db.execute(
                 update(Shift)
                 .where(Shift.date == target_date, Shift.status == "closed")
-                .values(status="exported")
+                .values(status="exported", reopened_at=None)
                 .returning(Shift.id)
             )
-            shift_ids = [row[0] for row in claimed.all()]
-            if not shift_ids:
+            if not claimed.all():
                 return
+
+            # Every shift the day holds, not only the ones this run claimed. A
+            # correction re-exports a day whose remaining shifts are already
+            # 'exported' — consolidating the claim alone would build a partial
+            # timesheet and then mark the complete file superseded with it.
+            res_ids = await db.execute(
+                select(Shift.id).where(Shift.date == target_date, Shift.status == "exported")
+            )
+            shift_ids = [row[0] for row in res_ids.all()]
+
+            revision, previous = await _next_revision(db, target_date)
+            file_name, worklog_file_name = report_file_names(target_date, revision)
 
             consolidated_att, conflict_flag = await _consolidate_shift_attendance(db, shift_ids)
             log_data = await _consolidate_shift_logs(db, shift_ids)
@@ -374,15 +480,39 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # labels. The server stopped answering anyone for several seconds.
             spec_priority = await spec_priority_map(db)
             output_buffer = await asyncio.to_thread(
-                generate_shift_report_buffer, att_data, log_data, target_date, spec_priority
+                generate_shift_report_buffer,
+                att_data,
+                log_data,
+                target_date,
+                spec_priority,
+                revision,
             )
-            file_name = f"Глобальний_Звіт_{target_date}.xlsx"
 
-            if not is_catchup:
+            # A correction always prints (owner decision): the paper copy on the
+            # office desk is the one being corrected, and it has to be replaced
+            # by hand. Only a plain catch-up stays silent — that report is days
+            # old and nobody is waiting at the printer for it.
+            if revision > 1 or not is_catchup:
                 await _send_print_copy(output_buffer, file_name)
 
-            drive_link, worklog_drive_link = await _upload_reports_to_drive(
-                output_buffer, file_name, log_data, target_date
+            report_upload, worklog_upload = await _upload_reports_to_drive(
+                output_buffer, file_name, log_data, target_date, worklog_file_name, revision
+            )
+
+            db.add(
+                DayExport(
+                    work_date=target_date,
+                    revision=revision,
+                    file_name=file_name,
+                    drive_link=report_upload.link,
+                    drive_file_id=report_upload.file_id,
+                    # Recorded only when a worklog file actually reached Drive:
+                    # this name is what a later correction renames, and a name
+                    # with no file behind it is a rename that cannot work.
+                    worklog_file_name=worklog_file_name if worklog_upload.file_id else None,
+                    worklog_link=worklog_upload.link,
+                    worklog_file_id=worklog_upload.file_id,
+                )
             )
 
             chat_ids = await _admin_chat_ids(db)
@@ -391,15 +521,21 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             # makes it durable together with everything the export produced.
             await db.commit()
 
+            # After the commit: the new file is on Drive and recorded, so a
+            # failure here costs a stale name in a folder, not an export.
+            superseded = await _supersede_previous(previous) if previous else False
+
             await _notify_export_result(
                 chat_ids,
                 target_date,
                 output_buffer,
                 file_name,
-                drive_link,
-                worklog_drive_link,
+                report_upload.link,
+                worklog_upload.link,
                 conflict_flag,
                 is_catchup,
+                revision,
+                superseded,
             )
 
         except Exception as e:
@@ -418,7 +554,15 @@ async def catch_up_missed_exports():
     # No boot delay here: the first run is deferred by next_run_time in
     # start_scheduler, which is the scheduler's job, not this function's.
     async with AsyncSessionLocal() as db:
-        res = await db.execute(select(Shift.date).where(Shift.status == "closed").distinct())
+        # reopened_at IS NULL: a day pulled back for a correction is closed
+        # again but must never re-export on its own. The hourly catch-up would
+        # otherwise ship a file in the middle of the fix, from whatever state
+        # the timesheet happened to be in, and nobody asked it to.
+        res = await db.execute(
+            select(Shift.date)
+            .where(Shift.status == "closed", Shift.reopened_at.is_(None))
+            .distinct()
+        )
         unexported_dates = res.all()
         now = datetime.now(KYIV_TZ)
 

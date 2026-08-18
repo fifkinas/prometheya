@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CloudUpload, Download, FileSpreadsheet, Eraser } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CloudUpload, Download, FileSpreadsheet, Eraser, LockOpen } from 'lucide-react';
 
 import { Button, Card, CardHeader, Input, Modal, useConfirm, useToast } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
@@ -34,10 +34,28 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const [typedDate, setTypedDate] = useState('');
     const [resetModalOpen, setResetModalOpen] = useState(false);
     const [typedResetDate, setTypedResetDate] = useState('');
+    const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+    const [typedUnlockDate, setTypedUnlockDate] = useState('');
+    const [unlockReason, setUnlockReason] = useState('');
 
     const draftForemen = liveShifts
         .filter((s) => s.status === 'draft')
         .map((s) => shortenName(s.foreman_name));
+
+    // What this date has already sent to Drive. Before this the answer lived
+    // only in a Telegram message, so «чи вивантажено вже цей день» could not be
+    // answered from the panel at all.
+    const { data: exportState } = useQuery({
+        queryKey: directorKeys.dayExports(exportDate),
+        queryFn: () => directorApi.getDayExportState(exportDate),
+        enabled: canRunFinalMerge,
+    });
+
+    // Unlocked for a correction and not re-uploaded yet. Nothing will happen
+    // on its own from here: the hourly catch-up skips a reopened date.
+    const awaitingCorrection = exportState?.is_reopened ?? false;
+    const nextRevision = exportState?.next_revision ?? 1;
+    const isCorrection = nextRevision > 1;
 
     const downloadMutation = useMutation({
         mutationFn: ({
@@ -72,9 +90,29 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
         onError: (error: Error) => toast.error(error.message || 'Не вдалося скинути явку', 8000),
     });
 
+    const unlockMutation = useMutation({
+        // The reason travels as a mutation variable, not through the closure:
+        // the modal closes before the confirmation dialog opens, and closing it
+        // clears the field — so by the time this ran, the closure had an empty
+        // string and the server answered 422.
+        mutationFn: (reason: string) => directorApi.reopenExportedDay(exportDate, reason),
+        onSuccess: (res) => {
+            toast.success(res.message || 'Табель розблоковано');
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        },
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося розблокувати табель', 8000),
+    });
+
     const closeFinalModal = () => {
         setFinalModalOpen(false);
         setTypedDate('');
+    };
+
+    const closeUnlockModal = () => {
+        setUnlockModalOpen(false);
+        setTypedUnlockDate('');
+        setUnlockReason('');
     };
 
     const closeResetModal = () => {
@@ -99,15 +137,37 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
         dayResetMutation.mutate();
     };
 
+    const handleUnlock = async () => {
+        // The same three-step guard as the final merge, plus a written reason:
+        // this reopens a day the plant has already been paid from.
+        const reason = unlockReason.trim();
+        closeUnlockModal();
+        const ok = await confirm({
+            title: 'Розблокувати вивантажений табель?',
+            message:
+                'Зміни за цю дату повернуться у стан «здано», і табель знову можна буде правити. ' +
+                'Файл на Google Drive залишиться на місці — після виправлень треба сформувати ' +
+                'корекцію, і тоді старий файл буде позначено застарілим.',
+            confirmLabel: 'Розблокувати',
+            danger: true,
+        });
+        if (!ok) return;
+        unlockMutation.mutate(reason);
+    };
+
     const handleFinalMerge = async () => {
         // Step 2 of 3 passed (typed date matches); step 3 is the dialog.
         closeFinalModal();
         const ok = await confirm({
-            title: 'Це остаточне зведення',
-            message:
-                'Зміни буде позначено як вивантажені, файли підуть на Google Drive, ' +
-                'вечірній автоекспорт цю дату пропустить. Продовжити?',
-            confirmLabel: 'Виконати зведення',
+            title: isCorrection
+                ? `Сформувати корекцію №${String(nextRevision)}?`
+                : 'Це остаточне зведення',
+            message: isCorrection
+                ? 'На Google Drive з’явиться НОВИЙ файл із номером корекції, а попередній ' +
+                  'буде перейменовано на «(застаріло)». Паперову копію буде надруковано. Продовжити?'
+                : 'Зміни буде позначено як вивантажені, файли підуть на Google Drive, ' +
+                  'вечірній автоекспорт цю дату пропустить. Продовжити?',
+            confirmLabel: isCorrection ? 'Сформувати корекцію' : 'Виконати зведення',
             danger: true,
         });
         if (!ok) return;
@@ -177,6 +237,73 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                     </Button>
                 </div>
 
+                {canRunFinalMerge && exportState && exportState.exports.length > 0 && (
+                    <div className="border-t border-line pt-4">
+                        <p className="text-xs font-semibold text-ink-muted mb-2">
+                            Вивантажено на Google Drive
+                        </p>
+                        <ul className="flex flex-col gap-1.5">
+                            {exportState.exports.map((item) => (
+                                <li
+                                    key={item.revision}
+                                    className="flex flex-wrap items-baseline gap-x-2 text-sm"
+                                >
+                                    <span className="font-semibold text-ink">
+                                        {item.revision === 1
+                                            ? 'Основний звіт'
+                                            : `Корекція №${String(item.revision)}`}
+                                    </span>
+                                    {item.drive_link ? (
+                                        <a
+                                            href={item.drive_link}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-accent-text underline"
+                                        >
+                                            {item.file_name ?? 'Файл'}
+                                        </a>
+                                    ) : (
+                                        <span className="text-ink-subtle">
+                                            {item.file_name ?? 'Посилання не збережено'}
+                                        </span>
+                                    )}
+                                    {item.worklog_link && (
+                                        <a
+                                            href={item.worklog_link}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-accent-text underline"
+                                        >
+                                            Виробіток
+                                        </a>
+                                    )}
+                                    {item.created_at && (
+                                        <span className="text-xs text-ink-subtle">
+                                            {item.created_at.slice(0, 16).replace('T', ' ')}
+                                        </span>
+                                    )}
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+
+                {canRunFinalMerge && awaitingCorrection && (
+                    <div className="border-t border-line pt-4">
+                        <p className="text-sm text-warning font-semibold">
+                            Табель розблоковано для виправлення.
+                        </p>
+                        <p className="mt-1 text-xs text-ink-muted">
+                            {exportState && exportState.closed_shifts > 0
+                                ? 'Автоекспорт цю дату більше не чіпає. Після правок сформуйте ' +
+                                  `корекцію №${String(nextRevision)} — на Google Drive ляже новий ` +
+                                  'файл, а попередній буде позначено застарілим.'
+                                : 'Автоекспорт цю дату більше не чіпає. Зведення стане можливим, ' +
+                                  'коли бригадир здасть зміну заново.'}
+                        </p>
+                    </div>
+                )}
+
                 {canRunFinalMerge && (
                     <div className="border-t border-line pt-4">
                         <Button
@@ -185,11 +312,32 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                             isLoading={finalMergeMutation.isPending}
                         >
                             <CloudUpload size={16} aria-hidden="true" />
-                            Фінальне зведення дня (Google Drive)
+                            {isCorrection
+                                ? `Сформувати корекцію №${String(nextRevision)} (Google Drive)`
+                                : 'Фінальне зведення дня (Google Drive)'}
                         </Button>
                         <p className="mt-2 text-xs text-ink-muted">
-                            Закриті зміни буде позначено як вивантажені; вечірній автоекспорт о
-                            17:40 цю дату пропустить.
+                            {isCorrection
+                                ? 'Новий файл поряд зі старим: попередній буде перейменовано на ' +
+                                  '«(застаріло)», паперову копію буде надруковано.'
+                                : 'Закриті зміни буде позначено як вивантажені; вечірній автоекспорт о 17:40 цю дату пропустить.'}
+                        </p>
+                    </div>
+                )}
+
+                {canRunFinalMerge && exportState?.is_exported && (
+                    <div className="border-t border-line pt-4">
+                        <Button
+                            variant="outline"
+                            onClick={() => setUnlockModalOpen(true)}
+                            isLoading={unlockMutation.isPending}
+                        >
+                            <LockOpen size={16} aria-hidden="true" />
+                            Розблокувати табель для виправлення
+                        </Button>
+                        <p className="mt-2 text-xs text-ink-muted">
+                            Табель за цю дату вивантажено, і правки заблоковано. Розблокування
+                            повертає зміни у стан «здано» — файл на Диску залишається до корекції.
                         </p>
                     </div>
                 )}
@@ -248,6 +396,46 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                         placeholder={exportDate}
                         value={typedDate}
                         onChange={(e) => setTypedDate(e.target.value)}
+                    />
+                </div>
+            </Modal>
+
+            <Modal
+                isOpen={unlockModalOpen}
+                onClose={closeUnlockModal}
+                title="Розблокувати вивантажений табель"
+                description="Причину буде записано в журнал дій і надіслано керівництву."
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={closeUnlockModal}>
+                            Скасувати
+                        </Button>
+                        <Button
+                            variant="danger"
+                            disabled={
+                                typedUnlockDate.trim() !== exportDate ||
+                                unlockReason.trim().length < 3
+                            }
+                            onClick={() => void handleUnlock()}
+                        >
+                            Продовжити
+                        </Button>
+                    </>
+                }
+            >
+                <div className="flex flex-col gap-4">
+                    <Input
+                        label="Причина розблокування"
+                        placeholder="Наприклад: помилка в годинах у двох працівників"
+                        maxLength={300}
+                        value={unlockReason}
+                        onChange={(e) => setUnlockReason(e.target.value)}
+                    />
+                    <Input
+                        label={`Щоб підтвердити, введіть дату (${exportDate})`}
+                        placeholder={exportDate}
+                        value={typedUnlockDate}
+                        onChange={(e) => setTypedUnlockDate(e.target.value)}
                     />
                 </div>
             </Modal>

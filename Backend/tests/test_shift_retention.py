@@ -105,6 +105,36 @@ async def test_the_timesheet_goes_with_the_shift_it_belongs_to(db, run_cleanup, 
     assert gone.id not in remaining
 
 
+async def test_a_shift_reopened_for_a_correction_is_kept(
+    db, run_cleanup, old_shift, make_worker, monkeypatch
+):
+    """
+    Its corrected figures exist in no file yet: the day was unlocked after
+    export and has not been shipped again, so `closed` here means "waiting for
+    a correction", not "waiting for the first export". The advice in the alert
+    has to say so — closing it is not what is missing.
+    """
+    from core.timeutils import now_kyiv
+
+    sent = []
+
+    async def record(chat_ids, text, **kwargs):
+        sent.append(text)
+        return True
+
+    monkeypatch.setattr(sched, "notify_chats", record)
+    await make_worker("super_admin")
+
+    shift = await old_shift("closed")
+    shift.reopened_at = now_kyiv()
+    await db.flush()
+
+    await run_cleanup()
+
+    assert await _exists(db, shift.id), "a correction in progress was shredded by retention"
+    assert sent and "відкрито для виправлення" in sent[0]
+
+
 async def test_a_recent_shift_is_not_touched(db, run_cleanup, old_shift):
     shift = await old_shift("exported", days_old=1)
 

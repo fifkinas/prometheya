@@ -157,9 +157,13 @@ export default function LiveShiftsPanel({
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                             <StatusChip shift={shift} />
-                            {/* Only a closed shift can be recalled: a draft has
-                                nothing to recall, an exported one is already in
-                                a report on Drive. */}
+                            {/* Only a closed shift can be recalled from here: a
+                                draft has nothing to recall, and an exported one
+                                belongs to a file on Drive — unlocking a single
+                                shift of it would leave the rest of the day
+                                frozen and the file half-true. The whole-day
+                                unlock in «Зведення та вивантаження» is the way,
+                                or its own foreman recalls it from the tablet. */}
                             {shift.shift_id && shift.status === 'closed' && (
                                 <Button
                                     variant="ghost"

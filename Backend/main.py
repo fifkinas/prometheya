@@ -103,6 +103,8 @@ CONSTRAINT_MESSAGES = {
     "ck_workers_system_role": "Невідома роль користувача",
     "uq_attendance_resets_worker_date": "Явку цього працівника за цю дату вже скинуто",
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",
+    "uq_day_exports_date_revision": "Цю ревізію звіту за день уже створено",
+    "ck_day_exports_revision_positive": "Номер ревізії звіту має починатися з 1",
 }
 
 
