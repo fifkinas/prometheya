@@ -101,6 +101,7 @@ CONSTRAINT_MESSAGES = {
     "ck_material_transactions_tx_type": "Невідомий тип складської операції",
     "ck_shifts_status": "Невідомий статус зміни",
     "ck_workers_system_role": "Невідома роль користувача",
+    "ck_workers_stealth_reason": "Вкажіть причину стелс-режиму",
     "uq_attendance_resets_worker_date": "Явку цього працівника за цю дату вже скинуто",
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",
     "uq_day_exports_date_revision": "Цю ревізію звіту за день уже створено",

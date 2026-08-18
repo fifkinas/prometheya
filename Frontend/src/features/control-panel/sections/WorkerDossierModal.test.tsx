@@ -6,9 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerDossierModal from './WorkerDossierModal';
+import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
-import type { StaffMember } from '@/api/admin.api';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -161,6 +161,10 @@ describe('WorkerDossierModal role ladder', () => {
         expect(options).toContain('Директор');
         expect(options).toContain('Керівник');
         expect(options).toContain('Працівник');
+        // Highest first, and «Директор» ahead of «Керівник» though the two are
+        // level in rank — batch 10, the owner reads this list as the hierarchy.
+        expect(options.slice(0, 2)).toEqual(['Директор', 'Керівник']);
+        expect(options.at(-1)).toBe('Працівник');
     });
 
     it('still locks the section for a foreman looking at a peer foreman', async () => {
@@ -179,6 +183,155 @@ describe('WorkerDossierModal role ladder', () => {
 
         renderDossier({ worker: founder, canGrantElite: true });
         expect(await screen.findByRole('button', { name: 'Творець' })).toBeDisabled();
+    });
+});
+
+/**
+ * «Що означає тут директор (не активна)?» — the owner, batch 10.
+ *
+ * The suffix was computed, not stored: any post missing from «Довідник посад»
+ * got it. Two unrelated situations shared the wording — a post the director
+ * retired, and a management code the dictionary refuses to hold at all — and
+ * both read as a broken row.
+ */
+describe('WorkerDossierModal post field', () => {
+    it('names a management post as one, and refuses to hand it out', async () => {
+        renderDossier({ worker: { ...worker, specialization: 'director' } });
+
+        expect(
+            await screen.findByRole('option', { name: 'Директор (керівна посада)' }),
+        ).toBeDisabled();
+        expect(
+            screen.getByText(/Керівну посаду призначає системна роль, а не довідник/),
+        ).toBeInTheDocument();
+    });
+
+    it('says plainly when the post was retired, which is a different thing', async () => {
+        renderDossier({ worker: { ...worker, specialization: 'мотальник' } });
+
+        expect(
+            await screen.findByRole('option', { name: 'мотальник (виведена з ужитку)' }),
+        ).toBeDisabled();
+        // No management hint here: nothing about the system stops this post
+        // being brought back — the director retired it and can un-retire it.
+        expect(screen.queryByText(/Керівну посаду призначає/)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Кнопка доступу до панелі керування не рабочая вообще» — the owner, batch 10.
+ *
+ * The endpoint was never broken. The client was: the switch sent its request
+ * and then said nothing at all, so a grant and a refusal looked identical, and
+ * a second impatient tap sent a second request. The other half of it lives in
+ * MainTab, which used to hand this modal a StaffMember captured when the card
+ * was clicked — see MainTab.test.tsx.
+ */
+describe('WorkerDossierModal control-panel access', () => {
+    const foreman: StaffMember = { ...worker, id: 21, system_role: 'sub_admin' };
+    // By name, not by role alone: the stealth section carries a switch of
+    // its own («Поза рейтингом»), so a bare getByRole('switch') matches two.
+    const eliteSwitch = () => screen.findByRole('switch', { name: /Доступ до Панелі керування/ });
+
+    it('sends the grant and says out loud that it landed', async () => {
+        vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: foreman, canGrantElite: true });
+
+        await userEvent.click(await eliteSwitch());
+
+        await waitFor(() => {
+            expect(adminApi.setWorkerElite).toHaveBeenCalledWith(21, true);
+        });
+        expect(await screen.findByText('Доступ до Панелі керування надано')).toBeInTheDocument();
+    });
+
+    it('revoking reports itself in its own words, not as a success either way', async () => {
+        vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
+        renderDossier({ worker: { ...foreman, is_elite: true }, canGrantElite: true });
+
+        await userEvent.click(await eliteSwitch());
+
+        await waitFor(() => {
+            expect(adminApi.setWorkerElite).toHaveBeenCalledWith(21, false);
+        });
+        expect(await screen.findByText('Доступ до Панелі керування скасовано')).toBeInTheDocument();
+    });
+
+    it('locks while the request is in flight, so a second tap cannot race the first', async () => {
+        // Never settles: the switch has to stay unusable until the server answers.
+        vi.mocked(adminApi.setWorkerElite).mockReturnValue(new Promise(() => undefined));
+        renderDossier({ worker: foreman, canGrantElite: true });
+
+        await userEvent.click(await eliteSwitch());
+
+        await waitFor(async () => {
+            expect(await eliteSwitch()).toBeDisabled();
+        });
+        expect(adminApi.setWorkerElite).toHaveBeenCalledTimes(1);
+    });
+});
+
+/**
+ * Batch 10 gave stealth a reason, a deadline and an author, and added the
+ * rating axis beside it. The reason is the only trace a hidden worker leaves
+ * behind, so the field has to appear the moment a level is picked — before any
+ * save — and travel with the save that follows.
+ */
+describe('WorkerDossierModal stealth paperwork', () => {
+    const levelThree = 'Стелс 3 — повний стелс (табелі, рейтинг, розсилки, ТВ)';
+
+    it('asks for a reason as soon as a level is picked', async () => {
+        renderDossier({ canGrantElite: true });
+
+        expect(screen.queryByLabelText(/Причина/)).not.toBeInTheDocument();
+        await userEvent.selectOptions(await screen.findByDisplayValue('Видимий усім'), [
+            screen.getByRole('option', { name: levelThree }),
+        ]);
+
+        expect(screen.getByLabelText(/Причина/)).toBeInTheDocument();
+        expect(screen.getByLabelText(/Стелс до дати/)).toBeInTheDocument();
+    });
+
+    it('sends the reason and the deadline with the save', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.selectOptions(await screen.findByDisplayValue('Видимий усім'), [
+            screen.getByRole('option', { name: levelThree }),
+        ]);
+        await userEvent.type(screen.getByLabelText(/Причина/), 'Перевірка');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({
+                    is_hidden: true,
+                    stealth_reason: 'Перевірка',
+                    // Explicitly null, never omitted: the key's presence is how
+                    // the server tells "not sent" from "no deadline at all".
+                    stealth_until: null,
+                }),
+            );
+        });
+    });
+
+    it('leaves the paperwork out entirely when nobody is hidden', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Поза рейтингом/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalled();
+        });
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ is_hidden_from_rating: true });
+        // Omitted, not null: the server clears them itself once nothing hides
+        // the person, and sending them back would re-assert a stale reason.
+        expect(payload).not.toHaveProperty('stealth_reason');
+        expect(payload).not.toHaveProperty('stealth_until');
     });
 });
 

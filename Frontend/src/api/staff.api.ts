@@ -47,6 +47,14 @@ const ManagedSpecializationsResponseSchema = z.object({
 export const SystemRoleSchema = z.object({
     role: z.string(),
     rank: z.number(),
+    /**
+     * Where the role sits in the list, ascending. Sent by the server and not
+     * derived here: «Директор» and «Керівник» share rank 6, and sorting by rank
+     * left that tie to the order the backend dictionary happened to be written
+     * in — which put «Керівник» on top. Required, not optional: a default here
+     * would hide the day the server stops sending it.
+     */
+    display_order: z.number(),
     permissions: z.array(z.object({ code: z.string(), label: z.string() })),
 });
 export type SystemRole = z.infer<typeof SystemRoleSchema>;

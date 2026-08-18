@@ -84,6 +84,13 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden, special
     (9005, 'Мотальник Легасі', 'D005', 'worker', false, 'мотальник'),
     (9006, 'Спец Керівник',    'D006', 'worker', false, 'shift_supervisor');
 
+-- Hidden long before anyone was asked to say why. ck_workers_stealth_reason
+-- (batch 10) rejects exactly this row, and the reason cannot be recovered from
+-- anywhere -- so the migration has to supply one rather than refuse to start,
+-- and it may not un-hide the person to make the problem go away.
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
+    (9007, 'Прихований Ветеран', 'D007', 'worker', true);
+
 -- Two shifts for one foreman on one day: the fault that made the panel answer
 -- 500 to every open and every close. Both carry data, and the *later* one is
 -- the one that was closed.
@@ -313,6 +320,16 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM day_exports WHERE work_date = DATE '2026-03-02'") == 0,
           "a day that was never exported got no revision")
 
+    print("\n stealth that predates the paperwork")
+    check(one("SELECT is_hidden FROM workers WHERE id = 9007") is True,
+          "an already-hidden worker stayed hidden — a repair may not undo a decision")
+    check(one("SELECT stealth_reason IS NOT NULL FROM workers WHERE id = 9007"),
+          "and was given a reason, which is the only way the constraint can go on")
+    check(one("SELECT stealth_reason IS NULL FROM workers WHERE id = 9002"),
+          "a visible worker got no invented reason")
+    check(one("SELECT is_hidden_from_rating FROM workers WHERE id = 9002") is False,
+          "the rating flag was backfilled false, not left NULL for a filter to miss")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -323,6 +340,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_attendances_hours", "ck_attendances_minutes", "ck_work_logs_amount",
         "ck_print_logs_amount", "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
+        "ck_workers_stealth_reason",
     }
     present = {row[0] for row in conn.execute(
         "SELECT conname FROM pg_constraint WHERE contype IN ('u', 'c')"

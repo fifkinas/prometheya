@@ -20,11 +20,15 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Stealth level 3 = is_hidden plus this flag: hidden everywhere level 2
+    # Stealth level 2 = is_hidden plus this flag: hidden everywhere level 3
     # already hides, EXCEPT the «Статуси бригадирів» board. IF NOT EXISTS +
     # backfill-before-NOT-NULL: same defensive pattern as is_hidden_from_status.
-    # Nobody is stealth-level-3 until a director flips it, so false is the
+    # Nobody is stealth-level-2 until a director flips it, so false is the
     # truthful backfill.
+    #
+    # The numbers here were 3 and 2 when this migration shipped; batch 10 swapped
+    # them so a level climbs with how much it hides. Nothing in the SQL changed —
+    # a level is a name for a combination of flags, never a stored value.
     op.execute("ALTER TABLE workers ADD COLUMN IF NOT EXISTS show_in_status_when_hidden BOOLEAN")
     op.execute(
         "UPDATE workers SET show_in_status_when_hidden = false "

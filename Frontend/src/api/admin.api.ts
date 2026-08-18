@@ -22,10 +22,23 @@ export const StaffMemberSchema = z.object({
     system_role: z.string(),
     is_hidden: z.boolean(),
     // Stealth level 1: hidden only from the «Статуси бригадирів» board.
-    // is_hidden above is level 2 — hidden everywhere and unmarkable.
+    // is_hidden above is level 3 — hidden everywhere and unmarkable.
+    // The numbers climb with how much is hidden; batch 10 swapped 2 and 3 so
+    // they finally do. Nothing was stored, so nothing had to be migrated.
     is_hidden_from_status: z.boolean().optional(),
-    // Stealth level 3 = is_hidden plus this: visible ONLY on that board.
+    // Stealth level 2 = is_hidden plus this: visible ONLY on that board.
     show_in_status_when_hidden: z.boolean().optional(),
+    // Not a stealth level at all: an independent axis that keeps the name off
+    // the shop-floor TV board and nowhere else.
+    is_hidden_from_rating: z.boolean().optional(),
+    // ISO date; null means «безстроково». A passed date is cleared by the 03:00
+    // job, not by this client — the flags are the only thing anything reads.
+    stealth_until: z.string().nullable().optional(),
+    stealth_reason: z.string().nullable().optional(),
+    // The author as an id, not a name: they are in this very roster, so the
+    // card resolves them locally instead of the server joining for it.
+    stealth_set_by_id: z.number().nullable().optional(),
+    stealth_set_at: z.string().nullable().optional(),
     is_elite: z.boolean().optional(),
     hourly_rate: z.number(),
     rate_solder: z.number(),
@@ -58,6 +71,13 @@ export interface WorkerProfileUpdate {
     is_hidden?: boolean;
     is_hidden_from_status?: boolean;
     show_in_status_when_hidden?: boolean;
+    is_hidden_from_rating?: boolean;
+    // These two break the "omitted means unchanged" rule the flags follow,
+    // because null is a real value here («безстроково», «без причини»). The
+    // backend reads pydantic's model_fields_set to tell the two apart, so the
+    // key must be ABSENT to leave the stored value alone — never sent as null.
+    stealth_until?: string | null;
+    stealth_reason?: string | null;
     unique_code?: string;
 }
 

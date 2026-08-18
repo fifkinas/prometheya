@@ -53,16 +53,27 @@ beforeEach(() => {
             holders: 0,
         },
     ]);
+    // Deliberately handed over out of order, and with the two top roles sharing
+    // a rank: sorting by rank alone would leave that pair to the array's own
+    // order, which is the defect display_order was added to settle.
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue([
-        {
-            role: 'super_admin',
-            rank: 6,
-            permissions: [{ code: 'manage_system', label: 'Керує системою' }],
-        },
         {
             role: 'worker',
             rank: 0,
+            display_order: 70,
             permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
+        },
+        {
+            role: 'super_admin',
+            rank: 6,
+            display_order: 20,
+            permissions: [{ code: 'manage_system', label: 'Керує системою' }],
+        },
+        {
+            role: 'director',
+            rank: 6,
+            display_order: 10,
+            permissions: [{ code: 'manage_system', label: 'Керує системою' }],
         },
     ]);
 });
@@ -154,13 +165,16 @@ describe('SpecializationsPanel', () => {
         expect(screen.getByText('Висока')).toBeInTheDocument();
     });
 
-    it('lists system roles by rank and shows their rights in a modal', async () => {
+    it('lists system roles in the server order and shows their rights in a modal', async () => {
         renderPanel();
 
-        // Ranked top-down: super_admin («Керівник») before worker.
-        const keril = await screen.findByRole('button', { name: 'Керівник' });
-        expect(keril).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Працівник' })).toBeInTheDocument();
+        // «Директор» heads the list, «Керівник» follows, then «Працівник» —
+        // the owner's complaint in batch 10 was seeing the first two swapped.
+        const director = await screen.findByRole('button', { name: 'Директор' });
+        const keril = screen.getByRole('button', { name: 'Керівник' });
+        const worker = screen.getByRole('button', { name: 'Працівник' });
+        expect(director.compareDocumentPosition(keril)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(keril.compareDocumentPosition(worker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
         await userEvent.click(keril);
 

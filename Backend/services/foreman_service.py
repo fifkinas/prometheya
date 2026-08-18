@@ -562,6 +562,11 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             Worker.system_role.in_(["sub_admin", "super_admin"]),
             Worker.id != foreman.id,
             Worker.tg_chat_id.isnot(None),
+            # Stealth promises «розсилки» among what it hides, and this notice
+            # went out anyway: the query filtered by role and Telegram only, so
+            # a hidden foreman's phone still buzzed every time somebody closed a
+            # shift. Same NULL-safe idiom broadcast_service already uses.
+            Worker.is_hidden.isnot(True),
         )
     )
     other_admins = res_a.scalars().all()
@@ -996,12 +1001,17 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
 
 
 async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, background_tasks):
-    """Queue the shift-submitted notice for management other than the submitter."""
+    """Queue the shift-submitted notice for management other than the submitter.
+
+    is_hidden is part of the WHERE for the same reason as in close_shift above:
+    stealth says it hides broadcasts, and this was the one that ignored it.
+    """
     res_a = await db.execute(
         select(Worker).where(
             Worker.system_role.in_(["sub_admin", "super_admin"]),
             Worker.id != foreman.id,
             Worker.tg_chat_id.isnot(None),
+            Worker.is_hidden.isnot(True),
         )
     )
     other_admins = res_a.scalars().all()

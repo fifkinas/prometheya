@@ -10,6 +10,13 @@ const EPSILON_PX = 0.5;
 /**
  * Where a window-virtualized list begins in the document.
  *
+ * NOT WIRED UP TODAY — nothing imports this. Both rosters that used to call it
+ * (control panel and mobile admin) went back to a plain grid, because at fifty
+ * workers window virtualization cost more than it saved and its range collapse
+ * was showing twelve cards above an empty band. The hook itself was never the
+ * bug; it is kept, with its tests, for the day the factory grows past roughly
+ * three hundred people and the lists need it again. See RosterPanel.
+ *
  * `useWindowVirtualizer` positions every row absolutely inside a container and
  * learns where that container starts from one number, `scrollMargin`. If the
  * number disagrees with reality, EVERY row is displaced by exactly the

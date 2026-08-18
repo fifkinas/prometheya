@@ -1,6 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
 import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
@@ -10,8 +9,6 @@ import { staffApi } from '@/api/staff.api';
 import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
-import { useVirtualScaleReset } from '@/hooks/useVirtualScaleReset';
-import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
 
@@ -24,12 +21,6 @@ interface AdminDashboardProps {
 
 /** Unsaved edits, keyed by worker id, merged over the server's copy. */
 type Draft = Partial<Record<EditableField, string | number>>;
-
-/**
- * A rough card height, used only to size the scroll area before the real rows
- * are measured. The financial block roughly doubles the card, hence the split.
- */
-const estimateCardHeight = (isSuperAdmin: boolean) => (isSuperAdmin ? 420 : 220);
 
 export function AdminDashboard({
     workerName,
@@ -59,35 +50,6 @@ export function AdminDashboard({
             return safeName.includes(safeSearch) || safeCode.includes(safeSearch);
         });
     }, [staff, search]);
-
-    // The list scrolls with the page rather than in a box of its own — a nested
-    // scroll area inside a phone screen is a well-known way to trap a thumb.
-    // Window virtualization needs to know where the list starts on the page.
-    const listRef = useRef<HTMLDivElement>(null);
-
-    // Whether the list is on screen at all — the empty and loading states
-    // render different markup above it, which moves where the list begins.
-    const hasRows = !isLoading && filtered.length > 0;
-
-    // The header above the list reflows when the roster loads, when the phone
-    // rotates and when the page is zoomed; a stale offset shifts every card by
-    // that difference. This used to be a hand-rolled `offsetTop` + `resize`
-    // pair here and a second copy in the director's roster, and both were
-    // wrong the same way — see the hook.
-    const listOffset = useWindowListOffset(listRef, hasRows);
-
-    const virtualizer = useWindowVirtualizer({
-        count: filtered.length,
-        estimateSize: () => estimateCardHeight(isSuperAdmin),
-        overscan: 4,
-        scrollMargin: listOffset,
-    });
-
-    // Turning the phone sideways makes every card wider and therefore shorter,
-    // but the heights measured in portrait survive the rotation — the
-    // virtualizer never drops them on its own. No rescale callback here: the
-    // estimate above is a constant, so there is nothing to carry across.
-    useVirtualScaleReset(listRef, virtualizer, undefined, hasRows);
 
     // The assignable posts, from the server dictionary rather than the static
     // list — same source the dossier uses (owner decision D-5). The static one
@@ -171,8 +133,6 @@ export function AdminDashboard({
         }
     };
 
-    const virtualRows = virtualizer.getVirtualItems();
-
     return (
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">
             {/* Header */}
@@ -209,44 +169,27 @@ export function AdminDashboard({
                         Співробітників не знайдено
                     </div>
                 ) : (
-                    // Only the cards near the viewport exist in the DOM. The whole
-                    // roster used to render at once — with four number inputs per
-                    // person for a super admin, that is thousands of nodes on a phone.
-                    <div
-                        ref={listRef}
-                        style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-                    >
-                        {virtualRows.map((virtualRow) => {
-                            const w = filtered[virtualRow.index];
-                            if (!w) return null;
-                            return (
-                                <div
-                                    key={w.id}
-                                    data-index={virtualRow.index}
-                                    ref={virtualizer.measureElement}
-                                    className="absolute left-0 top-0 w-full pb-5"
-                                    style={{
-                                        // options.scrollMargin, not the local
-                                        // variable: the same number, but this
-                                        // way render and virtualizer cannot
-                                        // disagree for a frame.
-                                        transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
-                                    }}
-                                >
-                                    <StaffCard
-                                        worker={w}
-                                        isSuperAdmin={isSuperAdmin}
-                                        valueOf={valueOf}
-                                        setDraft={setDraft}
-                                        hasDraft={Boolean(drafts[w.id])}
-                                        isSaving={savingWorkerId === w.id}
-                                        specOptions={specOptions}
-                                        onSave={(worker) => saveMutation.mutate({ worker })}
-                                        onPrint={(code) => onPrintClick(code)}
-                                    />
-                                </div>
-                            );
-                        })}
+                    /* A plain list, deliberately — see RosterPanel for the whole
+                       story. Window virtualization here shared the same failure:
+                       when the viewport does not overlap the measured span the
+                       range collapses to the first few cards and the rest of the
+                       container is empty. Fifty cards on a phone are cheap, and
+                       StaffCard already holds its own state. */
+                    <div className="flex flex-col gap-5">
+                        {filtered.map((w) => (
+                            <StaffCard
+                                key={w.id}
+                                worker={w}
+                                isSuperAdmin={isSuperAdmin}
+                                valueOf={valueOf}
+                                setDraft={setDraft}
+                                hasDraft={Boolean(drafts[w.id])}
+                                isSaving={savingWorkerId === w.id}
+                                specOptions={specOptions}
+                                onSave={(worker) => saveMutation.mutate({ worker })}
+                                onPrint={(code) => onPrintClick(code)}
+                            />
+                        ))}
                     </div>
                 )}
             </div>

@@ -1,17 +1,21 @@
 """
-Universal visibility and the two-level stealth switch.
+Universal visibility and the three-level stealth switch.
 
 The old roster hardcoded an exclusion for management roles, so a group leader
 could not mark a director present at all. Now everyone is visible to everyone,
 and hiding a person is an explicit per-person decision made in the director
-panel:
+panel. The levels climb with how much they hide:
 
 - level 1 (`is_hidden_from_status`) -- hidden only from the board named
   «Статуси бригадирів»; still in rosters, reports and exports;
-- level 2 (`is_hidden`) -- hidden everywhere and unmarkable;
-- level 3 (`is_hidden` + `show_in_status_when_hidden`) -- level 2 with one
-  carve-out: still visible on «Статуси бригадирів». Their shift's crew marks
-  export normally; their own surname never does.
+- level 2 (`is_hidden` + `show_in_status_when_hidden`) -- hidden everywhere
+  level 3 hides, with one carve-out: still visible on «Статуси бригадирів».
+  Their shift's crew marks export normally; their own surname never does;
+- level 3 (`is_hidden`) -- hidden everywhere and unmarkable.
+
+Levels 2 and 3 traded numbers in batch 10 on the owner's instruction, so that
+a bigger number means more hidden. No column moved: a level is a name for a
+combination of flags and was never stored.
 
 Management roles get no auto-created 'present 9h' row when a shift opens
 (owner decision): they appear on «Явка» only when someone deliberately marks
@@ -33,6 +37,23 @@ async def _roster_ids(client, headers) -> set[int]:
     return {w["id"] for w in response.json()}
 
 
+def _capture_shift_notice(monkeypatch) -> list[str]:
+    """Collects the names the shift-submitted notice would have gone out to.
+
+    The notice is queued as a background task, which httpx runs before the
+    response is handed back, so the list is filled by the time the POST returns.
+    """
+    import services.foreman_service as foreman_service
+
+    told: list[str] = []
+
+    async def record(_foreman_name, _shift_id, _submitted_at, other_admins):
+        told.extend(admin.full_name for admin in other_admins)
+
+    monkeypatch.setattr(foreman_service, "notify_admins_about_shift", record)
+    return told
+
+
 async def test_management_is_visible_in_a_foremans_roster(client, make_worker, auth_cookie):
     """The hardcoded management exclusion is gone: a director can be marked."""
     foreman = await make_worker("sub_admin")
@@ -46,7 +67,7 @@ async def test_management_is_visible_in_a_foremans_roster(client, make_worker, a
 
 
 async def test_full_stealth_removes_the_worker_from_rosters(client, make_worker, auth_cookie):
-    """Level 2 is the old is_hidden: out of every list, nobody can mark them."""
+    """Level 3 is the old is_hidden: out of every list, nobody can mark them."""
     foreman = await make_worker("sub_admin")
     ghost = await make_worker("director", is_hidden=True)
     visible = await make_worker("worker")
@@ -90,12 +111,16 @@ async def test_a_director_persists_both_stealth_levels(db, client, make_worker, 
     response = await client.put(
         f"/api/v1/admin/worker/{worker.id}/specialization",
         headers=auth_cookie(director),
-        json={"specialization": "solderer", "is_hidden_from_status": True},
+        json={
+            "specialization": "solderer",
+            "is_hidden_from_status": True,
+            "stealth_reason": "Перевірка",
+        },
     )
     assert response.status_code == 200, response.text
     await db.refresh(worker)
     assert worker.is_hidden_from_status is True
-    assert worker.is_hidden is False, "level 1 must not switch level 2 on"
+    assert worker.is_hidden is False, "level 1 must not switch level 3 on"
 
     response = await client.put(
         f"/api/v1/admin/worker/{worker.id}/specialization",
@@ -144,22 +169,22 @@ async def test_an_omitted_stealth_field_is_left_alone(db, client, make_worker, a
     assert ghost.is_hidden is True, "a rates/post-only edit un-hid the worker again"
 
 
-async def test_stealth_three_stays_on_the_status_board_but_out_of_rosters(
+async def test_stealth_two_stays_on_the_status_board_but_out_of_rosters(
     client, make_worker, auth_cookie
 ):
-    """Level 3 is level 2 with one carve-out: every roster keeps hiding the
+    """Level 2 is level 3 with one carve-out: every roster keeps hiding the
     person, but «Статуси бригадирів» still shows them."""
     director = await make_worker("director")
     foreman = await make_worker("sub_admin")
     covert = await make_worker("sub_admin", is_hidden=True, show_in_status_when_hidden=True)
 
     ids = await _roster_ids(client, auth_cookie(foreman))
-    assert covert.id not in ids, "level-3 stealth leaked into a roster"
+    assert covert.id not in ids, "level-2 stealth leaked into a roster"
 
     response = await client.get("/api/v1/director/shifts/live", headers=auth_cookie(director))
     assert response.status_code == 200, response.text
     board_ids = {row["foreman_id"] for row in response.json()["data"]}
-    assert covert.id in board_ids, "level-3 stealth vanished from the one board it belongs on"
+    assert covert.id in board_ids, "level-2 stealth vanished from the one board it belongs on"
     assert foreman.id in board_ids
 
 
@@ -184,11 +209,11 @@ async def test_a_hidden_foremans_auto_self_row_is_suppressed(db, client, make_wo
     assert res.scalars().all() == [], "a hidden foreman's submit leaked his auto-self row"
 
 
-async def test_stealth_three_crew_exports_without_the_foremans_surname(
+async def test_stealth_two_crew_exports_without_the_foremans_surname(
     db, client, make_worker, auth_cookie
 ):
     """The shift DATA belongs to the plant, the surname belongs to the secret:
-    a stealth-3 foreman's marks of his crew reach the export, he does not."""
+    a stealth-2 foreman's marks of his crew reach the export, he does not."""
     from services.admin_service import get_daily_shift_data
 
     covert = await make_worker(
@@ -216,21 +241,26 @@ async def test_stealth_three_crew_exports_without_the_foremans_surname(
     attendance_rows, _logs = await get_daily_shift_data(db, today_kyiv())
     names = [r["Працівник"] for r in attendance_rows]
     assert "Видимий Робітник" in names, "the stealth foreman's crew mark fell out of the export"
-    assert "Таємний Бригадир" not in names, "the stealth-3 foreman's own surname leaked"
+    assert "Таємний Бригадир" not in names, "the stealth-2 foreman's own surname leaked"
 
 
-async def test_stealth_three_flags_persist_and_switching_back_clears(
+async def test_stealth_two_flags_persist_and_switching_back_clears(
     db, client, make_worker, auth_cookie
 ):
-    """The dossier writes level 3 as two flags; choosing plain level 2 again
-    must clear the carve-out, not leave a phantom board entry."""
+    """The dossier writes level 2 as two flags; climbing to plain level 3 must
+    clear the carve-out, not leave a phantom board entry."""
     director = await make_worker("director")
     worker = await make_worker("worker")
 
     response = await client.put(
         f"/api/v1/admin/worker/{worker.id}/specialization",
         headers=auth_cookie(director),
-        json={"specialization": "solderer", "is_hidden": True, "show_in_status_when_hidden": True},
+        json={
+            "specialization": "solderer",
+            "is_hidden": True,
+            "show_in_status_when_hidden": True,
+            "stealth_reason": "Перевірка",
+        },
     )
     assert response.status_code == 200, response.text
     await db.refresh(worker)
@@ -244,8 +274,60 @@ async def test_stealth_three_flags_persist_and_switching_back_clears(
     )
     assert response.status_code == 200, response.text
     await db.refresh(worker)
-    assert worker.is_hidden is True, "downgrading to level 2 must not un-hide"
+    assert worker.is_hidden is True, "moving up to level 3 must not un-hide"
     assert worker.show_in_status_when_hidden is False
+
+
+async def test_a_stealth_foreman_is_not_told_that_a_report_was_submitted(
+    client, make_worker, auth_cookie, monkeypatch
+):
+    """The dossier lists «розсилки» among what stealth hides, and this was the
+    broadcast that ignored it: the recipient query filtered by role and Telegram
+    link only, so a hidden foreman's phone buzzed every time somebody else
+    saved a report."""
+    told = _capture_shift_notice(monkeypatch)
+
+    submitter = await make_worker("sub_admin", full_name="Бригадир Зміни")
+    await make_worker("sub_admin", full_name="Видимий Бригадир")
+    await make_worker("sub_admin", full_name="Прихований Бригадир", is_hidden=True)
+
+    response = await client.post(
+        "/api/v1/foreman/sync-shift",
+        headers=auth_cookie(submitter),
+        json={
+            "shift_date": today_kyiv().isoformat(),
+            "foreman_code": "ignored",
+            "attendances": [],
+            "work_logs": [],
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    assert "Видимий Бригадир" in told, "the notice stopped reaching visible management"
+    assert "Прихований Бригадир" not in told, "the stealth foreman was notified anyway"
+    assert "Бригадир Зміни" not in told, "the submitter notified himself"
+
+
+async def test_the_same_silence_holds_when_a_shift_is_closed(
+    client, make_worker, make_shift, auth_cookie, monkeypatch
+):
+    """That recipient list is built by two separate queries: «Зберегти» goes
+    through sync-shift, «Закрити зміну» through its own copy — and a fix to one
+    of them leaves the other one leaking."""
+    told = _capture_shift_notice(monkeypatch)
+
+    submitter = await make_worker("sub_admin", full_name="Бригадир Закриття")
+    await make_worker("sub_admin", full_name="Видимий Наглядач")
+    await make_worker("sub_admin", full_name="Прихований Наглядач", is_hidden=True)
+    shift = await make_shift(submitter)
+
+    response = await client.post(
+        f"/api/v1/foreman/shift/{shift.id}/close", headers=auth_cookie(submitter)
+    )
+    assert response.status_code == 200, response.text
+
+    assert "Видимий Наглядач" in told, "the notice stopped reaching visible management"
+    assert "Прихований Наглядач" not in told, "the stealth foreman was notified anyway"
 
 
 async def test_a_hidden_worker_cannot_be_marked_by_editing_the_url(

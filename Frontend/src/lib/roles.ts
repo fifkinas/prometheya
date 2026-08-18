@@ -132,6 +132,52 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
 };
 
 /**
+ * Where each role sits in a list of roles, ascending — mirrors
+ * ROLE_DISPLAY_ORDER in services/admin_service.py.
+ *
+ * Separate from SYSTEM_ROLE_RANK on purpose. Rank answers "who may edit whom",
+ * and it puts «Директор» and «Керівник» on the same step by owner decision; a
+ * dropdown built by walking SYSTEM_ROLE_RANK therefore listed them in whatever
+ * order this object's keys happened to be typed in, and «Директор» came out
+ * underneath. The panel's own list already reads this from the server
+ * (GET /admin/roles); this copy exists for the dossier's Select, which is
+ * assembled from the rank ladder rather than fetched.
+ */
+export const SYSTEM_ROLE_ORDER: Record<string, number> = {
+    director: 10,
+    super_admin: 20,
+    shift_supervisor: 30,
+    sub_admin: 40,
+    hr: 50,
+    senior: 60,
+    worker: 70,
+};
+
+/** A role nobody ordered sorts to the bottom, never above the director. */
+export const UNORDERED_ROLE = 999;
+
+/**
+ * Post codes that may never enter «Довідник посад» — mirrors
+ * MANAGEMENT_SPECIALIZATIONS in services/admin_service.py.
+ *
+ * They are management ROLES that some people also carry as their stored
+ * `specialization`. The backend refuses to create a dictionary entry for any of
+ * them, because `specialization === 'shift_supervisor'` is read as management
+ * elsewhere — so a post named like one of these would be a ladder up.
+ *
+ * The frontend needs the list only to say WHY such a post cannot be picked. It
+ * used to render as «Директор (не активна)», which reads like a broken row
+ * rather than like "this person is management".
+ */
+export const MANAGEMENT_SPECIALIZATIONS = [
+    'sub_admin',
+    'shift_supervisor',
+    'director',
+    'super_admin',
+    'hr',
+];
+
+/**
  * From here up, an actor manages peers as well as subordinates and may hand
  * out any role up to their own — mirrors FULL_AUTHORITY_RANK on the backend.
  */

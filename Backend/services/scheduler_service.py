@@ -31,6 +31,7 @@ from services.export_job import (
     scheduled_daily_export,
 )
 from services.shift_cleanup import cleanup_old_shifts
+from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import notify_chats
 
@@ -116,6 +117,12 @@ def start_scheduler():
     )
     scheduler.add_job(
         job_guard("Очищення старих змін")(cleanup_old_shifts), CronTrigger(hour=3, minute=0)
+    )
+    # Five minutes after the retention pass rather than alongside it: both are
+    # night work nobody watches, and interleaved log lines from two jobs are
+    # exactly what log_context was introduced to stop.
+    scheduler.add_job(
+        job_guard("Закінчення терміну стелсу")(expire_stealth), CronTrigger(hour=3, minute=5)
     )
     # Hourly, not only at boot. The 17:40 export takes what is closed at 17:40;
     # a shift closed minutes later used to wait for the next redeploy to reach

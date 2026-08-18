@@ -13,7 +13,7 @@ from core.logger import logger
 from core.schemas import ROLE_TRANSLATIONS
 from core.security import MANAGEMENT_ROLES, PASSWORD_2FA_ROLES
 from core.timesheet import consolidate_attendance
-from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
+from core.timeutils import EPOCH, as_aware, now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -41,6 +41,11 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
 
     The TV hangs in a public place, so we return only the name and today's counter --
     no payroll numbers and no hourly rates.
+
+    This is the only reader of is_hidden_from_rating, and that is the whole
+    point of the column: «поза рейтингом» is not a fourth stealth level but a
+    separate axis. The person stays in every roster, timesheet and export --
+    they are merely not on the board the entire shop can see from the floor.
     """
     today_start = start_of_day_kyiv()
 
@@ -49,7 +54,7 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
         .outerjoin(
             PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
         )
-        .where(Worker.is_hidden.isnot(True))
+        .where(Worker.is_hidden.isnot(True), Worker.is_hidden_from_rating.isnot(True))
         .group_by(Worker.id, Worker.full_name)
     )
     rows = [{"full_name": name, "today_total": int(total or 0)} for name, total in res.all()]
@@ -87,6 +92,15 @@ async def get_leaderboard_data(db: AsyncSession):
                 "is_hidden": getattr(w, "is_hidden", False),
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
+                "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
+                # Dates as ISO strings, not objects: this dict is serialised by
+                # FastAPI's plain JSON encoder and read by a zod schema.
+                "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
+                "stealth_reason": w.stealth_reason,
+                # The author is shipped as an id, not a name — they are in this
+                # very list, so the card resolves them without a join here.
+                "stealth_set_by_id": w.stealth_set_by_id,
+                "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
                 "is_elite": getattr(w, "is_elite", False),
                 "hourly_rate": getattr(w, "hourly_rate", 0),
                 "rate_solder": getattr(w, "rate_solder", 0),
@@ -121,6 +135,28 @@ ROLE_RANK = {
     "director": 6,
     "super_admin": 6,
 }
+
+# The order the roles are LISTED in. Presentation only, and deliberately not
+# ROLE_RANK: «Директор» and «Керівник» share rank 6, so sorting by rank alone
+# left the tie to be broken by whatever order ROLE_PERMISSIONS happens to be
+# written in — which put «Керівник» above «Директор» in the panel. The owner
+# reads that list as the hierarchy, and «Директор» belongs at its head.
+# Ascending, in tens, so a new role can be slotted between two without
+# renumbering. Ships to the client as `display_order` on GET /admin/roles;
+# becomes a column on `roles` when the roles themselves become data.
+ROLE_DISPLAY_ORDER = {
+    "director": 10,
+    "super_admin": 20,
+    "shift_supervisor": 30,
+    "sub_admin": 40,
+    "hr": 50,
+    "senior": 60,
+    "worker": 70,
+}
+
+# A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
+# unknown role above the director, which is the one place it must not be.
+UNORDERED_ROLE = 999
 
 # Directors and above hold full authority: they manage peers as well as
 # subordinates, and may hand out any role up to their own. Below this line
@@ -455,23 +491,99 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
     # dropped. Codes and rates above used to be super_admin-only for the same
     # bad reason and now share this one boundary. None means "not in this
     # payload" -- only fields the caller actually sent are judged or written.
+    # The level NUMBERS were swapped in batch 10, on the owner's instruction:
+    # they now climb with how much is hidden, so 3 is the most thorough. The
+    # columns did not move -- a number is a label on a combination of flags,
+    # and `is_hidden` alone is still what hides a person everywhere.
     stealth_labels = {
-        "is_hidden": "рівень 2, повний",
+        "is_hidden": "рівень 3, повний",
         "is_hidden_from_status": "рівень 1, статуси бригадирів",
-        "show_in_status_when_hidden": "рівень 3, видимий лише у статусах",
+        "show_in_status_when_hidden": "рівень 2, видимий лише у статусах",
+        # Not a level at all -- a separate axis, judged by the same authority
+        # and written in the same breath. See get_public_leaderboard.
+        "is_hidden_from_rating": "поза рейтингом",
     }
     requested_stealth = {
         field: value for field in stealth_labels if (value := getattr(data, field)) is not None
     }
-    if requested_stealth:
+    # For the flags above, None means "not in this payload". For a date and a
+    # free-text reason it cannot: None is also how the dossier says «безстроково»
+    # and «без причини». model_fields_set is the only thing that separates
+    # "sent as null" from "not sent at all".
+    sent_until = "stealth_until" in data.model_fields_set
+    sent_reason = "stealth_reason" in data.model_fields_set
+
+    if requested_stealth or sent_until or sent_reason:
         if not _has_full_authority(current_user):
             raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
+
+        new_reason = (
+            (data.stealth_reason or "").strip() if sent_reason else (worker.stealth_reason or "")
+        )
+        new_until = data.stealth_until if sent_until else worker.stealth_until
+        # The state this payload ASKS for, computed before anything is written.
+        # Judging the worker object after mutating it would leave a rejected
+        # edit sitting dirty in the session, to fail at some later flush -- far
+        # from here and unable to explain itself.
+        #
+        # Rating exclusion is deliberately not part of the test, exactly as in
+        # ck_workers_stealth_reason: it keeps a name off one board, it does not
+        # hide a person from the plant.
+        is_stealthed = bool(
+            requested_stealth.get("is_hidden", worker.is_hidden)
+            or requested_stealth.get("is_hidden_from_status", worker.is_hidden_from_status)
+        )
+
+        if is_stealthed and not new_reason:
+            # The same rule as unlocking an exported day: an action nobody can
+            # see the result of has to say why it happened. The schema holds the
+            # same line (ck_workers_stealth_reason) for writers that are not us.
+            raise HTTPException(status_code=422, detail="Вкажіть причину стелс-режиму")
+        if new_until and new_until < today_kyiv():
+            # A deadline already in the past would hide the person until the
+            # 03:00 job runs and then quietly un-hide them — a state nobody asked
+            # for and nobody would understand while looking at it.
+            raise HTTPException(status_code=422, detail="Термін стелсу вже минув")
+
+        stealth_changes = []
         for field, value in requested_stealth.items():
             if getattr(worker, field) != value:
-                changes.append(
+                stealth_changes.append(
                     f"стелс-режим ({stealth_labels[field]}): {'Увімкнено' if value else 'Вимкнено'}"
                 )
             setattr(worker, field, value)
+
+        if is_stealthed:
+            if new_reason != (worker.stealth_reason or ""):
+                stealth_changes.append(f"причина стелсу: «{new_reason}»")
+            if new_until != worker.stealth_until:
+                stealth_changes.append(
+                    f"термін стелсу: до {new_until.isoformat()}"
+                    if new_until
+                    else "стелс безстроково"
+                )
+            worker.stealth_reason = new_reason
+            worker.stealth_until = new_until
+            if stealth_changes:
+                # Author and timestamp describe the stealth that is in force
+                # NOW, so they are re-stamped every time it is reconfigured --
+                # the person who last narrowed a hidden worker's exposure is
+                # who the card should name.
+                worker.stealth_set_by_id = current_user.id
+                worker.stealth_set_at = now_kyiv()
+        else:
+            # Every stealth flag is off, so the reason, the deadline and the
+            # author describe nothing. Cleared rather than kept: the card reads
+            # them as "why this person is hidden", and they are not. The history
+            # survives in AdminActionLog.
+            if worker.stealth_reason or worker.stealth_until:
+                stealth_changes.append("знято причину та термін стелсу")
+            worker.stealth_reason = None
+            worker.stealth_until = None
+            worker.stealth_set_by_id = None
+            worker.stealth_set_at = None
+
+        changes.extend(stealth_changes)
 
     if changes:
         db.add(
@@ -606,6 +718,13 @@ async def set_worker_elite(
     worker = res.scalar_one_or_none()
     if not worker:
         raise NotFoundError("Співробітника не знайдено")
+    # The one write to a worker that skipped the ladder. It changes nothing
+    # today -- MANAGE_SYSTEM is held only by director and super_admin, both at
+    # the top rank, and full authority covers peers anyway. It stops mattering
+    # the moment a role carrying MANAGE_SYSTEM can be created at a lower rank,
+    # because handing a peer the control panel is exactly the sideways
+    # promotion this guard exists to refuse.
+    _assert_can_manage(current_user, worker)
     if worker.system_role not in MANAGEMENT_ROLES:
         # A plain worker has no management session to carry the permission —
         # the switch is only offered for management roles in the UI, and the

@@ -1,0 +1,92 @@
+"""The nightly pass that lets a stealth expire.
+
+A director can now hide someone «до дати». Nothing else in the application
+reads `stealth_until`: every visibility check stayed the plain `.isnot(True)`
+flag read it always was, and this job is the single writer that turns a passed
+deadline into cleared flags. That is the whole reason the deadline is a column
+and not a condition sprinkled through the six places that filter on is_hidden.
+
+Registered in scheduler_service under job_guard, and it re-raises (invariant
+22) -- a stealth that quietly failed to expire is a person who stays invisible
+without anyone deciding so.
+"""
+
+from sqlalchemy.future import select
+
+from core.logger import logger
+from core.timeutils import today_kyiv
+from database.config import AsyncSessionLocal
+from database.models import AdminActionLog, Worker
+from services.telegram_service import notify_chats
+
+
+async def expire_stealth():
+    """Clears every stealth whose deadline is behind us.
+
+    `< today`, not `<= today`: «до 20 серпня» means the twentieth is still a
+    hidden day, and the person comes back on the twenty-first. today_kyiv()
+    because the plant lives in Kyiv and this runs at 03:00, where a UTC "today"
+    is still yesterday (invariant 2).
+
+    The reason, the author and the deadline are cleared along with the flags:
+    they describe a stealth that is in force, and this one no longer is. What
+    happened stays in AdminActionLog, which is where the director looks for
+    history anyway.
+    """
+    async with AsyncSessionLocal() as db:
+        try:
+            today = today_kyiv()
+            res = await db.execute(
+                select(Worker).where(Worker.stealth_until.isnot(None), Worker.stealth_until < today)
+            )
+            expired = list(res.scalars().all())
+            if not expired:
+                return
+
+            names = []
+            for worker in expired:
+                names.append(worker.full_name)
+                until = worker.stealth_until
+                worker.is_hidden = False
+                worker.is_hidden_from_status = False
+                worker.show_in_status_when_hidden = False
+                worker.stealth_until = None
+                worker.stealth_reason = None
+                worker.stealth_set_by_id = None
+                worker.stealth_set_at = None
+                db.add(
+                    AdminActionLog(
+                        admin_name="Система",
+                        action_type="Стелс",
+                        description=(
+                            f"Автоматично знято стелс-режим з '{worker.full_name}': "
+                            f"термін дії закінчився {until.isoformat()}"
+                        ),
+                    )
+                )
+            await db.commit()
+            logger.info("[СТЕЛС] Lifted expired stealth from %d worker(s)", len(expired))
+
+            # Told to the same people who could have set it: a person becoming
+            # visible again is a change to who the whole plant can see, and
+            # nobody asked for it this morning.
+            res_adm = await db.execute(
+                select(Worker).where(
+                    Worker.system_role.in_(["director", "super_admin"]),
+                    Worker.tg_chat_id.isnot(None),
+                )
+            )
+            chat_ids = {a.tg_chat_id for a in res_adm.scalars().all()}
+            if not chat_ids:
+                return
+            listed = "\n".join(f"• {name}" for name in sorted(names)[:20])
+            more = "" if len(names) <= 20 else f"\n<i>…та інші, всього {len(names)}</i>"
+            await notify_chats(
+                chat_ids,
+                f"👁 <b>ЗАКІНЧИВСЯ ТЕРМІН СТЕЛСУ</b>\n\n"
+                f"Ці працівники знову видимі в усіх списках:\n{listed}{more}",
+            )
+        except Exception:
+            await db.rollback()
+            logger.error("[СТЕЛС] Expiry pass failed", exc_info=True)
+            raise

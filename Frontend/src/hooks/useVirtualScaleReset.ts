@@ -10,6 +10,11 @@ const EPSILON_PX = 0.5;
 /**
  * Throws away a virtualizer's measured row heights when the layout changes scale.
  *
+ * NOT WIRED UP TODAY — nothing imports this, for the same reason as
+ * useWindowListOffset: both rosters dropped window virtualization and went back
+ * to a plain grid. Kept with its tests against the day the lists are long
+ * enough to need virtualizing again.
+ *
  * A virtualizer remembers how tall every row turned out to be, in
  * `itemSizeCache`. Verified in
  * `@tanstack/virtual-core/dist/esm/index.js`: that cache is cleared in exactly

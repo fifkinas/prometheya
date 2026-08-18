@@ -17,15 +17,28 @@ import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
-import { Button, Input, Modal, Select, Switch, useConfirm, useToast } from '@/components/ui';
+import {
+    Button,
+    Input,
+    Modal,
+    Select,
+    Switch,
+    useConfirm,
+    useToast,
+    type SelectOption,
+} from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
+import { todayLocalISO } from '@/lib/date';
 import {
+    MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
+    SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
+    UNORDERED_ROLE,
     canAssignRank,
     canManageRank,
     getRoleLabel,
@@ -118,17 +131,39 @@ export default function WorkerDossierModal({
         queryFn: staffApi.getSpecializations,
         staleTime: 1000 * 60 * 60,
     });
+    // Whether the post this person holds is a management code rather than a
+    // trade — the case the owner asked about, «що означає тут директор».
+    const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
+    // Read from the FORM, not from the saved worker: the reason and the
+    // deadline have to appear the moment a level is picked, before any save.
+    // «Поза рейтингом» is not part of it — it is a separate axis and carries no
+    // paperwork, exactly like ck_workers_stealth_reason on the server.
+    const isStealthed = Boolean(editData.is_hidden || editData.is_hidden_from_status);
+
     const specOptions = useMemo(() => {
-        const options = [
+        const options: SelectOption[] = [
             { value: '', label: 'Без посади' },
             ...dictionary.map((s) => ({ value: s.value, label: s.label })),
         ];
-        // A worker may hold a retired or legacy post. It stays selectable so a
-        // rates-only edit round-trips unchanged (the backend allows keeping
-        // the current value; it refuses only NEW assignment).
+        // A worker may hold a post the dictionary does not offer. It stays in
+        // the list so the field shows what he actually holds and a rates-only
+        // save round-trips it unchanged — the backend allows keeping the
+        // current value and refuses only a NEW assignment, which is why the
+        // option is disabled rather than absent.
         const current = editData.specialization;
         if (current && !options.some((o) => o.value === current)) {
-            options.push({ value: current, label: `${getRoleLabel(current)} (не активна)` });
+            // Two unrelated things used to share the label «(не активна)»: a
+            // post retired from the dictionary, and a management code that was
+            // never in it and never can be. The first is a decision the
+            // director made; the second is how the system is built.
+            const why = MANAGEMENT_SPECIALIZATIONS.includes(current)
+                ? 'керівна посада'
+                : 'виведена з ужитку';
+            options.push({
+                value: current,
+                label: `${getRoleLabel(current)} (${why})`,
+                disabled: true,
+            });
         }
         return options;
     }, [dictionary, editData.specialization]);
@@ -188,13 +223,22 @@ export default function WorkerDossierModal({
 
     const eliteMutation = useMutation({
         mutationFn: (next: boolean) => adminApi.setWorkerElite(worker.id, next),
-        onSuccess: () => {
+        onSuccess: (_res, next) => {
+            // Silence was the other half of "the button does nothing": the
+            // request went out, nothing said whether the server agreed, and the
+            // switch snapped back when the fresh roster landed. That snap is
+            // fixed in MainTab (the dossier's subject is derived from live data
+            // now, not a snapshot); this says out loud what was granted, the
+            // way every other permission change in this modal already does.
+            toast.success(
+                next ? 'Доступ до Панелі керування надано' : 'Доступ до Панелі керування скасовано',
+            );
             // The dashboard key carries a date this modal does not know, so the
             // `all` prefix covers every date's copy of it.
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
         },
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) => toast.error(error.message, 6000),
     });
 
     // The ladder, mirrored from the backend through canManageRank/canAssignRank
@@ -209,8 +253,15 @@ export default function WorkerDossierModal({
     // button on EVERY «Керівник» — the backend never went that far.
     const isFounder = worker.system_role === 'super_admin' && worker.id === 1;
     const canChangeRole = canGrantElite && canManageRank(viewerRank, targetRank);
+    // Ordered explicitly. The list used to come out in the order the keys of
+    // SYSTEM_ROLE_RANK were typed, which put «Керівник» above «Директор» —
+    // they share a rank, so nothing was deciding that but the source file.
     const roleOptions = Object.entries(SYSTEM_ROLE_RANK)
         .filter(([, rank]) => canAssignRank(viewerRank, rank))
+        .sort(
+            ([a], [b]) =>
+                (SYSTEM_ROLE_ORDER[a] ?? UNORDERED_ROLE) - (SYSTEM_ROLE_ORDER[b] ?? UNORDERED_ROLE),
+        )
         .map(([value]) => ({ value, label: SYSTEM_ROLE_LABELS[value] ?? value }));
 
     const roleMutation = useMutation({
@@ -271,6 +322,18 @@ export default function WorkerDossierModal({
                 ...(Boolean(editData.show_in_status_when_hidden) !==
                     Boolean(worker.show_in_status_when_hidden) && {
                     show_in_status_when_hidden: editData.show_in_status_when_hidden || false,
+                }),
+                ...(Boolean(editData.is_hidden_from_rating) !==
+                    Boolean(worker.is_hidden_from_rating) && {
+                    is_hidden_from_rating: editData.is_hidden_from_rating || false,
+                }),
+                // Sent whenever the person is (or is becoming) hidden, changed
+                // or not: the server needs the reason in the payload to accept
+                // a stealth it did not already have one for. Once nothing hides
+                // them, both are omitted — the server clears them itself.
+                ...(isStealthed && {
+                    stealth_reason: editData.stealth_reason ?? '',
+                    stealth_until: editData.stealth_until ?? null,
                 }),
             }),
         onSuccess: () => {
@@ -410,6 +473,15 @@ export default function WorkerDossierModal({
                     selectSize="sm"
                     className="font-semibold"
                     options={specOptions}
+                    // Answers the question the label used to raise instead of
+                    // settle: the post is not broken, it is a management one,
+                    // and management is granted below — not from this list.
+                    // Spread, not `hint={... : undefined}` — the tsconfig sets
+                    // exactOptionalPropertyTypes, so an explicit undefined is
+                    // not the same as an absent prop.
+                    {...(currentIsManagement && {
+                        hint: 'Керівну посаду призначає системна роль, а не довідник',
+                    })}
                     value={editData.specialization || ''}
                     onChange={(e) => setEditData({ ...editData, specialization: e.target.value })}
                 />
@@ -694,7 +766,7 @@ export default function WorkerDossierModal({
                 )}
             </div>
 
-            {/* STEALTH MODE — two levels (owner decision, 2026-08). Rendered
+            {/* STEALTH MODE — three levels (owner decision, 2026-08). Rendered
                 only for viewers who can actually persist it: the backend
                 accepts the flags from super_admin and director alone, and an
                 elite foreman saving the dossier must not trip a 403. */}
@@ -717,7 +789,7 @@ export default function WorkerDossierModal({
                         onChange={(e) =>
                             setEditData({
                                 ...editData,
-                                // Level 3 is level 2 plus the carve-out flag, so
+                                // Level 2 is level 3 plus the carve-out flag, so
                                 // both stealth-2 and stealth-3 set is_hidden.
                                 is_hidden:
                                     e.target.value === 'full' || e.target.value === 'status_only',
@@ -725,6 +797,10 @@ export default function WorkerDossierModal({
                                 show_in_status_when_hidden: e.target.value === 'status_only',
                             })
                         }
+                        // Ordered and numbered by how much they hide — the owner
+                        // read the old list as a ladder and it did not climb:
+                        // «Стелс 2» hid more than «Стелс 3». The values behind
+                        // them are unchanged; only the numbers and the order are.
                         options={[
                             { value: '', label: 'Видимий усім' },
                             {
@@ -732,21 +808,73 @@ export default function WorkerDossierModal({
                                 label: 'Стелс 1 — прихований зі «Статусів бригадирів»',
                             },
                             {
-                                value: 'full',
-                                label: 'Стелс 2 — повний стелс (табелі, рейтинг, розсилки, ТВ)',
+                                value: 'status_only',
+                                label: 'Стелс 2 — прихований скрізь, крім «Статусів бригадирів»',
                             },
                             {
-                                value: 'status_only',
-                                label: 'Стелс 3 — прихований скрізь, крім «Статусів бригадирів»',
+                                value: 'full',
+                                label: 'Стелс 3 — повний стелс (табелі, рейтинг, розсилки, ТВ)',
                             },
                         ]}
                     />
                     <p className="mt-2 text-xs text-ink-muted">
-                        Стелс 1: людина лишається у табелях і звітах, але зникає з панелі «Статуси
-                        бригадирів». Стелс 2: зникає всюди — її неможливо відмітити. Стелс 3: зникає
-                        всюди, як у стелс 2, але видима у «Статусах бригадирів»; явка її зміни
-                        потрапляє у звіти, її власне прізвище — ні.
+                        Кожен наступний рівень ховає більше. Стелс 1: людина лишається у табелях і
+                        звітах, але зникає з панелі «Статуси бригадирів». Стелс 2: зникає всюди,
+                        крім «Статусів бригадирів»; явка її зміни потрапляє у звіти, її власне
+                        прізвище — ні. Стелс 3: зникає всюди — її неможливо відмітити.
                     </p>
+
+                    {/* The paperwork appears only when there is something to
+                        explain. The reason is required by the server (and by
+                        ck_workers_stealth_reason underneath it): a hidden person
+                        leaves no other trace of the decision. */}
+                    {isStealthed && (
+                        <div className="mt-4 flex flex-col gap-3 border-t border-line-strong pt-4">
+                            <Input
+                                label="Причина (обов'язково):"
+                                inputSize="sm"
+                                maxLength={300}
+                                placeholder="Напр.: перевірка служби безпеки"
+                                value={editData.stealth_reason ?? ''}
+                                onChange={(e) =>
+                                    setEditData({ ...editData, stealth_reason: e.target.value })
+                                }
+                            />
+                            <Input
+                                label="Стелс до дати (порожньо — безстроково):"
+                                type="date"
+                                inputSize="sm"
+                                min={todayLocalISO()}
+                                value={editData.stealth_until ?? ''}
+                                // '' is how a date input says "cleared", and the
+                                // server needs that as null, not as an empty
+                                // string it would try to parse.
+                                onChange={(e) =>
+                                    setEditData({
+                                        ...editData,
+                                        stealth_until: e.target.value || null,
+                                    })
+                                }
+                            />
+                            <p className="text-xs text-ink-muted">
+                                Наступного дня після вказаної дати стелс знімається сам, а вам
+                                прийде повідомлення в Telegram.
+                            </p>
+                        </div>
+                    )}
+
+                    {/* A separate axis, not a fourth level: the person stays in
+                        every roster, timesheet and export — only the TV board
+                        in the shop loses the name. */}
+                    <Switch
+                        checked={Boolean(editData.is_hidden_from_rating)}
+                        onChange={(next) =>
+                            setEditData({ ...editData, is_hidden_from_rating: next })
+                        }
+                        label="Поза рейтингом"
+                        description="Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається"
+                        className="mt-4 border-t border-line-strong pt-4"
+                    />
                 </div>
             )}
 
@@ -792,6 +920,9 @@ export default function WorkerDossierModal({
                 ) && (
                     <Switch
                         checked={Boolean(worker.is_elite)}
+                        // In flight the switch cannot be trusted to show the
+                        // truth yet, and a second tap would race the first.
+                        disabled={eliteMutation.isPending}
                         onChange={(next) => eliteMutation.mutate(next)}
                         label="Доступ до Панелі керування"
                         description="Елітний бригадир бачить панель, але не журнал дій і не системні налаштування"

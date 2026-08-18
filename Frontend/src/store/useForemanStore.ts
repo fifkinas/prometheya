@@ -10,6 +10,18 @@ interface ForemanUIState {
     searchQuery: string;
     showPresent: boolean;
     showAbsent: boolean;
+    /**
+     * Which posts the foreman has hidden — a BLOCK list, keyed by the
+     * canonical post key (normalizeRoleKey), not by the raw DB string.
+     *
+     * `false` hides; absent and `true` both show. It used to be the other way
+     * round — a post rendered only if its key was explicitly `true` — and this
+     * map is persisted to localStorage. So a tablet nobody had touched showed
+     * nobody at all, and a tablet where someone once tapped «Паяльники»
+     * remembered only those forever: any post added later in the post
+     * dictionary was invisible, with the header still counting the whole
+     * factory.
+     */
     activeFilters: Record<string, boolean>;
     selectedWorkerId: string;
     modalConfig: { show: boolean; type: 'initial' | 'overwrite' | null };
@@ -27,6 +39,12 @@ interface ForemanUIState {
     setInfoModalWorker: (worker: WorkerInfo | null) => void;
     setDeleteConfirmWorkerId: (id: number | null) => void;
 }
+
+/** Exactly what `partialize` below writes to localStorage. */
+type PersistedForemanUI = Pick<
+    ForemanUIState,
+    'foremanStep' | 'searchQuery' | 'showPresent' | 'showAbsent' | 'activeFilters'
+>;
 
 export const useForemanStore = create<ForemanUIState>()(
     persist(
@@ -49,7 +67,9 @@ export const useForemanStore = create<ForemanUIState>()(
                 set((state) => ({
                     activeFilters: {
                         ...state.activeFilters,
-                        [spec]: state.activeFilters[spec] ? false : true,
+                        // An absent key means "shown", so the first tap must
+                        // hide. Only an explicit `false` counts as hidden.
+                        [spec]: state.activeFilters[spec] === false,
                     },
                 })),
             setFiltersBatch: (updates) =>
@@ -63,6 +83,16 @@ export const useForemanStore = create<ForemanUIState>()(
         }),
         {
             name: 'foreman-ui-storage',
+            // v1 inverted what activeFilters means: a stored `true` used to be
+            // the ONLY way a post rendered, and now it is the way a post is
+            // hidden. Carrying the old map across would hide precisely the
+            // posts the foreman had chosen to watch, so it is dropped — every
+            // post comes back visible, which is the safe end of that trade.
+            version: 1,
+            // Only ever called for an older stored version, so there is nothing
+            // to branch on. Missing keys fall back to the defaults above —
+            // zustand merges the result over the current state.
+            migrate: (persisted) => ({ ...(persisted as PersistedForemanUI), activeFilters: {} }),
             partialize: (state) => ({
                 foremanStep: state.foremanStep,
                 searchQuery: state.searchQuery,

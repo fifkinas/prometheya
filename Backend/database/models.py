@@ -90,19 +90,49 @@ class Worker(Base):
     is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
 
     # Stealth level 1: hidden ONLY from the director's «Статуси бригадирів»
-    # board. is_hidden above is level 2 -- hidden everywhere (rosters, TV,
+    # board. is_hidden above is level 3 -- hidden everywhere (rosters, TV,
     # broadcasts) and therefore unmarkable. Two flags rather than an enum so
     # every existing `.isnot(True)` read keeps working untouched.
+    #
+    # The NUMBERS were swapped in batch 10 (owner's instruction): they now climb
+    # with how much is hidden. No column moved -- a level is a name for a
+    # combination of these flags and lives only in the labels.
     is_hidden_from_status = Column(Boolean, default=False, server_default="false", nullable=False)
 
-    # Stealth level 3 = is_hidden PLUS this flag: hidden everywhere level 2
-    # already hides, except the «Статуси бригадирів» board, where the person
-    # stays visible. A flag on top of is_hidden rather than an enum so every
-    # existing `.isnot(True)` read keeps hiding them untouched; the status
-    # board is the single carve-out reader.
+    # Stealth level 2 = is_hidden PLUS this flag: hidden everywhere level 3
+    # hides, except the «Статуси бригадирів» board, where the person stays
+    # visible. A flag on top of is_hidden rather than an enum so every existing
+    # `.isnot(True)` read keeps hiding them untouched; the status board is the
+    # single carve-out reader.
     show_in_status_when_hidden = Column(
         Boolean, default=False, server_default="false", nullable=False
     )
+
+    # «Поза рейтингом» — an independent axis, NOT a fourth stealth level. A
+    # person can stay visible in every roster, timesheet and export and still be
+    # kept off the shop-floor TV board, which is the one thing the whole plant
+    # reads. Exactly one reader: get_public_leaderboard.
+    is_hidden_from_rating = Column(Boolean, default=False, server_default="false", nullable=False)
+
+    # Stealth with an end date. NULL means indefinite — which is what every
+    # stealth set before batch 10 is, so no backfill can invent a deadline. The
+    # 03:00 job is the ONLY writer that acts on it: the day after this date it
+    # clears the flags and NULLs the column, and every reader stays the plain
+    # `.isnot(True)` flag read it already was.
+    stealth_until = Column(Date, nullable=True)
+
+    # Why, who, when. Mandatory the moment stealth goes on (ck_workers_stealth_reason),
+    # for the same reason unlocking an exported day needs one: a hidden person
+    # disappears from every list, and without a reason on the card there is
+    # nothing left to explain a name that quietly stopped appearing.
+    stealth_reason = Column(String(300), nullable=True)
+    # Self-reference, SET NULL: deleting the director who set the stealth must
+    # not take the hidden worker with them, and must not block the deletion
+    # either. The card resolves the name from the roster it already has.
+    stealth_set_by_id = Column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    stealth_set_at = Column(DateTime(timezone=True), nullable=True)
 
     # Per-person Control Panel access override («елітний бригадир»).
     # Role-based access lives in ROLE_PERMISSIONS; this is the exception
@@ -131,6 +161,16 @@ class Worker(Base):
             "system_role IN ('worker', 'senior', 'sub_admin', 'super_admin', "
             "'shift_supervisor', 'director', 'hr')",
             name="ck_workers_system_role",
+        ),
+        # The reason is a rule about what the data may be, so it lives here and
+        # not only in update_worker_profile (invariant 9). Hiding a person is
+        # the one edit nobody can see the result of: they simply stop being in
+        # the lists. `show_in_status_when_hidden` is deliberately absent — it
+        # only ever means anything on top of is_hidden, which is already here.
+        CheckConstraint(
+            "(is_hidden IS NOT TRUE AND is_hidden_from_status IS NOT TRUE) "
+            "OR stealth_reason IS NOT NULL",
+            name="ck_workers_stealth_reason",
         ),
     )
 

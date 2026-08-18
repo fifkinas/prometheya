@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import HRTab from './HRTab';
@@ -150,12 +150,6 @@ function RosterHarness() {
 }
 
 describe('RosterPanel filter chips', () => {
-    beforeAll(() => {
-        // The roster is window-virtualized; jsdom reports zero geometry, so the
-        // virtualizer needs a viewport tall enough to place the rows it estimates.
-        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
-    });
-
     it('«Всі» shows everyone, unmarked people included', () => {
         render(<RosterHarness />);
         for (const w of WORKERS) {
@@ -217,77 +211,65 @@ describe('RosterPanel filter chips', () => {
 });
 
 /**
- * Browser zoom crosses the grid's breakpoints, and the roster re-chunks its
- * people into a different number of rows.
+ * The roster draws a card for every person it was handed.
  *
- * That reflow is what exposed the virtualizer's cached row heights: they are
- * keyed by row index, the cache survives a change of `count`, and after 3 → 1
- * columns row 5 held different people at a different height. Every row below
- * it was then placed from that stale number, which on the shop floor read as
- * an empty roster with the cards far above or below where they belong.
+ * This is «50 у списку, показано 12» — the director counted the header, counted
+ * the cards, and found a tall empty band between the twelfth and the bottom of
+ * the panel. The roster was window-virtualized: `calculateRange` collapses to
+ * `startIndex = endIndex = 0` whenever the viewport does not overlap the
+ * measured span, so `overscan` rows were painted into a container sized for the
+ * whole factory. Two goes at keeping that offset honest did not settle it, and
+ * at fifty people — seventeen rows — the DOM was never the cost being paid.
  *
- * **jsdom reports zero geometry, so the height half of that cannot be
- * reproduced here** — the fix (the column count inside getItemKey) is proven by
- * the manual zoom pass in the plan. What these tests pin is the contract the
- * fix depends on: the reflow re-chunks the rows and loses nobody.
+ * jsdom reports zero for every box, which is exactly the geometry the old
+ * implementation could not survive: it rendered a handful of rows here too.
+ * So this is where the regression is cheapest to catch.
  */
-describe('RosterPanel column reflow', () => {
-    /** Drives getColumns(): 3 columns at ≥1024px, 2 at ≥768px, 1 below. */
-    const setViewport = (widthPx: number) => {
-        vi.stubGlobal('matchMedia', (query: string) => ({
-            matches: widthPx >= Number(/\d+/.exec(query)?.[0] ?? 0),
-            media: query,
-            onchange: null,
-            addEventListener: () => {},
-            removeEventListener: () => {},
-            addListener: () => {},
-            removeListener: () => {},
-            dispatchEvent: () => false,
-        }));
-    };
+describe('RosterPanel renders the whole roster', () => {
+    it('draws a card per worker, not a screenful', () => {
+        const crowd = Array.from({ length: 50 }, (_, i) => worker(100 + i, `Робітник ${i + 1}`));
+        render(
+            <RosterPanel
+                workers={crowd}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
 
-    const rowCount = (container: HTMLElement) => container.querySelectorAll('[data-index]').length;
-
-    afterEach(() => vi.unstubAllGlobals());
-
-    it('re-chunks the rows and keeps everyone when the columns change', () => {
-        setViewport(1280);
-        const { container } = render(<RosterHarness />);
-
-        // Four people over three columns: two rows.
-        expect(rowCount(container)).toBe(2);
-
-        setViewport(500);
-        act(() => {
-            window.dispatchEvent(new Event('resize'));
-        });
-
-        // One column now, so four rows — and nobody fell out on the way.
-        expect(rowCount(container)).toBe(4);
-        for (const w of WORKERS) {
-            expect(screen.getByText(w.full_name)).toBeInTheDocument();
-        }
+        expect(screen.getAllByRole('button', { name: /^Відкрити досьє:/ })).toHaveLength(50);
+        // The tail specifically: it is the end of the list that used to fall
+        // off, and a count alone would pass on the wrong fifty.
+        expect(screen.getByText('Робітник 50')).toBeInTheDocument();
     });
+});
 
-    it('keeps the row indices contiguous from zero after the reflow', () => {
-        setViewport(1280);
-        const { container } = render(<RosterHarness />);
-        const indexOf = () =>
-            [...container.querySelectorAll('[data-index]')].map((el) =>
-                el.getAttribute('data-index'),
-            );
-        expect(indexOf()).toEqual(['0', '1']);
+describe('RosterPanel stealth cards', () => {
+    it('says why the person is hidden and who hid them', () => {
+        const director = worker(60, 'Директор Ховайло');
+        const hidden: StaffMember = {
+            ...worker(61, 'Прихований Павло'),
+            is_hidden: true,
+            stealth_reason: 'Перевірка служби безпеки',
+            stealth_set_by_id: director.id,
+            stealth_until: '2026-09-01',
+        };
+        render(
+            <RosterPanel
+                workers={[director, hidden]}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
 
-        setViewport(800);
-        act(() => {
-            window.dispatchEvent(new Event('resize'));
-        });
-
-        // Two columns is still two rows here, but they hold different people.
-        // measureElement identifies a row by data-index, so a gap or a repeat
-        // would mis-attribute a height to the wrong row.
-        expect(indexOf()).toEqual(['0', '1']);
-        expect(screen.getByText(UNMARKED.full_name)).toBeInTheDocument();
+        expect(screen.getByText('Перевірка служби безпеки')).toBeInTheDocument();
+        // The author ships as an id and is resolved from the roster the panel
+        // already holds — and the date is shown the way a director writes one.
+        expect(screen.getByText(/Приховав: Директор/)).toBeInTheDocument();
+        expect(screen.getByText(/до 01\.09\.2026/)).toBeInTheDocument();
     });
 });
 

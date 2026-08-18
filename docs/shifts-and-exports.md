@@ -63,7 +63,7 @@ Which workers a foreman may see is decided by `foreman_service.get_allowed_worke
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -78,6 +78,10 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
 
 A shift reopened for a correction is `closed`, so it lands in that report rather than in the deletion — which is what we want, since its corrected figures exist in no file yet. The alert names those separately: closing the shift is not what is missing there, re-exporting the day is.
+
+## Stealth expiry (03:05)
+
+`services/stealth_expiry.expire_stealth` is the only writer of `workers.stealth_until`. It clears the stealth flags — and the reason, author and deadline with them — for everyone whose deadline is behind us (`stealth_until < today_kyiv()`, so the deadline day itself is still a hidden day), logs each one to `AdminActionLog` under «Система», and Telegrams the list to director/super_admin. Nothing else reads the deadline: keeping it out of the six visibility filters is the whole reason it is a column. Five minutes after the retention pass so their log lines do not interleave. `tests/test_stealth_metadata.py`.
 
 ## Known rough spot
 

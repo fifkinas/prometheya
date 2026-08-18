@@ -11,6 +11,9 @@ director may demote another and hand out «Директор» itself; never to y
 in either case; management promotion requires Telegram (the second factor); and
 every change bumps token_version, so the victim's live cookie answers 401 — not
 403 — on its next request.
+
+The per-person Control Panel grant («елітний бригадир») is tested here too: it
+is not a role, but it hands out access, and it is subject to the same ladder.
 """
 
 import pytest
@@ -18,7 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy.future import select
 
 from database.models import AdminActionLog
-from services.admin_service import update_worker_role
+from services.admin_service import set_worker_elite, update_worker_role
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -211,3 +214,44 @@ async def test_a_missing_worker_is_404(client, make_worker, auth_cookie):
 
     resp = await _change_role(client, auth_cookie(director), 999_999_999, "worker")
     assert resp.status_code == 404, resp.text
+
+
+async def test_a_director_grants_the_control_panel_to_a_foreman(
+    client, db, make_worker, auth_cookie
+):
+    director = await make_worker("director")
+    foreman = await make_worker("sub_admin")
+
+    resp = await client.put(
+        f"/api/v1/admin/worker/{foreman.id}/elite",
+        json={"is_elite": True},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(foreman)
+    assert foreman.is_elite is True
+
+
+async def test_the_elite_switch_obeys_the_same_ladder(db, make_worker):
+    """
+    Granting the panel is a write to another person's access, and it was the
+    one such write that skipped _assert_can_manage.
+
+    Called on the service directly, like the strictly-below test above: only the
+    top tier carries MANAGE_SYSTEM today, so the route guard stops a foreman long
+    before the ladder runs, and the rule would go untested. It stops being
+    theoretical the moment a role holding MANAGE_SYSTEM can exist further down —
+    handing a peer the control panel is exactly the sideways promotion the ladder
+    exists to refuse.
+    """
+    foreman = await make_worker("sub_admin")
+    peer = await make_worker("sub_admin")
+
+    with pytest.raises(HTTPException) as exc:
+        await set_worker_elite(db, peer.id, True, foreman)
+    assert exc.value.status_code == 403
+    assert "рівного або вищого" in exc.value.detail
+
+    await db.refresh(peer)
+    assert not peer.is_elite

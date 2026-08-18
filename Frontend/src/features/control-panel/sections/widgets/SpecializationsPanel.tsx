@@ -151,7 +151,10 @@ export default function SpecializationsPanel() {
         queryFn: staffApi.getSystemRoles,
         staleTime: 1000 * 60 * 60,
     });
-    const rolesByRank = [...systemRoles].sort((a, b) => b.rank - a.rank);
+    // By the server's display_order, not by rank: «Директор» and «Керівник» are
+    // level with each other (rank 6 both), so a rank sort is a tie the array's
+    // own order silently decided — and it decided wrong.
+    const rolesInOrder = [...systemRoles].sort((a, b) => a.display_order - b.display_order);
 
     // The prefix covers both the dictionary view and the assignable dropdowns.
     const refresh = () =>
@@ -311,7 +314,7 @@ export default function SpecializationsPanel() {
                     у досьє працівника.
                 </p>
                 <div className="flex flex-wrap gap-2">
-                    {rolesByRank.map((role) => (
+                    {rolesInOrder.map((role) => (
                         <Button
                             key={role.role}
                             type="button"

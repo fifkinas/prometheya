@@ -14,7 +14,7 @@ from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
 from services import admin_service
-from services.admin_service import ROLE_RANK
+from services.admin_service import ROLE_DISPLAY_ORDER, ROLE_RANK, UNORDERED_ROLE
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 
@@ -32,8 +32,15 @@ class SpecUpdate(BaseModel):
     # un-hid a worker on any partial payload that omitted the field.
     is_hidden: bool | None = None
     is_hidden_from_status: bool | None = None
-    # Stealth level 3: is_hidden plus this — visible ONLY on «Статуси бригадирів».
+    # Stealth level 2: is_hidden plus this — visible ONLY on «Статуси бригадирів».
     show_in_status_when_hidden: bool | None = None
+    # Not a stealth level: keeps the person off the shop-floor TV board only.
+    is_hidden_from_rating: bool | None = None
+    # These two cannot use None for "leave unchanged" — null is a meaningful
+    # value here («безстроково», «без причини»). The service reads
+    # model_fields_set to tell an omitted field from one sent as null.
+    stealth_until: date | None = None
+    stealth_reason: str | None = Field(default=None, max_length=300)
 
 
 class WorkerCreate(BaseModel):
@@ -147,6 +154,10 @@ async def list_system_roles(
     Derived straight from ROLE_PERMISSIONS — this endpoint can never drift
     from what the guards actually enforce. Labels for the role names live in
     the frontend (SYSTEM_ROLE_LABELS); labels for the rights live here.
+
+    `display_order` is sent explicitly rather than left to the client to infer
+    from `rank`: two roles share the top rank, and a tie broken by dictionary
+    order is a tie broken by nothing — see ROLE_DISPLAY_ORDER.
     """
     return {
         "status": "success",
@@ -154,6 +165,7 @@ async def list_system_roles(
             {
                 "role": role,
                 "rank": ROLE_RANK.get(role, 0),
+                "display_order": ROLE_DISPLAY_ORDER.get(role, UNORDERED_ROLE),
                 "permissions": [
                     {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in perms
                 ],

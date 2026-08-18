@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, lazy, Suspense } from 'react';
+import { useCallback, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 
 import { Card, CardHeader, Switch } from '@/components/ui';
@@ -58,7 +58,28 @@ export default function MainTab({
 }: MainTabProps) {
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
-    const [selectedWorker, setSelectedWorker] = useState<StaffMember | null>(null);
+    /**
+     * Whose dossier is open — an id, and the object is looked up from `workers`
+     * on every render.
+     *
+     * This used to be `useState<StaffMember | null>` holding the object itself:
+     * a snapshot taken the moment the card was clicked, which nothing ever
+     * refreshed. The dossier's «Доступ до Панелі керування» switch reads
+     * `worker.is_elite` from it, so the grant looked broken — the request
+     * succeeded, the invalidation refetched `data.workers`, and the switch
+     * still snapped back under the director's finger because the object behind
+     * it was the frozen copy. Anything else the dossier shows was equally
+     * stale; the switch is only where it was visible.
+     */
+    const [selectedWorkerId, setSelectedWorkerId] = useState<number | null>(null);
+    const selectedWorker = useMemo(
+        () => workers.find((w) => w.id === selectedWorkerId) ?? null,
+        [workers, selectedWorkerId],
+    );
+
+    // Stable identity, so the memoized worker cards are not all re-rendered by
+    // every dashboard push — see WorkerCard in RosterPanel.
+    const selectWorker = useCallback((worker: StaffMember) => setSelectedWorkerId(worker.id), []);
 
     // The roster's attendance filter lives here, not inside RosterPanel: the
     // counters above drive it, and a counter cannot reach state below itself.
@@ -90,7 +111,7 @@ export default function MainTab({
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
                     viewerRole={viewerRole}
-                    onClose={() => setSelectedWorker(null)}
+                    onClose={() => setSelectedWorkerId(null)}
                     loadData={loadData}
                     liveAttendance={liveAttendance}
                     liveShifts={liveShifts}
@@ -177,7 +198,7 @@ export default function MainTab({
                 <RosterPanel
                     workers={workers}
                     liveAttendance={liveAttendance}
-                    onSelectWorker={setSelectedWorker}
+                    onSelectWorker={selectWorker}
                     statusFilter={statusFilter}
                     setStatusFilter={setStatusFilter}
                 />

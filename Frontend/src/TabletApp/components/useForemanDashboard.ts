@@ -10,8 +10,22 @@ import {
     useSyncShiftMutation,
     useDeleteWorkerMutation,
 } from '@/features/foreman/api/foremanMutations';
+import { normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
+
+/**
+ * Does the post filter let this worker through?
+ *
+ * `activeFilters` BLOCKS posts, it does not admit them, and the key is the
+ * canonical post key rather than the raw DB string — see useForemanStore for
+ * why both halves matter. Exported so the rule is testable without standing up
+ * the whole dashboard: it is the rule that hid 38 of 50 people.
+ */
+export const isPostVisible = (
+    activeFilters: Record<string, boolean>,
+    specialization?: string | null,
+): boolean => activeFilters[normalizeRoleKey(specialization)] !== false;
 
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();
@@ -328,10 +342,14 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         // Spec chips follow the director's drag-order of «Довідник посад»:
         // each worker carries spec_order from the backend, the chip takes the
         // best rank seen for its spec.
+        // Keys are normalized, like everywhere else that groups by post: the DB
+        // holds a legacy «Паяльщик» next to a modern `solderer`, and unnormalized
+        // those are two chips for one trade — and neither matches the canonical
+        // keys MACRO_CATS sorts chips into, so both land under «Інші».
         const specRank = new Map<string, number>();
         safeWorkers.forEach((w) => {
             if (!w) return;
-            const spec = w.specialization || '';
+            const spec = normalizeRoleKey(w.specialization);
             const order = w.spec_order ?? 9999;
             specRank.set(spec, Math.min(specRank.get(spec) ?? 9999, order));
         });
@@ -345,8 +363,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             if (!w || w.is_hidden) return false;
             if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase()))
                 return false;
-            const spec = w.specialization || '';
-            if (!activeFilters[spec]) return false;
+            if (!isPostVisible(activeFilters, w.specialization)) return false;
             const att = attendance[w.id] || { isPresent: true };
             if (!att.isPresent && !showAbsent) return false;
             if (att.isPresent && !showPresent) return false;

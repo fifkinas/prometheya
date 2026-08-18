@@ -97,7 +97,7 @@ async def get_live_shifts_status(db: AsyncSession):
                 ),
                 Worker.specialization.in_(["shift_supervisor", "director"]),
             ),
-            # Stealth level 3 is the single carve-out from is_hidden: hidden
+            # Stealth level 2 is the single carve-out from is_hidden: hidden
             # everywhere else, but still on THIS board. `.is_(True)` on the new
             # flag is deliberate — only an explicit True un-hides.
             or_(

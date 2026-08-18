@@ -32,7 +32,9 @@ export default function AdvancedFiltersModal({
         >
             <div className="scrollbar-hide flex max-h-[50vh] flex-wrap gap-2.5 overflow-y-auto pr-2">
                 {availableSpecs.map((spec: string) => {
-                    const isActive = activeFilters[spec];
+                    // activeFilters blocks rather than admits (useForemanStore):
+                    // a post nobody has touched is shown, so its chip is on.
+                    const isActive = activeFilters[spec] !== false;
                     const translatedSpec = getWorkerSpec({ specialization: spec });
                     return (
                         <button

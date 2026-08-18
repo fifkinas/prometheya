@@ -145,10 +145,12 @@ export default function AttendanceTab({
         return cats;
     }, [availableSpecs]);
 
+    // activeFilters blocks rather than admits (see useForemanStore), so a
+    // category counts as on while any of its posts is not explicitly hidden.
     const isCategoryActive = (catKey: string) => {
         const specs = categorySpecs[catKey];
         if (!specs || specs.length === 0) return false;
-        return specs.some((s) => activeFilters[s]);
+        return specs.some((s) => activeFilters[s] !== false);
     };
 
     const toggleCategory = (catKey: string) => {

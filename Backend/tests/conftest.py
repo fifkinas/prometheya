@@ -132,6 +132,11 @@ def make_worker(db: AsyncSession):
     tg_chat_id is set on management roles for a reason: get_current_user returns
     403 for a manager with no Telegram link (the second factor), so without this
     field every management test would fail on a 403 instead of testing anything.
+
+    A stealth reason is filled in for the same kind of reason: since batch 10
+    ck_workers_stealth_reason refuses a hidden row without one, and a test that
+    says `is_hidden=True` is testing visibility, not the paperwork around it.
+    Pass `stealth_reason` explicitly when the paperwork IS the subject.
     """
 
     async def _make(role: str = "worker", **kwargs) -> Worker:
@@ -139,6 +144,10 @@ def make_worker(db: AsyncSession):
         # Everyone in PASSWORD_2FA_ROLES (management AND seniors) needs the
         # linked Telegram account, or get_current_user answers 403.
         management = role in PASSWORD_2FA_ROLES
+        if (kwargs.get("is_hidden") or kwargs.get("is_hidden_from_status")) and not kwargs.get(
+            "stealth_reason"
+        ):
+            kwargs["stealth_reason"] = "Тестова причина"
         worker = Worker(
             full_name=kwargs.pop("full_name", f"Тест {suffix}"),
             unique_code=kwargs.pop("unique_code", f"T{suffix}"),

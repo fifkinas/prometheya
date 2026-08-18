@@ -33,9 +33,15 @@ Known false positive: `alembic check` always wants to drop `ix_workers_full_name
 
 **Routers never commit.** A service function owns exactly one transaction — it commits, and on failure rolls back and re-raises. A route therefore reads as authorization + service call + dashboard notification, and a partial commit cannot hide inside handler code. `api/routers/foreman.py` was the last holdout (4 commits) until Phase C moved them into `foreman_service`.
 
-## `is_hidden`
+## `is_hidden` and the rest of stealth
 
 `is_hidden` is `NOT NULL DEFAULT false` (migration `7cb62549afdc`, which backfills first). Still filter with `.isnot(True)`, never `== False` — `NULL = false` is NULL in SQL and silently drops the row. That is what emptied the director's foreman list, and old code elsewhere may still hold NULLs.
+
+A stealth **level** is a name for a combination of flags and is never stored. Since batch 10 the numbers climb with how much they hide: 1 = `is_hidden_from_status` (off the «Статуси бригадирів» board only), 2 = `is_hidden` + `show_in_status_when_hidden` (hidden everywhere except that board), 3 = `is_hidden` (hidden everywhere, unmarkable). Renumbering them changed labels and test names, no SQL.
+
+`is_hidden_from_rating` (migration `c4e8b7d3f2a6`) is **not** a fourth level but a separate axis: its one reader is `get_public_leaderboard`, so the person keeps their place in every roster, timesheet and export and merely leaves the shop-floor TV board.
+
+The same migration adds the paperwork — `stealth_reason`, `stealth_set_by_id` (self-FK, SET NULL), `stealth_set_at`, `stealth_until`. `ck_workers_stealth_reason` requires a reason from any row with `is_hidden` or `is_hidden_from_status` set, because a hidden worker leaves no other trace of the decision; rows hidden before the column existed are backfilled with a placeholder first (invariant 10, proved in `scripts/check_migration_repairs.py`). `stealth_until` has exactly one writer, the 03:05 `expire_stealth` job — every reader stays the plain flag read it always was.
 
 ## Indexes and performance
 

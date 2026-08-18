@@ -16,6 +16,7 @@ from core.security import (
     permissions_for,
 )
 from database.models import Worker
+from services.admin_service import ROLE_DISPLAY_ORDER, ROLE_RANK, UNORDERED_ROLE
 
 
 @pytest.fixture
@@ -77,6 +78,37 @@ def test_permissions_for_elite_override(make_worker_obj):
     assert Permission.ACCESS_CONTROL_PANEL not in permissions_for(foreman)
     foreman.is_elite = True
     assert Permission.ACCESS_CONTROL_PANEL in permissions_for(foreman)
+
+
+def test_every_role_has_a_place_in_the_list():
+    """
+    A role nobody ordered sinks to the bottom of «Системні ролі» without a
+    word. The panel is read as the hierarchy, so a new role gets its place
+    deliberately or not at all.
+    """
+    missing = [role for role in ROLE_PERMISSIONS if role not in ROLE_DISPLAY_ORDER]
+    assert not missing, f"ролі без порядку відображення: {missing}"
+
+
+def test_the_director_heads_the_list_though_the_ranks_are_level():
+    """
+    «Какого хуя Директор ниже керивника» — the owner, batch 10.
+
+    The two share rank 6 by his own earlier decision, so no sort by rank could
+    ever separate them: the order fell out of however ROLE_PERMISSIONS happened
+    to be written. That is what display order exists to say out loud.
+    """
+    assert ROLE_RANK["director"] == ROLE_RANK["super_admin"]
+    assert ROLE_DISPLAY_ORDER["director"] < ROLE_DISPLAY_ORDER["super_admin"]
+
+
+def test_no_two_roles_share_a_place():
+    """A tie here is the same tie the ranks already failed to break."""
+    assert len(set(ROLE_DISPLAY_ORDER.values())) == len(ROLE_DISPLAY_ORDER)
+
+
+def test_an_unordered_role_sorts_below_every_named_one():
+    assert max(ROLE_DISPLAY_ORDER.values()) < UNORDERED_ROLE
 
 
 def test_management_roles_are_all_known():

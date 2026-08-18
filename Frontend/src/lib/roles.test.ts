@@ -12,7 +12,9 @@ import {
     FULL_AUTHORITY_RANK,
     SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
+    SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
+    UNORDERED_ROLE,
     canAssignRank,
     canManageRank,
     getRoleLabel,
@@ -84,6 +86,41 @@ describe('system role ladder', () => {
         expect(canAssignRank(6, 0)).toBe(true);
         expect(canAssignRank(4, 4)).toBe(false);
         expect(canAssignRank(4, 3)).toBe(true);
+    });
+});
+
+/**
+ * «Какого хуя Директор ниже керивника — должно быть наоборот» — the owner,
+ * batch 10. Nothing was sorting them: both sit at rank 6, so every list built
+ * from the ladder came out in whatever order the keys were typed in.
+ */
+describe('system role display order', () => {
+    it('mirrors the backend ROLE_DISPLAY_ORDER (services/admin_service.py)', () => {
+        expect(SYSTEM_ROLE_ORDER).toEqual({
+            director: 10,
+            super_admin: 20,
+            shift_supervisor: 30,
+            sub_admin: 40,
+            hr: 50,
+            senior: 60,
+            worker: 70,
+        });
+    });
+
+    it('puts «Директор» above «Керівник» though the two are level in rank', () => {
+        expect(SYSTEM_ROLE_RANK.director).toBe(SYSTEM_ROLE_RANK.super_admin);
+        expect(SYSTEM_ROLE_ORDER.director).toBeLessThan(SYSTEM_ROLE_ORDER.super_admin ?? 0);
+    });
+
+    it('gives every ranked role a place, and no two the same one', () => {
+        const places = Object.keys(SYSTEM_ROLE_RANK).map((role) => SYSTEM_ROLE_ORDER[role]);
+        expect(places).not.toContain(undefined);
+        // A shared place is the same tie the ranks already lost.
+        expect(new Set(places).size).toBe(places.length);
+    });
+
+    it('sorts an unknown role to the bottom, never above the director', () => {
+        expect(UNORDERED_ROLE).toBeGreaterThan(Math.max(...Object.values(SYSTEM_ROLE_ORDER)));
     });
 });
 

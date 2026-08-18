@@ -1,9 +1,6 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { useWindowVirtualizer } from '@tanstack/react-virtual';
+import { memo, useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, MessageSquare, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
-import { useVirtualScaleReset } from '@/hooks/useVirtualScaleReset';
-import { useWindowListOffset } from '@/hooks/useWindowListOffset';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -33,27 +30,191 @@ interface RosterPanelProps {
    flips after both so removing .stagger-item is visually inert. */
 const ENTRANCE_MS = 500;
 
-/**
- * Mirrors the card grid's Tailwind breakpoints (md:grid-cols-2 lg:grid-cols-3).
- * The virtualizer chunks the roster into rows, and the chunk width must agree
- * with what CSS actually renders — so the row grid takes an inline column
- * count driven by this number instead of breakpoint classes.
- */
-const getColumns = () =>
-    window.matchMedia('(min-width: 1024px)').matches
-        ? 3
-        : window.matchMedia('(min-width: 768px)').matches
-          ? 2
-          : 1;
+/* Status chips are dot + label (icons.md): the dot carries the tone token. */
+const noMarkChip = (
+    <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
+        Не починав
+    </span>
+);
+
+/* The shift is still a draft, so «Показати чернетки» must be on: the number can
+   change with the foreman's next autosave and is not his final word. */
+const preliminaryChip = (
+    <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
+        Попередньо
+    </span>
+);
+
+/* «2026-08-20» → «20.08.2026». The API speaks ISO; a director does not. */
+function formatIsoDay(iso: string): string {
+    const [y, m, d] = iso.split('-');
+    return y && m && d ? `${d}.${m}.${y}` : iso;
+}
 
 /**
- * The starting guess for a card row (content + row gap), corrected by
- * measureElement. It is only a seed: once a row has been measured, the last
- * measured height becomes the estimate for the rows nobody has looked at yet.
- * A single fixed number was wrong by a lot for a card carrying a foreman's
- * comment, and every unmeasured row below the fold inherited that error.
+ * The chip on a worker card. What the status *is* comes from
+ * resolveAttendanceStatus (shared with the HR calendar); this only paints it.
+ *
+ * Module scope, not a closure over the panel: WorkerCard below is memoized, and
+ * a helper rebuilt on every render of the parent would be a new prop every time
+ * — which is exactly the memo defeat this refactor exists to avoid.
  */
-const ESTIMATED_ROW_PX = 170;
+function renderAttendanceStatus(record: LiveAttendanceRow | undefined) {
+    const status = resolveAttendanceStatus(record);
+    const { commentTip } = status;
+
+    if (status.kind === 'unmarked') {
+        return { badge: noMarkChip, marker: null, commentTip };
+    }
+
+    if (status.kind === 'absent') {
+        return {
+            badge: (
+                <span
+                    className={`flex items-center gap-1.5 text-xs font-semibold ${status.reason?.color ?? 'text-danger'}`}
+                >
+                    <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${status.reason?.dot ?? 'bg-danger'}`}
+                    />
+                    {status.reason?.label ?? 'Прогул'}
+                    {status.isPreliminary && preliminaryChip}
+                </span>
+            ),
+            marker: status.foreman,
+            commentTip,
+        };
+    }
+
+    return {
+        badge: (
+            <span
+                className={`flex items-center gap-1.5 text-xs font-semibold ${status.isStandard ? 'text-success' : 'text-accent-text'}`}
+            >
+                <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${status.isStandard ? 'bg-success' : 'bg-accent'}`}
+                />
+                {formatTime(status.hours, status.minutes)}
+                {/* The foreman's own submit-generated presence: any manual mark
+                    outranks it in the merge, so the director should see it is a
+                    default, not a person's judgement. */}
+                {status.mark?.is_auto && (
+                    <span className="rounded bg-surface-raised px-1 text-[10px] font-semibold text-ink-subtle">
+                        Авто
+                    </span>
+                )}
+                {status.isPreliminary && preliminaryChip}
+            </span>
+        ),
+        marker: status.foreman,
+        commentTip,
+    };
+}
+
+interface WorkerCardProps {
+    worker: StaffMember;
+    /** This worker's row from the live board, or undefined if nobody marked him. */
+    record: LiveAttendanceRow | undefined;
+    onSelect: (worker: StaffMember) => void;
+    /** null once the entrance has run; see ENTRANCE_MS. */
+    staggerDelayMs: number | null;
+}
+
+/**
+ * One person in «Персонал та явка».
+ *
+ * Memoized, and that is the whole point of this component existing. The roster
+ * used to be window-virtualized so that a dashboard push would not re-render the
+ * entire factory — but the cost being paid there was the re-render, not the DOM
+ * size, and the virtualizer bought it at the price of a scroll offset that had
+ * to stay correct or the list rendered five rows into an empty band (twice
+ * fixed, twice still wrong). At 50 workers the DOM is free; the re-render is
+ * what memo removes, and it removes it without arithmetic.
+ *
+ * Props are deliberately all stable across an unrelated push: `record` is the
+ * row object React Query hands back unchanged when that worker did not move,
+ * and `onSelect` takes the worker so the parent can pass one callback to all.
+ */
+const WorkerCard = memo(function WorkerCard({
+    worker,
+    record,
+    onSelect,
+    staggerDelayMs,
+}: WorkerCardProps) {
+    const { badge, marker, commentTip } = renderAttendanceStatus(record);
+    const hasConflict = record?.has_conflict || false;
+
+    return (
+        // <button>, not <div onClick>: the card opens the worker's profile, so
+        // it is an action, not text. It used to be unreachable from the keyboard,
+        // and a screen reader did not announce that it could be pressed at all.
+        <button
+            type="button"
+            onClick={() => onSelect(worker)}
+            aria-label={`Відкрити досьє: ${worker.full_name}`}
+            style={staggerDelayMs === null ? undefined : { animationDelay: `${staggerDelayMs}ms` }}
+            // The Card-interactive treatment, kept on a real <button> so the
+            // card stays keyboard-reachable.
+            className={`${staggerDelayMs === null ? '' : 'stagger-item '}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
+        >
+            <span className="mb-5 flex w-full items-start justify-between gap-3">
+                {/* The two markers below used to live INSIDE the truncating span,
+                    which carries white-space:nowrap and overflow:hidden — so
+                    «Конфлікт даних» was clipped by the very rule meant for the
+                    name. Truncation now applies to the name alone. */}
+                <span className="flex min-w-0 flex-col gap-2">
+                    <span className="truncate text-sm font-semibold leading-tight text-ink">
+                        {worker.full_name}
+                    </span>
+                    {hasConflict && (
+                        <span className="flex items-center gap-1 text-xs text-danger">
+                            <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+                            Конфлікт даних
+                        </span>
+                    )}
+                    {/* Level-1 stealth keeps the card in this grid but hides the
+                        person from «Статуси бригадирів» — without a cue the
+                        director can't tell why. */}
+                    {worker.is_hidden_from_status && (
+                        <span className="flex items-center gap-1 text-xs text-accent-text">
+                            <EyeOff size={14} aria-hidden="true" className="shrink-0" />
+                            Стелс 1
+                        </span>
+                    )}
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                    {commentTip && (
+                        <MessageSquare
+                            size={14}
+                            aria-hidden="true"
+                            fill="currentColor"
+                            className="text-accent-text"
+                        />
+                    )}
+                    {badge}
+                </span>
+            </span>
+            <span className="mt-auto flex w-full flex-col gap-1.5">
+                <span className="truncate overline">{getRoleLabel(worker.specialization)}</span>
+                <span
+                    className={`truncate text-xs text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
+                >
+                    Відмітив:{' '}
+                    <span className="text-ink">{marker ? shortenName(marker) : 'Ніхто'}</span>
+                </span>
+                {/* The note itself, not only an icon: the card is the director's
+                    first glance, and a note exists to be read. */}
+                {commentTip && (
+                    <span className="whitespace-pre-line text-xs text-accent-text">
+                        {commentTip}
+                    </span>
+                )}
+            </span>
+        </button>
+    );
+});
 
 /** The «Персонал та Явка» card: filters, worker cards, and the stealth section. */
 export default function RosterPanel({
@@ -171,138 +332,9 @@ export default function RosterPanel({
         [workers],
     );
 
-    // Only the cards near the viewport exist in the DOM (the AdminDashboard
-    // roster pattern). The whole factory used to render at once, and every
-    // dashboard push re-rendered all of it — the tablet's scroll stutter came
-    // from here. The grid is virtualized by ROW: each virtual item is one
-    // grid row of `columns` cards, because heights only line up per row.
-    const [columns, setColumns] = useState(getColumns);
-    useEffect(() => {
-        const onResize = () => setColumns(getColumns());
-        window.addEventListener('resize', onResize);
-        return () => window.removeEventListener('resize', onResize);
-    }, []);
-
-    const rows = useMemo(() => {
-        const chunked: StaffMember[][] = [];
-        for (let i = 0; i < filteredActiveWorkers.length; i += columns) {
-            chunked.push(filteredActiveWorkers.slice(i, i + columns));
-        }
-        return chunked;
-    }, [filteredActiveWorkers, columns]);
-
-    // The list scrolls with the page, so window virtualization needs to know
-    // where it starts — and needs to be told again every time anything above
-    // it reflows, which is most of this screen. See the hook's own comment.
-    const listRef = useRef<HTMLDivElement>(null);
-    const hasRows = filteredActiveWorkers.length > 0;
-    const listOffset = useWindowListOffset(listRef, hasRows);
-
-    // Grows towards the real thing as rows are measured; see ESTIMATED_ROW_PX.
-    const rowHeightGuess = useRef(ESTIMATED_ROW_PX);
-
-    const virtualizer = useWindowVirtualizer({
-        count: rows.length,
-        estimateSize: () => rowHeightGuess.current,
-        overscan: 4,
-        scrollMargin: listOffset,
-    });
-    const virtualRows = virtualizer.getVirtualItems();
-
-    // Measured row heights outlive the layout they were measured in — nothing
-    // in the virtualizer drops them by itself. Zoom the page, fold the sidebar
-    // or cross a column breakpoint and every row below the fold keeps a height
-    // from the old layout, so the list ends where its rows do not. This throws
-    // them away and carries the estimate across; see the hook.
-    const rescaleRowGuess = useCallback((ratio: number) => {
-        rowHeightGuess.current *= ratio;
-    }, []);
-    useVirtualScaleReset(listRef, virtualizer, rescaleRowGuess, hasRows);
-
-    /** measureElement, plus the sample that feeds estimateSize. */
-    const measureRow = useCallback(
-        (el: HTMLElement | null) => {
-            if (el) {
-                const height = el.getBoundingClientRect().height;
-                if (height > 0) rowHeightGuess.current = height;
-            }
-            virtualizer.measureElement(el);
-        },
-        [virtualizer],
-    );
-
-    // Status chips are dot + label (icons.md): the dot carries the tone token.
-    const noMarkChip = (
-        <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
-            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
-            Не починав
-        </span>
-    );
-
-    // The shift is still a draft, so «Показати чернетки» must be on: the number
-    // can change with the foreman's next autosave and is not his final word.
-    const preliminaryChip = (
-        <span className="rounded bg-accent/10 px-1 text-[10px] font-semibold text-accent-text">
-            Попередньо
-        </span>
-    );
-
-    /**
-     * The chip on a worker card. What the status *is* comes from
-     * resolveAttendanceStatus (shared with the HR calendar); this only paints it.
-     */
-    const getAttendanceStatus = (workerId: number) => {
-        const status = resolveAttendanceStatus(attendanceById.get(workerId));
-        const { commentTip } = status;
-
-        if (status.kind === 'unmarked') {
-            return { badge: noMarkChip, marker: null, commentTip };
-        }
-
-        if (status.kind === 'absent') {
-            return {
-                badge: (
-                    <span
-                        className={`flex items-center gap-1.5 text-xs font-semibold ${status.reason?.color ?? 'text-danger'}`}
-                    >
-                        <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${status.reason?.dot ?? 'bg-danger'}`}
-                        />
-                        {status.reason?.label ?? 'Прогул'}
-                        {status.isPreliminary && preliminaryChip}
-                    </span>
-                ),
-                marker: status.foreman,
-                commentTip,
-            };
-        }
-
-        return {
-            badge: (
-                <span
-                    className={`flex items-center gap-1.5 text-xs font-semibold ${status.isStandard ? 'text-success' : 'text-accent-text'}`}
-                >
-                    <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${status.isStandard ? 'bg-success' : 'bg-accent'}`}
-                    />
-                    {formatTime(status.hours, status.minutes)}
-                    {/* The foreman's own submit-generated presence: any manual
-                        mark outranks it in the merge, so the director should
-                        see it is a default, not a person's judgement. */}
-                    {status.mark?.is_auto && (
-                        <span className="rounded bg-surface-raised px-1 text-[10px] font-semibold text-ink-subtle">
-                            Авто
-                        </span>
-                    )}
-                    {status.isPreliminary && preliminaryChip}
-                </span>
-            ),
-            marker: status.foreman,
-            commentTip,
-        };
-    };
+    // Who set a stealth. The server ships the author as an id precisely so it
+    // does not have to join for a name the client is already holding.
+    const nameById = useMemo(() => new Map(workers.map((w) => [w.id, w.full_name])), [workers]);
 
     return (
         <Card padding="lg" className="min-w-0">
@@ -388,140 +420,27 @@ export default function RosterPanel({
                     Співробітників не знайдено
                 </div>
             ) : (
-                <div
-                    ref={listRef}
-                    style={{ height: virtualizer.getTotalSize(), position: 'relative' }}
-                >
-                    {virtualRows.map((virtualRow) => {
-                        const rowWorkers = rows[virtualRow.index];
-                        if (!rowWorkers) return null;
-                        return (
-                            <div
-                                key={virtualRow.key}
-                                data-index={virtualRow.index}
-                                ref={measureRow}
-                                // pb-4 carries the old grid's row gap, so the
-                                // measured row height already includes it.
-                                className="absolute left-0 top-0 w-full pb-4"
-                                style={{
-                                    // options.scrollMargin, not the local
-                                    // variable: identical by construction, but
-                                    // this way the render and the virtualizer
-                                    // cannot disagree for even one frame, and
-                                    // the dependency is visible in the code.
-                                    transform: `translateY(${virtualRow.start - virtualizer.options.scrollMargin}px)`,
-                                }}
-                            >
-                                <div
-                                    className="grid gap-4"
-                                    style={{
-                                        gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                                    }}
-                                >
-                                    {rowWorkers.map((w, colIndex) => {
-                                        const index = virtualRow.index * columns + colIndex;
-                                        const { badge, marker, commentTip } = getAttendanceStatus(
-                                            w.id,
-                                        );
-                                        const record = attendanceById.get(w.id);
-                                        const hasConflict = record?.has_conflict || false;
-
-                                        return (
-                                            // <button>, not <div onClick>: the card opens the
-                                            // worker's profile, so it is an action, not text.
-                                            // It used to be unreachable from the keyboard, and a
-                                            // screen reader did not announce that it could be
-                                            // pressed at all.
-                                            <button
-                                                key={w.id}
-                                                type="button"
-                                                onClick={() => onSelectWorker(w)}
-                                                aria-label={`Відкрити досьє: ${w.full_name}`}
-                                                style={
-                                                    entrance
-                                                        ? {
-                                                              animationDelay: `${Math.min(index, 8) * 25}ms`,
-                                                          }
-                                                        : undefined
-                                                }
-                                                // The Card-interactive treatment, kept on a real
-                                                // <button> so the card stays keyboard-reachable.
-                                                className={`${entrance ? 'stagger-item ' : ''}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
-                                            >
-                                                <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                                    {/* The two markers below used to live INSIDE the
-                                                        truncating span, which carries white-space:nowrap
-                                                        and overflow:hidden — so «Конфлікт даних» was
-                                                        clipped by the very rule meant for the name.
-                                                        Truncation now applies to the name alone. */}
-                                                    <span className="flex min-w-0 flex-col gap-2">
-                                                        <span className="truncate text-sm font-semibold leading-tight text-ink">
-                                                            {w.full_name}
-                                                        </span>
-                                                        {hasConflict && (
-                                                            <span className="flex items-center gap-1 text-xs text-danger">
-                                                                <AlertTriangle
-                                                                    size={14}
-                                                                    aria-hidden="true"
-                                                                    className="shrink-0"
-                                                                />
-                                                                Конфлікт даних
-                                                            </span>
-                                                        )}
-                                                        {/* Level-1 stealth keeps the card in this grid but
-                                            hides the person from «Статуси бригадирів» —
-                                            without a cue the director can't tell why. */}
-                                                        {w.is_hidden_from_status && (
-                                                            <span className="flex items-center gap-1 text-xs text-accent-text">
-                                                                <EyeOff
-                                                                    size={14}
-                                                                    aria-hidden="true"
-                                                                    className="shrink-0"
-                                                                />
-                                                                Стелс 1
-                                                            </span>
-                                                        )}
-                                                    </span>
-                                                    <span className="flex shrink-0 items-center gap-1.5">
-                                                        {commentTip && (
-                                                            <MessageSquare
-                                                                size={14}
-                                                                aria-hidden="true"
-                                                                fill="currentColor"
-                                                                className="text-accent-text"
-                                                            />
-                                                        )}
-                                                        {badge}
-                                                    </span>
-                                                </span>
-                                                <span className="mt-auto flex w-full flex-col gap-1.5">
-                                                    <span className="truncate overline">
-                                                        {getRoleLabel(w.specialization)}
-                                                    </span>
-                                                    <span
-                                                        className={`truncate text-xs text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
-                                                    >
-                                                        Відмітив:{' '}
-                                                        <span className="text-ink">
-                                                            {marker ? shortenName(marker) : 'Ніхто'}
-                                                        </span>
-                                                    </span>
-                                                    {/* The note itself, not only an icon: the card
-                                        is the director's first glance, and a note
-                                        exists to be read. */}
-                                                    {commentTip && (
-                                                        <span className="whitespace-pre-line text-xs text-accent-text">
-                                                            {commentTip}
-                                                        </span>
-                                                    )}
-                                                </span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        );
-                    })}
+                /* A plain grid, deliberately. This list was window-virtualized
+                   until the empty band under the twelfth card was traced to it:
+                   when the viewport does not overlap the measured span the
+                   library's range collapses to index 0 and renders `overscan`
+                   rows into a container sized for all of them. Two attempts at
+                   keeping the offset honest did not settle it. The factory is
+                   fifty people — seventeen rows — so there is nothing here worth
+                   virtualizing, and the re-render cost that justified it is paid
+                   by memo on the card instead. Revisit past ~300 workers;
+                   useWindowListOffset and useVirtualScaleReset are still in the
+                   tree and still correct. */
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {filteredActiveWorkers.map((w, index) => (
+                        <WorkerCard
+                            key={w.id}
+                            worker={w}
+                            record={attendanceById.get(w.id)}
+                            onSelect={onSelectWorker}
+                            staggerDelayMs={entrance ? Math.min(index, 8) * 25 : null}
+                        />
+                    ))}
                 </div>
             )}
 
@@ -536,8 +455,8 @@ export default function RosterPanel({
                     </h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-90 hover:opacity-100 transition-opacity">
                         {filteredStealthWorkers.map((w) => {
-                            const { badge } = getAttendanceStatus(w.id);
                             const record = attendanceById.get(w.id);
+                            const { badge } = renderAttendanceStatus(record);
                             const hasConflict = record?.has_conflict || false;
 
                             return (
@@ -564,12 +483,34 @@ export default function RosterPanel({
                                         <span className="truncate overline">
                                             {getRoleLabel(w.specialization)}
                                         </span>
-                                        {/* Distinguish level 3 inside the stealth section:
-                                            both levels live here, but only 3 stays on the
-                                            «Статуси бригадирів» board. */}
+                                        {/* Distinguish level 2 inside the stealth section:
+                                            both is_hidden levels live here, but only 2
+                                            stays on the «Статуси бригадирів» board. */}
                                         {w.show_in_status_when_hidden && (
                                             <span className="w-fit rounded-full bg-accent/15 px-2 py-0.5 text-xs font-semibold text-accent-text">
-                                                Стелс 3 — видимий у статусах
+                                                Стелс 2 — видимий у статусах
+                                            </span>
+                                        )}
+                                        {/* Why, by whom and until when. A hidden
+                                            worker leaves no other trace of the
+                                            decision — this card is where the
+                                            director reads it back. */}
+                                        {w.stealth_reason && (
+                                            <span className="text-xs leading-snug text-ink-muted">
+                                                {w.stealth_reason}
+                                            </span>
+                                        )}
+                                        {(w.stealth_set_by_id || w.stealth_until) && (
+                                            <span className="text-xs text-ink-subtle">
+                                                {w.stealth_set_by_id
+                                                    ? `Приховав: ${shortenName(nameById.get(w.stealth_set_by_id) ?? '—')}`
+                                                    : ''}
+                                                {w.stealth_set_by_id && w.stealth_until
+                                                    ? ' · '
+                                                    : ''}
+                                                {w.stealth_until
+                                                    ? `до ${formatIsoDay(w.stealth_until)}`
+                                                    : ''}
                                             </span>
                                         )}
                                     </span>

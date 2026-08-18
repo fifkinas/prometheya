@@ -40,7 +40,9 @@ Component tests cannot check any of this — jsdom does no layout, so "it fits" 
 
 ## Window-virtualized lists
 
-Two long rosters scroll with the page rather than in a box of their own: «Персонал та явка» (`RosterPanel`) and the phone admin roster (`AdminDashboard`). `useWindowVirtualizer` positions every row absolutely inside a container and learns where that container begins from a single number, `scrollMargin`. **When that number disagrees with the container's real position, every row is displaced by exactly the difference** — the card reads as empty with the people far above or below it.
+**Nothing is virtualized today.** Batch 10 removed the virtualizer from both rosters: with the viewport not overlapping the measured span, `calculateRange` collapses to `startIndex = endIndex = 0` and renders `overscan` rows into a container sized for all of them — which is what the owner saw as twelve cards above an empty band. Two attempts at keeping the offset honest (`0a03caf`, `3d9364b`) did not settle it, and at fifty workers there is nothing worth virtualizing: the re-render cost that justified it is paid by `memo` on the card instead. `useWindowListOffset` and `useVirtualScaleReset` stay in the tree with their tests — they are correct, and past roughly 300 workers the lists will want them again. Everything below is what to do when that day comes.
+
+Two long rosters used to scroll with the page rather than in a box of their own: «Персонал та явка» (`RosterPanel`) and the phone admin roster (`AdminDashboard`). `useWindowVirtualizer` positions every row absolutely inside a container and learns where that container begins from a single number, `scrollMargin`. **When that number disagrees with the container's real position, every row is displaced by exactly the difference** — the card reads as empty with the people far above or below it.
 
 **Get the offset from `useWindowListOffset` (`src/hooks/useWindowListOffset.ts`), never by hand.** Both screens rolled their own and both were wrong the same two ways:
 
@@ -59,6 +61,7 @@ jsdom reports zero geometry, so none of the placement can be tested there; `atte
 
 - Server state: TanStack Query, 30 s `staleTime`, `refetchOnWindowFocus`.
 - Client state: zustand + `persist` → localStorage keys `auth-storage`, `foreman-ui-storage`.
+- **A persisted map that decides what is VISIBLE must be a block list, not an admit list.** `useForemanStore.activeFilters` was the second half of «50 за списком, показано 12»: a post appeared on «Явка» only if its key was explicitly `true`, nothing ever seeded it from the roster, and the map survives in localStorage — so a fresh tablet showed nobody, and a tablet where a foreman once tapped one chip never showed a post added afterwards. It is now `false` hides / absent shows, keyed through `normalizeRoleKey`, with `version: 1` + a `migrate` that throws the old map away — the same stored `true` means the opposite thing under the new rule.
 - HTTP: `src/api/client.ts` is the **only** place that calls `fetch`. It always sends `credentials: 'include'`, and `ApiError` unwraps FastAPI's `detail` (including Pydantic validation arrays), so a caller can show `error.message` directly — it is already Ukrainian. Base URL from `VITE_API_BASE_URL`. `api.download()` handles the two Excel routes, which answer with a file on success and JSON on failure.
 - Endpoints live in `src/api/*.api.ts`, one module per backend router. Components never write a `/api/v1/...` path.
 - **Query keys live in `src/api/queryKeys.ts`** and nowhere else. Writing a key literal at a call site is how `['director']` ended up not matching `['director_dashboard', date]`, so registering a worker refreshed everything except the dashboard.

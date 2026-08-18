@@ -98,6 +98,10 @@ This is a **reversal of the original strictly-below-everywhere design**, which l
 
 The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
 
+`set_worker_elite` goes through `_assert_can_manage` too. It changes nothing today — `MANAGE_SYSTEM` is held only by director and super_admin, who are level anyway — but the moment a role carrying it can exist lower down, handing a peer the control panel is exactly the sideways promotion the ladder refuses.
+
+**The order roles are LISTED in is `ROLE_DISPLAY_ORDER`, not `ROLE_RANK`.** Since director and super_admin share a rank, sorting by rank left the tie to whatever order `ROLE_PERMISSIONS` happened to be written in, which put «Керівник» above «Директор» in three separate places. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above the director.
+
 ## Session revocation (token_version)
 
 The cookie payload is `{"sub": code, "ver": token_version}`, minted only via
