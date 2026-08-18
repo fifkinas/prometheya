@@ -980,6 +980,11 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
                 # The submitting foreman's own auto row -- outranked by any
                 # manual mark inside core.timesheet, not here.
                 "is_auto": att.is_auto_self,
+                # The director's override stamp, carried for core.timesheet to
+                # act on. Missing it here would make this export disagree with
+                # the 17:40 one about a day the director had already settled --
+                # the exact divergence this shared rule exists to prevent.
+                "locked_at": getattr(att, "locked_at", None),
             }
         )
 

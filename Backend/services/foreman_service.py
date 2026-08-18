@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
-from core.errors import ShiftStateError
+from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.redis_client import redis_client
@@ -968,6 +968,16 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
                 "is_auto_self": stmt.excluded.is_auto_self,
                 "comment": stmt.excluded.comment,
             },
+            # A day the director locked is not this panel's to rewrite. THIS is
+            # what made «Перезаписати явку в усіх бригадирів» look broken: the
+            # panel autosaves, the payload still carried the foreman's own mark,
+            # and the override was overwritten within seconds of being made —
+            # with no error anywhere, because nothing had gone wrong.
+            #
+            # A WHERE on DO UPDATE, not a filter on `rows`: the lock has to be
+            # checked against the row already in the table, and doing that in
+            # Python is the select-then-write race invariant 8 exists to stop.
+            where=Attendance.locked_at.is_(None),
         )
     )
 
@@ -1132,7 +1142,14 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
 
 
 async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
-    """Writes one worker's mark for one shift, idempotently."""
+    """Writes one worker's mark for one shift, idempotently.
+
+    Refuses a day the director locked, and says so. The replay path
+    (_upsert_attendance) drops such rows in silence because an offline queue has
+    nobody to tell — here there is a foreman looking at the switch he just
+    flipped, and a mark that quietly springs back is the exact failure this
+    whole lock was introduced to end.
+    """
     # A person deciding about this worker right now beats a past reset: the
     # tombstone dies, and with it the suppression of auto rows and replays.
     shift_date = (
@@ -1180,9 +1197,26 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
     }
     if comment is not None:
         set_["comment"] = stmt.excluded.comment
-    await db.execute(
-        stmt.on_conflict_do_update(constraint="uq_attendances_shift_worker", set_=set_)
+    res = await db.execute(
+        stmt.on_conflict_do_update(
+            constraint="uq_attendances_shift_worker",
+            set_=set_,
+            where=Attendance.locked_at.is_(None),
+        )
+        # An explicit RETURNING, read for presence rather than trusting
+        # rowcount: with the RETURNING SQLAlchemy adds implicitly, rowcount
+        # counts parameter sets and reported 1 for a write the WHERE had just
+        # suppressed. No row back means the conflict target matched and the lock
+        # held it — which is the case this whole branch exists to catch.
+        .returning(Attendance.id)
     )
+    # Reading the outcome of the write rather than checking first keeps this
+    # race-free: a director locking the day between a check and an update would
+    # otherwise slip through in the opposite direction.
+    if res.first() is None:
+        raise AttendanceLockedError(
+            "Явку цього працівника закріпив керівник — змінити її може лише він"
+        )
     await _touch_shift_activity(db, shift_id)
     await db.commit()
 

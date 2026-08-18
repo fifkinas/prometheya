@@ -12,6 +12,7 @@ from sqlalchemy import case, func
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.timesheet import locked_record
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, Shift, Worker, WorkLog
@@ -58,6 +59,11 @@ async def _collect_worker_marks(db, closed_shifts) -> dict:
             "foreman_name": foreman_dict.get(shift.foreman_id, "Невідомий бригадир"),
             # A foreman's submit-generated row about himself, not a judgement.
             "is_auto": att.is_auto_self,
+            # Stamped by the director's override. A settled day must stop
+            # alerting: this job messages the foremen involved, and telling two
+            # people to agree about a decision that has already been made over
+            # their heads is noise they will learn to ignore.
+            "locked_at": att.locked_at,
         }
     return worker_records
 
@@ -82,6 +88,12 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
         manual = {fid: m for fid, m in data["marks"].items() if not m.get("is_auto")}
         counted_marks = manual or data["marks"]
         marks = list(counted_marks.values())
+
+        # The director settled this one by hand. The rows underneath may still
+        # differ, but nobody needs to be asked to reconcile them.
+        if locked_record(marks) is not None:
+            continue
+
         unique_marks = set()
         for mark in marks:
             if mark["is_present"]:

@@ -13,20 +13,28 @@ two different numbers, each looking authoritative.
 
 The rule, and why it is this way:
 
-* **Presence comes from the most recently submitted record.** A foreman who
-  submits later has seen more of the day -- somebody sent home at noon is marked
-  absent by whoever closes last.
-* **Hours come from the lowest figure among the records that say present.** The
-  conservative direction is deliberate: two foremen who disagree get resolved in
+* **The smallest figure on the table wins, always** (owner decision, 18.08.2026).
+  Whoever entered it -- shift supervisor, foreman or director -- and whenever
+  their shift happened to be submitted. Two foremen who disagree get resolved in
   the company's favour and the difference is raised with a person, rather than
   the system quietly paying the higher claim.
-* **Absent means zero hours**, whatever any record's `hours` column says. Absence
-  and a leftover hours value coexist in the data.
+* **Absence is zero hours, and zero is the smallest figure there is.** One
+  foreman marking «Відгул» settles the day downwards even when another marked
+  the person present for nine hours. This replaced "presence comes from the most
+  recently submitted record", which handed the answer to whoever pressed
+  «Здати зміну» last -- and `submitted_at` is the shift's submit time, not
+  the moment anyone looked at the worker, so the winner was arbitrary.
+* **Among records that all say present, the lowest hours are paid.**
+* `submitted_at` now breaks exactly one tie: which *reason* an absence carries.
+  «Лікарняний» against «Прогул» is a signature rather than a quantity, and a
+  minimum over signatures means nothing -- so the most recent statement wins.
 
-The subtlety worth naming: when the latest record says present but an earlier one
-said absent, the minimum is taken over the *present* records only. Otherwise the
-absent record's zero hours would win and a worker who was there all day would be
-paid nothing -- with the timesheet still showing them present.
+* **A director's locked mark is not another vote.** The override button
+  («Перезаписати явку в усіх бригадирів») writes one value into every foreman's
+  shift and stamps `locked_at`; that is a settled dispute, so it is returned as
+  it stands and the minimum is not consulted. It is the single exception to the
+  rule above, and it exists because without it the override did not survive: the
+  next `/sync-shift` from a foreman's tablet wrote his own mark back over it.
 
 * **A deliberate mark outranks an auto one.** A foreman cannot mark himself: his
   own roster excludes him, and submitting his shift writes an *auto* presence
@@ -55,15 +63,39 @@ def manual_records(records: list[dict]) -> list[dict]:
     return manual or records
 
 
+def _absent(reason: str | None) -> dict:
+    """An absent day, with the hours forced to zero.
+
+    Absence and a leftover hours value coexist in the data -- a foreman flips
+    the switch without clearing the 9 that was already in the row -- so the
+    zero is asserted here rather than read from the record.
+    """
+    return {"is_present": False, "hours": 0, "minutes": 0, "absence_reason": reason}
+
+
+def locked_record(records: list[dict]) -> dict | None:
+    """The director's settled mark for the day, if there is one.
+
+    Locked rows all carry the same values -- override_day_attendance writes one
+    decision into every shift of the date in a single statement -- so picking
+    the most recent stamp is a tie-break among equals, not a choice. It matters
+    only when the director overrode twice.
+    """
+    locked = [r for r in records if r.get("locked_at")]
+    if not locked:
+        return None
+    return max(locked, key=lambda r: r["locked_at"])
+
+
 def consolidate_attendance(records: list[dict]) -> dict | None:
     """
     One worker's records for a day -> the record that is paid.
 
-    Each input record needs `is_present`, `hours`, `minutes`, `absence_reason` and
-    `submitted_at`. `submitted_at` must already be timezone-aware (see
-    `core.timeutils.as_aware`): a naive value alongside a timestamptz raises
-    TypeError from the sort, which is how a shift with no `submitted_at` used to
-    take the whole evening export down.
+    Each input record needs `is_present`, `hours`, `minutes`, `absence_reason`
+    and `submitted_at`, and may carry `locked_at`. `submitted_at` must already be
+    timezone-aware (see `core.timeutils.as_aware`): a naive value alongside a
+    timestamptz raises TypeError from the comparison, which is how a shift with
+    no `submitted_at` used to take the whole evening export down.
 
     Returns None for an empty input so a caller cannot mistake "nobody submitted
     anything" for "everybody was absent".
@@ -71,29 +103,40 @@ def consolidate_attendance(records: list[dict]) -> dict | None:
     if not records:
         return None
 
-    ordered = sorted(manual_records(records), key=lambda r: r["submitted_at"], reverse=True)
-    latest = ordered[0]
+    pool = manual_records(records)
 
-    if not latest["is_present"]:
+    # The director settled this day by hand. Not a vote to be minimised against
+    # the others -- the whole point of the button is that it is final.
+    settled = locked_record(pool)
+    if settled is not None:
+        if not settled["is_present"]:
+            return _absent(settled.get("absence_reason"))
         return {
-            "is_present": False,
-            "hours": 0,
-            "minutes": 0,
-            "absence_reason": latest.get("absence_reason"),
+            "is_present": True,
+            "hours": settled["hours"] or 0,
+            "minutes": settled["minutes"] or 0,
+            "absence_reason": None,
         }
 
-    present = [r for r in ordered if r["is_present"]]
-    # Non-empty by construction -- `latest` is in it. Kept explicit so that a
-    # future change to the branch above cannot turn this into an IndexError on a
-    # payroll path.
-    lowest = min(present, key=lambda r: (r["hours"] or 0, r["minutes"] or 0))
+    # Zero hours is the smallest figure any record can carry, so a single
+    # absence settles the day regardless of who else marked the person present
+    # and regardless of submit order.
+    absent = [r for r in pool if not r["is_present"]]
+    if absent:
+        # The reason is a signature, not a quantity: no minimum exists over
+        # «Лікарняний» and «Прогул», so the most recent statement carries it.
+        latest_absent = max(absent, key=lambda r: r["submitted_at"])
+        return _absent(latest_absent.get("absence_reason"))
+
+    # Everyone who marked at all says present; pay the lowest claim.
+    lowest = min(pool, key=lambda r: (r["hours"] or 0, r["minutes"] or 0))
     return {
         "is_present": True,
         "hours": lowest["hours"] or 0,
         "minutes": lowest["minutes"] or 0,
-        # Carried from the latest record, not from the one that set the hours:
-        # a reason belongs to the most recent statement about the person.
-        "absence_reason": latest.get("absence_reason"),
+        # No absence, so no reason to carry: a stale reason next to «Так» in the
+        # export column reads as a contradiction.
+        "absence_reason": None,
     }
 
 
@@ -108,8 +151,17 @@ def records_disagree(records: list[dict]) -> bool:
     """
     # Same pool as consolidate_attendance: an auto row next to a manual one is
     # not two people disagreeing, it is the submit button next to a person.
+    pool = manual_records(records)
+
+    # A day the director locked is a dispute that has been settled. The rows
+    # underneath may still differ -- the override writes over them, but a
+    # foreman's later live mark lands beside it -- and reporting that as an open
+    # disagreement would send the director back to a decision they already made.
+    if locked_record(pool) is not None:
+        return False
+
     seen: set[Any] = set()
-    for r in manual_records(records):
+    for r in pool:
         if r["is_present"]:
             seen.add((True, r["hours"] or 0, r["minutes"] or 0, None))
         else:

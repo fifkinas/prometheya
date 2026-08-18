@@ -13,9 +13,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from core.errors import ShiftStateError
+from core.output import consolidate_output, defect_rate
 from core.role_registry import management_roles, supervisor_roles
 from core.schemas import ROLE_TRANSLATIONS
-from core.timesheet import manual_records
+from core.timesheet import (
+    consolidate_attendance,
+    locked_record,
+    manual_records,
+    records_disagree,
+)
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -255,21 +261,24 @@ async def get_live_attendance_board(
                 # From a shift still in draft: the foreman has not submitted,
                 # so the mark is a work in progress, badged «Попередньо».
                 "is_preliminary": shift.status == "draft",
+                # Set by «Перезаписати явку в усіх бригадирів». The dossier
+                # badges it «Закріплено» so the director can see the button
+                # took, which is the whole complaint it was written to answer.
+                "locked_at": _to_kyiv_time(att.locked_at) if att.locked_at else None,
+                "locked_by_id": att.locked_by_id,
             }
         )
 
     for w_info in worker_data.values():
         w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
-        unique_marks = set()
-        # Same pool rule as the exports (core/timesheet.py): an auto row next
-        # to a manual one is not a disagreement between people.
-        for m in manual_records(w_info["marks"]):
-            if m["is_present"]:
-                unique_marks.add((True, m["hours"], m["minutes"], None))
-            else:
-                unique_marks.add((False, 0, 0, m.get("absence_reason")))
-        if len(unique_marks) > 1:
-            w_info["has_conflict"] = True
+        # core.timesheet.records_disagree, not a fourth hand-rolled copy of the
+        # same set-of-tuples comparison. This one had already drifted: it did
+        # not know about the director's lock, so a day he had settled kept
+        # showing «Бригадири не згодні» on his own board.
+        w_info["has_conflict"] = records_disagree(w_info["marks"])
+        # The badge and the read-only marks on the foreman's tablet both hang
+        # off this one flag, so it is computed where the marks are.
+        w_info["is_locked"] = locked_record(manual_records(w_info["marks"])) is not None
 
     sorted_data = sorted(worker_data.values(), key=lambda x: (x["_priority"], x["worker_name"]))
     for item in sorted_data:
@@ -378,19 +387,119 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
     """How many units of output were made today, broken down by phase ("Паяння"/"Зварювання"/"Збірка")."""
     target_date = datetime.now(KYIV_TZ).date()
 
+    # SUM in SQL is what this used to be, and it counted the same worker's day
+    # once per foreman who recorded it -- the identical `+=` the evening export
+    # carried, so the chart and the report inflated together and agreed. The
+    # rows are merged per (worker, item, task) in core/output.py first and only
+    # then added up by phase, so this chart and the export now say the same
+    # thing because they are the same arithmetic.
     res = await db.execute(
-        select(WorkLog.task_type, func.coalesce(func.sum(WorkLog.amount), 0))
+        select(
+            WorkLog.task_type,
+            WorkLog.worker_id,
+            WorkLog.battery_name,
+            WorkLog.shift_id,
+            WorkLog.amount,
+            WorkLog.is_defect,
+        )
         .join(Shift, WorkLog.shift_id == Shift.id)
-        .where(Shift.date == target_date, WorkLog.is_defect.isnot(True))
-        .group_by(WorkLog.task_type)
+        .where(Shift.date == target_date)
     )
 
-    data = []
-    for task_type, total in res.all():
-        name = task_type.value if hasattr(task_type, "value") else str(task_type or "—")
-        data.append({"name": name, "Кількість": int(total or 0)})
+    rows = [
+        {
+            "key": (worker_id, battery_name, task_type),
+            "shift_id": shift_id,
+            "amount": amount,
+            "is_defect": is_defect,
+            "task_type": task_type,
+        }
+        for task_type, worker_id, battery_name, shift_id, amount, is_defect in res.all()
+    ]
 
+    totals: dict[str, int] = {}
+    for merged in consolidate_output(rows).values():
+        task_type = merged["task_type"]
+        name = task_type.value if hasattr(task_type, "value") else str(task_type or "—")
+        totals[name] = totals.get(name, 0) + merged["net"]
+
+    data = [{"name": name, "Кількість": total} for name, total in totals.items()]
     data.sort(key=lambda x: x["Кількість"], reverse=True)
+    return data
+
+
+async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
+    """Who made how much today — the question the control panel could not answer.
+
+    The panel had the phase chart and nothing else: three bars totalling the
+    shop, with no way to see that one person built ninety of them and another
+    none. This is that list, and it is deliberately built from the same
+    core/output.py merge the evening export uses, so a figure the director reads
+    here is the figure that will be in the file — the previous arrangement, where
+    each screen summed the rows its own way, is exactly how a doubled total
+    stayed invisible for as long as it did.
+
+    Only workers with output are returned (owner: «коли він є»). outerjoin
+    (invariant 3) so a worker deleted mid-day still accounts for what they made.
+    """
+    res = await db.execute(
+        select(
+            WorkLog.worker_id,
+            WorkLog.battery_name,
+            WorkLog.task_type,
+            WorkLog.shift_id,
+            WorkLog.amount,
+            WorkLog.is_defect,
+            Worker.full_name,
+            Worker.specialization,
+            Worker.system_role,
+        )
+        .select_from(WorkLog)
+        .outerjoin(Worker, Worker.id == WorkLog.worker_id)
+        .join(Shift, WorkLog.shift_id == Shift.id)
+        .where(Shift.date == target_date)
+    )
+
+    rows = []
+    for wid, battery, task, shift_id, amount, is_defect, name, spec, role in res.all():
+        # Deleted workers pool into one row, the same convention the export uses:
+        # SET NULL erased which of them it was.
+        worker_key = wid if wid is not None else "deleted"
+        rows.append(
+            {
+                "key": (worker_key, battery, task),
+                "shift_id": shift_id,
+                "amount": amount,
+                "is_defect": is_defect,
+                "worker_key": worker_key,
+                "worker_name": name or "Видалений працівник",
+                "specialization": ROLE_TRANSLATIONS.get(spec or role, spec or role or "—"),
+            }
+        )
+
+    # Merged per job first, then added up per person: a worker's soldering and
+    # welding are two jobs, and each is minimised against the foremen separately
+    # before either counts towards their day.
+    by_worker: dict = {}
+    for merged in consolidate_output(rows).values():
+        wk = merged["worker_key"]
+        if wk not in by_worker:
+            by_worker[wk] = {
+                "worker_id": None if wk == "deleted" else wk,
+                "full_name": merged["worker_name"],
+                "specialization": merged["specialization"],
+                "good": 0,
+                "defect": 0,
+            }
+        by_worker[wk]["good"] += merged["net"]
+        by_worker[wk]["defect"] += merged["defect"]
+
+    data = [
+        {**row, "defect_rate": defect_rate(row["good"], row["defect"])}
+        for row in by_worker.values()
+        if row["good"] or row["defect"]
+    ]
+    data.sort(key=lambda x: (-x["good"], x["full_name"]))
     return data
 
 
@@ -433,6 +542,13 @@ async def override_day_attendance(
     marked the person still ends up with the director's mark. Clears the
     reset tombstone — an explicit override says the day has a value again.
     Returns how many shifts now carry the mark.
+
+    The mark is also LOCKED. Writing it was never the part that failed: the
+    foreman panel autosaves through /sync-shift, that payload carries his own
+    mark for the same worker, and the write went straight back over this one —
+    then the merge handed the day to whoever submitted last. `locked_at` makes
+    both foreman writers skip the row and tells core/timesheet.py the dispute is
+    settled, so «перезаписати» finally means what it says.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -463,6 +579,12 @@ async def override_day_attendance(
         "edited_by_id": director.id,
         # A director's override is the most deliberate mark there is.
         "is_auto_self": False,
+        # The lock, stamped here and nowhere else. now_kyiv() rather than
+        # func.now() so every row of one override carries the identical
+        # instant — locked_record() breaks ties on it, and a per-row clock
+        # would make that tie-break depend on statement ordering.
+        "locked_at": now_kyiv(),
+        "locked_by_id": director.id,
     }
     if comment is not None:
         row_template["comment"] = comment.strip() or None
@@ -475,6 +597,8 @@ async def override_day_attendance(
         "absence_reason": stmt.excluded.absence_reason,
         "edited_by_id": stmt.excluded.edited_by_id,
         "is_auto_self": stmt.excluded.is_auto_self,
+        "locked_at": stmt.excluded.locked_at,
+        "locked_by_id": stmt.excluded.locked_by_id,
     }
     if comment is not None:
         set_["comment"] = stmt.excluded.comment
@@ -1077,6 +1201,10 @@ def _daily_attendance_records(shifts, attendances) -> dict:
                 # The submitting foreman's own auto row: discarded by
                 # manual_records() the moment anyone marked him by hand.
                 "is_auto": att.is_auto_self,
+                # The director's override stamp. Payroll runs the same merge as
+                # the exports now, so a settled day is paid as settled here too.
+                "locked_at": att.locked_at,
+                "absence_reason": getattr(att, "absence_reason", None),
                 "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
                 "spec": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
                 if w and w.specialization
@@ -1093,7 +1221,7 @@ def _daily_attendance_records(shifts, attendances) -> dict:
 
 
 def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict, dict]:
-    """Resolve each day to one paid figure: minimal hours, latest report's identity."""
+    """Resolve each day to one paid figure, by the one merge rule."""
     worker_hours: dict = {}
     worker_specs: dict = {}
     worker_spec_codes: dict = {}
@@ -1103,26 +1231,29 @@ def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict, dict]:
     # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
     # the one report where that difference is a person's pay.
     #
-    # This is NOT consolidate_attendance, deliberately: the salary report has
-    # always paid the minimum over the day's present marks without letting a
-    # later absence zero an earlier presence, and changing that here would
-    # silently change historic payslips. What it DOES share with the exports is
-    # the auto-row pool rule (core/timesheet.manual_records): a foreman's own
-    # submit-generated presence must not be paid over someone's absent mark.
+    # core.timesheet.consolidate_attendance, not a local variant. This used to
+    # be deliberately different — it paid the minimum over the present marks and
+    # let an absent mark be ignored — on the grounds that changing it would move
+    # historic payslips. The owner decided otherwise on 18.08.2026: the smallest
+    # figure wins everywhere, whoever entered it, and an absence is zero hours.
+    # Payroll and the two exports now answer the same question the same way.
     for records in daily_records.values():
         pool = manual_records(records)
-        pool.sort(key=lambda x: x["submitted_at"], reverse=True)
-        present = [r for r in pool if r["is_present"]]
-        if not present:
+        if not pool:
             continue
-        wid = pool[0]["worker_id"]
-        min_record = min(present, key=lambda x: (x["hours"], x["minutes"]))
-        hours_today = Decimal(min_record["hours"]) + Decimal(min_record["minutes"]) / 60
+        paid = consolidate_attendance(records)
+        if not paid or not paid["is_present"]:
+            continue
+        hours_today = Decimal(paid["hours"]) + Decimal(paid["minutes"]) / 60
 
+        # Identity from the most recent record, which is a different question
+        # from how much is paid: a person's name and post are not minimised.
+        latest = max(pool, key=lambda x: x["submitted_at"])
+        wid = latest["worker_id"]
         worker_hours[wid] = worker_hours.get(wid, Decimal(0)) + hours_today
-        worker_specs[wid] = pool[0]["spec"]
-        worker_spec_codes[wid] = pool[0]["spec_code"]
-        worker_names[wid] = pool[0]["name"]
+        worker_specs[wid] = latest["spec"]
+        worker_spec_codes[wid] = latest["spec_code"]
+        worker_names[wid] = latest["name"]
 
     return worker_hours, worker_specs, worker_spec_codes, worker_names
 

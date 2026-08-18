@@ -427,6 +427,18 @@ def verify(conn: psycopg.Connection) -> None:
           "a bundle the director invented was left exactly as found — who prints for "
           "trainees is their decision to make, not a migration's")
 
+    print("\n the director's attendance lock")
+    check(one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,
+          "every attendance row that predates c4e8b2f7a091 reads as unlocked — two "
+          "nullable columns, nothing to repair, and above all nothing invented: a "
+          "backfilled lock would freeze historic days against every foreman")
+    check(one("SELECT count(*) FROM attendances WHERE id = 9204 AND locked_by_id IS NULL") == 1,
+          "including the rows the earlier repairs had to rewrite")
+    check(one("SELECT confdeltype FROM pg_constraint "
+              "WHERE conname = 'fk_attendances_locked_by_id'") == "n",
+          "and the FK is ON DELETE SET NULL — deleting a director forgets whose "
+          "signature it was, it does not unlock the day")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",

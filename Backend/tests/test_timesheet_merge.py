@@ -24,7 +24,7 @@ EARLY = datetime(2026, 8, 7, 17, 0, tzinfo=KYIV)
 LATE = EARLY + timedelta(minutes=10)
 
 
-def record(present, hours=0, minutes=0, reason=None, at=EARLY, auto=False):
+def record(present, hours=0, minutes=0, reason=None, at=EARLY, auto=False, locked=None):
     return {
         "is_present": present,
         "hours": hours,
@@ -32,6 +32,7 @@ def record(present, hours=0, minutes=0, reason=None, at=EARLY, auto=False):
         "absence_reason": reason,
         "submitted_at": at,
         "is_auto": auto,
+        "locked_at": locked,
     }
 
 
@@ -95,8 +96,29 @@ class TestTwoForemenDisagreeing:
         )
         assert (paid["hours"], paid["minutes"]) == (8, 15)
 
-    def test_the_latest_submission_decides_presence(self):
-        """Whoever closes last has seen more of the day -- someone sent home at noon."""
+    def test_an_absence_settles_the_day_even_when_submitted_first(self):
+        """
+        The rule the owner replaced the old one with on 18.08.2026, and the
+        screenshot that prompted it: one foreman marked «Є 9г» while another
+        marked «Відгул», and the day was paid according to whichever of them
+        happened to press «Здати зміну» second.
+
+        Zero hours is the smallest figure any record can carry, so the absence
+        settles it regardless of submit order. The director's override is how a
+        wrong absence gets corrected — deliberately, by a person, on the record.
+        """
+        paid = consolidate_attendance(
+            [
+                record(False, 0, 0, reason="personal", at=EARLY),
+                record(True, 9, 0, at=LATE),
+            ]
+        )
+        assert paid["is_present"] is False
+        assert paid["absence_reason"] == "personal"
+        assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+    def test_an_absence_settles_the_day_when_submitted_last(self):
+        """The mirror of the above: the answer must not depend on the order."""
         paid = consolidate_attendance(
             [
                 record(True, 9, 0, at=EARLY),
@@ -107,26 +129,21 @@ class TestTwoForemenDisagreeing:
         assert paid["absence_reason"] == "personal"
         assert (paid["hours"], paid["minutes"]) == (0, 0)
 
-    def test_an_earlier_absence_does_not_drag_the_hours_to_zero(self):
+    def test_the_most_recent_absence_reason_is_carried(self):
         """
-        The subtle one, and the reason the minimum is taken over the present
-        records only.
-
-        One foreman marked the worker absent, a later one marked them present for
-        a full day. A minimum over *all* records would pick the absence's zero:
-        the timesheet would show a full day present and pay nothing for it, with
-        no error anywhere.
+        No minimum exists over «Лікарняний» and «Прогул» — a reason is a
+        signature, not a quantity. Submit order is the tie-break, and it is the
+        only thing it still decides.
         """
         paid = consolidate_attendance(
             [
-                record(False, 0, 0, reason="sick", at=EARLY),
-                record(True, 9, 0, at=LATE),
+                record(False, reason="sick", at=EARLY),
+                record(False, reason="truancy", at=LATE),
             ]
         )
-        assert paid["is_present"] is True
-        assert (paid["hours"], paid["minutes"]) == (9, 0)
+        assert paid["absence_reason"] == "truancy"
 
-    def test_three_foremen_take_the_lowest_present_figure(self):
+    def test_one_absence_among_three_marks_settles_the_day(self):
         paid = consolidate_attendance(
             [
                 record(True, 9, 0, at=EARLY),
@@ -134,8 +151,35 @@ class TestTwoForemenDisagreeing:
                 record(True, 6, 15, at=LATE),
             ]
         )
+        assert paid["is_present"] is False
+        assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+    def test_the_lowest_figure_wins_when_everyone_says_present(self):
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(True, 6, 15, at=EARLY + timedelta(minutes=5)),
+                record(True, 8, 0, at=LATE),
+            ]
+        )
         assert paid["is_present"] is True
         assert (paid["hours"], paid["minutes"]) == (6, 15)
+
+    def test_a_present_day_carries_no_absence_reason(self):
+        """
+        The reason used to be copied off the latest record whatever it said, so
+        a day resolved as present could print «Так» next to «Лікарняний» in the
+        same export row — two columns contradicting each other on a document
+        somebody is paid from.
+        """
+        paid = consolidate_attendance(
+            [
+                record(True, 8, 0, at=EARLY),
+                record(True, 7, 0, reason="sick", at=LATE),
+            ]
+        )
+        assert paid["is_present"] is True
+        assert paid["absence_reason"] is None
 
     def test_a_null_hours_column_does_not_crash_the_export(self):
         """
@@ -235,6 +279,97 @@ class TestForemanSelfAttendance:
         }
         paid = consolidate_attendance([legacy, record(True, 9, 0, at=LATE, auto=True)])
         assert (paid["hours"], paid["minutes"]) == (8, 0)
+
+
+class TestDirectorsLock:
+    """
+    «Перезаписати явку в усіх бригадирів» — the one exception to "smallest wins".
+
+    The button wrote its value into every foreman's shift and was then undone by
+    the next tablet autosave, because nothing marked it as settled and the merge
+    handed the day to whoever submitted last. It looked broken while doing
+    exactly what it was written to do, which is the worst kind of broken.
+    """
+
+    LOCKED_AT = LATE + timedelta(hours=1)
+
+    def test_a_locked_mark_beats_a_lower_one(self):
+        """
+        The whole point. A foreman says «Відгул», the director says «Є 9г» and
+        locks it: nine hours are paid. Without this the override could only ever
+        move a day downwards, so half the corrections it exists for were
+        impossible.
+        """
+        paid = consolidate_attendance(
+            [
+                record(False, reason="truancy", at=EARLY),
+                record(True, 9, 0, at=LATE, locked=self.LOCKED_AT),
+            ]
+        )
+        assert paid["is_present"] is True
+        assert (paid["hours"], paid["minutes"]) == (9, 0)
+
+    def test_a_locked_absence_stands_against_a_present_mark(self):
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=LATE),
+                record(False, reason="sick", at=EARLY, locked=self.LOCKED_AT),
+            ]
+        )
+        assert paid["is_present"] is False
+        assert paid["absence_reason"] == "sick"
+        assert (paid["hours"], paid["minutes"]) == (0, 0)
+
+    def test_a_second_override_replaces_the_first(self):
+        """The director changed their mind. The newer stamp is the decision."""
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY, locked=self.LOCKED_AT),
+                record(True, 4, 0, at=EARLY, locked=self.LOCKED_AT + timedelta(minutes=5)),
+            ]
+        )
+        assert (paid["hours"], paid["minutes"]) == (4, 0)
+
+    def test_an_unlocked_day_is_untouched_by_the_new_branch(self):
+        """The ordinary path must not change shape because a column was added."""
+        paid = consolidate_attendance(
+            [
+                record(True, 9, 0, at=EARLY),
+                record(True, 4, 30, at=LATE),
+            ]
+        )
+        assert (paid["hours"], paid["minutes"]) == (4, 30)
+
+    def test_a_settled_day_is_not_reported_as_a_disagreement(self):
+        """
+        The rows underneath may still differ — a foreman's live mark lands
+        beside the lock. Reporting that would send the director back to a
+        decision they had already made, and it would keep the Friday conflict
+        job messaging both foremen about it every week.
+        """
+        assert (
+            records_disagree(
+                [
+                    record(False, reason="truancy", at=EARLY),
+                    record(True, 9, 0, at=LATE, locked=self.LOCKED_AT),
+                ]
+            )
+            is False
+        )
+
+    def test_an_auto_row_cannot_carry_a_lock(self):
+        """
+        manual_records runs first, so a lock on a foreman's own submit-generated
+        row — which no writer produces, but the pool order decides what happens
+        if one ever did — is discarded with the row rather than settling the day.
+        """
+        paid = consolidate_attendance(
+            [
+                record(False, reason="truancy", at=EARLY),
+                record(True, 9, 0, at=LATE, auto=True, locked=self.LOCKED_AT),
+            ]
+        )
+        assert paid["is_present"] is False
 
 
 class TestConflictFlag:

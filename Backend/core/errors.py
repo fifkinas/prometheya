@@ -57,3 +57,13 @@ class InsufficientStockError(ConflictError):
 
 class ShiftStateError(ConflictError):
     """The shift's status forbids the operation (closed, exported)."""
+
+
+class AttendanceLockedError(ConflictError):
+    """The director settled this worker's day; a foreman may not rewrite it.
+
+    Not a ShiftStateError: the shift is open and everything else in it is still
+    the foreman's to edit. Exactly one worker's mark is out of reach, and saying
+    so plainly is the difference between a rule and a panel that looks broken —
+    which is precisely how the unguarded version of this failed.
+    """

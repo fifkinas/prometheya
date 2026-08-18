@@ -397,6 +397,21 @@ class Attendance(Base):
     # string = clear — so flipping a switch never eats an existing note.
     comment = Column(String, nullable=True)
 
+    # Stamped by «Перезаписати явку в усіх бригадирів» and by nothing else.
+    #
+    # The button used to write its value into every shift of the date and then
+    # lose to the next /sync-shift: the foreman panel autosaves, its payload
+    # carries his own mark, and the ON CONFLICT DO UPDATE had no guard. The
+    # director's decision was gone within seconds, silently, and the day fell
+    # back to whoever submitted last. Both writers now skip a locked row
+    # (foreman_service), and the merge returns its value as settled rather than
+    # minimising against it (core/timesheet.py). Cleared only by deleting the
+    # row — «Скинути явку за ДАТУ» — or by a second override.
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    # SET NULL, like every other actor column here: deleting a director must not
+    # unlock the days they settled, only forget whose signature it was.
+    locked_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
     __table_args__ = (
         # A shift's timesheet is read in full for every report and every panel opening.
         Index("ix_attendances_shift_worker", "shift_id", "worker_id"),

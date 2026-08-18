@@ -18,6 +18,7 @@ from sqlalchemy.future import select
 from core import http
 from core.logger import logger
 from core.observability import report
+from core.output import consolidate_output, defect_rate
 from core.schemas import ROLE_TRANSLATIONS
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
@@ -128,6 +129,10 @@ async def _consolidate_shift_attendance(db, shift_ids):
                 # The submitting foreman's own auto row -- outranked by any
                 # manual mark inside core.timesheet, not here.
                 "is_auto": att.is_auto_self,
+                # The director's «Перезаписати явку в усіх бригадирів» stamp.
+                # Carried, not interpreted: whether it settles the day is
+                # core.timesheet's decision and only its decision.
+                "locked_at": getattr(att, "locked_at", None),
             }
         )
 
@@ -158,7 +163,13 @@ async def _consolidate_shift_attendance(db, shift_ids):
 
 
 async def _consolidate_shift_logs(db, shift_ids):
-    """Sum the day's output per (worker, order, task) into report rows."""
+    """Merge the day's output per (worker, order, task) into report rows.
+
+    The merge rule is core/output.py and nothing here: rows add up inside a
+    shift and are minimised across shifts, and defects come out of the total
+    instead of counting as production. This function's job is to fetch and to
+    shape, exactly as _consolidate_shift_attendance defers to core/timesheet.
+    """
     # Both joins are outer joins.
     # ProductionOrder: order_id is mostly empty, and an inner join
     # threw all output out of the daily report.
@@ -173,7 +184,7 @@ async def _consolidate_shift_logs(db, shift_ids):
     )
     work_logs = res_logs.all()
 
-    consolidated_logs = {}
+    rows = []
     for log, worker, order in work_logs:
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         label = (
@@ -183,18 +194,31 @@ async def _consolidate_shift_logs(db, shift_ids):
         )
         worker_key = worker.id if worker else f"deleted:{log.worker_id}"
         worker_name = worker.full_name if worker else "Видалений працівник"
-        key = (worker_key, label, task_name)
-        if key not in consolidated_logs:
-            consolidated_logs[key] = {
+        rows.append(
+            {
+                "key": (worker_key, label, task_name),
+                "shift_id": log.shift_id,
+                "amount": log.amount,
+                "is_defect": log.is_defect,
                 "Працівник": worker_name,
                 "Замовлення": label,
                 "Тип роботи": task_name,
-                "Кількість (шт)": log.amount,
             }
-        else:
-            consolidated_logs[key]["Кількість (шт)"] += log.amount
+        )
 
-    return list(consolidated_logs.values())
+    return [
+        {
+            "Працівник": merged["Працівник"],
+            "Замовлення": merged["Замовлення"],
+            "Тип роботи": merged["Тип роботи"],
+            # «Придатних», not «Кількість»: the old single column silently
+            # included defect rows, so the shop counted its own scrap as output.
+            "Придатних (шт)": merged["net"],
+            "Брак (шт)": merged["defect"],
+            "% браку": defect_rate(merged["net"], merged["defect"]),
+        }
+        for merged in consolidate_output(rows).values()
+    ]
 
 
 def _attendance_rows(consolidated_att):

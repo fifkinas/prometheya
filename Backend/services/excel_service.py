@@ -8,6 +8,7 @@ import xlsxwriter
 from fastapi.responses import StreamingResponse
 from xlsxwriter.utility import xl_col_to_name
 
+from core.output import defect_rate
 from core.timeutils import content_disposition, today_kyiv
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -304,49 +305,52 @@ def generate_corporate_worklog_buffer(
     )
     worksheet.set_row(0, 35)
 
+    # The rows arriving here are already merged per (worker, item, task) by
+    # core/output.py, so a «Фаза дня» column had nothing left to say — it read
+    # «Ранок» for every line of every report, because the merged dict never
+    # carried a phase and the fallback was MORNING. Likewise the «Статус»
+    # column, which printed «НОРМА» unconditionally for the same reason: the
+    # merged dict had no defect key either. Both are replaced by the two figures
+    # the merge does produce, and by the rate between them.
     headers = [
         "ID",
         "Ім'я працівника",
         "Виріб (Батарея)",
         "Етап",
-        "Фаза дня",
-        "Кількість",
-        "Статус",
+        "Придатних",
+        "Брак",
+        "% браку",
     ]
     _write_header_row(worksheet, 2, headers, head_format)
     worksheet.set_row(2, 25)
 
     # Column widths
-    col_widths = {0: 6, 1: 35, 2: 30, 3: 15, 4: 15, 5: 12, 6: 15}
+    col_widths = {0: 6, 1: 35, 2: 30, 3: 15, 4: 14, 5: 12, 6: 12}
     for col, width in col_widths.items():
         worksheet.set_column(col, col, width)
-
-    # --- DATA ---
-    phases_map = {"MORNING": "Ранок", "AFTERNOON": "День", "EVENING": "Вечір"}
 
     row_idx = 3
     for i, log in enumerate(log_data, 1):
         worker_name = log.get("Працівник", log.get("worker_name", "Невідомо"))
-        battery = log.get("Батарея", log.get("battery_name", "Невідомо"))
+        battery = log.get("Замовлення", log.get("Батарея", log.get("battery_name", "Невідомо")))
         task_type = log.get("Тип роботи", log.get("task_type", ""))
-        phase_raw = log.get("Фаза", log.get("time_period", "MORNING"))
-        phase = phases_map.get(phase_raw, phase_raw)
-        amount = log.get("Кількість", log.get("amount", 0))
-        is_defect = log.get("Брак", log.get("is_defect", False))
-
-        status_text = "БРАК" if is_defect else "НОРМА"
+        good = log.get("Придатних (шт)", log.get("good", 0))
+        defect = log.get("Брак (шт)", log.get("defect", 0))
+        rate = log.get("% браку", defect_rate(good, defect))
 
         z_c = z_center_1 if i % 2 != 0 else z_center_2
         z_l = z_left_1 if i % 2 != 0 else z_left_2
-        stat_fmt = def_format if is_defect else norm_format
+        # The row is coloured by whether it HAS defects, so a bad batch is
+        # findable by eye on a printed sheet — which is how the office reads it.
+        stat_fmt = def_format if defect else norm_format
 
         worksheet.write(row_idx, 0, f"#{i}", z_c)
         worksheet.write(row_idx, 1, worker_name, z_l)
         worksheet.write(row_idx, 2, battery, z_l)
         worksheet.write(row_idx, 3, task_type, z_c)
-        worksheet.write(row_idx, 4, phase, z_c)
-        worksheet.write(row_idx, 5, f"{amount} шт.", z_c)
-        worksheet.write(row_idx, 6, status_text, stat_fmt)
+        worksheet.write(row_idx, 4, f"{good} шт.", z_c)
+        worksheet.write(row_idx, 5, f"{defect} шт.", stat_fmt)
+        worksheet.write(row_idx, 6, f"{rate}%", z_c)
 
         worksheet.set_row(row_idx, 22)
         row_idx += 1

@@ -12,7 +12,7 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.security import Permission, RequirePermission
-from core.timeutils import content_disposition
+from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Shift, Worker
 from services import admin_service, director_service, export_job
@@ -101,6 +101,21 @@ async def get_phases_analytics(
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
 ):
     data = await director_service.get_phases_analytics(db)
+    return {"status": "success", "data": data}
+
+
+@router.get("/analytics/output")
+async def get_worker_output(
+    target_date: date | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """Who made how much, for one day. Defaults to today.
+
+    Same right as the phase chart beside it: this is the same output data, cut
+    per person instead of per phase.
+    """
+    data = await director_service.get_worker_output(db, target_date or today_kyiv())
     return {"status": "success", "data": data}
 
 
