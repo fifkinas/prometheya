@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
-import { validateList } from '@/api/validate';
+import { validate, validateList } from '@/api/validate';
 
 /**
- * The two routes the shop-floor TV may read without a session.
+ * The routes the shop-floor TV may read without a session.
  *
  * They deliberately expose less than their authenticated counterparts: a name
  * and a counter, no payroll numbers and no pay rates. The TV used to call
@@ -30,6 +30,19 @@ export const PublicShiftRowSchema = z.object({
 });
 export type PublicShiftRow = z.infer<typeof PublicShiftRowSchema>;
 
+/**
+ * Today's quality, for the tile on the shop-floor screen.
+ *
+ * Three figures and no names: the board hangs where the whole plant reads it,
+ * and «хто накосячив» on a wall is not a quality system.
+ */
+export const PublicQualitySchema = z.object({
+    good: z.number(),
+    defect: z.number(),
+    defect_rate: z.number(),
+});
+export type PublicQuality = z.infer<typeof PublicQualitySchema>;
+
 export const publicApi = {
     getLeaderboard: async (): Promise<PublicLeaderboardRow[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/public/leaderboard');
@@ -39,5 +52,12 @@ export const publicApi = {
     getLiveShifts: async (): Promise<PublicShiftRow[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/public/shifts/live');
         return validateList(PublicShiftRowSchema, res.data ?? [], 'public/shifts/live');
+    },
+
+    getQualityToday: async (): Promise<PublicQuality> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/public/quality/today',
+        );
+        return validate(PublicQualitySchema, res.data, 'public/quality/today');
     },
 };

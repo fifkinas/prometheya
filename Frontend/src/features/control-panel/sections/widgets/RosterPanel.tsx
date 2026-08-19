@@ -1,5 +1,5 @@
 import { memo, useState, useMemo, useCallback, useEffect } from 'react';
-import { AlertTriangle, EyeOff, MessageSquare, Users } from 'lucide-react';
+import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui';
 import {
     ABSENCE_REASONS,
@@ -145,6 +145,9 @@ const WorkerCard = memo(function WorkerCard({
 }: WorkerCardProps) {
     const { badge, marker, commentTip } = renderAttendanceStatus(record);
     const hasConflict = record?.has_conflict || false;
+    // The director has settled this day by hand; the merge stops looking for
+    // the smallest figure here, and no tablet may overwrite it.
+    const isLocked = record?.is_locked || false;
 
     return (
         // <button>, not <div onClick>: the card opens the worker's profile, so
@@ -168,6 +171,12 @@ const WorkerCard = memo(function WorkerCard({
                     <span className="truncate text-sm font-semibold leading-tight text-ink">
                         {worker.full_name}
                     </span>
+                    {isLocked && (
+                        <span className="flex items-center gap-1 text-xs text-accent-text">
+                            <Lock size={14} aria-hidden="true" className="shrink-0" />
+                            Закріплено
+                        </span>
+                    )}
                     {hasConflict && (
                         <span className="flex items-center gap-1 text-xs text-danger">
                             <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />

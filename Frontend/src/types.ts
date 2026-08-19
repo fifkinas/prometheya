@@ -62,6 +62,28 @@ export interface WorkLogItem {
     // Interval output and defects
     time_period: TimePeriod;
     is_defect?: boolean;
+
+    /**
+     * What went wrong and where it was caught. Both optional by owner decision
+     * (18.08.2026): the amount is the only thing a foreman must supply, and a
+     * required dropdown would be answered with whatever sits at the top of it.
+     * Only ever set on a defect row — the server refuses the combination
+     * otherwise, and so does the database.
+     */
+    defect_reason?: string | null;
+    defect_stage?: string | null;
+}
+
+/** One pickable scrap reason from the director's dictionary. */
+export interface DefectReason {
+    id: number;
+    code: string;
+}
+
+/** The reasons list and the stage list, as the tablet fetches them together. */
+export interface DefectOptions {
+    reasons: DefectReason[];
+    stages: string[];
 }
 
 /**
@@ -77,6 +99,13 @@ export interface ServerAttendance {
     absence_reason?: string | null;
     /** The foreman's note on the mark — null when none. */
     comment?: string | null;
+    /**
+     * When the director locked the mark with «Перезаписати явку».
+     *
+     * A locked row is read-only on the tablet and wins the merge outright — it
+     * is the one exception to the rule that the smallest figure always wins.
+     */
+    locked_at?: string | null;
 }
 
 /** Another foreman's note on a worker, shown read-only in the comment modal. */

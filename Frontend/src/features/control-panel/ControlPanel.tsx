@@ -36,19 +36,21 @@ import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
+import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 import { directorKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
 
-type TabId = 'main' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
+type TabId = 'main' | 'quality' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
 // One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
 // The permission on each item only hides the section from the chrome — the
 // server still enforces on every request behind it.
 const NAV: NavItem[] = [
     { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
+    { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
     { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_all_logs' },
     { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
@@ -300,6 +302,9 @@ export default function ControlPanel() {
                         setRateLow={setRateLow}
                     />
                 )}
+            </TabPanel>
+            <TabPanel id="quality" active={activeTab}>
+                <QualityTab canManage={permissions.includes('manage_system')} />
             </TabPanel>
             <TabPanel id="warehouse" active={activeTab}>
                 {dashboardData && (

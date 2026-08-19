@@ -9,9 +9,25 @@
  * on the wrong day (ledger A-26).
  */
 export function todayLocalISO(): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
+    return toLocalISO(new Date());
+}
+
+/**
+ * The date `days` days before today, same timezone reasoning as above.
+ *
+ * Written through Date arithmetic rather than by subtracting from the string:
+ * month ends and the DST changeover are exactly the days a period picker is
+ * used on, and `setDate(n - days)` is the only form that survives both.
+ */
+export function daysAgoLocalISO(days: number): string {
+    const day = new Date();
+    day.setDate(day.getDate() - days);
+    return toLocalISO(day);
+}
+
+function toLocalISO(day: Date): string {
+    const y = day.getFullYear();
+    const m = String(day.getMonth() + 1).padStart(2, '0');
+    const d = String(day.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
 }

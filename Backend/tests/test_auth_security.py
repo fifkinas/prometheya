@@ -112,6 +112,19 @@ async def test_public_leaderboard_leaks_nothing_but_a_name_and_a_count(client, m
         assert set(row) <= {"full_name", "today_total"}, f"публічний рейтинг віддав зайве: {row}"
 
 
+async def test_public_quality_carries_figures_and_no_names(client):
+    """
+    The quality tile hangs on the same wall as the leaderboard and answers to the
+    same rule: three numbers about the process, nothing about a person. A scrap
+    board with names on it is not a quality system.
+    """
+    resp = await client.get("/api/v1/public/quality/today")
+    assert resp.status_code == 200
+
+    data = resp.json().get("data", {})
+    assert set(data) == {"good", "defect", "defect_rate"}
+
+
 async def test_management_without_telegram_is_locked_out(client, make_worker, auth_cookie):
     """
     The second factor for management is a linked Telegram account. A manager with

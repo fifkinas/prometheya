@@ -24,6 +24,8 @@ export const foremanKeys = {
     currentShift: () => ['foreman', 'shift', 'current'] as const,
     readonlyShift: (shiftId: string | number) => ['foreman', 'shift', 'readonly', shiftId] as const,
     activeBatteries: () => ['foreman', 'batteries', 'active'] as const,
+    /** The scrap reasons the director maintains, plus the stage list. */
+    defectOptions: () => ['foreman', 'defect-options'] as const,
 };
 
 export const staffKeys = {
@@ -62,11 +64,20 @@ export const directorKeys = {
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
     /** Which files a day has already produced, and whether it is frozen. */
     dayExports: (workDate: string) => ['director', 'day-exports', workDate] as const,
+    /** «Хто скільки зробив» for one day — the same figures the export will carry. */
+    workerOutput: (workDate: string) => ['director', 'worker-output', workDate] as const,
+    /** Scrap over a period: the «Якість» tab. */
+    quality: (startDate: string, endDate: string) =>
+        ['director', 'quality', startDate, endDate] as const,
+    /** The director's scrap-reason dictionary, retired entries included. */
+    defectReasons: () => ['director', 'quality', 'reasons'] as const,
 };
 
 export const publicKeys = {
     leaderboard: () => ['tv', 'leaderboard'] as const,
     liveShifts: () => ['tv', 'live_shifts'] as const,
+    /** Today's scrap share — the quality tile on the wall display. */
+    qualityToday: () => ['tv', 'quality_today'] as const,
 };
 
 export const statsKeys = {

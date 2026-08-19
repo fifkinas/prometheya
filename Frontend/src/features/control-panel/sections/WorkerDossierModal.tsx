@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+    AlertTriangle,
     ChevronDown,
     ChevronUp,
     Eraser,
@@ -547,6 +548,20 @@ export default function WorkerDossierModal({
                         Оновити
                     </Button>
                 </div>
+                {/* The merge no longer picks whoever submitted last — it takes
+                    the smallest figure on the table (owner decision, 18.08.2026).
+                    That is right far more often than not, but it is silent, so
+                    the disagreement itself has to be loud: the day to fix it is
+                    today, not when the report is already out. */}
+                {activeAttRecord?.has_conflict && (
+                    <div className="mb-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
+                        <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                        <span>
+                            Бригадири не згодні. У звіт піде найменший результат — якщо це не те, що
+                            потрібно, перезапишіть явку нижче.
+                        </span>
+                    </div>
+                )}
                 {activeAttRecord && activeAttRecord.marks.length > 0 ? (
                     <div className="flex flex-col gap-2">
                         {activeAttRecord.marks.map((m) => {
@@ -582,6 +597,19 @@ export default function WorkerDossierModal({
                                     {m.comment && (
                                         <div className="mt-1 text-xs text-ink-muted">
                                             💬 {m.comment}
+                                        </div>
+                                    )}
+                                    {/* «Перезаписати явку» used to look like it
+                                        did nothing: the tablet's next autosave
+                                        overwrote the mark within seconds and
+                                        the screen said nothing about it. The
+                                        mark is now immune, and this is where
+                                        that is visible. */}
+                                    {m.locked_at && (
+                                        <div className="mt-1 text-xs font-semibold text-accent-text">
+                                            🔒 Закріплено керівництвом{' '}
+                                            {formatHistoryStamp(m.locked_at)} — бригадири більше не
+                                            перезапишуть
                                         </div>
                                     )}
                                 </div>

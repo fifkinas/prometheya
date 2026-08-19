@@ -286,3 +286,28 @@ async def test_the_offline_replay_keeps_the_lock(db, make_worker, make_shift):
     await foreman_service.process_offline_sync(payload, db, BackgroundTasks(), foreman)
 
     assert (await _row(db, shift, worker)).is_present is False
+
+
+async def test_the_tablet_is_told_which_marks_are_locked(db, make_worker, make_shift):
+    """
+    The guard alone is not enough: a control that silently refuses to move reads
+    as a broken tablet. The panel needs the flag to show the mark read-only and
+    say who settled it, so the payload has to carry it.
+    """
+    director = await make_worker("director")
+    foreman = await make_worker("sub_admin")
+    locked_worker = await make_worker("worker", full_name="Закріплений П.")
+    free_worker = await make_worker("worker", full_name="Звичайний І.")
+
+    shift = await make_shift(foreman, status="draft")
+    await _mark(db, shift, locked_worker, True, 9, 0)
+    await _mark(db, shift, free_worker, True, 8, 0)
+    await director_service.override_day_attendance(
+        db, locked_worker.id, today_kyiv(), _Override(True, 7, 0), director
+    )
+
+    state = await foreman_service._shift_state(db, shift)
+    by_worker = {a["worker_id"]: a for a in state["attendances"]}
+
+    assert by_worker[locked_worker.id]["locked_at"] is not None
+    assert by_worker[free_worker.id]["locked_at"] is None

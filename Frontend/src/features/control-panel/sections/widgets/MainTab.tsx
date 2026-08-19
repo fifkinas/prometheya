@@ -13,6 +13,7 @@ import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 import StatsRow from '@/features/control-panel/sections/widgets/StatsRow';
+import OutputPanel from '@/features/control-panel/sections/widgets/OutputPanel';
 import ExportPanel from '@/features/control-panel/sections/widgets/ExportPanel';
 import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShiftsPanel';
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
@@ -182,6 +183,11 @@ export default function MainTab({
                     </Suspense>
                 </div>
             </Card>
+
+            {/* Right under the chart, because it answers the question the chart
+                raises: the bars say the shop built 240 today, and the only way
+                to learn who built them used to be waiting for the export. */}
+            <OutputPanel attDate={attDate} />
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
                 <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />

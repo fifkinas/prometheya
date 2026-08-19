@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.output import consolidate_output, defect_rate
 from core.schemas import ROLE_TRANSLATIONS
+from core.timeutils import today_kyiv
 from database.models import AdminActionLog, DefectReason, Shift, Worker, WorkLog
 
 # Shown wherever a defect was recorded without naming a cause. Not a dictionary
@@ -254,3 +255,15 @@ async def top_defect_reason(db: AsyncSession, date_from: date, date_to: date) ->
         if row["reason"] != UNSPECIFIED and row["defect"] > 0:
             return row
     return None
+
+
+async def today_quality_totals(db: AsyncSession) -> dict:
+    """Today's three figures for the shop-floor screen: good, scrap, share.
+
+    Names deliberately left behind. The screen hangs where the whole plant can
+    read it, and a scrap board with names on it stops being information about
+    the process and becomes an accusation about a person.
+    """
+    today = today_kyiv()
+    totals: dict = (await get_quality_analytics(db, today, today))["totals"]
+    return totals

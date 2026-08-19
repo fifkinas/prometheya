@@ -56,6 +56,8 @@ export const useAddWorkLogMutation = () => {
             amount: number;
             timePeriod: string;
             isDefect?: boolean;
+            defectReason?: string | null;
+            defectStage?: string | null;
         }) => foremanApi.addWorkLog(params),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });

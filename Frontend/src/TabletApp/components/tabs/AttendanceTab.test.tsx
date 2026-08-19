@@ -81,3 +81,30 @@ describe('AttendanceTab comments', () => {
         expect(screen.getByText('хворіє')).toBeInTheDocument();
     });
 });
+
+describe('AttendanceTab locked marks', () => {
+    it('shows the lock and refuses every control on a mark the director settled', () => {
+        renderTab({
+            attendance: {
+                5: { ...markedRecord, lockedAt: '2026-08-19T10:15:00+03:00' },
+            },
+        });
+
+        expect(screen.getByText('🔒 Закріплено керівництвом')).toBeInTheDocument();
+        expect(screen.getByLabelText('Годин: Іван Коментований')).toBeDisabled();
+        expect(screen.getByLabelText('Хвилин: Іван Коментований')).toBeDisabled();
+        expect(
+            screen.getByRole('switch', { name: 'Присутність: Іван Коментований' }),
+        ).toBeDisabled();
+    });
+
+    it('leaves an ordinary mark editable', () => {
+        renderTab({ attendance: { 5: markedRecord } });
+
+        expect(screen.queryByText('🔒 Закріплено керівництвом')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Годин: Іван Коментований')).toBeEnabled();
+        expect(
+            screen.getByRole('switch', { name: 'Присутність: Іван Коментований' }),
+        ).toBeEnabled();
+    });
+});

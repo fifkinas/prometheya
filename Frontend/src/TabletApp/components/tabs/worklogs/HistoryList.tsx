@@ -46,8 +46,19 @@ export default function HistoryList({ logs, onOpen }: HistoryListProps) {
                                     • {aggLog.task_type}
                                 </span>
                             </span>
-                            <span className="tnum shrink-0 rounded-md bg-success/15 px-4 py-2.5 text-lg font-semibold text-success">
-                                {aggLog.total_good}
+                            <span className="flex shrink-0 items-center gap-2">
+                                {/* The scrap sits next to the output rather than
+                                    inside it: «40» with three bad ones hidden
+                                    behind it is the reading that let defects
+                                    count as production for as long as they did. */}
+                                {aggLog.total_defect > 0 && (
+                                    <span className="tnum rounded-md bg-danger/15 px-3 py-2.5 text-sm font-semibold text-danger">
+                                        −{aggLog.total_defect} брак
+                                    </span>
+                                )}
+                                <span className="tnum rounded-md bg-success/15 px-4 py-2.5 text-lg font-semibold text-success">
+                                    {aggLog.total_good}
+                                </span>
                             </span>
                         </button>
                     ))}

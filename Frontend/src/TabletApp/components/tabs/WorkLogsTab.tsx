@@ -6,6 +6,7 @@ import {
     useWorkersQuery,
     useCurrentShiftQuery,
     useActiveBatteriesQuery,
+    useDefectOptionsQuery,
 } from '@/features/foreman/api/foremanQueries';
 import {
     useAddWorkLogMutation,
@@ -32,6 +33,7 @@ export default function WorkLogsTab() {
     const { data: workersList = [] } = useWorkersQuery(foremanCode || '');
     const { data: shiftData } = useCurrentShiftQuery(foremanCode || '');
     const { data: dbBatteries = [] } = useActiveBatteriesQuery();
+    const { data: defectOptions } = useDefectOptionsQuery();
 
     const addWorkLogMut = useAddWorkLogMutation();
     const deleteWorkLogMut = useDeleteWorkLogMutation();
@@ -102,6 +104,25 @@ export default function WorkLogsTab() {
         return Object.values(result).sort((a, b) => a.worker_name.localeCompare(b.worker_name));
     }, [workLogs, safeWorkers, activePeriod]);
 
+    /**
+     * Today's figures per worker, for the cards in the picker.
+     *
+     * Across every phase, unlike `aggregatedLogs` above: the question the card
+     * answers is «чи я вже записав цю людину сьогодні», and a total that reset
+     * when the foreman switched to «Вечір» would answer it wrongly at exactly
+     * the moment it matters — when he is deciding whether to enter it again.
+     */
+    const workerDayTotals = useMemo(() => {
+        const totals = new Map<number, { good: number; defect: number }>();
+        workLogs.forEach((log) => {
+            const row = totals.get(log.worker_id) ?? { good: 0, defect: 0 };
+            if (log.is_defect) row.defect += log.amount;
+            else row.good += log.amount;
+            totals.set(log.worker_id, row);
+        });
+        return totals;
+    }, [workLogs]);
+
     const handleAdd = () => {
         // alert() was acting as form validation here and blocked the whole tablet
         // until "OK" was pressed -- while it was up, prints and attendance marks were refused.
@@ -137,7 +158,7 @@ export default function WorkLogsTab() {
     // The defect goes onto the same worker x battery x phase row the modal was
     // opened from. The modal closes on success: its `history` prop is a snapshot,
     // so leaving it open would show a list without the defect that was just saved.
-    const handleAddDefect = (amountStr: string) => {
+    const handleAddDefect = (amountStr: string, reason: string, stage: string) => {
         const defectAmount = Number(amountStr);
         if (
             !selectedAggLog ||
@@ -156,6 +177,10 @@ export default function WorkLogsTab() {
                 amount: defectAmount,
                 timePeriod: activePeriod,
                 isDefect: true,
+                // Both optional by owner decision — an empty string means the
+                // foreman did not say, and travels as null.
+                defectReason: reason || null,
+                defectStage: stage || null,
             },
             {
                 onSuccess: () => {
@@ -192,6 +217,7 @@ export default function WorkLogsTab() {
                 onClose={() => setSelectedAggLog(null)}
                 onDelete={handleDelete}
                 onAddDefect={handleAddDefect}
+                defectOptions={defectOptions}
                 isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
             />
 
@@ -210,7 +236,12 @@ export default function WorkLogsTab() {
             </div>
 
             <div className="bg-surface p-5 sm:p-8 rounded-lg shadow-xl flex flex-col gap-8 border border-surface-hover">
-                <WorkerPicker workers={safeWorkers} selectedId={workerId} onSelect={selectWorker} />
+                <WorkerPicker
+                    workers={safeWorkers}
+                    selectedId={workerId}
+                    onSelect={selectWorker}
+                    totals={workerDayTotals}
+                />
 
                 <BatteryPicker
                     batteries={dbBatteries}

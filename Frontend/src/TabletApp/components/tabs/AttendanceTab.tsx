@@ -67,6 +67,13 @@ export interface AttendanceRecord {
     absence_reason: string | null;
     /** The foreman's note on the mark; kept in the cache so closing the shift replays it. */
     comment: string | null;
+    /**
+     * When the director locked this mark with «Перезаписати явку».
+     *
+     * Optional because the optimistic cache writer builds records from scratch
+     * — a row this panel has just created cannot be locked by definition.
+     */
+    lockedAt?: string | null;
 }
 
 interface AttendanceTabProps {
@@ -338,6 +345,10 @@ export default function AttendanceTab({
                                 minutes: 0,
                                 absence_reason: null,
                             };
+                            // Settled by the director: the row shows the figure
+                            // and refuses to argue. Nothing on the tablet can
+                            // overwrite it — the database itself says no.
+                            const isLocked = Boolean(record?.lockedAt);
                             const specLabel = getWorkerSpec(w);
                             const reason = ABSENCE_CHIPS.find(
                                 (f) => f.id === (att.absence_reason || 'truancy'),
@@ -359,7 +370,9 @@ export default function AttendanceTab({
                                     className={`flex flex-col gap-2 rounded-md border px-3 py-2 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
                                         isUnmarked
                                             ? 'border-warning/50 bg-warning/5'
-                                            : 'border-line bg-surface'
+                                            : isLocked
+                                              ? 'border-accent/40 bg-accent/5'
+                                              : 'border-line bg-surface'
                                     }`}
                                 >
                                     {/* Upper storey: who this row is about. */}
@@ -385,6 +398,14 @@ export default function AttendanceTab({
                                             <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
                                                 {specLabel}
                                             </span>
+                                            {/* Says who decided, so the foreman
+                                                does not spend the shift tapping
+                                                a control that will not move. */}
+                                            {isLocked && (
+                                                <span className="w-fit shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
+                                                    🔒 Закріплено керівництвом
+                                                </span>
+                                            )}
                                         </div>
 
                                         <Button
@@ -434,6 +455,7 @@ export default function AttendanceTab({
                                                         type="text"
                                                         inputMode="numeric"
                                                         pattern="[0-9]*"
+                                                        disabled={isLocked}
                                                         value={att.hours}
                                                         onChange={(e) =>
                                                             handleHoursChange(w.id, e.target.value)
@@ -452,6 +474,7 @@ export default function AttendanceTab({
                                                     <Select
                                                         selectSize="sm"
                                                         aria-label={`Хвилин: ${w.full_name}`}
+                                                        disabled={isLocked}
                                                         value={att.minutes}
                                                         onChange={(e) =>
                                                             handleMinutesChange(
@@ -477,6 +500,7 @@ export default function AttendanceTab({
                                             label={
                                                 <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
                                             }
+                                            disabled={isLocked}
                                             checked={isUnmarked ? false : att.isPresent}
                                             onChange={() => {
                                                 // Unmarked: first tap records presence — the

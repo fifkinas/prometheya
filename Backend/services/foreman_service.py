@@ -438,6 +438,12 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
                 "minutes": getattr(a, "minutes", 0),
                 "absence_reason": getattr(a, "absence_reason", None),
                 "comment": getattr(a, "comment", None),
+                # Locked by the director's «Перезаписати явку»: this row is the
+                # settled answer, the tablet's next autosave will not overwrite
+                # it (the ON CONFLICT clause refuses), and the panel shows it
+                # read-only rather than letting a foreman fight a WHERE clause
+                # he cannot see.
+                "locked_at": a.locked_at.isoformat() if a.locked_at else None,
             }
             for a in attendances
         ],

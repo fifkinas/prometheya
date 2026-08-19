@@ -1,11 +1,25 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { Trophy, User } from 'lucide-react';
+import { ShieldCheck, Trophy, User } from 'lucide-react';
 import { publicApi } from '@/api/public.api';
 import { publicKeys } from '@/api/queryKeys';
 
 /** How many leaderboard slots the screen reserves, loaded or not. */
 const LEADER_SLOTS = 5;
+
+/**
+ * Scrap share thresholds for the quality tile, worst first.
+ *
+ * The colour is on the figure, not on the tile: a filled panel would need a
+ * foreground that works on amber in both themes, and every candidate token
+ * fails the contrast check in one of them. These three are the text tokens the
+ * palette already guarantees against `bg-surface`.
+ */
+const QUALITY_BANDS = [
+    { from: 10, ink: 'text-danger' },
+    { from: 5, ink: 'text-warning' },
+    { from: 0, ink: 'text-success' },
+] as const;
 
 /**
  * The three states of the shop banner, each with its own foreground.
@@ -163,6 +177,15 @@ export default function ShopDashboard() {
         refetchInterval: 15000,
     });
 
+    // Slower than the other two on purpose: the figure moves in single
+    // percentage points over a whole shift, and a wall display that repaints a
+    // number nobody saw change is just flicker.
+    const { data: quality } = useQuery({
+        queryKey: publicKeys.qualityToday(),
+        queryFn: () => publicApi.getQualityToday(),
+        refetchInterval: 60000,
+    });
+
     // Sorted inside useMemo and on a copy: .sort() mutates the array in place,
     // and this is the very object sitting in the React Query cache.
     const topWorkers = useMemo(
@@ -173,6 +196,10 @@ export default function ShopDashboard() {
         () => liveShifts.filter((s) => s.status !== 'closed' && s.status !== 'exported'),
         [liveShifts],
     );
+
+    const built = (quality?.good ?? 0) + (quality?.defect ?? 0);
+    const qualityBand =
+        QUALITY_BANDS.find((band) => (quality?.defect_rate ?? 0) >= band.from) ?? QUALITY_BANDS[2];
 
     // "Shift closed" is a claim about the factory, and until the first poll
     // answers we do not know it. Asserting it and then correcting it a moment
@@ -297,6 +324,24 @@ export default function ShopDashboard() {
                                 </p>
                             )}
                         </div>
+                    </section>
+
+                    {/* TODAY'S QUALITY — the one number the floor can act on
+                        while the day is still running. No names: this hangs
+                        where everyone reads it, and the point is the process. */}
+                    <section className="flex shrink-0 flex-col items-center justify-center rounded-2xl border border-line-strong bg-surface p-6 text-center shadow-2xl">
+                        <span className="flex items-center gap-3 text-xl font-semibold text-ink-subtle">
+                            <ShieldCheck size={24} aria-hidden="true" />
+                            Брак сьогодні
+                        </span>
+                        <div className={`text-6xl font-semibold tnum ${qualityBand.ink}`}>
+                            {built > 0 ? `${quality?.defect_rate ?? 0}%` : '—'}
+                        </div>
+                        <span className="text-lg font-semibold tnum text-ink-muted">
+                            {built > 0
+                                ? `${quality?.good ?? 0} придатних · ${quality?.defect ?? 0} брак`
+                                : 'Виробітку ще немає'}
+                        </span>
                     </section>
 
                     {/* Time left in the shift */}

@@ -5,6 +5,7 @@ import { validate, validateList } from '@/api/validate';
 import type {
     BatteryOption,
     CurrentShift,
+    DefectOptions,
     OrderInfo,
     SyncShiftPayload,
     TaskType,
@@ -46,6 +47,21 @@ const ServerAttendanceSchema = z.object({
     hours: z.number(),
     minutes: z.number(),
     absence_reason: z.string().nullable(),
+    // The foreman's own note. Undeclared here until batch 12 — and zod drops
+    // what a schema does not name, so the server sent the note, the panel
+    // never saw it, and every comment came back empty on the next reload.
+    comment: z.string().nullable().optional(),
+    // Set by the director's «Перезаписати явку»: this mark is settled, the
+    // tablet's autosave can no longer overwrite it, and the row says so
+    // instead of letting the foreman fight a WHERE clause he cannot see.
+    locked_at: z.string().nullable().optional(),
+});
+
+/** Another foreman's note on the same person today — read-only here. */
+const OtherForemanCommentSchema = z.object({
+    worker_id: z.number(),
+    foreman_name: z.string(),
+    comment: z.string(),
 });
 
 const ServerWorkLogSchema = z.object({
@@ -57,6 +73,18 @@ const ServerWorkLogSchema = z.object({
     amount: z.number(),
     time_period: z.string(),
     is_defect: z.boolean(),
+    // Nullable, never absent — the columns are new and most rows predate them.
+    defect_reason: z.string().nullable(),
+    defect_stage: z.string().nullable(),
+});
+
+export const DefectOptionsSchema = z.object({
+    reasons: z.array(z.object({ id: z.number(), code: z.string() })),
+    // An open list of strings, not an enum: the stages are derived from the
+    // production phases on the server, so pinning them here would mean a
+    // renamed phase failing validation on the tablet rather than merely
+    // reading differently.
+    stages: z.array(z.string()),
 });
 
 export const CurrentShiftSchema = z.object({
@@ -64,6 +92,9 @@ export const CurrentShiftSchema = z.object({
     shift_id: z.number().nullable(),
     shift_status: z.enum(['draft', 'closed', 'exported']),
     attendances: z.array(ServerAttendanceSchema),
+    // Same omission as `comment` above: the panel reads this list to show what
+    // other foremen wrote today, and it arrived stripped to undefined.
+    others_comments: z.array(OtherForemanCommentSchema).optional(),
     work_logs: z.array(ServerWorkLogSchema),
 });
 
@@ -179,6 +210,8 @@ export const foremanApi = {
         amount: number;
         timePeriod: string;
         isDefect?: boolean;
+        defectReason?: string | null;
+        defectStage?: string | null;
     }) =>
         api.post<{ status: string; log_id: number }>(
             `/api/v1/foreman/shift/${params.shiftId}/log`,
@@ -190,6 +223,11 @@ export const foremanApi = {
                 amount: params.amount,
                 time_period: params.timePeriod,
                 is_defect: params.isDefect ?? false,
+                // Sent as null rather than omitted when empty: the server
+                // refuses details on a good row, so «нічого не обрано» has to
+                // travel as an explicit absence and not as a stale value.
+                defect_reason: params.isDefect ? params.defectReason || null : null,
+                defect_stage: params.isDefect ? params.defectStage || null : null,
             },
         ),
 
@@ -216,6 +254,11 @@ export const foremanApi = {
     getActiveBatteries: async (): Promise<BatteryOption[]> => {
         const data = await api.get<unknown>('/api/v1/foreman/batteries/active');
         return validateList(BatteryOptionSchema, data, 'foreman/batteries/active');
+    },
+
+    getDefectOptions: async (): Promise<DefectOptions> => {
+        const data = await api.get<unknown>('/api/v1/foreman/defect-reasons');
+        return validate(DefectOptionsSchema, data, 'foreman/defect-reasons');
     },
 
     // --- Management login: password, then Telegram approval ---------------

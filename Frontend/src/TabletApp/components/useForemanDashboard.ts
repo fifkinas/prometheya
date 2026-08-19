@@ -76,6 +76,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                     minutes: a.minutes || 0,
                     absence_reason: a.absence_reason || null,
                     comment: a.comment || null,
+                    lockedAt: a.locked_at || null,
                 };
             });
         }
@@ -135,6 +136,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                                 minutes: a.minutes || 0,
                                 absence_reason: a.absence_reason || null,
                                 comment: a.comment || null,
+                                lockedAt: a.locked_at || null,
                             };
                             const updatedMapped = updater(currentMapped);
                             return {
@@ -152,6 +154,24 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             });
         },
         [queryClient],
+    );
+
+    /**
+     * A mark the director has locked is not this panel's to change.
+     *
+     * The database refuses the write anyway — the foreman writers carry
+     * `WHERE attendances.locked_at IS NULL` on their ON CONFLICT clause — but a
+     * refusal the panel had already drawn optimistically reads as a broken
+     * tablet: the number moves, then jumps back a few seconds later with no
+     * explanation. Better to say why, and not move it at all.
+     */
+    const refuseIfLocked = useCallback(
+        (workerId: number) => {
+            if (!attendance[workerId]?.lockedAt) return false;
+            showStatus('Відмітку закріпило керівництво — змінити не можна', 'warning');
+            return true;
+        },
+        [attendance, showStatus],
     );
 
     // The mark fields the server accepts, WITHOUT the comment: a toggle must
@@ -176,6 +196,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             // present-9h default for a missing row, so flipping `current` here
             // would turn the very first tap into an absence. First touch on an
             // unmarked worker therefore records presence; only a real record flips.
+            if (refuseIfLocked(workerId)) return;
             const isUnmarked = !attendance[workerId];
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
@@ -193,7 +214,14 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [attendance, currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [
+            attendance,
+            currentShiftId,
+            refuseIfLocked,
+            toMarkPayload,
+            updateAttMut,
+            updateCacheOptimistically,
+        ],
     );
 
     const saveComment = useCallback(
@@ -201,7 +229,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             // Only for already-marked workers (the modal enforces it): the
             // optimistic seed would otherwise turn a note into a present-9h mark.
             const current = attendance[workerId];
-            if (!current || !currentShiftId) return;
+            if (!current || !currentShiftId || refuseIfLocked(workerId)) return;
             const trimmed = text.trim();
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (record) => {
@@ -216,11 +244,19 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 });
             }
         },
-        [attendance, currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [
+            attendance,
+            currentShiftId,
+            refuseIfLocked,
+            toMarkPayload,
+            updateAttMut,
+            updateCacheOptimistically,
+        ],
     );
 
     const setAbsenceReasonLocally = useCallback(
         (workerId: number, reason: string) => {
+            if (refuseIfLocked(workerId)) return;
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
                 newData = {
@@ -236,22 +272,24 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const handleHoursChange = useCallback(
         (workerId: number, value: string) => {
+            if (refuseIfLocked(workerId)) return;
             updateCacheOptimistically(workerId, (current) => {
                 const newHours: number | string =
                     value !== '' ? Math.min(parseInt(value.replace(/\D/g, ''), 10) || 0, 24) : '';
                 return { ...current, hours: newHours };
             });
         },
-        [updateCacheOptimistically],
+        [refuseIfLocked, updateCacheOptimistically],
     );
 
     const handleHoursBlur = useCallback(
         (workerId: number) => {
+            if (refuseIfLocked(workerId)) return;
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
                 newData = { ...current, hours: current.hours === '' ? 0 : current.hours };
@@ -261,11 +299,12 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const handleMinutesChange = useCallback(
         (workerId: number, value: number) => {
+            if (refuseIfLocked(workerId)) return;
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
                 newData = { ...current, minutes: value };
@@ -275,7 +314,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
     );
 
     const executeCloseShift = useCallback(async () => {

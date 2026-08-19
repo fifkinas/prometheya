@@ -123,6 +123,11 @@ export const LiveAttendanceMarkSchema = z.object({
     is_auto: z.boolean().optional(),
     // From a shift still in draft: not submitted yet, badged «Попередньо».
     is_preliminary: z.boolean().optional(),
+    // Set by «Перезаписати явку в усіх бригадирів»: the tablet may no longer
+    // overwrite this mark, and the merge takes it instead of the smallest
+    // figure. Formatted Kyiv time, or null for an ordinary mark.
+    locked_at: z.string().nullable().optional(),
+    locked_by_id: z.number().nullable().optional(),
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
@@ -136,6 +141,10 @@ export const LiveAttendanceRowSchema = z.object({
     // True when two foremen marked the same person differently — the case the
     // 17:40 merge cannot resolve on its own.
     has_conflict: z.boolean(),
+    // The director has settled this day: the merge stops looking for the
+    // smallest figure and takes his. Optional so an older backend, or a
+    // fixture written before batch 12, still parses.
+    is_locked: z.boolean().optional(),
 });
 export type LiveAttendanceRow = z.infer<typeof LiveAttendanceRowSchema>;
 
@@ -144,6 +153,49 @@ export const PhasePointSchema = z.object({
     Кількість: z.number(),
 });
 export type PhasePoint = z.infer<typeof PhasePointSchema>;
+
+/**
+ * One person's output for a day — «хто скільки зробив».
+ *
+ * `good` is already net of scrap and `defect_rate` is a share of everything
+ * built, both computed by core/output.py on the server. The panel does no
+ * arithmetic of its own on purpose: every screen that summed these rows its own
+ * way is how a doubled total stayed invisible for months.
+ */
+export const WorkerOutputRowSchema = z.object({
+    // null for a worker deleted mid-day, whose output the report still keeps.
+    worker_id: z.number().nullable(),
+    full_name: z.string(),
+    specialization: z.string(),
+    good: z.number(),
+    defect: z.number(),
+    defect_rate: z.number(),
+});
+export type WorkerOutputRow = z.infer<typeof WorkerOutputRowSchema>;
+
+const QualityBucketSchema = z.object({
+    good: z.number(),
+    defect: z.number(),
+    defect_rate: z.number(),
+});
+
+export const QualityAnalyticsSchema = z.object({
+    period: z.object({ from: z.string(), to: z.string() }),
+    totals: QualityBucketSchema,
+    by_worker: z.array(QualityBucketSchema.extend({ full_name: z.string() })),
+    by_battery: z.array(QualityBucketSchema.extend({ battery_name: z.string() })),
+    by_reason: z.array(QualityBucketSchema.extend({ reason: z.string() })),
+    by_stage: z.array(QualityBucketSchema.extend({ stage: z.string() })),
+});
+export type QualityAnalytics = z.infer<typeof QualityAnalyticsSchema>;
+
+/** One editable scrap reason, as the director's dictionary view sends it. */
+export const DefectReasonRowSchema = z.object({
+    id: z.number(),
+    code: z.string(),
+    is_retired: z.boolean(),
+});
+export type DefectReasonRow = z.infer<typeof DefectReasonRowSchema>;
 
 export interface DirectorAttendanceUpdate {
     is_present: boolean;
@@ -216,6 +268,40 @@ export const directorApi = {
         );
         return validateList(PhasePointSchema, res.data ?? [], 'director/analytics/phases');
     },
+
+    /** Who made how much on `dateStr`; today when omitted. */
+    getWorkerOutput: async (dateStr?: string): Promise<WorkerOutputRow[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/analytics/output',
+            dateStr ? { params: { target_date: dateStr } } : undefined,
+        );
+        return validateList(WorkerOutputRowSchema, res.data ?? [], 'director/analytics/output');
+    },
+
+    /** Scrap over a period, by person, item, cause and stage. */
+    getQualityAnalytics: async (startDate: string, endDate: string): Promise<QualityAnalytics> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/analytics/quality',
+            { params: { start_date: startDate, end_date: endDate } },
+        );
+        return validate(QualityAnalyticsSchema, res.data, 'director/analytics/quality');
+    },
+
+    getDefectReasons: async (includeRetired = false): Promise<DefectReasonRow[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/quality/reasons',
+            { params: { include_retired: includeRetired } },
+        );
+        return validateList(DefectReasonRowSchema, res.data ?? [], 'director/quality/reasons');
+    },
+
+    createDefectReason: (name: string) =>
+        api.post<{ status: string }>('/api/v1/director/quality/reasons', { name }),
+
+    setDefectReasonRetired: (reasonId: number, isRetired: boolean) =>
+        api.put<{ status: string }>(`/api/v1/director/quality/reasons/${reasonId}`, {
+            is_retired: isRetired,
+        }),
 
     /**
      * «Перезаписати явку в усіх бригадирів»: the director's mark lands in
