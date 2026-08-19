@@ -74,6 +74,49 @@ def test_the_attendance_sheet_sorts_by_the_passed_priority_map():
     )
 
 
+def test_every_attendance_status_fits_inside_its_column():
+    """
+    «Відгул / За свій рахунок» — 24 characters — was written into a column 20
+    wide and spilled over the hours beside it on the bookkeeper's printout.
+
+    The labels are read back out of the sheet's own conditional-formatting
+    rules rather than listed here, so the check follows whatever wording the
+    statuses take next instead of going stale the first time one changes.
+    """
+    att = [
+        {
+            "Працівник": "Тест",
+            "Спеціалізація": "Зварник",
+            "Явка": "Відгул",
+            "Відпрацьований час": "-",
+            "Коментарі": "",
+        }
+    ]
+
+    buffer = generate_shift_report_buffer(att, [])
+
+    with zipfile.ZipFile(buffer) as zf:
+        sheet_xml = zf.read("xl/worksheets/sheet1.xml").decode("utf-8")
+
+    width = float(re.search(r'<col min="3" max="3" width="([\d.]+)"', sheet_xml).group(1))
+
+    # Only the status column's block: the hours column next door is ruled by a
+    # formula, not by a literal to measure.
+    # xlsxwriter collapses a one-row range, so "C3:C3" is written as "C3".
+    status_block = re.search(
+        r'<conditionalFormatting sqref="C\d+(?::C\d+)?">(.*?)</conditionalFormatting>',
+        sheet_xml,
+        re.DOTALL,
+    )
+    statuses = re.findall(r"<formula>\"([^\"]+)\"</formula>", status_block.group(1))
+    assert statuses, "the status column lost its colour rules"
+
+    for status in statuses:
+        assert len(status) <= width, (
+            f"«{status}» — {len(status)} символів у колонці шириною {width}"
+        )
+
+
 def test_no_russian_letters_anywhere_in_the_workbook_strings():
     """Letters that exist in Russian but not Ukrainian must not appear at all."""
     df = pd.DataFrame([{"Працівник": "Тест"}])

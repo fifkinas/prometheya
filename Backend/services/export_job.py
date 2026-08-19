@@ -245,7 +245,7 @@ def _attendance_rows(consolidated_att):
     reason_map = {
         "sick": "Лікарняний",
         "vacation": "Відпустка",
-        "personal": "Відгул / За свій рахунок",
+        "personal": "Відгул",
         "truancy": "Прогул",
     }
     for data in consolidated_att.values():

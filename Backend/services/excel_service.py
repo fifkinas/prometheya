@@ -146,7 +146,7 @@ def generate_shift_report_buffer(
                 ("Так", _status("#006100", "#C6EFCE")),
                 ("Лікарняний", _status("#1E3A8A", "#DBEAFE")),  # soft blue
                 ("Відпустка", _status("#064E3B", "#D1FAE5")),  # soft green
-                ("Відгул / За свій рахунок", _status("#78350F", "#FEF3C7")),  # soft yellow
+                ("Відгул", _status("#78350F", "#FEF3C7")),  # soft yellow
                 ("Прогул", _status("#7F1D1D", "#FEE2E2")),  # soft red
                 ("Ні", _status("#9C0006", "#FFC7CE")),
             ]
@@ -162,6 +162,12 @@ def generate_shift_report_buffer(
 
             ws_att.set_column("A:A", 35, cell_left)
             ws_att.set_column(f"B:{last_col_letter}", 20, cell_center)
+            # The status column carries the longest strings on the sheet
+            # ("Лікарняний"), and at 20 the widest of them spilled over D.
+            # Re-passing cell_center is not optional: this call is also what
+            # gives the column its default borders and centring, and a bare
+            # width would drop both for every cell pandas writes unformatted.
+            ws_att.set_column("C:C", 24, cell_center)
 
             _write_header_row(ws_att, 1, df_att.columns.values, header_format)
 
