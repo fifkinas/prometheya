@@ -29,6 +29,7 @@ from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
 from core.role_registry import refresh_roles
+from core.security import kiosk_password_is_set
 from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.printer_service import print_worker
@@ -215,6 +216,17 @@ if not telegram_service.public_button_url():
     logger.critical(
         f"[TG] FRONTEND_URL={os.getenv('FRONTEND_URL') or '(порожній)'} — Telegram не прийме "
         "кнопки-посилання з такою адресою. Задайте публічний домен у секреті GitHub FRONTEND_URL."
+    )
+
+# The kiosk password binds the QR screen to the plant's own tablets. Unset, the
+# LAN gate is all that is left, and inside the plant that gate admits any phone
+# on the wifi — which can then show a genuine QR and print under whoever scans
+# it. Deliberately NOT fail-closed: a forgotten variable must not stop the
+# shop floor printing labels, so it fails open and says so on every boot.
+if not kiosk_password_is_set():
+    logger.critical(
+        "[KIOSK] TABLET_KIOSK_PASSWORD не задано — QR-екран відкритий будь-якому пристрою "
+        "в мережі заводу. Задайте пароль у секреті GitHub TABLET_KIOSK_PASSWORD."
     )
 
 app.add_middleware(

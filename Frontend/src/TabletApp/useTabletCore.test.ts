@@ -13,6 +13,7 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as idb from 'idb-keyval';
 
+import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import type { SyncShiftPayload } from '@/types';
@@ -212,6 +213,84 @@ describe('QR pairing over the WebSocket', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('kiosk password', () => {
+    it('a refused QR request puts the whole screen behind the password', () => {
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({ type: 'kiosk_locked' });
+
+        expect(result.current.state.currentStep).toBe('KIOSK_LOCKED');
+    });
+
+    it('the lock is never restored from localStorage', () => {
+        // Only the server knows whether this device still holds a kiosk
+        // cookie, and it says so on the next connection. Restoring the lock
+        // would park an unlocked tablet on the password screen with nothing
+        // able to move it off.
+        window.localStorage.setItem('tablet_currentStep', JSON.stringify('KIOSK_LOCKED'));
+
+        const { result } = renderHook(() => useTabletCore());
+
+        expect(result.current.state.currentStep).toBe('QR_SCAN');
+    });
+
+    it('a locked kiosk is not reset by the inactivity timer', () => {
+        vi.useFakeTimers();
+        try {
+            const { result } = renderHook(() => useTabletCore());
+            FakeSocket.instances[0]!.open();
+            FakeSocket.instances[0]!.receive({ type: 'kiosk_locked' });
+
+            act(() => {
+                vi.advanceTimersByTime(6 * 60 * 1000);
+            });
+
+            expect(result.current.state.currentStep).toBe('KIOSK_LOCKED');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a correct password opens a NEW socket, because the cookie rides the handshake', async () => {
+        const unlock = vi.spyOn(authApi, 'unlockKiosk').mockResolvedValue({ status: 'success' });
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({ type: 'kiosk_locked' });
+
+        await act(() => result.current.actions.unlockKiosk('correct-horse'));
+
+        expect(unlock).toHaveBeenCalledWith('correct-horse');
+        expect(result.current.state.currentStep).toBe('QR_SCAN');
+        // Reusing the open socket would keep asking with the server's old
+        // answer — it read the cookie once, before the password existed.
+        expect(FakeSocket.instances).toHaveLength(2);
+        FakeSocket.instances[1]!.open();
+        expect(FakeSocket.instances[1]!.sentActions()).toContain('get_qr');
+    });
+
+    it('a wrong password leaves the kiosk locked and the socket alone', async () => {
+        vi.spyOn(authApi, 'unlockKiosk').mockRejectedValue(
+            new ApiError(401, { detail: 'Невірний пароль планшета' }),
+        );
+        const { result } = renderHook(() => useTabletCore());
+
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+        socket.receive({ type: 'kiosk_locked' });
+
+        await expect(result.current.actions.unlockKiosk('guess')).rejects.toThrow(
+            'Невірний пароль планшета',
+        );
+
+        expect(result.current.state.currentStep).toBe('KIOSK_LOCKED');
+        expect(FakeSocket.instances).toHaveLength(1);
     });
 });
 

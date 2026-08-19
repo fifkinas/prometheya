@@ -15,6 +15,8 @@ export interface KioskSocketHandlers {
     onPrintError: (message: string) => void;
     /** Called 5 s after a print outcome to hand the screen back to the QR. */
     resetToStart: () => void;
+    /** The server refused: this device has not been unlocked as a kiosk. */
+    onKioskLocked: () => void;
 }
 
 /**
@@ -34,6 +36,9 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
     // replaces it and the cleanup can cancel it.
     const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isUnmounted = useRef<boolean>(false);
+    // The connect routine lives inside the effect below; `reconnect` needs to
+    // call it from the outside, which is what this ref is for.
+    const connectRef = useRef<(() => void) | null>(null);
 
     const scheduleReset = useCallback((run: () => void) => {
         if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
@@ -95,6 +100,9 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
                         handlersRef.current.onPrintError(data.message);
                         scheduleReset(() => handlersRef.current.resetToStart());
                         break;
+                    case 'kiosk_locked':
+                        handlersRef.current.onKioskLocked();
+                        break;
                 }
             };
 
@@ -109,6 +117,7 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
             ws.onerror = () => ws.close();
         };
 
+        connectRef.current = connectWebSocket;
         connectWebSocket();
 
         return () => {
@@ -146,5 +155,32 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
         }
     }, []);
 
-    return { isConnected, wsSessionId, send };
+    /**
+     * Drop the current socket and open a new one at once.
+     *
+     * The kiosk cookie is read from the handshake headers, so the server
+     * decides once per connection whether this device is a tablet. After the
+     * password is accepted the open socket still carries the old answer, and
+     * only a new handshake sends the fresh cookie. Waiting out the ordinary
+     * three-second reconnect would leave the tablet on a blank screen right
+     * after a correct password.
+     */
+    const reconnect = useCallback(() => {
+        if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+        const ws = wsRef.current;
+        if (ws) {
+            // Detached first: otherwise its onclose schedules a SECOND
+            // connection three seconds behind the one opened here.
+            ws.onclose = null;
+            ws.onerror = null;
+            ws.close();
+        }
+        // Said out loud because the detached onclose above will not: without
+        // it the QR screen keeps claiming a live connection and renders the
+        // previous session id, which is a code that no longer opens anything.
+        setIsConnected(false);
+        connectRef.current?.();
+    }, []);
+
+    return { isConnected, wsSessionId, send, reconnect };
 }

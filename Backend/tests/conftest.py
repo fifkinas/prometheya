@@ -79,6 +79,20 @@ def no_outbound_telegram(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_kiosk_password(monkeypatch):
+    """
+    Every test starts with the kiosk password unset — the fail-open state.
+
+    The suite runs inside the backend container, against the plant's real
+    `.env`. Once TABLET_KIOSK_PASSWORD is set there, every /ws test that asks
+    for a QR would start getting `kiosk_locked` instead, and the whole
+    WebSocket file would fail on the server while passing in CI, which has no
+    .env at all. Tests that exercise the lock set the variable themselves.
+    """
+    monkeypatch.delenv("TABLET_KIOSK_PASSWORD", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def fresh_role_registry():
     """Every test starts on the shipped access map, and leaves it that way.
 

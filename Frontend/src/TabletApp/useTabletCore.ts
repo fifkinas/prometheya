@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { authApi } from '@/api/authService';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { AppStep, Role } from '../types';
 import { applyKioskViewport, requestZoomReset } from './kioskViewport';
@@ -21,10 +22,19 @@ export function useTabletCore() {
     // PRINTING and RESULT belong to a print job that did not survive the reload.
     // Restoring them left the wall tablet frozen on a progress screen that would
     // never finish, and the only way out was rebooting it.
+    //
+    // KIOSK_LOCKED is dropped too, for a related reason: only the server knows
+    // whether this device still holds a kiosk cookie, and it says so on the
+    // next connection. Bringing the lock back from localStorage would park an
+    // already-unlocked tablet on the password screen with nothing able to move
+    // it off.
     const [currentStep, setCurrentStep] = usePersistentState<AppStep>(
         'tablet_currentStep',
         'QR_SCAN',
-        (saved) => (saved === 'PRINTING' || saved === 'RESULT' ? 'QR_SCAN' : saved),
+        (saved) =>
+            saved === 'PRINTING' || saved === 'RESULT' || saved === 'KIOSK_LOCKED'
+                ? 'QR_SCAN'
+                : saved,
     );
 
     // Worker state (printing for people)
@@ -71,7 +81,7 @@ export function useTabletCore() {
 
     useOfflineShiftSync();
 
-    const { isConnected, wsSessionId, send } = useKioskSocket(currentStep, {
+    const { isConnected, wsSessionId, send, reconnect } = useKioskSocket(currentStep, {
         onAuthSuccess: (data) => {
             vibrate([100, 50, 100]);
             setWorkerId(data.worker_id);
@@ -94,14 +104,27 @@ export function useTabletCore() {
             setCurrentStep('RESULT');
             setStatusMessage(`Помилка: ${message}`);
         },
+        onKioskLocked: () => {
+            setCurrentStep('KIOSK_LOCKED');
+        },
         resetToStart,
     });
 
-    // Inactivity timer
+    // Inactivity timer.
+    //
+    // KIOSK_LOCKED joins the exempt steps: the timer's job is to clear a
+    // worker's name off the screen, and a locked kiosk shows nobody's. Left
+    // in, it would fire resetToStart every five minutes, which asks for a QR,
+    // gets refused, and lands right back on the password screen forever.
     const resetInactivityTimer = useCallback(() => {
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
 
-        if (currentStep !== 'QR_SCAN' && currentStep !== 'PRINTING' && currentStep !== 'RESULT') {
+        if (
+            currentStep !== 'QR_SCAN' &&
+            currentStep !== 'PRINTING' &&
+            currentStep !== 'RESULT' &&
+            currentStep !== 'KIOSK_LOCKED'
+        ) {
             inactivityTimerRef.current = setTimeout(resetToStart, 5 * 60 * 1000);
         }
     }, [currentStep, resetToStart]);
@@ -111,6 +134,24 @@ export function useTabletCore() {
         resetInactivityTimer();
         return () => document.removeEventListener('click', resetInactivityTimer);
     }, [resetInactivityTimer]);
+
+    /**
+     * Hand the password to the server and, if it takes it, become a kiosk.
+     *
+     * Rejects on a wrong password — the unlock screen shows what came back.
+     * The reconnect is not optional: the server reads the kiosk cookie once,
+     * from the handshake, so the socket that is open right now still holds
+     * the answer it got before the cookie existed.
+     */
+    const unlockKiosk = useCallback(
+        async (password: string) => {
+            await authApi.unlockKiosk(password);
+            vibrate([100, 50, 100]);
+            setCurrentStep('QR_SCAN');
+            reconnect();
+        },
+        [reconnect, setCurrentStep],
+    );
 
     // Actions
     const handlePrint = () => {
@@ -166,6 +207,7 @@ export function useTabletCore() {
             handlePrint,
             handleNumberInput,
             resetToStart,
+            unlockKiosk,
         },
     };
 }

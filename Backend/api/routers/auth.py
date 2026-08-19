@@ -16,7 +16,11 @@ from core.role_registry import password_2fa_roles
 from core.schemas import WorkerRegistration
 from core.security import (
     COOKIE_PARAMS,
+    KIOSK_COOKIE_PARAMS,
+    KIOSK_SESSION_EXPIRE_MINUTES,
+    create_kiosk_token,
     create_session_token,
+    kiosk_password_matches,
     permissions_for,
     session_expire_minutes,
     session_matches,
@@ -127,6 +131,35 @@ async def login_worker(
         "worker_id": worker.unique_code,
         "role": worker.system_role,
     }
+
+
+class KioskUnlockRequest(BaseModel):
+    password: str
+
+
+@router.post(
+    "/kiosk-unlock", dependencies=[Depends(RateLimit("kiosk_unlock", limit=10, window=600))]
+)
+async def unlock_kiosk(data: KioskUnlockRequest, response: Response, request: Request):
+    """
+    Turn the kiosk password into the cookie that lets a device show a QR.
+
+    LAN-only for the same reason worker login is: the whole point is to bind
+    the kiosk role to a device standing in the plant, so there is no case where
+    this should answer the internet. Rate-limited because a shared password
+    that never locks out is a password someone eventually guesses.
+    """
+    require_factory_lan(request)
+
+    if not kiosk_password_matches(data.password):
+        raise HTTPException(status_code=401, detail="Невірний пароль планшета")
+
+    response.set_cookie(
+        value=create_kiosk_token(),
+        max_age=KIOSK_SESSION_EXPIRE_MINUTES * 60,
+        **KIOSK_COOKIE_PARAMS,
+    )
+    return {"status": "success"}
 
 
 @router.get("/check", dependencies=[Depends(RateLimit("auth_check", limit=240, window=600))])

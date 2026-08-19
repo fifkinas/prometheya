@@ -11,7 +11,13 @@ from core.crud import create_print_log
 from core.log_context import log_context
 from core.netpolicy import connection_on_factory_lan
 from core.schemas import PrintRequest
-from core.security import Permission, permissions_for, session_matches, verify_token_safe
+from core.security import (
+    Permission,
+    kiosk_token_is_valid,
+    permissions_for,
+    session_matches,
+    verify_token_safe,
+)
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.ws_manager import manager
@@ -141,6 +147,12 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=1008)
         return
 
+    # The second half of the kiosk question. The LAN gate above says the device
+    # is inside the plant; this says it is one of OUR tablets and not a phone
+    # somebody carried in. The handshake still succeeds without it — the socket
+    # is how the kiosk learns it must ask for the password.
+    is_kiosk = kiosk_token_is_valid(websocket.cookies.get("kiosk_token"))
+
     await manager.connect(websocket)
 
     async def keep_alive():
@@ -170,20 +182,30 @@ async def websocket_endpoint(websocket: WebSocket):
                 # An off-site socket (a manager's dashboard) never gets a QR
                 # session: issuing one would let a remote party start the
                 # worker login flow the LAN gate exists to prevent.
-                if on_factory_lan:
+                if not on_factory_lan:
+                    pass
+                elif not is_kiosk:
+                    await websocket.send_json({"type": "kiosk_locked"})
+                else:
                     await _handle_get_qr(websocket)
             elif action == "subscribe_dashboard":
                 await _handle_subscribe_dashboard(websocket)
             elif action == "print":
-                if on_factory_lan:
-                    await _handle_print(websocket, payload)
-                else:
+                if not on_factory_lan:
                     await websocket.send_json(
                         {
                             "type": "print_error",
                             "message": "Друк можливий лише з мережі підприємства.",
                         }
                     )
+                elif not is_kiosk:
+                    # Belt and braces: a socket without the kiosk cookie never
+                    # got a QR, so it should hold no print grant either. Saying
+                    # no here too means the grant check is not the only thing
+                    # standing between a carried-in phone and the printers.
+                    await websocket.send_json({"type": "kiosk_locked"})
+                else:
+                    await _handle_print(websocket, payload)
 
     except (TimeoutError, WebSocketDisconnect):
         pass

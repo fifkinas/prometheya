@@ -12,10 +12,19 @@ export type ServerMessage =
       }
     | { type: 'print_processing'; message: string }
     | { type: 'print_success'; message: string }
-    | { type: 'print_error'; message: string };
+    | { type: 'print_error'; message: string }
+    // This device is on the factory LAN but is not one of the plant's tablets:
+    // it holds no kiosk cookie, so it gets no QR and prints nothing.
+    | { type: 'kiosk_locked' };
 
 // Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
-export type AppStep = 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 'RESULT';
+export type AppStep =
+    | 'KIOSK_LOCKED'
+    | 'QR_SCAN'
+    | 'ROLE_SELECT'
+    | 'AMOUNT_INPUT'
+    | 'PRINTING'
+    | 'RESULT';
 
 // Added 'assembler' ('Збірка') for full compatibility
 export type Role = 'solderer' | 'welder' | 'assembler' | null;

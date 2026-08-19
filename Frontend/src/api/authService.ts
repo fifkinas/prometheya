@@ -52,4 +52,13 @@ export const authApi = {
     logout: async () => {
         return api.post<{ status: string }>('/api/v1/auth/logout');
     },
+
+    /**
+     * Turn the wall tablet into a kiosk: the password buys a year-long
+     * `kiosk_token` cookie, and only a socket that carries it gets a QR code.
+     * Entered once per tablet by the owner, never by a worker.
+     */
+    unlockKiosk: async (password: string) => {
+        return api.post<{ status: string }>('/api/v1/auth/kiosk-unlock', { password });
+    },
 };

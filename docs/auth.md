@@ -103,9 +103,46 @@ forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
 On-site devices dialing the public name arrive through the router's NAT
 hairpin with their `192.168.0.x` source, so they pass. An unparseable
 `FACTORY_LAN_CIDRS` falls back to the default list with a CRITICAL log —
-"nobody is on the LAN" would stop the plant.
+"nobody is on the LAN" would stop the plant. So does a list whose entries are
+public: `0.0.0.0/0` is a plausible typo that parses perfectly and would
+declare the whole internet to be the factory LAN, switching off everything
+above at once and silently. Entries outside private address space are dropped
+and named in the log; a factory network can only be private.
 
 Setup order, port forwarding and rollback: `docs/https-runbook.md`.
+
+## The kiosk password — the second gate, for inside the plant
+
+The LAN policy answers "is this device inside the plant". It cannot answer "is
+this device one of OURS", and inside the plant that is the question that
+matters: any phone on the factory wifi could open `/tablet`, be handed a
+genuine QR code, and print labels under the payroll number of whoever scanned
+it. The print grant does not help — it proves a worker scanned *something*,
+not that they scanned the wall tablet.
+
+`TABLET_KIOSK_PASSWORD` (a GitHub **Secret**, not a Variable) closes it:
+
+- `POST /api/v1/auth/kiosk-unlock` takes the password, compares it with
+  `secrets.compare_digest`, and sets `kiosk_token` — a signed cookie carrying
+  `typ: "kiosk"`, good for a year so a wall tablet never asks a shift for a
+  password. LAN-only and rate-limited (10 per 10 minutes per address).
+- `/ws` reads that cookie **at the handshake** and gates `get_qr` and `print`
+  on it, answering `{"type": "kiosk_locked"}` instead. The handshake itself
+  still succeeds — that is how the tablet learns to show its password screen.
+  The frontend must reconnect after unlocking, since the answer is decided
+  once per connection (`useKioskSocket.reconnect`).
+- The `typ` claim is checked explicitly. A worker's token is signed with the
+  same secret, so without that check copying `worker_code` into `kiosk_token`
+  would widen a worker session into a kiosk grant.
+
+**Fail-open on purpose.** With the variable unset every LAN device is a kiosk,
+exactly as before, and `main.py` logs CRITICAL on every boot. A variable
+nobody got round to setting must not stop the shop floor. The endpoint does
+not fail open with it: an empty configured password matches nothing, so `""`
+cannot unlock anything.
+
+Owner action after deploying this: set the secret, then enter it once on each
+wall tablet.
 
 ## Authorization
 

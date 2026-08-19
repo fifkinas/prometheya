@@ -22,7 +22,7 @@ from sqlalchemy.future import select
 
 from api.routers import websocket as websocket_module
 from api.routers.websocket import websocket_endpoint
-from core.security import create_access_token
+from core.security import create_access_token, create_kiosk_token
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -254,6 +254,98 @@ async def test_an_offsite_director_may_watch_but_gets_no_qr(wired, make_worker):
     # ignored — issuing one remotely would restart the very login flow the
     # LAN gate exists to prevent.
     assert [m["type"] for m in ws.sent] == ["subscribed"]
+
+
+# ---------------------------------------------------------------------------
+# The kiosk password
+#
+# The LAN gate above answers "is this device inside the plant". It cannot
+# answer "is this device one of OURS" — and inside the plant that is the
+# question that matters: any phone on the factory wifi could open /tablet,
+# show a genuine QR code, and print under the payroll number of whoever
+# scanned it. These pin the second gate.
+# ---------------------------------------------------------------------------
+
+KIOSK_PASSWORD = "correct-horse-battery"
+
+
+async def test_a_phone_on_the_factory_wifi_gets_no_qr(wired, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    ws = _ScriptedSocket(['{"action": "get_qr"}'])
+
+    await websocket_endpoint(ws)
+
+    # The handshake stands — that is how the tablet learns to ask for the
+    # password — but no QR session is created for it to phish anyone with.
+    assert [m["type"] for m in ws.sent] == ["kiosk_locked"]
+    assert manager.sessions == {}
+
+
+async def test_the_kiosk_cookie_brings_the_qr_back(wired, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    ws = _ScriptedSocket(['{"action": "get_qr"}'], cookies={"kiosk_token": create_kiosk_token()})
+
+    await websocket_endpoint(ws)
+
+    assert [m["type"] for m in ws.sent] == ["new_qr"]
+
+
+async def test_a_worker_token_moved_into_the_kiosk_cookie_is_not_a_kiosk(
+    wired, monkeypatch, make_worker
+):
+    """A properly signed token is not automatically a kiosk grant."""
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    worker = await make_worker()
+    ws = _ScriptedSocket(
+        ['{"action": "get_qr"}'],
+        cookies={"kiosk_token": _cookie_for(worker)["worker_code"]},
+    )
+
+    await websocket_endpoint(ws)
+
+    # Same signature, same secret, wrong `typ` — the claim decides, not the
+    # name of the cookie the string was found in.
+    assert [m["type"] for m in ws.sent] == ["kiosk_locked"]
+
+
+async def test_printing_needs_the_kiosk_cookie_even_with_a_real_grant(
+    wired, db, monkeypatch, make_worker
+):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    worker = await make_worker()
+    token = manager.issue_print_grant(worker.unique_code)
+    frame = json.dumps(
+        {
+            "action": "print",
+            "worker_id": worker.unique_code,
+            "role": "solderer",
+            "amount": 3,
+            "print_token": token,
+        }
+    )
+    ws = _ScriptedSocket([frame])
+
+    await websocket_endpoint(ws)
+
+    # A grant proves a worker scanned something; it does not prove they
+    # scanned OUR tablet. Both gates, or nothing prints.
+    assert [m["type"] for m in ws.sent] == ["kiosk_locked"]
+    assert wired == []
+    res = await db.execute(select(PrintLog).where(PrintLog.worker_id == worker.id))
+    assert res.scalars().all() == []
+
+
+async def test_an_unconfigured_password_leaves_the_plant_printing(wired):
+    """
+    Deliberately fail-open, and main.py logs CRITICAL about it on every boot.
+    A variable nobody got round to setting must not stop the shop floor —
+    it just leaves the plant with the LAN gate alone, as before.
+    """
+    ws = _ScriptedSocket(['{"action": "get_qr"}'])
+
+    await websocket_endpoint(ws)
+
+    assert [m["type"] for m in ws.sent] == ["new_qr"]
 
 
 async def test_print_with_a_real_grant_logs_and_queues_the_labels(wired, db, make_worker):

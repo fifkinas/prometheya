@@ -1,5 +1,6 @@
 import { useTabletCore } from '@/TabletApp/useTabletCore';
 
+import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import QrScreen from '@/TabletApp/screens/QrScreen';
 import RoleSelectScreen from '@/TabletApp/screens/RoleSelectScreen';
 import PrintOptionsScreen from '@/TabletApp/screens/PrintOptionsScreen';
@@ -24,6 +25,10 @@ export default function TabletApp() {
 
     return (
         <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
+            {state.currentStep === 'KIOSK_LOCKED' && (
+                <KioskUnlockScreen onUnlock={actions.unlockKiosk} />
+            )}
+
             {state.currentStep === 'QR_SCAN' && (
                 <QrScreen isConnected={state.isConnected} wsSessionId={state.wsSessionId} />
             )}

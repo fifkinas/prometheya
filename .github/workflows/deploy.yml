@@ -269,6 +269,12 @@ jobs:
           # falls back to its default (loopback + 192.168.0.0/24) — loudly.
           echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
 
+          # The wall tablets' password. A Secret, not a Variable — Variables are
+          # readable in the UI and this one is a credential. Unset, the QR screen
+          # stays open to every device on the plant wifi and the backend logs
+          # CRITICAL on every boot until it is set.
+          echo "TABLET_KIOSK_PASSWORD=${{ secrets.TABLET_KIOSK_PASSWORD }}" >> ./Backend/.env
+
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env

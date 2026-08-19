@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -59,6 +60,26 @@ COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
 
 COOKIE_PARAMS = {
     "key": "worker_code",
+    "httponly": True,
+    "secure": COOKIE_SECURE,
+    "samesite": COOKIE_SAMESITE,
+    "path": "/",
+}
+
+# The kiosk cookie. The LAN gate keeps the internet out of the QR flow, but
+# inside the plant nothing tied the kiosk to a *registered* device: anyone on
+# the factory wifi could open /tablet on their own phone, show a genuine QR to
+# a worker, and print under that worker's payroll number from their pocket.
+# TABLET_KIOSK_PASSWORD is what a wall tablet trades for this cookie; it is
+# read through kiosk_password_is_set() / kiosk_password_matches() below rather
+# than captured here, so the secret never sits in a module attribute.
+#
+# A year: a wall tablet must not start asking the shift for a password because
+# a cookie quietly aged out overnight.
+KIOSK_SESSION_EXPIRE_MINUTES = int(os.getenv("KIOSK_SESSION_EXPIRE_MINUTES", 60 * 24 * 365))
+
+KIOSK_COOKIE_PARAMS = {
+    "key": "kiosk_token",
     "httponly": True,
     "secure": COOKIE_SECURE,
     "samesite": COOKIE_SAMESITE,
@@ -195,6 +216,61 @@ def verify_token_safe(token: str | None) -> tuple[str, int] | None:
 def session_matches(worker: "Worker", token_version: int) -> bool:
     """One comparison, one home: does this token still govern this account?"""
     return token_version == (worker.token_version or 0)
+
+
+def kiosk_password_is_set() -> bool:
+    """
+    Whether the plant configured a kiosk password at all.
+
+    Read through a function, not captured at import, so the tests can set the
+    variable without reimporting half the application.
+    """
+    return bool(os.getenv("TABLET_KIOSK_PASSWORD", "").strip())
+
+
+def kiosk_password_matches(candidate: str) -> bool:
+    """
+    Constant-time comparison against the configured kiosk password.
+
+    The secret stays inside this module — call sites pass a candidate and get
+    a yes or no, so it never has to be read into a router to be checked.
+    """
+    expected = os.getenv("TABLET_KIOSK_PASSWORD", "").strip()
+    if not expected:
+        return False
+    return secrets.compare_digest(candidate, expected)
+
+
+def create_kiosk_token() -> str:
+    """Mint the cookie a wall tablet keeps in exchange for the password."""
+    return create_access_token(
+        {"sub": "kiosk", "typ": "kiosk"},
+        expires_delta=timedelta(minutes=KIOSK_SESSION_EXPIRE_MINUTES),
+    )
+
+
+def kiosk_token_is_valid(token: str | None) -> bool:
+    """
+    Whether this cookie authorises a device to act as a kiosk.
+
+    `typ` is checked explicitly. The cookie names differ already
+    (`worker_code` vs `kiosk_token`), but a worker's token must never widen
+    into a kiosk grant just because someone copies one cookie into the other's
+    name — the claim is what decides, not where the string was found.
+
+    With no password configured every device passes, and the caller says so in
+    the log. A plant that has not set the variable yet must keep printing
+    labels; it just does not get the protection.
+    """
+    if not kiosk_password_is_set():
+        return True
+    if not token:
+        return False
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return False
+    return payload.get("typ") == "kiosk"
 
 
 async def get_current_user(
