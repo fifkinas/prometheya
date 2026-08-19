@@ -2,11 +2,10 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
-import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
-import { useAuthStore } from '@/store/useAuthStore';
+import { Badge, Button, Card, CardHeader, Input, useToast } from '@/components/ui';
+import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
-import { authApi } from '@/api/authService';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
@@ -28,9 +27,8 @@ export function AdminDashboard({
     role,
     onPrintClick,
 }: AdminDashboardProps) {
-    const { clearAuth } = useAuthStore();
+    const logout = useLogout();
     const toast = useToast();
-    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const isSuperAdmin = role === 'super_admin';
@@ -115,23 +113,15 @@ export function AdminDashboard({
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
-    const handleLogout = async () => {
-        // Previously: the button "armed" itself for 3 seconds and quietly reverted.
-        // Anyone who looked away had no way to tell which state it was in.
-        const ok = await confirm({
+    // Previously: the button "armed" itself for 3 seconds and quietly reverted.
+    // Anyone who looked away had no way to tell which state it was in.
+    const handleLogout = () =>
+        void logout({
             title: 'Вийти з профілю?',
             message: 'Доступ до панелі керування буде закрито.',
             confirmLabel: 'Вийти',
             danger: true,
         });
-        if (!ok) return;
-
-        try {
-            await authApi.logout();
-        } finally {
-            clearAuth();
-        }
-    };
 
     return (
         <div className="flex flex-col w-full min-h-screen bg-canvas animate-fade-in">

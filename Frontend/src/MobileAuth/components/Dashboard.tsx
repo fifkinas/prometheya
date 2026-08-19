@@ -1,9 +1,8 @@
 import { Printer, TrendingDown, TrendingUp } from 'lucide-react';
 
-import { useAuthStore } from '@/store/useAuthStore';
-import { authApi } from '@/api/authService';
+import { useLogout } from '@/features/auth/hooks/useLogout';
 import type { WorkerStats } from '@/api/stats.api';
-import { Badge, Button, StatCard, ThemeToggleButton, useConfirm } from '@/components/ui';
+import { Badge, Button, StatCard, ThemeToggleButton } from '@/components/ui';
 
 interface DashboardProps {
     workerName: string;
@@ -43,28 +42,17 @@ const displayCount = (value: number | string | undefined): number | string =>
     value === undefined || value === '-' ? '—' : value;
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
-    const clearAuth = useAuthStore((state) => state.clearAuth);
-    const confirm = useConfirm();
+    const logout = useLogout();
 
-    const handleLogout = async () => {
-        // Was a two-tap button that silently re-armed itself after 3 seconds:
-        // tapping once and looking away left no trace of what had happened.
-        const ok = await confirm({
+    // Was a two-tap button that silently re-armed itself after 3 seconds:
+    // tapping once and looking away left no trace of what had happened.
+    const handleLogout = () =>
+        void logout({
             title: 'Вийти з акаунта?',
             message: 'Щоб зайти знову, знадобиться QR-код на планшеті.',
             confirmLabel: 'Вийти',
             danger: true,
         });
-        if (!ok) return;
-
-        try {
-            await authApi.logout();
-        } finally {
-            // Local session goes even if the server never answered — otherwise
-            // a network blip leaves the phone looking signed in.
-            clearAuth();
-        }
-    };
 
     return (
         <div className="flex min-h-screen w-full flex-col gap-5 bg-canvas p-5 pb-8">

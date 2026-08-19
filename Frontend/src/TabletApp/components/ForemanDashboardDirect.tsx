@@ -101,7 +101,10 @@ export default function ForemanDashboardDirect() {
         <ForemanDashboard
             foremanCode={data.worker_id}
             permissions={data.permissions ?? []}
+            // Back, not out: this is management visiting the foreman panel,
+            // and their own session has to survive the trip.
             onLogout={() => navigate(-1)}
+            logoutLabel="Назад до панелі керування"
         />
     );
 }

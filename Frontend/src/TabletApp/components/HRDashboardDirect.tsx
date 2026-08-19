@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, CalendarDays } from 'lucide-react';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
@@ -24,7 +24,7 @@ export default function HRDashboardDirect() {
         permissions,
     } = useManagementSession('view_all_logs');
 
-    const { clearAuth } = useAuthStore();
+    const logout = useLogout();
 
     const [attDate] = useState<string>(todayLocalISO());
     const {
@@ -51,7 +51,7 @@ export default function HRDashboardDirect() {
             roleLabel={
                 role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
             }
-            onLogout={() => clearAuth()}
+            onLogout={() => void logout()}
             permissions={permissions}
         >
             {isError && (

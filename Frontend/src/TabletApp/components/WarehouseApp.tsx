@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowUpFromLine, Package } from 'lucide-react';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
@@ -28,7 +28,7 @@ export default function WarehouseApp() {
         role,
         permissions,
     } = useManagementSession('view_all_logs');
-    const { clearAuth } = useAuthStore();
+    const logout = useLogout();
 
     const {
         searchQuery,
@@ -119,7 +119,7 @@ export default function WarehouseApp() {
             roleLabel={
                 role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
             }
-            onLogout={() => clearAuth()}
+            onLogout={() => void logout()}
             permissions={permissions}
         >
             {/* A filter that matches nothing, or a warehouse with no materials
