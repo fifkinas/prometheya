@@ -156,6 +156,14 @@ services:
     volumes:
       - certbot-etc:/etc/letsencrypt
       - certbot-web:/var/www/certbot
+    # Was the one service without this line, so it landed on compose's implicit
+    # `default` network instead — where issuance died on
+    # `Failed to resolve acme-v02.api.letsencrypt.org` while the backend on
+    # prometeya-network resolved the same names fine. Renewal is silent and
+    # runs twice a day against a 90-day certificate, so the same failure here
+    # would surface as an expired certificate, not as an error anyone reads.
+    networks:
+      - prometeya-network
 
 networks:
   prometeya-network:

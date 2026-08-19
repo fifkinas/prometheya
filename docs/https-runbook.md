@@ -15,11 +15,24 @@ from `FACTORY_LAN_CIDRS` — enforced by the backend per request
 
 ## 1. DNS (cityhost.ua panel)
 
-- A record: `svarog.net.ua` → the factory's public IP, TTL 600.
-- Optional: `www` CNAME → `svarog.net.ua`.
+- A record: `svarog.net.ua` → the factory's public IP, TTL 600. The panel ships
+  the domain pointing at cityhost's own parking IP, so this is an edit of an
+  existing record, not a new one.
+- `www`: the panel ships it as a second A record. nginx answers for both names,
+  so either point it at the same IP and put it in the certificate, or leave it
+  alone entirely — www resolving to the plant **without** being in the
+  certificate is the one combination that produces a browser warning.
 - If the ISP hands out a **dynamic** IP, stop here and either order a static
   IP or set up DDNS first — Let's Encrypt is fine with either, but a silently
   changed IP takes the site down until DNS catches up.
+- Check the router's WAN address before trusting `curl ifconfig.me`: the plant
+  was behind **CGNAT**, where `ifconfig.me` reports a real-looking address that
+  is shared with other subscribers and forwards nothing. TP-Link → Advanced →
+  Network → Internet, field `IP Address`. Anything in `10.x`, `100.64–100.127`,
+  `172.16–172.31` or `192.168.x` means no port forward can ever work; order a
+  public ("білий") static IP from the ISP first. Symptom if you skip this:
+  every check-host.net node reports `Connection refused` while the router's
+  forwarding rules look perfect.
 
 ## 2. Factory router
 
@@ -40,15 +53,33 @@ docker compose up -d --build frontend backend
 # are swallowed by that shell script instead of issuing anything.
 docker compose run --rm --entrypoint certbot certbot certonly \
     --webroot -w /var/www/certbot \
-    -d svarog.net.ua --email <your-email> --agree-tos --no-eff-email
+    -d svarog.net.ua -d www.svarog.net.ua \
+    --email <your-email> --agree-tos --no-eff-email
 # Enable the 443 server (start-nginx.sh finds the certificate on boot):
 docker compose restart frontend
 ```
 
-If you created the `www` CNAME in step 1, add `-d www.svarog.net.ua` to the
-same command. nginx answers for both names, so without it `www` shows a
-certificate warning. Adding a name that does not resolve fails the whole
-issuance, so only add it once the CNAME is live.
+Drop the second `-d` if `www` does not resolve to the plant — a name that does
+not resolve fails the whole issuance, and a `www` that resolves without being
+in the certificate shows a warning. Both or neither.
+
+The certificate issued on 2026-08-19 covers both names and was **not** issued
+by the command above: the compose run died on `Failed to resolve
+acme-v02.api.letsencrypt.org`, because the `certbot` service was the only one
+in `docker-compose.yml` without a `networks:` key and so ran on compose's
+implicit `default` network, which had no working DNS — while the backend on
+`prometeya-network` resolved the same names fine. The service now joins
+`prometeya-network` explicitly. If that fix has not reached the server yet,
+issue from the default bridge instead, which resolves:
+
+```bash
+docker run --rm \
+    -v prometheya_certbot-etc:/etc/letsencrypt \
+    -v prometheya_certbot-web:/var/www/certbot \
+    certbot/certbot certonly --webroot -w /var/www/certbot \
+    -d svarog.net.ua -d www.svarog.net.ua \
+    --email <your-email> --agree-tos --no-eff-email
+```
 
 Check: `https://svarog.net.ua` loads with a padlock; `http://svarog.net.ua`
 redirects to it; `http://192.168.0.109:3000` still works (LAN fallback).
