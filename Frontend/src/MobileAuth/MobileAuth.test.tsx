@@ -69,6 +69,9 @@ function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
         workerNumber: '042',
         workerName: 'Тест Людина',
         role: 'worker',
+        // The default is «a code was scanned»: without one the screen is the
+        // instruction below, not the forms.
+        hasQrSession: true,
         isSubmitting: false,
         login: vi.fn(),
         register: vi.fn(),
@@ -198,5 +201,33 @@ describe('MobileAuth management login entry', () => {
         await user.click(screen.getByText('Скасувати'));
         expect(screen.queryByLabelText('Пароль або PIN-код')).not.toBeInTheDocument();
         expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
+    });
+});
+
+describe('MobileAuth without a scanned QR code', () => {
+    beforeEach(() => {
+        withSession(null);
+    });
+
+    // The loop the shop reported: the home-screen icon opens `/` with no
+    // `?session=`, so the forms could only ever answer «відскануйте QR-код».
+    it('asks for a code instead of drawing forms that cannot succeed', () => {
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        expect(screen.getByText('Потрібен QR-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Номер телефону')).not.toBeInTheDocument();
+    });
+
+    it('keeps the management way in, which needs no code', () => {
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
+    });
+
+    it('draws the forms once a code is in hand', () => {
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: true });
+
+        expect(screen.queryByText('Потрібен QR-код')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
     });
 });

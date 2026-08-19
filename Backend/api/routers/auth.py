@@ -35,10 +35,19 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 # The only way for a worker to get a session is by scanning the QR on the tablet.
 # /login used to hand a token to anyone who knew someone else's phone number:
 # session_id was accepted but never checked anywhere.
+#
+# Two strings, because the two cases call for two different actions. A phone
+# opened from its home-screen icon or from browser history carries no session
+# id at all: that person never scanned anything, and telling them their code
+# «застарів» sent them looking for a code they never had — round in circles,
+# unable to log in or register (owner report, 19.08.2026).
+QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код на планшеті в цеху."
 QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте код на планшеті ще раз."
 
 
 def require_qr_session(session_id: str | None) -> None:
+    if not session_id:
+        raise HTTPException(status_code=401, detail=QR_MISSING_DETAIL)
     if not manager.get_valid_session(session_id):
         raise HTTPException(status_code=401, detail=QR_REQUIRED_DETAIL)
 

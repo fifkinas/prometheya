@@ -502,3 +502,84 @@ async def test_a_management_login_issues_the_long_cookie(client, make_worker, mo
     status = await client.get(f"/api/v1/foreman/auth-status/{poll_token}")
     assert status.json()["status"] == "approved"
     assert f"Max-Age={MANAGEMENT_SESSION_EXPIRE_MINUTES * 60}" in status.headers["set-cookie"]
+
+
+# ---------------------------------------------------------------------------
+# The QR gate: what a worker is told when they have no code, and when the
+# cookie alone is enough. Both reached the owner as the same report — the shop
+# could not log in and could not register either (19.08.2026).
+
+
+async def test_a_phone_with_no_qr_at_all_is_told_where_to_get_one(client):
+    """
+    An empty session_id is not a stale code — it is a phone opened from its
+    home-screen icon, which never carries `?session=`. The old single message
+    sent those people looking for a code they had never scanned.
+    """
+    from api.routers.auth import QR_MISSING_DETAIL
+
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"session_id": "", "contact_info": "0501112233"},
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == QR_MISSING_DETAIL
+
+
+async def test_a_stale_qr_still_says_the_code_expired(client):
+    from api.routers.auth import QR_REQUIRED_DETAIL
+
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"session_id": "long-gone-session", "contact_info": "0501112233"},
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == QR_REQUIRED_DETAIL
+
+
+async def test_registration_without_a_qr_names_the_same_way_in(client):
+    """Registration is the other half of the loop: they try it when login fails."""
+    from api.routers.auth import QR_MISSING_DETAIL
+
+    resp = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "session_id": "",
+            "full_name": "Новий Працівник",
+            "email": "new@example.com",
+            "phone": "0501112244",
+            "role": "solderer",
+        },
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == QR_MISSING_DETAIL
+
+
+async def test_a_live_cookie_alone_identifies_the_worker(client, make_worker, auth_cookie):
+    """
+    No session_id, no tablet: the phone asks who its cookie belongs to and the
+    server answers in full. The route always could — the phone simply never
+    asked unless it had a QR in the address, which is why a worker whose 12-hour
+    session was still alive was shown a login form they could not get through.
+    """
+    worker = await make_worker(role="worker", full_name="Живий Кукі")
+
+    resp = await client.get("/api/v1/auth/check", headers=auth_cookie(worker))
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "success"
+    assert body["worker_name"] == "Живий Кукі"
+    assert body["worker_id"] == worker.unique_code
+    assert "permissions" in body
+
+
+async def test_no_cookie_and_no_qr_is_a_plain_not_authorized(client):
+    """Not a 401 and not a 500: the phone must land on an instruction screen."""
+    resp = await client.get("/api/v1/auth/check")
+
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "not_authorized"

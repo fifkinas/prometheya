@@ -21,6 +21,35 @@ Label printing itself also goes over the same socket (`{action:'print'}`), not o
 
 The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes.
 
+### The phone must be able to get back in without a QR
+
+A worker's 12-hour session expires roughly daily, and the phone's way back in
+used to be a dead end. `useSessionQuery` was gated on `enabled: Boolean(sessionId)`,
+so `GET /auth/check` was asked **only** when the address carried `?session=` —
+and the PWA's `start_url` is `/`, as is every bookmark and history entry. The
+result, reported from the shop on 19.08.2026 by people who had been registered
+for months: a login form that answered every submit with «відскануйте QR-код»
+(the empty session id fails `require_qr_session`), while the store still drew a
+cabinet from a session that had died hours earlier.
+
+Three rules follow, and breaking any one of them rebuilds the loop:
+
+- **`/auth/check` runs with or without a session id.** The route answers from
+  the cookie alone; that answer is what identifies a returning phone and what
+  clears the store when the cookie is gone. It is also the single check that
+  catches a demoted manager (`token_version`), which used to need a second
+  query of its own.
+- **No session id, no forms.** `MobileAuth` draws «Потрібен QR-код» instead —
+  a form that cannot succeed is worse than an instruction. «Вхід для
+  керівництва» stays on that screen: management needs no QR.
+- **A refused session id is struck out of the URL** (`history.replaceState`),
+  because a reload is the obvious thing to try next and would otherwise send
+  the same dead id for ever.
+
+`require_qr_session()` distinguishes the two cases so the message can name the
+right action: `QR_MISSING_DETAIL` when nothing was sent, `QR_REQUIRED_DETAIL`
+when the code is stale. Both are 401, both still behind the LAN check.
+
 ## Management — password + real Telegram 2FA
 
 `api/routers/foreman.py` → `services/foreman_service.py`. `POST /request-auth` checks code + password against Redis limits (`rate:`, `fails:`, `lockout:`; 3 bad attempts = 15-minute lockout) and returns a **`poll_token`**. A *separate* `confirm_token` goes only to the Telegram DM. `/confirm-auth/{confirm_token}` approves; `/auth-status/{poll_token}` hands back the cookie and burns the session. Both tokens are single-use and expire after `AUTH_SESSION_TTL` (300 s).

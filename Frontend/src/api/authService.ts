@@ -20,12 +20,16 @@ export const AuthResponseSchema = z.object({
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
 export const authApi = {
-    checkSession: async (sessionId: string): Promise<AuthResponse> => {
+    checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
         // arrives from a scanned QR code, i.e. from outside the app.
-        const data = await api.get<unknown>(
-            `/api/v1/auth/check?session_id=${encodeURIComponent(sessionId)}`,
-        );
+        //
+        // Asked without one too, and the parameter is then left off entirely:
+        // the route answers from the cookie alone, which is the only way a
+        // phone opened from its home-screen icon (start_url carries no
+        // `?session=`) can find out it is still signed in.
+        const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+        const data = await api.get<unknown>(`/api/v1/auth/check${query}`);
         return validate(AuthResponseSchema, data, 'auth/check');
     },
 

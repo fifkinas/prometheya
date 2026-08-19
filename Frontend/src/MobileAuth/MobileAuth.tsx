@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ClipboardCheck, KeyRound, Printer } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, KeyRound, Printer, QrCode } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
@@ -43,8 +43,17 @@ export default function MobileAuth() {
     // could hold it — an ordinary worker gets nothing and sees no button.
     const [traineePrintOpen, setTraineePrintOpen] = useState(false);
 
-    const { status, message, workerNumber, workerName, role, isSubmitting, login, register } =
-        useWorkerAuth(sessionId);
+    const {
+        status,
+        message,
+        workerNumber,
+        workerName,
+        role,
+        hasQrSession,
+        isSubmitting,
+        login,
+        register,
+    } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
@@ -196,6 +205,40 @@ export default function MobileAuth() {
                 onLogin={() => void finishManagementLogin()}
                 onBack={() => setManagementLogin(false)}
             />
+        );
+    }
+
+    // No QR session, no forms. Every submit without one is refused for the
+    // same reason, and that is how a worker whose session had expired went
+    // round in circles: the phone's home-screen icon opens `/` with no
+    // `?session=` at all, so there was never a code to send with the form
+    // (owner report, 19.08.2026). The instruction is the honest screen here.
+    if (!hasQrSession) {
+        return (
+            <div className="flex min-h-screen w-full flex-col bg-canvas p-6">
+                <div className="flex justify-end">
+                    <ThemeToggleButton />
+                </div>
+                <div className="m-auto flex w-full max-w-[380px] flex-col items-center gap-6">
+                    <EmptyState
+                        icon={<QrCode size={40} aria-hidden="true" />}
+                        title="Потрібен QR-код"
+                        description="Підійдіть до планшета в цеху й наведіть камеру на QR-код — після цього можна увійти або зареєструватися."
+                    />
+                    <Button onClick={() => window.location.reload()}>Оновити</Button>
+                    <p className="max-w-[320px] text-center text-sm text-ink-subtle">
+                        Код на планшеті оновлюється сам — скануйте той, що зараз на екрані.
+                    </p>
+                    <Button
+                        variant="ghost"
+                        onClick={() => setManagementLogin(true)}
+                        className="text-sm"
+                    >
+                        <KeyRound size={16} aria-hidden="true" />
+                        Вхід для керівництва
+                    </Button>
+                </div>
+            </div>
         );
     }
 

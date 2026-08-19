@@ -1,13 +1,10 @@
 // src/features/auth/hooks/useWorkerAuth.ts
-import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
-import { foremanApi } from '@/api/foreman.api';
-import { foremanKeys } from '@/api/queryKeys';
-import { SYSTEM_ROLE_RANK } from '@/lib/roles';
+import { ApiError } from '@/api/client';
 
 export function useWorkerAuth(sessionId: string | null) {
     const toast = useToast();
@@ -15,45 +12,38 @@ export function useWorkerAuth(sessionId: string | null) {
     const clearAuth = useAuthStore((state) => state.clearAuth);
     const { workerCode, workerName, role } = useAuthStore();
 
+    // Asked with a scanned QR code and without one. Without one the server
+    // answers from the cookie, which is what identifies a phone opened from its
+    // home-screen icon — and what clears the store when that cookie has died.
+    // This one query also settles the demoted-director case that used to need a
+    // second, separate check: a role change bumps token_version, the cookie
+    // stops matching, and the answer comes back «not_authorized».
     const {
         data: sessionData,
         isLoading: isCheckingSession,
         isError: isSessionError,
-    } = useSessionQuery(sessionId || '');
+    } = useSessionQuery(sessionId);
 
-    // The demoted-director bug: localStorage kept the old management role, and
-    // MobileAuth redirected on it into a panel the person had already lost.
-    // Without a `?session=` param there is nothing else to validate the store
-    // against, so before trusting a persisted management role, ask the server
-    // who the cookie really belongs to now.
-    const needsRoleRevalidation =
-        !sessionId && Boolean(workerCode) && (SYSTEM_ROLE_RANK[role || ''] ?? 0) > 0;
+    /**
+     * A QR session the server has already refused.
+     *
+     * The id stays in the address bar after a failed attempt, so a reload — the
+     * obvious thing to try — sends the same dead id and earns the same refusal,
+     * for ever. It is recorded here and struck out of the URL, so the screen can
+     * ask for a fresh scan instead of redrawing a form that cannot succeed.
+     */
+    const [qrRejected, setQrRejected] = useState(false);
 
-    const { data: managementCheck, isLoading: isRevalidatingRole } = useQuery({
-        queryKey: foremanKeys.session(),
-        queryFn: () => foremanApi.checkSession(),
-        retry: false,
-        staleTime: 0,
-        gcTime: 0,
-        enabled: needsRoleRevalidation,
-    });
+    const forgetQrSession = useCallback(() => {
+        setQrRejected(true);
 
-    useEffect(() => {
-        if (!needsRoleRevalidation || !managementCheck) return;
-        if (managementCheck.status === 'success') {
-            if (managementCheck.role && managementCheck.role !== role) {
-                setAuthData({ role: managementCheck.role });
-            }
-        } else {
-            // The cookie no longer carries a management session. A role change
-            // bumps token_version, which kills the old cookie everywhere — so
-            // drop the persisted state and let the person sign in again.
-            clearAuth();
-        }
-    }, [needsRoleRevalidation, managementCheck, role, setAuthData, clearAuth]);
-
-    const loginMutation = useLoginMutation();
-    const registerMutation = useRegisterMutation();
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('session')) return;
+        url.searchParams.delete('session');
+        // replaceState, not a navigation: the person keeps their place, and the
+        // dead id does not survive into the back stack either.
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }, []);
 
     useEffect(() => {
         if (sessionData?.status === 'success') {
@@ -69,6 +59,19 @@ export function useWorkerAuth(sessionId: string | null) {
             clearAuth();
         }
     }, [sessionData, setAuthData, clearAuth]);
+
+    const loginMutation = useLoginMutation();
+    const registerMutation = useRegisterMutation();
+
+    // 401 from these two routes means one thing only: the QR session is gone.
+    // A toast alone left the person on a form still wired to the dead id.
+    const handleAuthError = useCallback(
+        (error: Error) => {
+            if (error instanceof ApiError && error.status === 401) forgetQrSession();
+            toast.error(error.message || 'Сервер не відповідає', 6000);
+        },
+        [forgetQrSession, toast],
+    );
 
     const login = (contact_info: string) => {
         loginMutation.mutate(
@@ -88,9 +91,7 @@ export function useWorkerAuth(sessionId: string | null) {
                 },
                 // alert() blocked the whole application until "OK" was pressed and could
                 // be neither styled nor driven from the keyboard. Toasts now.
-                onError: (error: Error) => {
-                    toast.error(error.message || 'Сервер не відповідає', 6000);
-                },
+                onError: handleAuthError,
             },
         );
     };
@@ -111,16 +112,14 @@ export function useWorkerAuth(sessionId: string | null) {
                         toast.error(data.detail || data.message || 'Помилка сервера');
                     }
                 },
-                onError: (error: Error) => {
-                    toast.error(error.message || 'Сервер не відповідає', 6000);
-                },
+                onError: handleAuthError,
             },
         );
     };
 
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
 
-    if (isCheckingSession || isRevalidatingRole) {
+    if (isCheckingSession) {
         status = 'checking';
     } else if (isSessionError || sessionData?.status === 'error') {
         status = 'error';
@@ -136,6 +135,12 @@ export function useWorkerAuth(sessionId: string | null) {
         workerNumber: workerCode || '',
         workerName: workerName || '',
         role: role || '',
+        /**
+         * Whether this browser holds a QR session the server might still honour.
+         * Without one the login and registration forms are pointless — every
+         * submit ends in the same 401 — so the screen asks for a scan instead.
+         */
+        hasQrSession: Boolean(sessionId) && !qrRejected,
         isSubmitting: loginMutation.isPending || registerMutation.isPending,
         login,
         register,
