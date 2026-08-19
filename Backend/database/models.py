@@ -131,10 +131,10 @@ class Worker(Base):
     # `.isnot(True)` flag read it already was.
     stealth_until = Column(Date, nullable=True)
 
-    # Why, who, when. Mandatory the moment stealth goes on (ck_workers_stealth_reason),
-    # for the same reason unlocking an exported day needs one: a hidden person
-    # disappears from every list, and without a reason on the card there is
-    # nothing left to explain a name that quietly stopped appearing.
+    # Why, who, when. The reason is optional -- see the note where
+    # ck_workers_stealth_reason used to be, below -- but the author and the
+    # timestamp are stamped on every stealth change regardless, so a name that
+    # quietly stopped appearing always has somebody's name against it.
     stealth_reason = Column(String(300), nullable=True)
     # Self-reference, SET NULL: deleting the director who set the stealth must
     # not take the hidden worker with them, and must not block the deletion
@@ -169,16 +169,12 @@ class Worker(Base):
         # RESTRICT for the same reason the CHECK existed: a value nothing knows
         # about grants nothing while still looking like a role, and deleting a
         # bundle out from under its wearers is exactly how that happens.
-        # The reason is a rule about what the data may be, so it lives here and
-        # not only in update_worker_profile (invariant 9). Hiding a person is
-        # the one edit nobody can see the result of: they simply stop being in
-        # the lists. `show_in_status_when_hidden` is deliberately absent — it
-        # only ever means anything on top of is_hidden, which is already here.
-        CheckConstraint(
-            "(is_hidden IS NOT TRUE AND is_hidden_from_status IS NOT TRUE) "
-            "OR stealth_reason IS NOT NULL",
-            name="ck_workers_stealth_reason",
-        ),
+        # ck_workers_stealth_reason used to stand here, forcing a reason on
+        # every hidden row. Dropped in a4e7c2b9f513 by the owner's decision:
+        # hiding somebody is urgent often enough that a mandatory field only
+        # delays it, and AdminActionLog records who hid whom and when whether a
+        # reason was typed or not. The column stays nullable and every reader
+        # already treats NULL as "no reason given".
     )
 
 

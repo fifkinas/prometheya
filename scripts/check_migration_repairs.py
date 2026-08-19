@@ -58,6 +58,13 @@ MIDPOINT = "c4e8b7d3f2a6"
 # b7d1c93a0f45 to find.
 ROLES_ARE_DATA = "f2a6c9b4d817"
 
+# The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
+# migration whose dangerous direction is DOWN: coming back up the ladder means
+# re-imposing a rule on rows that were legal while it was off. Step [8] walks
+# it, because "the downgrade repairs first" is a claim, not a fact, until
+# something has actually run it against rows that violate the constraint.
+BEFORE_OPTIONAL_STEALTH = "d2f9a4c1e7b6"
+
 failures: list[str] = []
 
 
@@ -195,6 +202,17 @@ INSERT INTO role_permissions (role_code, permission_code) VALUES
 """
 
 
+# --------------------------------------------------------------------------
+# Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
+# needs no reason, so any plant that runs this build will accumulate rows that
+# ck_workers_stealth_reason would reject on the way back down.
+# --------------------------------------------------------------------------
+HIDDEN_WITHOUT_A_REASON = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
+    (9009, 'Прихований Без Пояснень', 'D009', 'worker', true);
+"""
+
+
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
     if not base_url:
@@ -212,29 +230,29 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/7] schema at {BEFORE}")
+        print(f"[1/8] schema at {BEFORE}")
         subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[2/7] seeding a thoroughly broken database")
+        print("[2/8] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/7] alembic upgrade {MIDPOINT}")
+        print(f"[3/8] alembic upgrade {MIDPOINT}")
         subprocess.run(["alembic", "upgrade", MIDPOINT], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[4/7] drifting the schema the way production has drifted before")
+        print("[4/8] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
-        print(f"[5/7] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
+        print(f"[5/8] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
         subprocess.run(["alembic", "upgrade", ROLES_ARE_DATA], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(DIRECTOR_MADE_BUNDLE)
 
-        print("[6/7] alembic upgrade head")
+        print("[6/8] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
                                 capture_output=True, text=True)
         print(result.stdout.rstrip())
@@ -244,9 +262,21 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[7/7] checking what it did")
+        print("[7/8] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
+
+        print(f"[8/8] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it")
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(HIDDEN_WITHOUT_A_REASON)
+        result = subprocess.run(["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH], cwd=backend,
+                                env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            check(False, "the downgrade repaired the rows its constraint would reject")
+        else:
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_downgrade(conn)
 
     finally:
         with psycopg.connect(admin_url, autocommit=True) as conn:
@@ -259,6 +289,21 @@ def main() -> int:
         return 1
     print("\nOK: a broken database migrates, and the repairs preserved the data.")
     return 0
+
+
+def verify_downgrade(conn: psycopg.Connection) -> None:
+    """What a4e7c2b9f513's downgrade had to do to be able to finish at all."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n and the way back down")
+    check(one("SELECT count(*) FROM pg_constraint "
+              "WHERE conname = 'ck_workers_stealth_reason'") == 1,
+          "the constraint is back")
+    check(one("SELECT is_hidden FROM workers WHERE id = 9009") is True,
+          "the reasonless hidden worker is still hidden — a repair may not undo a decision")
+    check(one("SELECT stealth_reason FROM workers WHERE id = 9009") ==
+          "Причину не вказано (до впровадження журналу стелсу)",
+          "and carries the same placeholder c4e8b7d3f2a6 used, not a second wording")
 
 
 def verify(conn: psycopg.Connection) -> None:
@@ -383,7 +428,10 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT is_hidden FROM workers WHERE id = 9007") is True,
           "an already-hidden worker stayed hidden — a repair may not undo a decision")
     check(one("SELECT stealth_reason IS NOT NULL FROM workers WHERE id = 9007"),
-          "and was given a reason, which is the only way the constraint can go on")
+          "and was given a reason by c4e8b7d3f2a6, which is what let its constraint go on")
+    check(one("SELECT count(*) FROM pg_constraint "
+              "WHERE conname = 'ck_workers_stealth_reason'") == 0,
+          "the rule itself is gone at head — hiding somebody no longer demands paperwork")
     check(one("SELECT stealth_reason IS NULL FROM workers WHERE id = 9002"),
           "a visible worker got no invented reason")
     check(one("SELECT is_hidden_from_rating FROM workers WHERE id = 9002") is False,
@@ -470,7 +518,9 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_print_logs_amount", "ck_print_logs_trainee",
         "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
-        "ck_workers_stealth_reason",
+        # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
+        # it. Its going is checked by name above, in «stealth that predates the
+        # paperwork» — leaving it listed here would fail this check instead.
     }
     present = {row[0] for row in conn.execute(
         "SELECT conname FROM pg_constraint WHERE contype IN ('u', 'c')"

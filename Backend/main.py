@@ -120,7 +120,6 @@ CONSTRAINT_MESSAGES = {
     "uq_roles_code": "Набір прав із таким кодом уже існує",
     "ck_roles_rank": "Рівень набору прав має бути від 0 до 6",
     "uq_role_permissions_role_perm": "Це право вже входить у набір",
-    "ck_workers_stealth_reason": "Вкажіть причину стелс-режиму",
     "uq_attendance_resets_worker_date": "Явку цього працівника за цю дату вже скинуто",
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",
     "uq_day_exports_date_revision": "Цю ревізію звіту за день уже створено",

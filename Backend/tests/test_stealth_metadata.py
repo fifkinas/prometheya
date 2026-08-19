@@ -2,10 +2,11 @@
 The paperwork around stealth, and the axis that is not stealth at all.
 
 Batch 10 gave hiding a person three things it never had: a reason, an author
-and an end date. The reason is not a nicety -- a hidden worker vanishes from
-every roster, timesheet, export and broadcast, so the ONLY trace of the
-decision is a name that stopped appearing. `ck_workers_stealth_reason` holds
-the same line in the schema for any writer that is not this service.
+and an end date. A hidden worker vanishes from every roster, timesheet, export
+and broadcast, so the only trace of the decision is what this paperwork keeps.
+The reason was mandatory until batch 13 and is now optional (a4e7c2b9f513) --
+the author and the moment are still stamped on every stealth change, which is
+what actually answers «хто цю людину сховав».
 
 «Поза рейтингом» arrived alongside them and is deliberately not a fourth
 level: it keeps a name off the shop-floor TV board and leaves the person
@@ -15,10 +16,10 @@ visible everywhere that pays them.
 from datetime import timedelta
 
 import pytest
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 
 from core.timeutils import today_kyiv
-from database.models import Worker
+from database.models import AdminActionLog, Worker
 from services import stealth_expiry
 from services.admin_service import get_public_leaderboard
 
@@ -99,10 +100,13 @@ async def test_the_rating_flag_needs_no_reason(db, client, make_worker, auth_coo
 # --- The reason -------------------------------------------------------------
 
 
-async def test_hiding_somebody_without_a_reason_is_refused(db, client, make_worker, auth_cookie):
-    """A hidden worker disappears from every list; the reason is the only thing
-    left to explain it afterwards."""
-    director = await make_worker("director")
+async def test_hiding_somebody_without_a_reason_goes_through(db, client, make_worker, auth_cookie):
+    """«причина в стелсе НЕ ДОЛЖНА БЫТЬ ОБЯЗАТЕЛЬНОЙ» -- the owner, 19.08.2026.
+
+    What the reason was standing in for stays: the author, the moment, and a
+    line in the action log. Those are recorded whether anybody typed a word or
+    not, which is why the field could stop being a gate."""
+    director = await make_worker("director", full_name="Директор Перший")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -111,14 +115,26 @@ async def test_hiding_somebody_without_a_reason_is_refused(db, client, make_work
         json=_stealth_payload(is_hidden=True),
     )
 
-    assert response.status_code == 422, response.text
-    assert "причину" in response.json()["detail"]
+    assert response.status_code == 200, response.text
     await db.refresh(worker)
-    assert worker.is_hidden is False, "the refused write still landed"
+    assert worker.is_hidden is True
+    assert worker.stealth_reason is None
+    assert worker.stealth_set_by_id == director.id
+    assert worker.stealth_set_at is not None
+
+    logged = (
+        (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Профіль")))
+        .scalars()
+        .all()
+    )
+    assert any("стелс-режим" in row.description for row in logged), (
+        "hiding somebody left no trace at all"
+    )
 
 
-async def test_a_blank_reason_counts_as_none(db, client, make_worker, auth_cookie):
-    """«   » satisfies a NOT NULL and explains nothing."""
+async def test_a_blank_reason_is_stored_as_none(db, client, make_worker, auth_cookie):
+    """«   » is not a reason. It used to be refused; now it is simply NULL, so
+    the card reads «причини не вказано» instead of an empty pair of quotes."""
     director = await make_worker("director")
     worker = await make_worker("worker")
 
@@ -128,7 +144,10 @@ async def test_a_blank_reason_counts_as_none(db, client, make_worker, auth_cooki
         json=_stealth_payload(is_hidden=True, stealth_reason="   "),
     )
 
-    assert response.status_code == 422, response.text
+    assert response.status_code == 200, response.text
+    await db.refresh(worker)
+    assert worker.is_hidden is True
+    assert worker.stealth_reason is None
 
 
 async def test_the_reason_the_author_and_the_moment_are_recorded(
@@ -170,9 +189,9 @@ async def test_lifting_the_stealth_clears_its_paperwork(db, client, make_worker,
     assert worker.stealth_set_at is None
 
 
-async def test_the_schema_refuses_a_hidden_row_without_a_reason(db):
-    """Invariant 9: the service is one writer, the constraint is for the rest --
-    a psql session, a migration, a future endpoint."""
+async def test_the_schema_lets_a_hidden_row_stand_without_a_reason(db):
+    """The other half of a4e7c2b9f513: dropping the rule from the service while
+    ck_workers_stealth_reason still stood would have turned a 422 into a 500."""
     db.add(
         Worker(
             full_name="Прихований Без Причини",
@@ -181,8 +200,7 @@ async def test_the_schema_refuses_a_hidden_row_without_a_reason(db):
             is_hidden=True,
         )
     )
-    with pytest.raises(IntegrityError):
-        await db.flush()
+    await db.flush()
 
 
 # --- The deadline -----------------------------------------------------------

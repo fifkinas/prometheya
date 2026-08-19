@@ -9,6 +9,7 @@ import {
     FileText,
     RefreshCw,
     Save,
+    ShieldCheck,
     Trash2,
     UserCog,
     Wallet,
@@ -50,6 +51,8 @@ interface WorkerDossierModalProps {
     worker: StaffMember;
     /** Whether the viewer holds manage_system — only they may flip the elite switch. */
     canGrantElite: boolean;
+    /** The viewer's own payroll number — a dossier may be their own. */
+    viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
     viewerRole: string;
     onClose: () => void;
@@ -105,8 +108,9 @@ function formatHistoryStamp(iso: string | null): string {
 }
 
 export default function WorkerDossierModal({
-    worker,
+    worker: liveWorker,
     canGrantElite,
+    viewerCode,
     viewerRole,
     onClose,
     loadData,
@@ -116,6 +120,13 @@ export default function WorkerDossierModal({
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    // A SNAPSHOT of the subject, for the same reason the marks below are one.
+    // MainTab derives this prop from useDirectorData, which refetches every
+    // 120 s (invariant 24) AND on every notify_dashboard("attendance") — that
+    // is, on every mark any foreman in the shop makes. Each push handed this
+    // modal a newly built object, and a thousand-line dossier re-rendered
+    // whole, over a full-screen blur. «Оновити» pulls the current copy.
+    const [worker, setWorker] = useState(liveWorker);
     const [editData, setEditData] = useState({
         ...worker,
         specialization: normalizeRoleKey(worker.specialization),
@@ -160,8 +171,9 @@ export default function WorkerDossierModal({
     const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
     // Read from the FORM, not from the saved worker: the reason and the
     // deadline have to appear the moment a level is picked, before any save.
-    // «Поза рейтингом» is not part of it — it is a separate axis and carries no
-    // paperwork, exactly like ck_workers_stealth_reason on the server.
+    // «Поза рейтингом» is not part of it — it is a separate axis, and the
+    // server draws the same line: it keeps a name off one board, it does not
+    // hide a person from the plant.
     const isStealthed = Boolean(editData.is_hidden || editData.is_hidden_from_status);
 
     const specOptions = useMemo(() => {
@@ -215,6 +227,9 @@ export default function WorkerDossierModal({
         const next = liveAttendance.find((la) => la.worker_id === worker.id);
         setActiveAttRecord(next);
         setOverrideData(draftFromRecord(next));
+        // The subject too: «Оновити» means "show me what the server has now",
+        // and the dossier header carries the same live fields the roster does.
+        setWorker(liveWorker);
     };
 
     const resetMutation = useMutation({
@@ -248,12 +263,16 @@ export default function WorkerDossierModal({
     const eliteMutation = useMutation({
         mutationFn: (next: boolean) => adminApi.setWorkerElite(worker.id, next),
         onSuccess: (_res, next) => {
+            // The server agreed, so the switch shows the value it agreed to.
+            // It used to wait for the roster to come back round and say it,
+            // which is why it snapped back and forth; now that the subject is
+            // a snapshot again, waiting would mean never moving at all.
+            setWorker((prev) => ({ ...prev, is_elite: next }));
             // Silence was the other half of "the button does nothing": the
             // request went out, nothing said whether the server agreed, and the
-            // switch snapped back when the fresh roster landed. That snap is
-            // fixed in MainTab (the dossier's subject is derived from live data
-            // now, not a snapshot); this says out loud what was granted, the
-            // way every other permission change in this modal already does.
+            // switch snapped back when the fresh roster landed. This says out
+            // loud what was granted, the way every other permission change in
+            // this modal already does.
             toast.success(
                 next ? 'Доступ до Панелі керування надано' : 'Доступ до Панелі керування скасовано',
             );
@@ -281,6 +300,14 @@ export default function WorkerDossierModal({
     const viewerRank = roleRankOf(viewerRole);
     const targetRank = roleRankOf(worker.system_role);
 
+    // Does this person's ROLE already open the panel? If it does, `is_elite`
+    // is dead weight on them — security.py only consults it when the role has
+    // not granted the right — and a switch that changes nothing must not be
+    // drawn as though it does.
+    const panelAccessFromRole = serverRoles
+        .find((r) => r.role === worker.system_role)
+        ?.permissions.some((p) => p.code === 'access_control_panel');
+
     // What the person's post hands out, and whether they are actually on it.
     // The post is read from the FORM: a director who has just picked another
     // post should see what that one grants before saving anything.
@@ -292,6 +319,12 @@ export default function WorkerDossierModal({
     // It used to read `system_role === 'super_admin'`, which locked the delete
     // button on EVERY «Керівник» — the backend never went that far.
     const isFounder = worker.system_role === 'super_admin' && worker.id === 1;
+    // Your own dossier. The server allows exactly one move on it — sideways
+    // within your own rank — so the Select must offer exactly that and nothing
+    // else. It used to offer the whole ladder and let the server say no, which
+    // is how «Керівник» → «Директор», a swap between two equals, read as a
+    // flat refusal (owner report, 19.08.2026).
+    const isSelf = viewerCode !== null && worker.unique_code === viewerCode;
     const canChangeRole = canGrantElite && canManageRank(viewerRank, targetRank);
     // Ordered explicitly, by the server's display_order. The list used to come
     // out in the order the keys of SYSTEM_ROLE_RANK were typed, which put
@@ -312,7 +345,9 @@ export default function WorkerDossierModal({
                   order: SYSTEM_ROLE_ORDER[value] ?? UNORDERED_ROLE,
               }))
     )
-        .filter((option) => canAssignRank(viewerRank, option.rank))
+        .filter((option) =>
+            isSelf ? option.rank === viewerRank : canAssignRank(viewerRank, option.rank),
+        )
         .sort((a, b) => a.order - b.order)
         .map(({ value, label }) => ({ value, label }));
 
@@ -337,7 +372,9 @@ export default function WorkerDossierModal({
             message:
                 `${worker.full_name}: ` +
                 `${roleLabelOf(worker.system_role)} → ${roleLabelOf(newRole)}. ` +
-                'Активну сесію користувача буде завершено — увійти доведеться заново.',
+                (isSelf
+                    ? 'Це ваш власний профіль — вашу сесію буде завершено, і увійти доведеться заново.'
+                    : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
             confirmLabel: 'Змінити роль',
             danger: true,
         });
@@ -902,13 +939,13 @@ export default function WorkerDossierModal({
                     </p>
 
                     {/* The paperwork appears only when there is something to
-                        explain. The reason is required by the server (and by
-                        ck_workers_stealth_reason underneath it): a hidden person
-                        leaves no other trace of the decision. */}
+                        explain. The reason stopped being mandatory in batch 13
+                        («причина в стелсе НЕ ДОЛЖНА БЫТЬ ОБЯЗАТЕЛЬНОЙ»): the
+                        author and the moment are recorded either way. */}
                     {isStealthed && (
                         <div className="mt-4 flex flex-col gap-3 border-t border-line-strong pt-4">
                             <Input
-                                label="Причина (обов'язково):"
+                                label="Причина (необов'язково):"
                                 inputSize="sm"
                                 maxLength={300}
                                 placeholder="Напр.: перевірка служби безпеки"
@@ -1017,9 +1054,9 @@ export default function WorkerDossierModal({
                                         onChange={(e) => void handleRoleChange(e.target.value)}
                                     />
                                     <p className="mt-2 text-xs text-ink-muted">
-                                        Права окремо від посади — для людини, яка виконує ще й іншу
-                                        роботу. Посада вгорі лишається професією у звітах. Після
-                                        зміни активну сесію людини буде завершено.
+                                        {isSelf
+                                            ? 'Це ваш профіль: собі можна призначити лише роль того самого рівня — знизити або підвищити її може лише інший керівник. Після зміни вашу сесію буде завершено.'
+                                            : 'Права окремо від посади — для людини, яка виконує ще й іншу роботу. Посада вгорі лишається професією у звітах. Після зміни активну сесію людини буде завершено.'}
                                     </p>
                                 </>
                             )}
@@ -1033,12 +1070,32 @@ export default function WorkerDossierModal({
                 </div>
             )}
 
-            {/* ELITE ACCESS — only management roles can carry the permission,
-                and only a manage_system holder may flip it. */}
+            {/* PANEL ACCESS — an OVERRIDE, and only ever that.
+                core/security.py adds ACCESS_CONTROL_PANEL from `is_elite` only
+                when the person's role has not already granted it. So on a
+                «Керівник» the switch showed «вимкнено» while its owner was
+                standing inside the panel, and flipping it changed nothing at
+                all: «что это за магия такая… кнопка просто не рабочая»
+                (owner, 19.08.2026). Whether the role grants it is data the
+                dossier already has — `permissions` on each bundle from
+                «Системні ролі» — so it is read, not guessed from a role list. */}
             {canGrantElite &&
                 ['sub_admin', 'shift_supervisor', 'hr', 'director', 'super_admin'].includes(
                     worker.system_role,
-                ) && (
+                ) &&
+                (panelAccessFromRole ? (
+                    <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4">
+                        <span className="inline-flex items-center gap-2 text-sm font-semibold text-ink">
+                            <ShieldCheck size={16} aria-hidden="true" />
+                            Доступ до Панелі керування — за роллю «{roleLabelOf(worker.system_role)}
+                            »
+                        </span>
+                        <p className="mt-1 text-xs text-ink-muted">
+                            Окремий дозвіл не потрібен. Щоб забрати доступ, змініть роль вище або
+                            приберіть право «Доступ до панелі» з цього набору у «Системних ролях».
+                        </p>
+                    </div>
+                ) : (
                     <Switch
                         checked={Boolean(worker.is_elite)}
                         // In flight the switch cannot be trusted to show the
@@ -1049,7 +1106,7 @@ export default function WorkerDossierModal({
                         description="Елітний бригадир бачить панель, але не журнал дій і не системні налаштування"
                         className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
                     />
-                )}
+                ))}
         </Modal>
     );
 }
