@@ -8,14 +8,14 @@ registered there under job_guard.
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, func
 from sqlalchemy.future import select
 
 from core.logger import logger
 from core.timesheet import locked_record
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
-from database.models import Attendance, Shift, Worker, WorkLog
+from database.models import Attendance, Shift, Worker
+from services import defect_service
 from services.telegram_service import notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -183,49 +183,44 @@ async def weekly_defect_report():
     logger.info("[АНАЛІТИКА] Запуск щотижневого аналізу браку...")
     async with AsyncSessionLocal() as db:
         try:
-            seven_days_ago = today_kyiv() - timedelta(days=7)
+            today = today_kyiv()
+            seven_days_ago = today - timedelta(days=7)
 
-            res_stats = await db.execute(
-                select(
-                    # Anchored on WorkLog with an OUTER join to Worker
-                    # (invariant 3): worker_id goes SET NULL on deletion, and
-                    # the old inner join dropped a deleted person's defects
-                    # from the analytics entirely.
-                    func.coalesce(Worker.full_name, "Видалений працівник").label("full_name"),
-                    # isnot(True), not == False: is_defect is nullable, and in SQL
-                    # `NULL = false` is NULL — a row never marked either way fell
-                    # out of BOTH buckets, understating the totals silently.
-                    func.sum(case((WorkLog.is_defect.isnot(True), WorkLog.amount), else_=0)).label(
-                        "good"
-                    ),
-                    func.sum(case((WorkLog.is_defect.is_(True), WorkLog.amount), else_=0)).label(
-                        "bad"
-                    ),
-                )
-                .select_from(WorkLog)
-                .outerjoin(Worker, Worker.id == WorkLog.worker_id)
-                .join(Shift, WorkLog.shift_id == Shift.id)
-                .where(Shift.date >= seven_days_ago)
-                .group_by(Worker.id)
-            )
-            stats = res_stats.all()
+            # This was a GROUP BY with SUM(), which counted the same scrap once
+            # per foreman who wrote it down -- the identical defect the daily
+            # report carried, in the one message whose whole job is to report
+            # quality honestly. It now reads through defect_service, so the
+            # Friday figure and the panel's «Якість» tab are the same figure.
+            analytics = await defect_service.get_quality_analytics(db, seven_days_ago, today)
 
-            alerts = []
-            for full_name, good, bad in stats:
-                good = good or 0
-                bad = bad or 0
-                total = good + bad
-
-                if total > 0:
-                    defect_rate = (bad / total) * 100
-                    if defect_rate >= 5.0 and bad > 0:
-                        alerts.append(
-                            f"⚠️ <b>{full_name}</b>: {defect_rate:.1f}% браку ({bad} шт. зіпсовано)"
-                        )
+            alerts = [
+                f"⚠️ <b>{row['full_name']}</b>: {row['defect_rate']:.1f}% браку "
+                f"({row['defect']} шт. зіпсовано)"
+                for row in analytics["by_worker"]
+                if row["defect"] > 0 and row["defect_rate"] >= 5.0
+            ]
 
             if alerts:
                 msg = "📉 <b>ЩОТИЖНЕВА АНАЛІТИКА БРАКУ</b>\n\nСпівробітники з найвищим відсотком браку за тиждень:\n\n"
                 msg += "\n".join(alerts)
+
+                # The cause, when the shop named one. This is the line the
+                # analytics exist for: a percentage tells a manager to worry,
+                # and «Погана пайка» tells them where to walk.
+                top = next(
+                    (
+                        row
+                        for row in analytics["by_reason"]
+                        if row["reason"] != defect_service.UNSPECIFIED and row["defect"] > 0
+                    ),
+                    None,
+                )
+                if top:
+                    msg += (
+                        f"\n\n🔎 Головна причина тижня: <b>{top['reason']}</b> "
+                        f"({top['defect']} шт.)"
+                    )
+
                 msg += "\n\n<i>Зверніть увагу на ці показники при нарахуванні премій.</i>"
 
                 res_adm = await db.execute(

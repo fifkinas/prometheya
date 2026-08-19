@@ -58,7 +58,13 @@ def consolidate_output(rows: list[dict]) -> dict[Any, dict]:
     else on the row is carried through from the first row seen for that key, so
     callers can hang display fields off it without this function knowing them.
 
-    Returns `{key: {**row_fields, "good": int, "defect": int, "net": int}}`.
+    Returns `{key: {**row_fields, "good", "defect", "net", "defect_shift_id"}}`.
+
+    `defect_shift_id` names the shift whose scrap total won the `max` — the one
+    reading the merged defect figure came from. Only the quality analytics uses
+    it, to attribute that figure to the reasons that shift actually recorded:
+    without it a breakdown by cause would have to add up every foreman's rows
+    and would stop summing to the total it breaks down.
     """
     # {key: {shift_id: {"good": int, "defect": int}}} -- the two-level shape IS
     # the rule. Flattening it is what produced the doubled figures.
@@ -69,7 +75,11 @@ def consolidate_output(rows: list[dict]) -> dict[Any, dict]:
         key = row["key"]
         if key not in carried:
             carried[key] = {k: v for k, v in row.items() if k not in ("key", "shift_id", "amount")}
-            carried[key].pop("is_defect", None)
+            # These three describe the ROW that was merged, not the merged
+            # figure. Carrying them would let a reader believe a whole
+            # (worker, job) line was scrap because its first row happened to be.
+            for row_only in ("is_defect", "defect_reason", "defect_stage"):
+                carried[key].pop(row_only, None)
             per_shift[key] = {}
 
         bucket = per_shift[key].setdefault(row["shift_id"], {"good": 0, "defect": 0})
@@ -83,11 +93,17 @@ def consolidate_output(rows: list[dict]) -> dict[Any, dict]:
     for key, shifts in per_shift.items():
         buckets = list(shifts.values())
         good = min(b["good"] for b in buckets)
-        defect = max(b["defect"] for b in buckets)
+        # Sorted by shift id after the count so two foremen who recorded the
+        # same scrap always yield the same winner: the breakdown by cause is
+        # read next to the total, and a chart that reshuffles between two
+        # identical requests reads as data changing under the director.
+        defect_shift_id = max(sorted(shifts), key=lambda sid: shifts[sid]["defect"])
+        defect = shifts[defect_shift_id]["defect"]
         consolidated[key] = {
             **carried[key],
             "good": good,
             "defect": defect,
+            "defect_shift_id": defect_shift_id,
             # Floored at zero: more defects than output is a data-entry mistake,
             # and a negative count in a production report is not a useful way to
             # report it. The two raw figures sit right beside it, so nothing is

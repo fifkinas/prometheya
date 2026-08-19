@@ -33,16 +33,33 @@ class _Frozen17(datetime):
         return super().now(tz).replace(hour=17, minute=5)
 
 
+class _ExplodingDefectService:
+    """Stands in for services.defect_service: reading the scrap blows up.
+
+    The defect report used to run its own query and could be broken by
+    exploding `select`. It now reads through defect_service, so `select` is no
+    longer on its path at all — and a job that quietly stopped being covered by
+    this test is exactly the silence the test exists to prevent.
+    """
+
+    UNSPECIFIED = "Не вказано"
+
+    async def get_quality_analytics(self, *args, **kwargs):
+        raise RuntimeError("БД недоступна (тестова аварія)")
+
+
 @pytest.mark.parametrize(
-    ("module", "job_name"),
+    ("module", "job_name", "broken_attr", "explosive"),
     [
-        (export_job, "draft_reminder_to_foremen"),
-        (conflict_watch, "check_and_spam_conflicts"),
-        (conflict_watch, "weekly_defect_report"),
+        (export_job, "draft_reminder_to_foremen", "select", _ExplodingSelect),
+        (conflict_watch, "check_and_spam_conflicts", "select", _ExplodingSelect),
+        (conflict_watch, "weekly_defect_report", "defect_service", _ExplodingDefectService),
     ],
 )
-async def test_job_reraises_so_job_guard_can_report_it(monkeypatch, module, job_name):
-    monkeypatch.setattr(module, "select", _ExplodingSelect())
+async def test_job_reraises_so_job_guard_can_report_it(
+    monkeypatch, module, job_name, broken_attr, explosive
+):
+    monkeypatch.setattr(module, broken_attr, explosive())
     # The conflict detector returns early outside 17:00-18:00; pin the clock there.
     monkeypatch.setattr(module, "datetime", _Frozen17, raising=False)
 

@@ -301,7 +301,7 @@ def generate_corporate_worklog_buffer(
 
     # --- HEADER ---
     worksheet.merge_range(
-        "A1:G1", f"ЗВІТ ВИРОБНИЦТВА | Бригадир: {foreman_name} | Дата: {date_str}", title_format
+        "A1:I1", f"ЗВІТ ВИРОБНИЦТВА | Бригадир: {foreman_name} | Дата: {date_str}", title_format
     )
     worksheet.set_row(0, 35)
 
@@ -312,6 +312,11 @@ def generate_corporate_worklog_buffer(
     # column, which printed «НОРМА» unconditionally for the same reason: the
     # merged dict had no defect key either. Both are replaced by the two figures
     # the merge does produce, and by the rate between them.
+    #
+    # The last two carry what a defect row said about itself. Both are blank
+    # far more often than not — they are optional by owner decision — and that
+    # is the point: a blank «Причина» beside a red «Брак» is the report telling
+    # the office that nobody wrote down why, which is a thing worth seeing.
     headers = [
         "ID",
         "Ім'я працівника",
@@ -320,12 +325,14 @@ def generate_corporate_worklog_buffer(
         "Придатних",
         "Брак",
         "% браку",
+        "Причина браку",
+        "Етап виявлення",
     ]
     _write_header_row(worksheet, 2, headers, head_format)
     worksheet.set_row(2, 25)
 
     # Column widths
-    col_widths = {0: 6, 1: 35, 2: 30, 3: 15, 4: 14, 5: 12, 6: 12}
+    col_widths = {0: 6, 1: 35, 2: 30, 3: 15, 4: 14, 5: 12, 6: 12, 7: 34, 8: 18}
     for col, width in col_widths.items():
         worksheet.set_column(col, col, width)
 
@@ -337,6 +344,8 @@ def generate_corporate_worklog_buffer(
         good = log.get("Придатних (шт)", log.get("good", 0))
         defect = log.get("Брак (шт)", log.get("defect", 0))
         rate = log.get("% браку", defect_rate(good, defect))
+        reason = log.get("Причина браку", "")
+        stage = log.get("Етап виявлення", "")
 
         z_c = z_center_1 if i % 2 != 0 else z_center_2
         z_l = z_left_1 if i % 2 != 0 else z_left_2
@@ -351,11 +360,13 @@ def generate_corporate_worklog_buffer(
         worksheet.write(row_idx, 4, f"{good} шт.", z_c)
         worksheet.write(row_idx, 5, f"{defect} шт.", stat_fmt)
         worksheet.write(row_idx, 6, f"{rate}%", z_c)
+        worksheet.write(row_idx, 7, reason, z_l)
+        worksheet.write(row_idx, 8, stage, z_c)
 
         worksheet.set_row(row_idx, 22)
         row_idx += 1
 
-    _finish_print_layout(worksheet, row_idx - 1, 6)
+    _finish_print_layout(worksheet, row_idx - 1, 8)
 
     workbook.close()
     output.seek(0)

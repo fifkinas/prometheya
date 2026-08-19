@@ -453,6 +453,8 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
                 "amount": log.amount,
                 "time_period": getattr(log, "time_period", "MORNING"),
                 "is_defect": getattr(log, "is_defect", False),
+                "defect_reason": getattr(log, "defect_reason", None),
+                "defect_stage": getattr(log, "defect_stage", None),
             }
             for log in work_logs
         ],
@@ -738,6 +740,8 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
                 "amount": wl.amount,
                 "time_period": getattr(wl, "time_period", "MORNING"),
                 "is_defect": getattr(wl, "is_defect", False),
+                "defect_reason": getattr(wl, "defect_reason", None),
+                "defect_stage": getattr(wl, "defect_stage", None),
             }
             for wl in work_logs
         ],
@@ -1001,6 +1005,8 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
                 amount=w.amount,
                 time_period=getattr(w, "time_period", "MORNING"),
                 is_defect=getattr(w, "is_defect", False),
+                defect_reason=getattr(w, "defect_reason", None),
+                defect_stage=getattr(w, "defect_stage", None),
             )
             for w in work_logs
         ]
@@ -1234,6 +1240,10 @@ async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:
         amount=data.amount,
         time_period=data.time_period,
         is_defect=data.is_defect,
+        # Already normalised and checked against is_defect by the schema; the
+        # CHECK constraint stands behind both (invariant 9).
+        defect_reason=getattr(data, "defect_reason", None),
+        defect_stage=getattr(data, "defect_stage", None),
     )
     db.add(new_log)
     await _touch_shift_activity(db, shift_id)

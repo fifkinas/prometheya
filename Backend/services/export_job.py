@@ -16,6 +16,7 @@ from sqlalchemy import update
 from sqlalchemy.future import select
 
 from core import http
+from core.defects import summarise_reasons, summarise_stages
 from core.logger import logger
 from core.observability import report
 from core.output import consolidate_output, defect_rate
@@ -102,7 +103,7 @@ async def _consolidate_shift_attendance(db, shift_ids):
     worker_attendances = {}
     for att, worker in attendances:
         # Deleted workers pool into one row: SET NULL erases which worker it
-        # was, the same convention _consolidate_shift_logs uses for work_logs.
+        # was, the same convention consolidate_shift_logs uses for work_logs.
         wid = worker.id if worker else f"deleted:{att.worker_id}"
         if wid not in worker_attendances:
             worker_attendances[wid] = {
@@ -162,7 +163,7 @@ async def _consolidate_shift_attendance(db, shift_ids):
     return consolidated_att, conflict_flag
 
 
-async def _consolidate_shift_logs(db, shift_ids):
+async def consolidate_shift_logs(db, shift_ids):
     """Merge the day's output per (worker, order, task) into report rows.
 
     The merge rule is core/output.py and nothing here: rows add up inside a
@@ -185,6 +186,9 @@ async def _consolidate_shift_logs(db, shift_ids):
     work_logs = res_logs.all()
 
     rows = []
+    # {(key, shift_id): [defect entries]} -- kept per shift so the causes
+    # printed beside a merged figure come from the shift that figure came from.
+    details: dict[tuple, list[dict]] = {}
     for log, worker, order in work_logs:
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
         label = (
@@ -194,9 +198,10 @@ async def _consolidate_shift_logs(db, shift_ids):
         )
         worker_key = worker.id if worker else f"deleted:{log.worker_id}"
         worker_name = worker.full_name if worker else "Видалений працівник"
+        key = (worker_key, label, task_name)
         rows.append(
             {
-                "key": (worker_key, label, task_name),
+                "key": key,
                 "shift_id": log.shift_id,
                 "amount": log.amount,
                 "is_defect": log.is_defect,
@@ -205,20 +210,33 @@ async def _consolidate_shift_logs(db, shift_ids):
                 "Тип роботи": task_name,
             }
         )
+        if log.is_defect is True:
+            details.setdefault((key, log.shift_id), []).append(
+                {
+                    "amount": int(log.amount or 0),
+                    "reason": getattr(log, "defect_reason", None),
+                    "stage": getattr(log, "defect_stage", None),
+                }
+            )
 
-    return [
-        {
-            "Працівник": merged["Працівник"],
-            "Замовлення": merged["Замовлення"],
-            "Тип роботи": merged["Тип роботи"],
-            # «Придатних», not «Кількість»: the old single column silently
-            # included defect rows, so the shop counted its own scrap as output.
-            "Придатних (шт)": merged["net"],
-            "Брак (шт)": merged["defect"],
-            "% браку": defect_rate(merged["net"], merged["defect"]),
-        }
-        for merged in consolidate_output(rows).values()
-    ]
+    out = []
+    for key, merged in consolidate_output(rows).items():
+        entries = details.get((key, merged["defect_shift_id"]), [])
+        out.append(
+            {
+                "Працівник": merged["Працівник"],
+                "Замовлення": merged["Замовлення"],
+                "Тип роботи": merged["Тип роботи"],
+                # «Придатних», not «Кількість»: the old single column silently
+                # included defect rows, so the shop counted its own scrap as output.
+                "Придатних (шт)": merged["net"],
+                "Брак (шт)": merged["defect"],
+                "% браку": defect_rate(merged["net"], merged["defect"]),
+                "Причина браку": summarise_reasons(entries),
+                "Етап виявлення": summarise_stages(entries),
+            }
+        )
+    return out
 
 
 def _attendance_rows(consolidated_att):
@@ -495,7 +513,7 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             file_name, worklog_file_name = report_file_names(target_date, revision)
 
             consolidated_att, conflict_flag = await _consolidate_shift_attendance(db, shift_ids)
-            log_data = await _consolidate_shift_logs(db, shift_ids)
+            log_data = await consolidate_shift_logs(db, shift_ids)
             att_data = _attendance_rows(consolidated_att)
 
             # to_thread: pandas and xlsxwriter are synchronous and occupy the thread fully.

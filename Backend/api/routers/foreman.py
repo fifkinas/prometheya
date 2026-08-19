@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.defects import DEFECT_STAGES
 from core.ratelimit import RateLimit
 from core.role_registry import password_2fa_roles
 from core.schemas import AttendanceUpdate, SyncShiftRequest, WorkLogCreate
@@ -25,7 +26,7 @@ from database.models import (
     ProductionOrder,
     Worker,
 )
-from services import foreman_service
+from services import defect_service, foreman_service
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 from services.ws_manager import manager
 
@@ -340,3 +341,22 @@ async def get_active_batteries(
     )
     bats = res.scalars().all()
     return [{"id": str(b.id), "name": b.name, "norm": b.norm, "weight": b.weight} for b in bats]
+
+
+@router.get("/defect-reasons")
+async def get_defect_reasons(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """What the foreman may pick when recording scrap.
+
+    Retired reasons are left out: they are what the plant used to say, and a
+    dropdown is the one place that distinction matters. The stage list rides
+    along in the same call — it is derived from the phases, so the tablet
+    cannot hold a stale copy of it after a phase is renamed.
+    """
+    reasons = await defect_service.get_defect_reasons(db)
+    return {
+        "reasons": [{"id": r.id, "code": r.code} for r in reasons],
+        "stages": list(DEFECT_STAGES),
+    }

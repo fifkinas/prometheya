@@ -294,6 +294,32 @@ class Specialization(Base):
     )
 
 
+class DefectReason(Base):
+    """The dictionary of scrap reasons, built exactly like Specialization (D-5).
+
+    Defects used to be one boolean and nothing else: the plant could say how
+    much was scrapped and never why. A code list would have meant a deploy
+    every time the shop found a new way to ruin a battery, so the list is data
+    the director edits — same table shape, same retirement rule.
+
+    `code` is the Ukrainian text itself, as with posts: every reader prints it
+    as-is, so a director-added reason needs no translation table anywhere.
+
+    Retirement hides a reason from NEW records only. Rows already carrying it
+    keep it, and every report keeps showing it — a quality history that
+    rewrites itself when a dropdown changes is worse than no history.
+    """
+
+    __tablename__ = "defect_reasons"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(64), nullable=False)
+    is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+    display_order = Column(Integer, server_default="9999", nullable=False)
+
+    __table_args__ = (UniqueConstraint("code", name="uq_defect_reasons_code"),)
+
+
 class ProductionOrder(Base):
     __tablename__ = "production_orders"
 
@@ -561,11 +587,30 @@ class WorkLog(Base):
     time_period = Column(String, default="MORNING", server_default="MORNING", nullable=False)
     is_defect = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
 
+    # What went wrong and where it was caught. Both optional by owner decision
+    # (18.08.2026): the amount is the figure the plant is judged on, and a
+    # foreman who cannot name the cause must still be able to record the scrap.
+    # A required field here would be answered with whatever is first in the list.
+    #
+    # No foreign key to defect_reasons on purpose. The reason is stored as the
+    # text that was chosen, so retiring or renaming a dictionary entry cannot
+    # reach back and alter what a past record says happened.
+    defect_reason = Column(String(64), nullable=True)
+    defect_stage = Column(String(32), nullable=True)
+
     __table_args__ = (
         # A shift's output: WHERE shift_id IN (...) -- in every report.
         Index("ix_work_logs_shift_id", "shift_id"),
         Index("ix_work_logs_worker_id", "worker_id"),
         CheckConstraint("amount >= 0", name="ck_work_logs_amount"),
+        # Good output may not carry a scrap reason. Without this the two are
+        # free to disagree, and the quality report would count a reason against
+        # a row that was never a defect -- a figure nobody could trace back.
+        # NULL-safe, so every historic row passes untouched.
+        CheckConstraint(
+            "is_defect = true OR (defect_reason IS NULL AND defect_stage IS NULL)",
+            name="ck_work_logs_defect_fields",
+        ),
     )
 
 

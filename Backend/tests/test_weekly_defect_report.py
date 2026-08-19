@@ -59,7 +59,11 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
     worker = await make_worker(role="worker", full_name="Паяльщик Норми")
     shift = await make_shift(foreman, status="closed")
 
-    # One genuine defect against 19 normal units: the share is exactly 5%.
+    # Twenty recorded, one of them bad: the share is exactly 5%.
+    #
+    # The defect count is part of what was built, not extra on top of it (owner
+    # decision, 18.08.2026: «40 записано, 3 брака → 37 придатних»), so the
+    # denominator here is the twenty and the report shows nineteen good.
     db.add(
         WorkLog(
             shift_id=shift.id,
@@ -76,7 +80,7 @@ async def test_defect_share_counts_every_unit(db, monkeypatch, make_worker, make
             worker_id=worker.id,
             battery_name="PRO-6S3P",
             task_type="Паяння",
-            amount=19,
+            amount=20,
             is_defect=False,
         )
     )

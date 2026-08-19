@@ -56,7 +56,13 @@ async def test_columns_the_application_writes_actually_exist():
     expected = {
         "workers": {"pin_code", "tg_chat_id", "hourly_rate", "is_hidden", "password_hash"},
         "attendances": {"hours", "minutes", "absence_reason", "edited_by_id"},
-        "work_logs": {"battery_name", "is_defect", "time_period"},
+        "work_logs": {
+            "battery_name",
+            "is_defect",
+            "time_period",
+            "defect_reason",
+            "defect_stage",
+        },
         "shifts": {"submitted_at", "status"},
     }
 

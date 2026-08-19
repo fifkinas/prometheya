@@ -106,6 +106,8 @@ CONSTRAINT_MESSAGES = {
     "ck_attendances_hours": "Годин має бути від 0 до 24",
     "ck_attendances_minutes": "Хвилин має бути від 0 до 59",
     "ck_work_logs_amount": "Кількість виробітку не може бути від'ємною",
+    "ck_work_logs_defect_fields": "Причину і етап вказують лише для браку",
+    "uq_defect_reasons_code": "Така причина браку вже існує",
     "ck_print_logs_amount": "Кількість етикеток не може бути від'ємною",
     "ck_print_logs_trainee": "Друк для стажера має вказувати його номер",
     "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",

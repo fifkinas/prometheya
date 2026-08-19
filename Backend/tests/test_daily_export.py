@@ -95,7 +95,10 @@ async def test_identical_rows_are_summed_not_duplicated(db, closed_shift_with_ou
     solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Паяння"]
 
     assert len(solder) == 1, "однакові записи мали злитися в один рядок"
-    assert solder[0]["Кількість (шт)"] == 10, "7 + 3 має дати 10"
+    # One foreman entering the same job twice in one shift is a long day, not a
+    # disagreement — inside a shift the rows still add up. The column is now
+    # «Придатних», because the old single «Кількість» silently counted scrap.
+    assert solder[0]["Придатних (шт)"] == 10, "7 + 3 має дати 10"
 
 
 async def test_attendance_sheet_matches_the_shift(db, closed_shift_with_output):

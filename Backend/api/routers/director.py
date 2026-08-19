@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -15,7 +15,7 @@ from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Shift, Worker
-from services import admin_service, director_service, export_job
+from services import admin_service, defect_service, director_service, export_job
 from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
@@ -38,6 +38,14 @@ class DirectorAttendanceUpdate(BaseModel):
     # Same convention as the foreman schema: absent = leave the stored note
     # alone, "" = clear it, text = set it.
     comment: str | None = Field(default=None, max_length=500)
+
+
+class DefectReasonPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=64)
+
+
+class DefectReasonRetirePayload(BaseModel):
+    is_retired: bool
 
 
 class BatteryConfigPayload(BaseModel):
@@ -117,6 +125,69 @@ async def get_worker_output(
     """
     data = await director_service.get_worker_output(db, target_date or today_kyiv())
     return {"status": "success", "data": data}
+
+
+@router.get("/analytics/quality")
+async def get_quality_analytics(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """Scrap over a period, by person, item, cause and stage. Defaults to a week.
+
+    Bounded at 366 days: the query reads every output row in the window into
+    Python to merge it (the SUM this deliberately does not do would count the
+    same scrap once per foreman), so an open-ended range is a memory bill any
+    caller could ask for.
+    """
+    end = end_date or today_kyiv()
+    start = start_date or (end - timedelta(days=6))
+    if start > end:
+        raise HTTPException(status_code=422, detail="Початок періоду пізніше за кінець")
+    if (end - start).days > 366:
+        raise HTTPException(status_code=422, detail="Період не може перевищувати рік")
+    data = await defect_service.get_quality_analytics(db, start, end)
+    return {"status": "success", "data": data}
+
+
+@router.get("/quality/reasons")
+async def list_defect_reasons(
+    include_retired: bool = False,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    rows = await defect_service.get_defect_reasons(db, include_retired=include_retired)
+    return {
+        "status": "success",
+        "data": [{"id": r.id, "code": r.code, "is_retired": bool(r.is_retired)} for r in rows],
+    }
+
+
+@router.post("/quality/reasons", status_code=201)
+async def create_defect_reason(
+    payload: DefectReasonPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    reason = await defect_service.create_defect_reason(db, payload.name, current_user)
+    return {"status": "success", "data": {"id": reason.id, "code": reason.code}}
+
+
+@router.put("/quality/reasons/{reason_id}")
+async def retire_defect_reason(
+    reason_id: int,
+    payload: DefectReasonRetirePayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    reason = await defect_service.set_defect_reason_retired(
+        db, reason_id, payload.is_retired, current_user
+    )
+    return {
+        "status": "success",
+        "data": {"id": reason.id, "code": reason.code, "is_retired": bool(reason.is_retired)},
+    }
 
 
 @router.get("/export/salary")

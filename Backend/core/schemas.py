@@ -4,8 +4,9 @@ from decimal import Decimal
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from core.defects import clean_reason, is_known_stage
 from database.models import TaskType
 
 ROLE_TRANSLATIONS = {
@@ -83,6 +84,27 @@ class WorkLogCreate(BaseModel):
     amount: int = Field(gt=0)
     time_period: str = "MORNING"
     is_defect: bool = False
+    # Both optional (owner decision, 18.08.2026) -- the amount is the only thing
+    # a foreman must supply to record scrap.
+    defect_reason: str | None = Field(default=None, max_length=64)
+    defect_stage: str | None = Field(default=None, max_length=32)
+
+    @model_validator(mode="after")
+    def _details_belong_to_defects(self) -> "WorkLogCreate":
+        """Refuse at the edge what ck_work_logs_defect_fields refuses in the schema.
+
+        The database is the backstop and stays the backstop; this is here so the
+        answer is a 422 naming the field rather than a 409 naming a constraint,
+        and so the offline replay -- which posts the same payloads hours later --
+        fails on the tablet that built it instead of at midnight.
+        """
+        self.defect_reason = clean_reason(self.defect_reason)
+        self.defect_stage = clean_reason(self.defect_stage)
+        if not self.is_defect and (self.defect_reason or self.defect_stage):
+            raise ValueError("Причину і етап вказують лише для браку")
+        if self.defect_stage and not is_known_stage(self.defect_stage):
+            raise ValueError("Невідомий етап виявлення браку")
+        return self
 
 
 class WorkLogItem(WorkLogCreate):

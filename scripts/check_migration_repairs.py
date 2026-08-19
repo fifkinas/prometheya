@@ -439,6 +439,25 @@ def verify(conn: psycopg.Connection) -> None:
           "and the FK is ON DELETE SET NULL — deleting a director forgets whose "
           "signature it was, it does not unlock the day")
 
+    print("\n scrap gets a cause")
+    check(one("SELECT count(*) FROM work_logs WHERE id IN (9401, 9402, 9403) "
+              "AND defect_reason IS NULL AND defect_stage IS NULL") == 3,
+          "every output row that predates d2f9a4c1e7b6 reads as «cause not recorded» — "
+          "two nullable columns, and nothing invented for them")
+    check(one("SELECT count(*) FROM work_logs WHERE id = 9402 AND is_defect = true "
+              "AND defect_reason IS NULL") == 1,
+          "including the historic DEFECT row: the plant has years of scrap nobody was "
+          "ever asked to explain, and a backfilled reason would be a guess printed as "
+          "a fact in the quality report")
+    check(one("SELECT count(*) FROM work_logs WHERE defect_stage = task_type") == 0,
+          "and defect_stage was NOT copied from task_type — they look alike but answer "
+          "different questions, and the copy would read as every foreman in the plant's "
+          "history having said «знайдено там само, де й зроблено»")
+    check(one("SELECT count(*) FROM defect_reasons WHERE is_retired IS NOT TRUE") == 5,
+          "the dictionary is seeded with the five reasons the shop already says out loud")
+    check(one("SELECT count(DISTINCT display_order) FROM defect_reasons") == 5,
+          "each at its own position, so the foreman's dropdown has a stable order")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",

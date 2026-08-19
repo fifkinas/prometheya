@@ -27,11 +27,9 @@ from database.models import (
     AdminActionLog,
     Attendance,
     PrintLog,
-    ProductionOrder,
     Shift,
     Specialization,
     Worker,
-    WorkLog,
 )
 
 # Shared with the QR registration path: the same Postgres advisory lock, so two
@@ -1000,41 +998,21 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
 
 
 async def _consolidated_output_rows(db: AsyncSession, shift_ids: list) -> list[dict]:
-    """The «Виробіток» rows: output summed per (worker, order-or-battery, task)."""
-    # Both joins are outer joins.
-    # ProductionOrder: order_id is mostly empty (the foreman panel never fills it in),
-    # so an inner join discarded ALL output -- the "Виробіток" sheet came out empty.
-    # With no order attached, the row is labelled with the battery the foreman
-    # actually selected.
-    # Worker: a worker is deleted permanently while their output remains -- an inner
-    # join removed those rows from the report without so much as an error.
-    w_res = await db.execute(
-        select(WorkLog, Worker, ProductionOrder)
-        .outerjoin(Worker, WorkLog.worker_id == Worker.id)
-        .outerjoin(ProductionOrder, WorkLog.order_id == ProductionOrder.id)
-        .where(WorkLog.shift_id.in_(shift_ids))
-    )
-    consolidated_logs = {}
-    for log, worker, order in w_res.all():
-        label = (
-            order.order_number
-            if order
-            else (getattr(log, "battery_name", None) or "Без замовлення")
-        )
-        task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
-        worker_key = worker.id if worker else f"deleted:{log.worker_id}"
-        worker_name = worker.full_name if worker else "Видалений працівник"
-        key = (worker_key, label, task_name)
-        if key not in consolidated_logs:
-            consolidated_logs[key] = {
-                "Працівник": worker_name,
-                "Замовлення": label,
-                "Тип роботи": task_name,
-                "Кількість (шт)": log.amount,
-            }
-        else:
-            consolidated_logs[key]["Кількість (шт)"] += log.amount
-    return list(consolidated_logs.values())
+    """The «Виробіток» rows for a set of shifts.
+
+    This used to be a third private copy of the merge — the same `+=` across
+    every foreman's rows, with no is_defect filter, as the evening export and
+    the phase chart carried. Three copies is how a doubled figure survives:
+    every screen agreed with every other, because all three were wrong in the
+    same direction. It now calls the one implementation, so the director's
+    manual «Виробіток» download cannot drift from the file the plant is sent.
+    """
+    # Imported inside the function, not at module level: export_job pulls in the
+    # Drive and Telegram clients, and admin_service is imported by routers that
+    # have no business waking those up to answer a roster request.
+    from services.export_job import consolidate_shift_logs
+
+    return await consolidate_shift_logs(db, shift_ids)
 
 
 def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
