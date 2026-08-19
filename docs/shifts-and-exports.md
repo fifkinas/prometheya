@@ -53,7 +53,10 @@ Deliberately unchanged: **output (`Виробіток`) still flows live.** `get
 
 Closing goes through `POST /foreman/sync-shift`, not `POST /shift/{id}/close` — no client calls the latter. Its payload replaces the shift's output **only when it actually carries `work_logs`**; an empty list means "leave the output alone", because the panel records output during the shift via `/shift/{id}/log` and sends `work_logs: []` at close. Treating that empty list as authoritative deleted every output row on the shift, so the act of closing a shift erased what it had produced — and the «Виробіток» sheet came out empty again, this time with the rows genuinely gone rather than merely unjoined. `tests/test_shift_close.py`.
 
-Which workers a foreman may see is decided by `foreman_service.get_allowed_workers` — management roles are filtered out, and `senior_welder`/`senior_solderer` see only their own specialization.
+Which workers a foreman may see is decided by `foreman_service.get_allowed_workers`, and it is the same list `assert_worker_on_roster` checks a mark against. Two rules, in this order:
+
+- **Management is on the roster.** They were filtered out until the owner's 2026-08 decision — a director works shifts like anyone else and is paid from the same timesheet. `is_hidden` is the switch for keeping somebody off it, not their role.
+- **A senior sees his own trade — and management.** `senior_welder`/`senior_solderer` are narrowed to `welder`/`solderer` (keyed off the *specialization*, not the role) so a senior solderer cannot mark a welder. Without the second half that narrowing quietly undid the rule above for exactly the foremen who do the marking: whoever held «Старший зварник» saw welders only, so the director was on nobody's list and nobody could mark his attendance at all (owner report, 19.08.2026). `tests/test_visibility.py`.
 
 ## Reports must not lose people or orders
 

@@ -41,7 +41,11 @@ A stealth **level** is a name for a combination of flags and is never stored. Si
 
 `is_hidden_from_rating` (migration `c4e8b7d3f2a6`) is **not** a fourth level but a separate axis: its one reader is `get_public_leaderboard`, so the person keeps their place in every roster, timesheet and export and merely leaves the shop-floor TV board.
 
-The same migration adds the paperwork — `stealth_reason`, `stealth_set_by_id` (self-FK, SET NULL), `stealth_set_at`, `stealth_until`. `ck_workers_stealth_reason` requires a reason from any row with `is_hidden` or `is_hidden_from_status` set, because a hidden worker leaves no other trace of the decision; rows hidden before the column existed are backfilled with a placeholder first (invariant 10, proved in `scripts/check_migration_repairs.py`). `stealth_until` has exactly one writer, the 03:05 `expire_stealth` job — every reader stays the plain flag read it always was.
+The same migration adds the paperwork — `stealth_reason`, `stealth_set_by_id` (self-FK, SET NULL), `stealth_set_at`, `stealth_until`. `stealth_until` has exactly one writer, the 03:05 `expire_stealth` job — every reader stays the plain flag read it always was.
+
+**The reason is optional (batch 13, `a4e7c2b9f513`).** `ck_workers_stealth_reason` used to demand one from every row with `is_hidden` or `is_hidden_from_status` set, and the 422 in `update_worker_profile` said the same thing first. Both are gone by owner decision: hiding somebody is usually urgent, and what the reason was standing in for is recorded either way — `stealth_set_by_id` and `stealth_set_at` name who and when, and `AdminActionLog` keeps the line. NULL means «причину не вказано», which is also what a stealth set before `c4e8b7d3f2a6` looks like, so every reader already handled it. A blank reason is stored as NULL, never as `''`.
+
+That migration is one of the few whose dangerous direction is **down**: `downgrade` re-imposes the constraint on rows that were legal without it, so it backfills the same placeholder `c4e8b7d3f2a6` used before re-creating it (invariant 10). Step 8 of `scripts/check_migration_repairs.py` walks that leg for real — it plants a reasonless hidden worker at head, downgrades, and checks both that the constraint came back and that the person is still hidden.
 
 ## Roles as data (`roles`, `role_permissions`)
 

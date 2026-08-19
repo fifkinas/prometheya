@@ -61,6 +61,43 @@ rendering. Two rules came out of the fourth look (19.08.2026):
   border, not a background shade a monitor washes out. `RosterPanel.test.tsx`
   renders sixty workers and counts sixty cards, so «half the list» can never
   again be diagnosed by guesswork.
+- **A filter that outlives the session must be reversible from the screen it
+  narrows.** The foreman tablet's `activeFilters` is a *block* list persisted to
+  localStorage, and `toggleCategory` writes `false` for a whole group of posts
+  in one tap. So one stray tap on «Групи посад» removed people from that
+  tablet's attendance list permanently, with nothing on screen saying so — a
+  second, independent road to «директора нет в списке» (19.08.2026). The
+  attendance tab now prints «Показано N з M · увімкнено фільтр» and offers
+  «Показати всіх», which clears the post filter and the search box together
+  (`useForemanStore.clearRosterFilters`). `AttendanceTab.test.tsx`.
+
+## Dialogs, and what an open one costs
+
+«Модалки страдают, лагают» (19.08.2026) was three separate things, and none of
+them was the dialog's own content.
+
+- **No `backdrop-blur` anywhere.** A full-screen blur re-composites the entire
+  page beneath it every frame — on «Персонал та явка», that is fifty cards, on a
+  shop tablet. Worse, the layers underneath were blurring their own backgrounds
+  too (`TopBar`, the foreman's bottom bar, `AbsenceModal`, `ReadOnlyShift`, the
+  attendance tab's sticky header), so it was blur over blur. All of them are
+  opaque now; `--p-overlay` in the light theme went 0.45 → 0.62 to keep headings
+  from reading through the dim without it. If frosted glass is ever wanted back,
+  it is a per-surface decision, never on a full-screen backdrop.
+- **The page beneath an open dialog is `inert`.** `Modal` sets the attribute on
+  `#root` (the dialog is portalled into `<body>`, beside it) and removes it when
+  the last dialog closes — a module-level counter, because dialogs nest and a
+  confirm closing over the dossier must not hand the page back. That is a
+  correctness fix as much as a speed one: the fifty cards behind the dossier
+  were in the accessibility tree and a screen reader read them as part of it.
+- **A modal that stays open does not take live props.** `WorkerDossierModal`
+  snapshots its subject, exactly as it already snapshotted the attendance marks.
+  `useDirectorData` refetches every 120 s (invariant 24) *and* on every
+  `notify_dashboard("attendance")` — that is, on every mark any foreman in the
+  shop makes — and each push handed the dossier a newly built object,
+  re-rendering a thousand-line modal. «Оновити» is the way to fresh data; the
+  one control that must not wait for it, the panel-access switch, settles on the
+  value the server confirmed (`MainTab.test.tsx`).
 
 ## Window-virtualized lists
 

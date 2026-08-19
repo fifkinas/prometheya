@@ -121,6 +121,8 @@ Since batch 10 access is **three layers**, and only the middle one is data:
 
 Adding a right is the one thing that still takes a deploy — it is code — but *handing it out* does not. `print_trainee_labels` (batch 11) is the worked example: the enum entry, its Ukrainian label and the five builtin bundles that get it ship together in `b7d1c93a0f45`, and from then on the director grants or revokes it in «Системні ролі» without one. The migration seeds only bundles marked `is_builtin`; a bundle the director invented is theirs, and a later migration must not reach into it.
 
+`workers.is_elite` sits beside all three and is an **override, not a fourth layer**: `core/security.py` adds `ACCESS_CONTROL_PANEL` from it only when the person's bundle has not granted it already. It exists for the one «елітний бригадир» who needs the panel without the rights that normally come with it. The dossier used to draw it as a plain switch reading `is_elite`, so a «Керівник» standing inside the panel was shown «доступ вимкнено» and flipping it changed nothing — «что это за магия такая» (the owner, 19.08.2026). The dossier now reads `permissions` off the person's bundle in `GET /admin/roles`: when the role already opens the panel it says so in words and offers no switch at all, and the switch appears only where it would actually do something.
+
 Note what the right is *not*: `PRINT_LABELS` is held by every worker, for their own labels. A trainee's number belongs to nobody and is typed by hand, which is a different decision about a different person — so it is a right of its own rather than a role check bolted onto the first one.
 
 ### The registry, and why an empty table is survivable
@@ -159,7 +161,7 @@ Permissions say what a role may *do*; its **rank** says *to whom*. Rank is a col
 
 This is a **reversal of the original strictly-below-everywhere design**, which left a plant with two directors unable to correct either of them — neither could demote, re-post, or remove the other. Do not "fix" the equality back. What survives it:
 
-- **You cannot change your own role**, and **you cannot delete yourself** (403 / 400).
+- **You cannot delete yourself** (400), and **your own role moves sideways or not at all**: from `FULL_AUTHORITY_RANK` you may assign yourself another role of the *same* rank — «Директор» ⇄ «Керівник», which hands out nothing and takes nothing away — and nothing else. Below that rank, and in either direction, only somebody else can move you. The point of the rule is the downward half: nobody may strip their own authority and leave the plant with no one able to give it back. It was an outright ban until 19.08.2026, which left the plant's only «Керівник» with no path to «Директор» at all; the dossier now offers exactly the roles the server will accept, so the refusal is not something the director has to discover by being refused.
 - **The very first account (`super_admin` with `id == 1`) can never be deleted** — the last line of defence if two directors turn on each other. The frontend mirrors exactly this condition; it used to disable the delete button for *every* «Керівник», which the backend never did.
 - Promotion into `PASSWORD_2FA_ROLES` still needs Telegram linked first, and every role change still bumps `token_version`.
 
@@ -168,6 +170,12 @@ The power is mutual and has no undo short of database access. `tests/test_role_c
 `set_worker_elite` goes through `_assert_can_manage` too. It changes nothing today — `MANAGE_SYSTEM` is held only by director and super_admin, who are level anyway — but the moment a role carrying it can exist lower down, handing a peer the control panel is exactly the sideways promotion the ladder refuses.
 
 **The order roles are LISTED in is `display_order`, not rank.** Since director and super_admin share a rank, sorting by rank left the tie to whatever order the role map happened to be written in, which put «Керівник» above «Директор» in three separate places. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above the director.
+
+## Signing out
+
+`POST /auth/logout` clears the cookie server-side, and the **only** way out of the app on the client is `useLogout()` (`features/auth/hooks/useLogout.ts`). Three screens — the control panel, the HR calendar and the warehouse — used to call `clearAuth()` on its own. That empties localStorage and nothing else: the `worker_code` cookie stayed alive, `useManagementSession` re-read it and went on answering «доступ є», and none of the three navigated anywhere, so the button changed nothing at all on screen («в пустоту нажимать её или нет» — the owner, 19.08.2026).
+
+The hook does four things in order and all four matter: confirm, `authApi.logout()`, `clearAuth()`, `navigate('/')`, then `queryClient.clear()`. The cache is emptied because it holds the last person's surnames, rates and attendance, and a wall tablet is shared. The server call is wrapped in `try/catch` — a network blip must not be able to keep somebody signed in, and the cookie then dies of its own expiry. One screen is deliberately not a logout at all: `ForemanDashboardDirect` is a director stepping back into the control panel, so it passes `logoutLabel="Назад до панелі керування"` and navigates rather than signing out. `useLogout.test.tsx`.
 
 ## Session revocation (token_version)
 
