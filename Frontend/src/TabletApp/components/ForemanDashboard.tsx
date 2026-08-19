@@ -68,10 +68,17 @@ export default function ForemanDashboard({
     foremanCode,
     permissions,
     onLogout,
+    logoutLabel = 'Вийти',
 }: {
     foremanCode: string;
     permissions: string[];
     onLogout: () => void;
+    /**
+     * What that button actually does on this screen. A director who opened the
+     * foreman panel from the control panel is only stepping back into it — the
+     * button said «Вийти» and signed nobody out of anything.
+     */
+    logoutLabel?: string;
 }) {
     const navigate = useNavigate();
     const { state, actions, computed } = useForemanDashboard({ foremanCode });
@@ -158,7 +165,7 @@ export default function ForemanDashboard({
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                aria-label="Вийти"
+                                aria-label={logoutLabel}
                                 onClick={onLogout}
                             >
                                 <LogOut size={20} aria-hidden="true" />
@@ -182,6 +189,7 @@ export default function ForemanDashboard({
                     <AttendanceTab
                         attendance={state.attendance}
                         filteredWorkers={computed.filteredWorkers}
+                        rosterInTab={computed.rosterInTab}
                         availableSpecs={computed.availableSpecs}
                         othersComments={computed.othersComments}
                         toggleAttendance={actions.toggleAttendance}
@@ -208,7 +216,7 @@ export default function ForemanDashboard({
             </div>
 
             {/* Sticky action bar — state + action as one unit, in thumb reach. */}
-            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface/90 backdrop-blur pb-[env(safe-area-inset-bottom)]">
+            <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]">
                 {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
                     items in this bar, and on a 360px phone they used to overflow it
                     sideways with no way to reach the last one. */}

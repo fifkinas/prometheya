@@ -397,18 +397,34 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         );
     }, [safeWorkers]);
 
-    const filteredWorkers = useMemo(() => {
-        const res = safeWorkers.filter((w: WorkerInfo) => {
+    /**
+     * The roster this foreman is looking at, and how big it would be without
+     * the two filters that leave no mark on screen.
+     *
+     * `inTab` counts everyone the presence tab admits — the tab itself is a
+     * visible, deliberate choice. `visible` then drops whoever the post filter
+     * or the search box excludes, and BOTH of those are persisted to
+     * localStorage: one stray tap on «Групи посад» hid a whole category on that
+     * tablet for good, with nothing on screen to say so (owner report,
+     * 19.08.2026). The difference between the two numbers is what the header
+     * prints.
+     */
+    const roster = useMemo(() => {
+        const inTab = safeWorkers.filter((w: WorkerInfo) => {
             if (!w || w.is_hidden) return false;
-            if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase()))
-                return false;
-            if (!isPostVisible(activeFilters, w.specialization)) return false;
             const att = attendance[w.id] || { isPresent: true };
             if (!att.isPresent && !showAbsent) return false;
             if (att.isPresent && !showPresent) return false;
             return true;
         });
-        return res.sort((a, b) => {
+
+        const res = inTab.filter((w: WorkerInfo) => {
+            if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase()))
+                return false;
+            return isPostVisible(activeFilters, w.specialization);
+        });
+
+        const visible = res.sort((a, b) => {
             // Unmarked first (owner requirement): someone nobody has decided
             // about — after «Скинути явку», or fresh management — must sit at
             // the top of every foreman's list, not hide among the marked.
@@ -420,6 +436,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             if (pA !== pB) return pA - pB;
             return (a.full_name || '').localeCompare(b.full_name || '');
         });
+
+        return { visible, inTab: inTab.length };
     }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
 
     return {
@@ -435,6 +453,11 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             deleteWorker,
             saveComment,
         },
-        computed: { filteredWorkers, availableSpecs, othersComments },
+        computed: {
+            filteredWorkers: roster.visible,
+            rosterInTab: roster.inTab,
+            availableSpecs,
+            othersComments,
+        },
     };
 }

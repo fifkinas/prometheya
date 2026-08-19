@@ -7,7 +7,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import delete, update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -87,6 +87,12 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
     return shift
 
 
+# Which trade a senior is senior OF. The narrowing exists so a senior
+# solderer cannot mark a welder; it is keyed off the SPECIALIZATION, not the
+# role (see test_a_senior_solderer_cannot_mark_a_welder).
+SENIOR_TRADES = {"senior_welder": "welder", "senior_solderer": "solderer"}
+
+
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]:
     # isnot(True) rather than == False: a NULL in is_hidden otherwise hides the worker entirely.
     # The caller is excluded from his own roster: a foreman must not mark his own
@@ -99,11 +105,27 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # director's stealth switch (is_hidden), not a role list.
     stmt = select(Worker).where(Worker.is_hidden.isnot(True), Worker.id != foreman.id)
 
-    spec = foreman.specialization
-    if spec == "senior_welder":
-        stmt = stmt.where(Worker.specialization == "welder")
-    elif spec == "senior_solderer":
-        stmt = stmt.where(Worker.specialization == "solderer")
+    trade = SENIOR_TRADES.get(foreman.specialization or "")
+    if trade:
+        # A senior sees his own trade -- and management, which is not a trade
+        # at all. Without the second half the 2026-08 decision above undid
+        # itself for exactly the foremen who do the marking: whoever holds
+        # «Старший зварник» saw welders only, so the director was in nobody's
+        # list and nobody could mark him (owner report, 19.08.2026).
+        #
+        # Both columns, because `specialization == 'shift_supervisor'` is read
+        # as management elsewhere too (director_service.get_live_shifts_status)
+        # and the two fields do drift apart. management_roles() rather than a
+        # literal tuple: a director can add a management bundle at runtime from
+        # «Системні ролі», and its wearers must not vanish from here.
+        mgmt = management_roles()
+        stmt = stmt.where(
+            or_(
+                Worker.specialization == trade,
+                Worker.system_role.in_(mgmt),
+                Worker.specialization.in_(mgmt),
+            )
+        )
 
     result = await db.execute(stmt)
     return list(result.scalars().all())

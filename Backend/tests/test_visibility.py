@@ -441,3 +441,56 @@ async def test_management_gets_no_default_attendance_row(db, client, make_worker
 
     assert director.id not in marked_ids, "a director got an automatic presence row"
     assert worker.id in marked_ids, "the plain crew must still be auto-filled"
+
+
+async def test_a_senior_can_still_mark_management(client, make_worker, auth_cookie):
+    """The trade narrowing must not swallow the people it was never about.
+
+    A «Старший зварник» is senior of welders, and a director is not a welder --
+    so the narrowing dropped every manager out of his roster, and nobody could
+    mark the director's attendance at all. That silently reversed the 2026-08
+    decision to put management back on the list (owner report, 19.08.2026).
+    """
+    senior = await make_worker("sub_admin", specialization="senior_welder")
+    director = await make_worker("director", specialization="director")
+    welder = await make_worker("worker", specialization="welder")
+    solderer = await make_worker("worker", specialization="solderer")
+
+    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(senior))
+    assert listed.status_code == 200, listed.text
+    ids = {w["id"] for w in listed.json()}
+    assert director.id in ids, "the director is off the senior welder's roster"
+    assert welder.id in ids, "his own trade must still be there"
+    assert solderer.id not in ids, "the narrowing must still hold for other trades"
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(senior))
+    shift_id = state.json()["shift_id"]
+
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{shift_id}/attendance/{director.id}",
+        headers=auth_cookie(senior),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+    assert marked.status_code == 200, marked.text
+
+
+async def test_stealth_level_one_leaves_the_roster_alone(client, make_worker, auth_cookie):
+    """Level 1 hides a person from «Статуси бригадирів» and from nothing else.
+
+    The owner suspected it of the missing-from-attendance report; it is not
+    guilty, and this pins that down so a future reader of `is_hidden_from_status`
+    does not add the roster to its readers by accident.
+    """
+    foreman = await make_worker("sub_admin")
+    quiet = await make_worker("director", is_hidden_from_status=True, stealth_reason="перевірка")
+
+    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
+    assert quiet.id in {w["id"] for w in listed.json()}
+
+    state = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
+    marked = await client.put(
+        f"/api/v1/foreman/shift/{state.json()['shift_id']}/attendance/{quiet.id}",
+        headers=auth_cookie(foreman),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+    assert marked.status_code == 200, marked.text

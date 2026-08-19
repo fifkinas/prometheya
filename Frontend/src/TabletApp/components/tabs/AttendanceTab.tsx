@@ -79,6 +79,8 @@ export interface AttendanceRecord {
 interface AttendanceTabProps {
     attendance: Record<number, AttendanceRecord>;
     filteredWorkers: WorkerInfo[];
+    /** How many the presence tab holds before the post filter and the search. */
+    rosterInTab: number;
     availableSpecs: string[];
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
@@ -94,6 +96,7 @@ interface AttendanceTabProps {
 export default function AttendanceTab({
     attendance,
     filteredWorkers,
+    rosterInTab,
     availableSpecs,
     othersComments,
     toggleAttendance,
@@ -111,6 +114,7 @@ export default function AttendanceTab({
         activeFilters,
         toggleFilter,
         setFiltersBatch,
+        clearRosterFilters,
         searchQuery,
         setSearchQuery,
         infoModalWorker,
@@ -170,6 +174,10 @@ export default function AttendanceTab({
         });
         setFiltersBatch(updates);
     };
+
+    // The post filter or the search box is holding somebody back. The presence
+    // tab deliberately is not part of this: it is on screen and selected.
+    const isNarrowed = filteredWorkers.length < rosterInTab;
 
     // The presence strip is a real tab set — it swaps which roster you are
     // looking at — so it needs its panel. Without one the tabs advertised
@@ -307,7 +315,7 @@ export default function AttendanceTab({
             {/* RIGHT COLUMN (LIST) */}
             <div className="flex-1 min-w-0 flex flex-col gap-4 w-full">
                 {/* SEARCH */}
-                <div className="sticky top-0 z-10 bg-canvas/90 backdrop-blur-md pt-1 pb-3 lg:py-0 lg:static">
+                <div className="sticky top-0 z-10 bg-canvas pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">
                         <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
                             <Search size={16} aria-hidden="true" className="text-ink-muted" />
@@ -320,6 +328,22 @@ export default function AttendanceTab({
                             className="pl-11"
                         />
                     </div>
+                </div>
+
+                {/* HOW MUCH OF ITSELF THE LIST IS SHOWING. Both narrowing
+                    filters are persisted and neither is visible from here, so
+                    without this line a person simply was not on the tablet and
+                    nothing said why (docs/frontend.md). */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-ink-muted">
+                        Показано {filteredWorkers.length} з {rosterInTab}
+                        {isNarrowed && ' · увімкнено фільтр'}
+                    </span>
+                    {isNarrowed && (
+                        <Button variant="secondary" size="sm" onClick={clearRosterFilters}>
+                            Показати всіх
+                        </Button>
+                    )}
                 </div>
 
                 {/* LIST */}

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
+import { useForemanStore } from '@/store/useForemanStore';
 
 const worker: WorkerInfo = {
     id: 5,
@@ -26,6 +27,8 @@ function renderTab(overrides: {
     attendance?: Record<number, AttendanceRecord>;
     othersComments?: { worker_id: number; foreman_name: string; comment: string }[];
     onSaveComment?: (workerId: number, text: string) => void;
+    /** What the presence tab holds before the post filter and the search. */
+    rosterInTab?: number;
 }) {
     return render(
         // WorkerInfoModal inside the tab pulls useConfirm, so the provider wraps it.
@@ -33,6 +36,7 @@ function renderTab(overrides: {
             <AttendanceTab
                 attendance={overrides.attendance ?? {}}
                 filteredWorkers={[worker]}
+                rosterInTab={overrides.rosterInTab ?? 1}
                 availableSpecs={['solderer']}
                 othersComments={overrides.othersComments ?? []}
                 toggleAttendance={vi.fn()}
@@ -106,5 +110,29 @@ describe('AttendanceTab locked marks', () => {
         expect(
             screen.getByRole('switch', { name: 'Присутність: Іван Коментований' }),
         ).toBeEnabled();
+    });
+});
+
+describe('AttendanceTab says how much of the roster it is showing', () => {
+    // The post filter and the search box are both persisted to localStorage
+    // and neither is visible from the list, so a person could simply not be on
+    // the tablet with nothing on screen to explain it.
+    it('prints the count and undoes both filters on «Показати всіх»', async () => {
+        useForemanStore.setState({ activeFilters: { welder: false }, searchQuery: 'Іва' });
+        renderTab({ rosterInTab: 12 });
+
+        expect(screen.getByText(/Показано 1 з 12/)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Показати всіх' }));
+        expect(useForemanStore.getState().activeFilters).toEqual({});
+        expect(useForemanStore.getState().searchQuery).toBe('');
+    });
+
+    it('offers nothing to reset when the list is whole', () => {
+        useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
+        renderTab({ rosterInTab: 1 });
+
+        expect(screen.getByText(/Показано 1 з 1/)).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Показати всіх' })).not.toBeInTheDocument();
     });
 });

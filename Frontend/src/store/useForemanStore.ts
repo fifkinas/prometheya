@@ -34,6 +34,15 @@ interface ForemanUIState {
     setShowAbsent: (show: boolean) => void;
     toggleFilter: (spec: string) => void;
     setFiltersBatch: (updates: Record<string, boolean>) => void; // NEW FUNCTION
+    /**
+     * Everything that can quietly shorten the roster, undone in one tap.
+     *
+     * Both halves are persisted, so both outlive the shift, the person and the
+     * browser restart: a post hidden by one accidental tap on «Групи посад»,
+     * and yesterday's half-typed search. Neither leaves a mark on screen, so
+     * «Показати всіх» is the way back out.
+     */
+    clearRosterFilters: () => void;
     setSelectedWorkerId: (id: string) => void;
     setModalConfig: (config: { show: boolean; type: 'initial' | 'overwrite' | null }) => void;
     setInfoModalWorker: (worker: WorkerInfo | null) => void;
@@ -76,6 +85,7 @@ export const useForemanStore = create<ForemanUIState>()(
                 set((state) => ({
                     activeFilters: { ...state.activeFilters, ...updates },
                 })),
+            clearRosterFilters: () => set({ activeFilters: {}, searchQuery: '' }),
             setSelectedWorkerId: (id) => set({ selectedWorkerId: id }),
             setModalConfig: (config) => set({ modalConfig: config }),
             setInfoModalWorker: (worker) => set({ infoModalWorker: worker }),
