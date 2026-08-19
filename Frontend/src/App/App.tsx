@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
+import { SessionExpiredGate } from './SessionExpiredGate';
+
 /**
  * Every route is loaded on demand.
  *
@@ -52,6 +54,10 @@ export default function App() {
                 header on every screen. It wraps the router rather than each page
                 so that <main> can never appear twice on one page, which breaks
                 the landmark just as thoroughly as its absence. */}
+            {/* Outside <main> and outside <Routes>: it must survive every
+                navigation and cover whatever screen is on top when a session
+                dies. Renders nothing until that happens. */}
+            <SessionExpiredGate />
             <main>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes>

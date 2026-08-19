@@ -211,7 +211,7 @@ This is a **reversal of the original strictly-below-everywhere design**, which l
 
 - **You cannot delete yourself** (400), and **your own role moves sideways or not at all**: from `FULL_AUTHORITY_RANK` you may assign yourself another role of the *same* rank — «Директор» ⇄ «Керівник», which hands out nothing and takes nothing away — and nothing else. Below that rank, and in either direction, only somebody else can move you. The point of the rule is the downward half: nobody may strip their own authority and leave the plant with no one able to give it back. It was an outright ban until 19.08.2026, which left the plant's only «Керівник» with no path to «Директор» at all; the dossier now offers exactly the roles the server will accept, so the refusal is not something the director has to discover by being refused.
 - **The very first account (`super_admin` with `id == 1`) can never be deleted** — the last line of defence if two directors turn on each other. The frontend mirrors exactly this condition; it used to disable the delete button for *every* «Керівник», which the backend never did.
-- Promotion into `PASSWORD_2FA_ROLES` still needs Telegram linked first, and every role change still bumps `token_version`.
+- Promotion into `PASSWORD_2FA_ROLES` still needs Telegram linked first, and every role change still bumps `token_version` — the actor's own cookie is reissued in the same response rather than exempted from the bump (see «Session revocation» below).
 
 The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
 
@@ -235,3 +235,22 @@ the cookie's lifetime (30 days for management). Legacy tokens without `"ver"` re
 the backfilled column, so deploying this logged nobody out. The same check
 runs in `/auth/check`, `/foreman/check-session` and the WebSocket dashboard
 subscription.
+
+**Changing your OWN role does not sign you out.** The counter still moves — so
+every other copy of your cookie dies — but the role endpoint mints a
+replacement and sets it on the same response, and answers
+`session_refreshed: true` so the panel knows to redraw rather than redirect.
+Nothing is protected by revoking there: the request arrived signed by a live
+cookie, and the server is the party that changed the role. Before this, the
+owner moved himself from «Керівник» to «Директор» and watched every panel empty
+out, because the open page kept sending a cookie the bump had just killed
+(report, 19.08.2026). The replacement's lifetime comes from
+`session_expire_minutes(new_role)`, not the old one: a bundle that drops
+`long_session` has to shorten the cookie along with the rights.
+
+The other revocation path, a permission-bundle edit (`_bump_holders` in
+`role_service.py`), needs no such exception and has none: `_assert_rank_below_actor`
+refuses a bundle at or above the actor's own rank, and one's own role may only
+move sideways within that rank, so nobody can ever edit the bundle they are
+wearing. `test_a_bundle_edit_can_never_reach_the_actors_own_session` fails if
+that stops holding.

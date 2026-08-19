@@ -327,6 +327,7 @@ describe('WorkerDossierModal rights follow the post', () => {
         vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
             status: 'success',
             system_role: 'worker',
+            session_refreshed: false,
         });
         // A solderer wearing a foreman's rights: the post says «Працівник».
         renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
@@ -468,10 +469,16 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
         ).toBeInTheDocument();
     });
 
-    it('says the session ends before it sends the change', async () => {
+    /**
+     * Changing your own role used to end the session, and the dialog said so.
+     * The server now hands back a replacement cookie in the same response, so
+     * the promise made here has to match: the panel refreshes itself.
+     */
+    it('promises a refresh rather than a re-login on your own profile', async () => {
         vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
             status: 'success',
             system_role: 'director',
+            session_refreshed: true,
         });
         renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
         await openOtherRights();
@@ -479,13 +486,60 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
         await userEvent.selectOptions(roleSelect('super_admin'), 'director');
 
         expect(
-            await screen.findByText(/Це ваш власний профіль — вашу сесію буде завершено/),
+            await screen.findByText(/панель оновиться сама, виходити з акаунта не доведеться/),
         ).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Змінити роль' }));
 
         await waitFor(() => {
             expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(1, 'director');
         });
+    });
+
+    /**
+     * The curtain is the whole point of the change: without it the panels empty
+     * out while the queries are re-read, which is what the owner saw and read as
+     * lost data.
+     */
+    it('draws the curtain while the refreshed session settles', async () => {
+        vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
+            status: 'success',
+            system_role: 'director',
+            session_refreshed: true,
+        });
+        renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
+        await openOtherRights();
+        await userEvent.selectOptions(roleSelect('super_admin'), 'director');
+
+        // From here the panel's own query never answers, so the curtain that
+        // covers the re-read stays up long enough to be seen. In the plant it
+        // is the network that takes those seconds.
+        vi.mocked(staffApi.getSystemRoles).mockReturnValue(new Promise(() => undefined));
+        await userEvent.click(await screen.findByRole('button', { name: 'Змінити роль' }));
+
+        // By role, not by text: the curtain's accessible name is what a screen
+        // reader announces, and the spinner beside it is deliberately hidden.
+        expect(
+            await screen.findByRole('alertdialog', { name: 'Оновлюємо ваші права…' }),
+        ).toBeInTheDocument();
+    });
+
+    /**
+     * The counterpart: somebody else's session really does die, so that dialog
+     * must keep saying so.
+     */
+    it('still warns that somebody else has to sign in again', async () => {
+        renderDossier({
+            worker: { ...worker, system_role: 'sub_admin' },
+            canGrantElite: true,
+            viewerCode: 'D-001',
+        });
+        await openOtherRights();
+
+        await userEvent.selectOptions(roleSelect('sub_admin'), 'worker');
+
+        expect(
+            await screen.findByText(/Активну сесію користувача буде завершено/),
+        ).toBeInTheDocument();
     });
 
     // The narrowing is about whose dossier is open, not about who is looking:

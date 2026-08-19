@@ -100,11 +100,16 @@ export const adminApi = {
      * Changes the SYSTEM role — access rights, not the trade. The server
      * enforces the strictly-below ladder and kills the person's live session
      * (token_version bump), so their next request answers 401.
+     *
+     * Changing your own role is the exception: the response carries a
+     * replacement cookie and `session_refreshed: true`, so the panel refreshes
+     * in place instead of dropping the actor onto the login form.
      */
     updateWorkerRole: (workerId: number, systemRole: string) =>
-        api.put<{ status: string; system_role: string }>(`/api/v1/admin/worker/${workerId}/role`, {
-            system_role: systemRole,
-        }),
+        api.put<{ status: string; system_role: string; session_refreshed: boolean }>(
+            `/api/v1/admin/worker/${workerId}/role`,
+            { system_role: systemRole },
+        ),
 
     exportDailyShift: (targetDate: string) =>
         api.download('/api/v1/admin/export/daily_shift', `Звіт_виробництва_${targetDate}.xlsx`, {

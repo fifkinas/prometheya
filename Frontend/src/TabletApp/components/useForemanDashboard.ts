@@ -9,7 +9,9 @@ import {
     useUpdateAttendanceMutation,
     useSyncShiftMutation,
     useDeleteWorkerMutation,
+    useReopenShiftMutation,
 } from '@/features/foreman/api/foremanMutations';
+import { useConfirm } from '@/components/ui';
 import { normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
@@ -37,6 +39,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const updateAttMut = useUpdateAttendanceMutation();
     const syncShiftMut = useSyncShiftMutation();
     const deleteWorkerMut = useDeleteWorkerMutation();
+    const reopenShiftMut = useReopenShiftMutation();
+    const confirm = useConfirm();
 
     const [statusMsg, setStatusMsg] = useState<{
         text: string;
@@ -189,6 +193,69 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         [],
     );
 
+    /**
+     * Sends one mark, and deals with the shift having already been submitted.
+     *
+     * A submitted shift is frozen for its own foreman (assert_can_edit_shift on
+     * the server), so the write comes back 409 and the mutation quietly refetches
+     * — the switch springs back with no explanation, which reads as a broken
+     * tablet. It is what the owner hit: a foreman submitted, then could not mark
+     * the director absent and had no idea why (report, 19.08.2026).
+     *
+     * The way out already existed one button away («Відкликати звіти»), so this
+     * offers it at the moment it is wanted instead of leaving it to be found.
+     *
+     * The gate sits on the SEND rather than at the top of each handler: the
+     * optimistic edit is already drawn by then, so accepting simply lets it
+     * stand, and no handler has to call itself again to retry.
+     */
+    const sendMark = useCallback(
+        (payload: ReturnType<typeof toMarkPayload> & { comment?: string }) => {
+            if (shiftStatus !== 'closed' && shiftStatus !== 'exported') {
+                updateAttMut.mutate(payload);
+                return;
+            }
+            // Restores the server's truth over the optimistic edit: nothing else
+            // ever would, and a mark that stays on screen unsent is worse than
+            // one that never moved.
+            const restore = () =>
+                void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+
+            void (async () => {
+                const ok = await confirm({
+                    title: 'Зміну вже здано',
+                    message:
+                        'Щоб виправити явку, звіт треба відкликати у чернетку. ' +
+                        'Після правок здайте його ще раз.',
+                    confirmLabel: 'Відкликати і змінити',
+                });
+                if (!ok) {
+                    restore();
+                    return;
+                }
+                try {
+                    await reopenShiftMut.mutateAsync(payload.shiftId);
+                    updateAttMut.mutate(payload);
+                    showStatus('Звіт відкликано — не забудьте здати його знову', 'warning');
+                } catch (e) {
+                    showStatus(
+                        e instanceof Error ? e.message : 'Не вдалося відкликати звіт',
+                        'error',
+                    );
+                    restore();
+                }
+            })();
+        },
+        [
+            confirm,
+            queryClient,
+            reopenShiftMut,
+            shiftStatus,
+            showStatus,
+            updateAttMut,
+        ],
+    );
+
     const toggleAttendance = useCallback(
         (workerId: number) => {
             // Management gets no auto-created row anymore, so a roster entry can
@@ -211,15 +278,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
+                sendMark(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
         [
             attendance,
             currentShiftId,
             refuseIfLocked,
+            sendMark,
             toMarkPayload,
-            updateAttMut,
             updateCacheOptimistically,
         ],
     );
@@ -237,7 +304,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (newData) {
-                updateAttMut.mutate({
+                sendMark({
                     ...toMarkPayload(currentShiftId, workerId, newData),
                     // "" deliberately clears the note on the server.
                     comment: trimmed,
@@ -248,8 +315,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             attendance,
             currentShiftId,
             refuseIfLocked,
+            sendMark,
             toMarkPayload,
-            updateAttMut,
             updateCacheOptimistically,
         ],
     );
@@ -269,10 +336,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
+                sendMark(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, sendMark, toMarkPayload, updateCacheOptimistically],
     );
 
     const handleHoursChange = useCallback(
@@ -296,10 +363,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
+                sendMark(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, sendMark, toMarkPayload, updateCacheOptimistically],
     );
 
     const handleMinutesChange = useCallback(
@@ -311,10 +378,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 return newData;
             });
             if (currentShiftId && newData) {
-                updateAttMut.mutate(toMarkPayload(currentShiftId, workerId, newData));
+                sendMark(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, refuseIfLocked, toMarkPayload, updateAttMut, updateCacheOptimistically],
+        [currentShiftId, refuseIfLocked, sendMark, toMarkPayload, updateCacheOptimistically],
     );
 
     const executeCloseShift = useCallback(async () => {

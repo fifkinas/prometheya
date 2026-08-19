@@ -39,6 +39,43 @@ export class ApiError extends Error {
     }
 }
 
+/**
+ * Notified when a request comes back 401 on a route that only a signed-in
+ * session can reach — the cookie expired, or somebody changed this person's
+ * role and the bumped token_version retired it.
+ *
+ * Registered once by the application shell. Without it every caller was left
+ * to notice a dead session on its own, which none of them did: the panels kept
+ * their empty tables and the person had no way to learn they had been signed
+ * out short of reloading the page (owner report, 19.08.2026).
+ *
+ * Fired on every offending answer, not once — several queries fail together
+ * and deduplicating here would need state that nothing ever resets. The
+ * subscriber makes it idempotent instead.
+ */
+type SessionExpiredHandler = () => void;
+
+let sessionExpiredHandler: SessionExpiredHandler | null = null;
+
+export function setSessionExpiredHandler(handler: SessionExpiredHandler | null): void {
+    sessionExpiredHandler = handler;
+}
+
+/**
+ * Routes where 401 is an ordinary answer rather than a dead session.
+ *
+ * The login endpoints say 401 for a stale QR code and for a wrong password —
+ * signing the worker out at that moment would break the one flow that is
+ * trying to sign them IN, and the kiosk would loop.
+ */
+const PUBLIC_401_PREFIXES = ['/api/v1/auth/', '/api/v1/foreman/auth'];
+
+function isSessionDeath(endpoint: string, status: number): boolean {
+    if (status !== 401) return false;
+    const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+    return !PUBLIC_401_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
 async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
     const { params, headers, ...customOptions } = options;
 
@@ -73,6 +110,7 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
         const data: unknown = await response.json().catch(() => ({}));
 
         if (!response.ok) {
+            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
             throw new ApiError(response.status, data);
         }
 
@@ -130,6 +168,7 @@ async function downloadFile(
         // A failed download still answers in JSON — that is where FastAPI puts
         // the Ukrainian `detail` explaining why there is no report.
         const data: unknown = await response.json().catch(() => ({}));
+        if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
         throw new ApiError(response.status, data);
     }
 

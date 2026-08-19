@@ -186,8 +186,9 @@ async def test_the_top_tier_moves_sideways_on_its_own(
 
     await db.refresh(boss)
     assert boss.system_role == theirs
-    # The cookie in his browser still carries the old version, so the move
-    # signs him out — the same revocation every other role change performs.
+    # The counter still moves, so every OTHER copy of his cookie dies. The
+    # browser that asked for the change is handed a replacement in the same
+    # response — see the own-cookie tests at the end of this file.
     assert boss.token_version == 1
 
 
@@ -297,3 +298,99 @@ async def test_the_elite_switch_obeys_the_same_ladder(db, make_worker):
 
     await db.refresh(peer)
     assert not peer.is_elite
+
+
+# ---------------------------------------------------------------------------
+# Changing your OWN role without being signed out.
+#
+# The bump is right for everybody else: a cookie's lifetime is fixed when it is
+# minted, so a demoted foreman would otherwise carry a 30-day session into a
+# role entitled to twelve hours and only from the factory LAN. Against yourself
+# it protects nothing — the request arrived signed by a live cookie, and the
+# server is the party that changed the role. The owner moved himself from
+# «Керівник» to «Директор» and watched every panel empty out (report,
+# 19.08.2026), which is what these pin shut.
+# ---------------------------------------------------------------------------
+
+
+def _session_cookie(resp) -> str | None:
+    """The replacement `worker_code` the response set, if it set one."""
+    return resp.cookies.get("worker_code")
+
+
+async def test_moving_your_own_role_hands_back_a_working_cookie(client, make_worker, auth_cookie):
+    boss = await make_worker("super_admin")
+    old_cookie = auth_cookie(boss)
+
+    resp = await _change_role(client, old_cookie, boss.id, "director")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["session_refreshed"] is True
+
+    fresh = _session_cookie(resp)
+    assert fresh, "зміна власної ролі має повернути нову куку"
+
+    # The old one is dead — the revocation itself is untouched.
+    stale = await client.get("/api/v1/foreman/workers", headers=old_cookie)
+    assert stale.status_code == 401
+
+    # And the replacement works without anybody typing a password.
+    renewed = await client.get(
+        "/api/v1/foreman/workers", headers={"Cookie": f"worker_code={fresh}"}
+    )
+    assert renewed.status_code == 200, renewed.text
+
+
+async def test_the_replacement_cookie_carries_the_new_roles_lifetime(
+    client, make_worker, auth_cookie
+):
+    """A bundle can drop `long_session` at runtime, and then the cookie has to
+    shorten with the rights rather than keep the lifetime of the role left."""
+    from core.security import session_expire_minutes
+
+    boss = await make_worker("director")
+
+    resp = await _change_role(client, auth_cookie(boss), boss.id, "super_admin")
+    assert resp.status_code == 200, resp.text
+
+    expected = session_expire_minutes("super_admin") * 60
+    raw = "; ".join(resp.headers.get_list("set-cookie"))
+    assert f"Max-Age={expected}" in raw, raw
+
+
+async def test_demoting_somebody_else_mints_no_cookie_for_the_actor(
+    client, db, make_worker, auth_cookie
+):
+    """The actor's own session is untouched, and the victim's still dies."""
+    director = await make_worker("director")
+    victim = await make_worker("sub_admin")
+
+    resp = await _change_role(client, auth_cookie(director), victim.id, "worker")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["session_refreshed"] is False
+    assert _session_cookie(resp) is None
+
+    await db.refresh(victim)
+    assert victim.token_version == 1
+
+
+async def test_a_bundle_edit_can_never_reach_the_actors_own_session(
+    client, make_worker, auth_cookie
+):
+    """The second revocation path, closed by the ladder rather than by code.
+
+    Editing a bundle bumps token_version for everyone wearing it, and nothing
+    re-issues a cookie there. It never needs to: a bundle at or above your own
+    rank is not editable, and your own role may only move sideways within your
+    rank — so nobody can ever edit the bundle they are wearing. If that ever
+    stops holding, this test fails and the role endpoint's promise quietly
+    becomes a lie.
+    """
+    director = await make_worker("director")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/director",
+        json={"label": "Директор виробництва"},
+        headers=auth_cookie(director),
+    )
+    assert resp.status_code == 403, resp.text
+    assert "рівний вашому рівню" in resp.json()["detail"]

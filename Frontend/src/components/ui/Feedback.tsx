@@ -41,6 +41,47 @@ export const FullScreenLoader: React.FC<{ label?: string }> = ({ label = 'Зав
     </div>
 );
 
+export interface BlockingOverlayProps {
+    /** What the application is busy doing, in one line. */
+    label: string;
+    /** Optional second line: why the wait is happening at all. */
+    hint?: string;
+}
+
+/**
+ * A curtain over the whole screen for the seconds when the application sits
+ * between two valid states and a click would land nowhere useful.
+ *
+ * Built for changing your own role: the server swaps the session cookie inside
+ * that response, so every cached query belongs to the previous session and has
+ * to be dropped and asked again. Until this existed the panels simply emptied
+ * while the old cookie was being refused, which reads as the system breaking
+ * rather than as work in progress (owner report, 19.08.2026).
+ *
+ * Stacked above the modal layer deliberately: it is normally raised from inside
+ * a dialog, and a curtain the dialog covers explains nothing.
+ */
+export const BlockingOverlay: React.FC<BlockingOverlayProps> = ({ label, hint }) => (
+    <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={label}
+        className="fixed inset-0 z-[1000001] flex items-center justify-center bg-[var(--p-overlay)] px-6"
+    >
+        <div className="flex flex-col items-center gap-4 rounded-lg border border-line bg-surface px-8 py-7 text-center">
+            {/* Decorative here, unlike everywhere else Spinner is used: the
+                overlay already carries `label` as its accessible name and shows
+                it below, so the spinner's own sr-only copy would read the same
+                sentence to a screen reader a second time. */}
+            <span aria-hidden="true">
+                <Spinner size="lg" label={label} />
+            </span>
+            <p className="text-base font-semibold tracking-tight text-ink">{label}</p>
+            {hint && <p className="max-w-xs text-sm leading-relaxed text-ink-muted">{hint}</p>}
+        </div>
+    </div>
+);
+
 export interface SkeletonProps {
     className?: string;
     /** How many placeholder rows to draw. */

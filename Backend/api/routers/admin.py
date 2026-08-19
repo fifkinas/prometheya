@@ -1,7 +1,7 @@
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.permissions import PERMISSION_LABELS, Permission
 from core.role_registry import FULL_AUTHORITY_RANK, role_label, role_rank
 from core.schemas import ROLE_TRANSLATIONS
-from core.security import RequirePermission, permissions_for
+from core.security import (
+    COOKIE_PARAMS,
+    RequirePermission,
+    create_session_token,
+    permissions_for,
+    session_expire_minutes,
+)
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
@@ -326,18 +332,48 @@ async def update_worker_elite(
 async def update_worker_role(
     worker_id: int,
     data: RoleUpdate,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """
     Change a person's SYSTEM role — access rights, not their trade.
 
-    The victim's live session dies with the old role (token_version bump);
+    Somebody else's live session dies with the old role (token_version bump);
     their next request answers 401 and the login lands them in whatever the
-    new role allows.
+    new role allows. That revocation is the whole point of the counter: a
+    cookie's lifetime is fixed when it is minted, so a demoted foreman would
+    otherwise carry a 30-day session into a role entitled to twelve hours and
+    only from the factory LAN.
+
+    Changing your OWN role used to go the same way, and there it protects
+    nothing: this request arrived signed by a live cookie a moment ago, and
+    the server is the party that changed the role. The owner moved himself
+    «Керівник» to «Директор» and watched every panel empty out, because the
+    open page kept sending a cookie the bump had just killed (owner report,
+    19.08.2026). So the actor gets a replacement in the same response.
+
+    The other revocation path, a permission-bundle edit, cannot reach the
+    actor at all: role_service refuses to edit a bundle at or above the
+    actor's own rank, and one's own role may only move sideways within that
+    rank — so nobody ever edits a bundle they are wearing. Locked by test.
     """
     worker = await admin_service.update_worker_role(db, worker_id, data.system_role, current_user)
-    return {"status": "success", "system_role": worker.system_role}
+
+    session_refreshed = worker.id == current_user.id
+    if session_refreshed:
+        # Minted from the NEW role: bundles are editable data, and one that
+        # drops `long_session` has to shorten the cookie along with the
+        # rights rather than leave the old lifetime standing.
+        minutes = session_expire_minutes(worker.system_role)
+        token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+        response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+
+    return {
+        "status": "success",
+        "system_role": worker.system_role,
+        "session_refreshed": session_refreshed,
+    }
 
 
 @router.delete("/worker/{worker_id}")

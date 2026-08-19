@@ -57,7 +57,7 @@ FACTORY_NETWORKS = _parse_networks(_raw_cidrs, source="FACTORY_LAN_CIDRS")
 # not. Private ranges keep their full freedom: `is_private` covers loopback,
 # link-local and the RFC1918/ULA space, which is the whole of what a plant LAN
 # can be, and none of it is reachable from the internet anyway.
-def _is_too_broad(net) -> bool:
+def _is_too_broad(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
     return not net.is_private and net.num_addresses > 1
 
 

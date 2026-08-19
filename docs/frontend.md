@@ -90,6 +90,15 @@ them was the dialog's own content.
   confirm closing over the dossier must not hand the page back. That is a
   correctness fix as much as a speed one: the fifty cards behind the dossier
   were in the accessibility tree and a screen reader read them as part of it.
+- **`BlockingOverlay` is the curtain for a gap between two valid states**, not a
+  loading spinner — `Spinner`, `Skeleton` and `FullScreenLoader` cover waiting.
+  It sits above the modal layer (`z-[1000001]`) because it is normally raised
+  from inside a dialog, and it paints `--p-overlay` with no blur like everything
+  else here. Two users today: the seconds after you change your own role, while
+  the panel re-reads itself under the replacement cookie, and `SessionExpiredGate`
+  announcing a session that really did end. The spinner inside it is
+  `aria-hidden` — the overlay already carries the same sentence as its accessible
+  name, and without that a screen reader read it twice.
 - **A modal that stays open does not take live props.** `WorkerDossierModal`
   snapshots its subject, exactly as it already snapshotted the attendance marks.
   `useDirectorData` refetches every 120 s (invariant 24) *and* on every
@@ -125,6 +134,7 @@ jsdom reports zero geometry, so none of the placement can be tested there; `atte
 - **A persisted map that decides what is VISIBLE must be a block list, not an admit list.** `useForemanStore.activeFilters` was the second half of «50 за списком, показано 12»: a post appeared on «Явка» only if its key was explicitly `true`, nothing ever seeded it from the roster, and the map survives in localStorage — so a fresh tablet showed nobody, and a tablet where a foreman once tapped one chip never showed a post added afterwards. It is now `false` hides / absent shows, keyed through `normalizeRoleKey`, with `version: 1` + a `migrate` that throws the old map away — the same stored `true` means the opposite thing under the new rule.
 - **A backend rule mirrored on the client is a fallback, never the truth.** `src/lib/roles.ts` still ships `SYSTEM_ROLE_RANK` / `SYSTEM_ROLE_ORDER` / `SYSTEM_ROLE_LABELS`, but since batch 10 the bundles are rows the director edits, so any screen that can reach `GET /admin/roles` renders from that answer and keeps the static maps only for the login gate and the frame before the query resolves. The same goes for *which* rights may be handed out: the panel greys a checkbox out from the server's `viewer_permissions`, never from a guess based on the viewer's role code — a guess produces a 403 after the click instead of a disabled control before it.
 - HTTP: `src/api/client.ts` is the **only** place that calls `fetch`. It always sends `credentials: 'include'`, and `ApiError` unwraps FastAPI's `detail` (including Pydantic validation arrays), so a caller can show `error.message` directly — it is already Ukrainian. Base URL from `VITE_API_BASE_URL`. `api.download()` handles the two Excel routes, which answer with a file on success and JSON on failure.
+- **A dead session is reported once, centrally.** `client.ts` calls the handler registered through `setSessionExpiredHandler()` whenever an answer is 401, and `SessionExpiredGate` (mounted in `App.tsx`, outside `<Routes>`) turns that into «Сесію завершено» and a trip back to `/`. Two exemptions are load-bearing: paths under `/api/v1/auth/` and `/api/v1/foreman/auth` answer 401 for a stale QR code or a wrong password, and signing somebody out there would break the flow trying to sign them in; and `/tablet` and `/tv` are never redirected at all, because nobody is standing at either to log back in and a kiosk pushed off its QR screen stops the line. Before this each caller was left to notice a 401 on its own and none of them did — the panels simply kept their empty tables (owner report, 19.08.2026).
 - Endpoints live in `src/api/*.api.ts`, one module per backend router. Components never write a `/api/v1/...` path.
 - **Query keys live in `src/api/queryKeys.ts`** and nowhere else. Writing a key literal at a call site is how `['director']` ended up not matching `['director_dashboard', date]`, so registering a worker refreshed everything except the dashboard.
 - Responses are checked against zod schemas via `src/api/validate.ts`, which **reports and passes through** rather than throwing. A strict `schema.parse()` inside a query function turns a renamed backend field into a blank screen mid-shift; contract drift goes to the console and Sentry instead, with the field paths.

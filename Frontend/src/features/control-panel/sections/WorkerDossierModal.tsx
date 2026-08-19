@@ -20,6 +20,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
 import {
+    BlockingOverlay,
     Button,
     Input,
     Modal,
@@ -120,6 +121,10 @@ export default function WorkerDossierModal({
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    // Up only while the actor's own role change settles: the server has already
+    // swapped the session cookie, and the panel is re-reading itself under the
+    // new rights. See the role mutation below.
+    const [isRefreshingSession, setIsRefreshingSession] = useState(false);
     // A SNAPSHOT of the subject, for the same reason the marks below are one.
     // MainTab derives this prop from useDirectorData, which refetches every
     // 120 s (invariant 24) AND on every notify_dashboard("attendance") — that
@@ -353,7 +358,29 @@ export default function WorkerDossierModal({
 
     const roleMutation = useMutation({
         mutationFn: (newRole: string) => adminApi.updateWorkerRole(worker.id, newRole),
-        onSuccess: (_res, newRole) => {
+        onSuccess: async (res, newRole) => {
+            // Read from the answer rather than from `isSelf`: only the server
+            // knows whether it actually replaced the cookie, and guessing wrong
+            // either parks the panel behind a curtain forever or drops the
+            // actor onto a login form they did not need.
+            if (res.session_refreshed) {
+                setIsRefreshingSession(true);
+                toast.success(`Роль змінено: ${roleLabelOf(newRole)}. Права оновлено.`);
+                try {
+                    // Every cached answer was read under the old role. The
+                    // replacement cookie came back with THIS response, so these
+                    // refetches already carry it — including the session query
+                    // the management gate reads to decide what may be shown.
+                    await queryClient.refetchQueries({ type: 'active' });
+                } finally {
+                    // finally, not after the await: a refetch that fails must
+                    // not leave the plant staring at a curtain with no way out.
+                    setIsRefreshingSession(false);
+                }
+                loadData();
+                onClose();
+                return;
+            }
             toast.success(
                 `Роль змінено: ${roleLabelOf(newRole)}. ` + 'Активну сесію користувача завершено.',
             );
@@ -373,7 +400,7 @@ export default function WorkerDossierModal({
                 `${worker.full_name}: ` +
                 `${roleLabelOf(worker.system_role)} → ${roleLabelOf(newRole)}. ` +
                 (isSelf
-                    ? 'Це ваш власний профіль — вашу сесію буде завершено, і увійти доведеться заново.'
+                    ? 'Це ваш власний профіль — панель оновиться сама, виходити з акаунта не доведеться.'
                     : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
             confirmLabel: 'Змінити роль',
             danger: true,
@@ -523,6 +550,15 @@ export default function WorkerDossierModal({
             </Button>
         </div>
     );
+
+    if (isRefreshingSession) {
+        return (
+            <BlockingOverlay
+                label="Оновлюємо ваші права…"
+                hint="Роль змінено. Панель перечитує дані — це займе кілька секунд."
+            />
+        );
+    }
 
     return (
         <Modal
