@@ -143,3 +143,5 @@ The socket carries a **signal, not data** — the dashboard is assembled from se
 ## Offline support
 
 The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api/`). `useTabletCore.ts` keeps a `pending_shifts` queue in IndexedDB via `idb-keyval` and retries it every 30 s and on the `online` event. Kiosk UI state uses `usePersistentState` so a reload mid-shift loses nothing.
+
+Three steps are the exception and are sanitized back to `QR_SCAN` on load. `PRINTING` and `RESULT` belong to a print job the reload killed — restored, they froze the wall tablet on a progress screen that would never finish, and the only way out was rebooting it. `KIOSK_LOCKED` is different: only the server knows whether the device still holds a kiosk cookie, and it says so on the next connection, so restoring the lock would park an already-unlocked tablet on the password screen with nothing able to move it off.
