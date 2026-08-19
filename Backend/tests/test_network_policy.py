@@ -340,6 +340,39 @@ def test_a_public_range_in_the_config_is_dropped_rather_than_obeyed(monkeypatch,
         importlib.reload(netpolicy)
 
 
+def test_a_single_public_host_is_kept_because_the_hairpin_needs_it(monkeypatch):
+    """
+    The plant's own WAN address has to be listable: this router SNATs
+    hairpinned traffic, so a phone standing in the plant and dialling
+    svarog.net.ua arrives bearing it. Nothing else can arrive bearing it —
+    an outside client comes with its own address — so one host is safe where
+    a range is not.
+    """
+    gateway = "95.46.73.84"
+    try:
+        _reload_with(monkeypatch, f"192.168.0.0/24,{gateway}/32")
+
+        assert netpolicy.ip_on_factory_lan(gateway) is True
+        assert netpolicy.ip_on_factory_lan("192.168.0.42") is True
+        # The neighbouring address is a different subscriber entirely.
+        assert netpolicy.ip_on_factory_lan("95.46.73.85") is False
+    finally:
+        monkeypatch.undo()
+        importlib.reload(netpolicy)
+
+
+def test_a_public_range_wider_than_one_host_is_still_refused(monkeypatch):
+    """The exception above is one address, not "public addresses are fine"."""
+    try:
+        _reload_with(monkeypatch, "192.168.0.0/24,95.46.0.0/16")
+
+        assert netpolicy.ip_on_factory_lan("95.46.73.84") is False
+        assert netpolicy.ip_on_factory_lan("192.168.0.42") is True
+    finally:
+        monkeypatch.undo()
+        importlib.reload(netpolicy)
+
+
 def test_a_config_with_nothing_usable_left_falls_back_to_the_plant(monkeypatch):
     """
     Not fail-closed, deliberately: "nobody is on the LAN" locks every worker

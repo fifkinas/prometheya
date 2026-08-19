@@ -100,14 +100,25 @@ sessions are honoured only from `FACTORY_LAN_CIDRS` (default loopback +
 
 The client address comes from `client_ip()` (see Rate limiting below), so a
 forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
-On-site devices dialing the public name arrive through the router's NAT
-hairpin with their `192.168.0.x` source, so they pass. An unparseable
-`FACTORY_LAN_CIDRS` falls back to the default list with a CRITICAL log —
-"nobody is on the LAN" would stop the plant. So does a list whose entries are
-public: `0.0.0.0/0` is a plausible typo that parses perfectly and would
-declare the whole internet to be the factory LAN, switching off everything
-above at once and silently. Entries outside private address space are dropped
-and named in the log; a factory network can only be private.
+
+**The NAT hairpin does not preserve the source address on the plant's router**
+— this doc and the module both used to claim it did. Measured 19.08.2026 from
+192.168.0.208, same route, same minute: via `http://192.168.0.109` the backend
+saw the LAN address (401 «QR-код недійсний»), via `https://svarog.net.ua` it
+saw the router's WAN address (403 «лише з території заводу»). A phone standing
+in the plant and dialling the public name is therefore *off-LAN* to every rule
+above, and worker login fails on it. Fix it at the network, not by widening the
+policy: resolve `svarog.net.ua` to `192.168.0.109` inside the plant
+(split-horizon DNS on the router), so internal traffic never leaves. Failing
+that, list the router's WAN address in `FACTORY_LAN_CIDRS` as a **single
+host** — only hairpinned traffic from inside can arrive bearing it.
+
+An unparseable `FACTORY_LAN_CIDRS` falls back to the default list with a
+CRITICAL log — "nobody is on the LAN" would stop the plant. So does an entry
+that is public *and* wider than one host: `0.0.0.0/0` is a plausible typo that
+parses perfectly and would declare the whole internet to be the factory LAN,
+switching off everything above at once and silently. `95.46.73.84/32` is
+allowed for the hairpin case above; `95.46.0.0/16` is not.
 
 Setup order, port forwarding and rollback: `docs/https-runbook.md`.
 
