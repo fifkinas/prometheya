@@ -19,8 +19,11 @@ export default function PrintMatrixPanel({ analytics }: PrintMatrixPanelProps) {
                         Матриця друку
                     </span>
                 }
+                subtitle={`Тих, хто друкував: ${analytics?.print_matrix?.length ?? 0}`}
             />
-            <div className="flex flex-col gap-4 overflow-y-auto pr-2 scrollbar-hide">
+            {/* No scrollbar-hide: the card is capped at 450px, and a hidden
+                scrollbar made a cut list look like a complete one. */}
+            <div className="flex flex-col gap-4 overflow-y-auto pr-2">
                 {analytics?.print_matrix && analytics.print_matrix.length > 0 ? (
                     analytics.print_matrix.map((item) => (
                         <div

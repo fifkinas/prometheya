@@ -1,6 +1,6 @@
 import { memo, useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
-import { Card, CardHeader } from '@/components/ui';
+import { Button, Card, CardHeader } from '@/components/ui';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -321,10 +321,32 @@ export default function RosterPanel({
         [attendanceById],
     );
 
+    const activeWorkers = useMemo(() => workers.filter((w) => !w.is_hidden), [workers]);
+
     const filteredActiveWorkers = useMemo(
-        () => filterWorkerList(workers.filter((w) => !w.is_hidden)).sort(sortWorkers),
-        [workers, filterWorkerList, sortWorkers],
+        () => filterWorkerList(activeWorkers).sort(sortWorkers),
+        [activeWorkers, filterWorkerList, sortWorkers],
     );
+
+    /**
+     * Is anything currently keeping people out of the grid?
+     *
+     * Three rewrites of this card chased a rendering fault that was not there,
+     * because nothing on screen ever distinguished «половина не показується»
+     * from «половина відфільтрована» (owner report, 19.08.2026). The header
+     * below states both numbers, and this flag turns on the way back.
+     *
+     * `statusFilter` deserves the suspicion most: it is set from the counters
+     * ABOVE this card (MainTab.focusRoster), so the director can end up in a
+     * narrowed roster without having touched a filter at all.
+     */
+    const isNarrowed = Boolean(searchQuery) || Boolean(selectedSpec) || statusFilter !== 'all';
+
+    const resetFilters = useCallback(() => {
+        setSearchQuery('');
+        setSelectedSpec('');
+        setStatusFilter('all');
+    }, [setStatusFilter]);
     const filteredStealthWorkers = useMemo(
         () =>
             filterWorkerList(stealthWorkers).sort((a, b) =>
@@ -354,6 +376,28 @@ export default function RosterPanel({
                         Персонал та явка
                     </span>
                 }
+                subtitle={
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>
+                            Показано {filteredActiveWorkers.length} з {activeWorkers.length}
+                        </span>
+                        {stealthWorkers.length > 0 && (
+                            <span className="text-accent-text">
+                                · {stealthWorkers.length} у стелс-відділі нижче
+                            </span>
+                        )}
+                        {isNarrowed && <span className="text-warning">· фільтр увімкнено</span>}
+                    </span>
+                }
+                {...(isNarrowed
+                    ? {
+                          action: (
+                              <Button variant="secondary" size="sm" onClick={resetFilters}>
+                                  Показати всіх
+                              </Button>
+                          ),
+                      }
+                    : {})}
             />
             <div className="mb-6">
                 <div className="flex flex-wrap items-center gap-3 w-full">
@@ -405,7 +449,11 @@ export default function RosterPanel({
                         type="button"
                         onClick={() => setStatusFilter(f.id)}
                         aria-pressed={statusFilter === f.id}
-                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? 'border-line-strong bg-surface-hover text-ink' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                        // The active chip used to differ by a background shade
+                        // alone, which on an office monitor reads as «no filter
+                        // is on» — and this one is set by clicking a counter
+                        // above the card, not by choosing it here.
+                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? 'border-accent bg-accent/15 text-accent-text' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                     >
                         {f.label}
                     </button>

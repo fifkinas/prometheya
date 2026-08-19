@@ -40,6 +40,28 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 
 Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified by hand in the device toolbar at 360 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken.
 
+## Long lists must admit what they are hiding
+
+«Список не відображається повністю, половина не показується» arrived three
+times, and the first three answers all went after the rendering. It was not the
+rendering. Two rules came out of the fourth look (19.08.2026):
+
+- **A height-capped list keeps its scrollbar.** `.scrollbar-hide` removes it
+  outright (`scrollbar-width: none` plus the `::-webkit-scrollbar` rule), so a
+  grid under `max-h-[65vh]` looks exactly like a complete one: the block fills
+  its space and the rest of the cards are simply not there. It was on «Кадри»,
+  «Батареї», «Статуси бригадирів» and the print matrix; it is now only on the
+  `Tabs` strip, which is deliberately chromeless and scrolls sideways. Cap a
+  list if you must, but let the scrollbar say there is more.
+- **A filtered list states its own arithmetic.** `RosterPanel` prints «Показано
+  N з M», names the stealth section's count, and offers «Показати всіх» whenever
+  a filter narrows it. Its status filter is set from the counters *above* the
+  card (`MainTab.focusRoster`), so a director can land in a narrowed roster
+  without having chosen one — the active chip therefore carries an accent
+  border, not a background shade a monitor washes out. `RosterPanel.test.tsx`
+  renders sixty workers and counts sixty cards, so «half the list» can never
+  again be diagnosed by guesswork.
+
 ## Window-virtualized lists
 
 **Nothing is virtualized today.** Batch 10 removed the virtualizer from both rosters: with the viewport not overlapping the measured span, `calculateRange` collapses to `startIndex = endIndex = 0` and renders `overscan` rows into a container sized for all of them — which is what the owner saw as twelve cards above an empty band. Two attempts at keeping the offset honest (`0a03caf`, `3d9364b`) did not settle it, and at fifty workers there is nothing worth virtualizing: the re-render cost that justified it is paid by `memo` on the card instead. `useWindowListOffset` and `useVirtualScaleReset` stay in the tree with their tests — they are correct, and past roughly 300 workers the lists will want them again. Everything below is what to do when that day comes.

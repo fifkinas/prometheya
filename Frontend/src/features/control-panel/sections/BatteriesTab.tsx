@@ -69,8 +69,11 @@ export default function BatteriesTab() {
     return (
         <div className="animate-fade-in">
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="m-0 text-xl font-semibold tracking-tight text-accent-text">
+                <h2 className="m-0 flex items-center gap-2 text-xl font-semibold tracking-tight text-accent-text">
                     База батарей
+                    <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
+                        {batteries.length}
+                    </span>
                 </h2>
                 <Button
                     variant="success"
@@ -98,7 +101,12 @@ export default function BatteriesTab() {
                 />
             )}
 
-            <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+            {/* No scrollbar-hide here. The class removes the scrollbar
+                outright, so a list capped at 65vh looked like the whole
+                list — «простір виділяється, а карток не видно» (owner
+                report, 19.08.2026). The count above says how many there
+                are; the scrollbar says there are more below. */}
+            <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                 {batteries.map((b) => (
                     // A real <button>, not a <div onClick>: the card opens the
                     // editor, so it has to be reachable with Tab and activated

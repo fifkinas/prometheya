@@ -133,6 +133,9 @@ export default function HRTab({ data, showDrafts }: HRTabProps) {
                     <h2 className="m-0 flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
                         <CalendarDays size={16} aria-hidden="true" />
                         {activeTitle} (Сьогодні)
+                        <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
+                            {visible.length}
+                        </span>
                     </h2>
                     <div className="w-full max-w-[300px]">
                         <Input
@@ -172,7 +175,12 @@ export default function HRTab({ data, showDrafts }: HRTabProps) {
                     </p>
                 )}
 
-                <div className="scrollbar-hide -m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+                {/* No scrollbar-hide here. The class removes the scrollbar
+                    outright, so a list capped at 65vh looked like the whole
+                    list — «простір виділяється, а карток не видно» (owner
+                    report, 19.08.2026). The count above says how many there
+                    are; the scrollbar says there are more below. */}
+                <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
                     {visible.length === 0 ? (
                         <div className="col-span-full">
                             <EmptyState
