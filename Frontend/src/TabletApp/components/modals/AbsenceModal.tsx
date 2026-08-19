@@ -30,7 +30,7 @@ export default function AbsenceModal({ isOpen, worker, onClose, onSelect }: Abse
             size="sm"
             className="max-w-[400px]"
         >
-            <div className="mb-2 overflow-hidden rounded-lg border border-line bg-surface/95 backdrop-blur-xl">
+            <div className="mb-2 overflow-hidden rounded-lg border border-line bg-surface">
                 <div className="border-b border-line px-4 py-3 text-center">
                     <h2 className="text-sm font-semibold tracking-tight text-ink-muted">
                         {worker.full_name}

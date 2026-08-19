@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -175,5 +175,62 @@ describe('Modal', () => {
             </Modal>,
         );
         await expectNoA11yViolations(baseElement);
+    });
+});
+
+/**
+ * «Модалки страдают, лагают» — the owner, 19.08.2026.
+ *
+ * Two things were happening under an open dialog and neither should have been.
+ * The page was still fully interactive and still in the accessibility tree, so
+ * a screen reader read the fifty cards behind the dossier as though they were
+ * part of it; and the backdrop blurred every one of them, every frame. The
+ * blur is gone, and the page beneath is inert while a dialog stands over it.
+ */
+describe('Modal and the page beneath it', () => {
+    /** The app root, which is what Modal freezes. RTL renders beside it. */
+    function appRoot() {
+        const root = document.createElement('div');
+        root.id = 'root';
+        document.body.appendChild(root);
+        return root;
+    }
+
+    afterEach(() => document.getElementById('root')?.remove());
+
+    it('freezes the app root while it is open, and lets it go afterwards', async () => {
+        const user = userEvent.setup();
+        const root = appRoot();
+        render(<Harness />);
+
+        expect(root.hasAttribute('inert')).toBe(false);
+
+        await user.click(screen.getByText('Відкрити'));
+        expect(root.hasAttribute('inert')).toBe(true);
+
+        await user.keyboard('{Escape}');
+        expect(root.hasAttribute('inert')).toBe(false);
+    });
+
+    // Dialogs nest: the dossier opens a confirmation on top of itself. The
+    // page comes back when the LAST one closes, not the first.
+    it('stays frozen when a nested dialog closes over an open one', () => {
+        const root = appRoot();
+        const both = (innerOpen: boolean) => (
+            <>
+                <Modal isOpen onClose={() => {}} title="Досьє">
+                    досьє
+                </Modal>
+                <Modal isOpen={innerOpen} onClose={() => {}} title="Підтвердження">
+                    точно?
+                </Modal>
+            </>
+        );
+        const { rerender } = render(both(true));
+        expect(root.hasAttribute('inert')).toBe(true);
+
+        rerender(both(false));
+
+        expect(root.hasAttribute('inert')).toBe(true);
     });
 });

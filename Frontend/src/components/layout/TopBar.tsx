@@ -26,7 +26,7 @@ export default function TopBar({
     );
 
     return (
-        <header className="sticky top-0 z-10 border-b border-line bg-surface/90 backdrop-blur">
+        <header className="sticky top-0 z-10 border-b border-line bg-surface">
             <div className="flex h-14 items-center justify-between gap-3 px-4 lg:px-6">
                 <h1 className="truncate text-xl font-semibold tracking-tight text-ink">{title}</h1>
                 <div className="flex shrink-0 items-center gap-2">{actions}</div>

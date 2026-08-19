@@ -166,7 +166,10 @@
   --p-shadow-2: 0 4px 16px rgb(24 24 27 / 0.08);
   --p-shadow-3: 0 16px 48px rgb(24 24 27 / 0.16);
 
-  --p-overlay: rgb(24 24 27 / 0.45);
+  /* 0.45 until the modal backdrop stopped blurring the page underneath.
+     Without the blur that let headings show through the dim; the dark theme
+     was already at 0.78 and needed nothing. */
+  --p-overlay: rgb(24 24 27 / 0.62);
   --p-shadow: rgb(24 24 27 / 0.12);
 }
 

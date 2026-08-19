@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,6 +93,7 @@ function renderMainTab(data: DashboardData) {
             data={d}
             live={false}
             canGrantElite
+            viewerCode={null}
             viewerRole="director"
             loadData={vi.fn()}
             attDate="2026-08-18"
@@ -120,17 +121,19 @@ beforeEach(() => {
 /**
  * «Кнопка доступу до панелі керування не рабочая вообще» — the owner, batch 10.
  *
- * The dossier's subject used to be `useState<StaffMember | null>`, filled with
- * the object the roster card was holding at the moment it was clicked, and
- * refreshed by nothing. Every field in the dossier was therefore as old as the
- * click; the elite switch is simply where it showed, because it is the one
- * control that re-reads the worker straight after writing to him. Granting
- * access succeeded on the server, the invalidation brought back a roster
- * saying so, and the switch flipped back to `false` under the director's
- * finger — from the frozen copy.
+ * The elite switch is the one control that re-reads its subject immediately
+ * after writing to it, so a stale subject showed there first: granting access
+ * succeeded on the server and the switch flipped back to `false` under the
+ * director's finger.
+ *
+ * Batch 10 fixed it by deriving the dossier's subject from the live roster.
+ * Batch 13 took that back — every attendance push in the shop re-rendered a
+ * thousand-line modal — and settled the switch on the answer the server gave
+ * instead. Same guarantee, so the same test: what the server confirmed stays on
+ * screen, and the refetch that follows cannot undo it.
  */
 describe('MainTab dossier subject', () => {
-    it('follows the roster, not the snapshot from the click that opened it', async () => {
+    it('keeps the access the server just granted, whatever the next refetch says', async () => {
         const { update } = renderMainTab(dataWith([FOREMAN]));
 
         await userEvent.click(
@@ -142,9 +145,16 @@ describe('MainTab dossier subject', () => {
             await screen.findByRole('switch', { name: /Доступ до Панелі керування/ }),
         ).not.toBeChecked();
 
-        // Exactly what a refetch hands over: the same person, elite now, inside
-        // a brand-new array. The old code kept showing the object it captured.
-        update(dataWith([{ ...FOREMAN, is_elite: true }]));
+        await userEvent.click(eliteSwitch());
+
+        await waitFor(() => expect(adminApi.setWorkerElite).toHaveBeenCalledWith(FOREMAN.id, true));
+        await waitFor(() => expect(eliteSwitch()).toBeChecked());
+
+        // The refetch the invalidation kicks off can easily be in flight while
+        // the switch is being read, and land carrying the old value. That is
+        // the exact shape of the snap-back, so it is the exact shape of the
+        // test: a fresh array still saying «не елітний» changes nothing.
+        update(dataWith([{ ...FOREMAN, is_elite: false }]));
 
         expect(eliteSwitch()).toBeChecked();
     });

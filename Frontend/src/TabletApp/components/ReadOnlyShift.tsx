@@ -102,7 +102,7 @@ export default function ReadOnlyShift() {
                     className="max-w-[400px]"
                     dismissible={!isSubmitting}
                 >
-                    <div className="rounded-lg border border-danger/30 bg-surface/95 p-6 shadow-2xl backdrop-blur-xl">
+                    <div className="rounded-lg border border-danger/30 bg-surface p-6 shadow-2xl">
                         <h2 className="mb-2 flex items-center justify-center gap-2 text-xl font-semibold text-danger">
                             <AlertTriangle size={16} aria-hidden="true" />
                             Подати скаргу

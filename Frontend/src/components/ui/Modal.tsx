@@ -34,6 +34,16 @@ const sizes = {
     xl: 'max-w-4xl',
 };
 
+/**
+ * How many dialogs are open right now.
+ *
+ * Module scope on purpose: dialogs nest (a confirm on top of the dossier), and
+ * the page beneath is frozen by the first one and released by the last. A
+ * per-instance flag would have the confirm hand the whole panel back the
+ * moment it closed, with the dossier still standing over it.
+ */
+let openDialogs = 0;
+
 /** Elements reachable with the Tab key. */
 const FOCUSABLE =
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -133,6 +143,17 @@ export const Modal: React.FC<ModalProps> = ({
         const prevOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
 
+        // And must not be usable either. `inert` takes the whole app root out
+        // of the tab order, out of the accessibility tree and out of hit
+        // testing in one attribute — a screen reader used to read the fifty
+        // cards behind the dossier as though they were part of it, and the
+        // browser kept hit-testing every one of them. The dialog itself is
+        // portalled into <body>, beside this element rather than inside it, so
+        // nothing of the dialog is frozen with the page.
+        const background = document.getElementById('root');
+        if (openDialogs === 0) background?.setAttribute('inert', '');
+        openDialogs += 1;
+
         const onKeyDown = (e: KeyboardEvent) => keyDownRef.current(e);
         document.addEventListener('keydown', onKeyDown, true);
 
@@ -148,7 +169,10 @@ export const Modal: React.FC<ModalProps> = ({
             cancelAnimationFrame(raf);
             document.removeEventListener('keydown', onKeyDown, true);
             document.body.style.overflow = prevOverflow;
-            // Return focus where it was taken from.
+            openDialogs = Math.max(0, openDialogs - 1);
+            if (openDialogs === 0) background?.removeAttribute('inert');
+            // Return focus where it was taken from. After the page is live
+            // again: focus lands nowhere on an inert element.
             previouslyFocused.current?.focus?.();
         };
     }, [isOpen]);
@@ -167,8 +191,15 @@ export const Modal: React.FC<ModalProps> = ({
             // again in DirectorDashboard.scss with eleven !important declarations --
             // so the same dialog looked different depending on which screen
             // had opened it.
+            // No backdrop-blur here. It was the single most expensive thing
+            // the app drew: a full-screen blur re-composited the entire page
+            // beneath it every frame, on a «Персонал та явка» carrying fifty
+            // cards, on tablets — and half the layers underneath were blurring
+            // their own backgrounds as well, so it was blur over blur. The
+            // overlay is opaque enough to do the same job for nothing
+            // («модалки лагают» — the owner, 19.08.2026).
             className={[
-                'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)] backdrop-blur-sm',
+                'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)]',
                 placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-5',
             ].join(' ')}
             onMouseDown={(e) => {
