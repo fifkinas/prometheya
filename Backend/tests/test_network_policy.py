@@ -12,15 +12,21 @@ and an X-Forwarded-For header simulates a client from the internet exactly
 the way nginx would report one.
 """
 
+import contextlib
+import importlib
+
 import pytest
+import pytest_asyncio
 from starlette.requests import Request
 
+import core.netpolicy as netpolicy
 from core.netpolicy import (
     WORKER_LOGIN_LAN_ONLY_DETAIL,
     WORKERS_LAN_ONLY_DETAIL,
     ip_on_factory_lan,
 )
 from core.ratelimit import client_ip
+from core.security import kiosk_token_is_valid
 
 WAN_ADDRESS = "203.0.113.7"
 
@@ -176,6 +182,83 @@ async def test_auth_check_without_a_cookie_is_unaffected_off_site(client):
 
 
 # ---------------------------------------------------------------------------
+# /auth/kiosk-unlock — the second gate, for inside the plant
+# ---------------------------------------------------------------------------
+
+KIOSK_PASSWORD = "correct-horse-battery"
+
+
+@pytest_asyncio.fixture
+async def kiosk_budget():
+    """
+    Redis is not rolled back between tests, and the unlock limiter counts ten
+    attempts per address per ten minutes. Four tests share one address here,
+    and a suite re-run inside that window shares it too — without this the
+    last of them collects a 429 that belongs to nobody.
+
+    The disconnect either side is the same medicine as test_auth_security.py:
+    the redis client is module-level and pools connections bound to whichever
+    event loop reached it first, so without it a fixture that talks to Redis
+    directly inherits a connection from a loop that has since closed. Dropping
+    such a connection raises from inside that dead loop, which is exactly what
+    this is trying to clean up — hence best-effort. Every connection it did
+    reach is marked disconnected and reopened on the live loop.
+    """
+    from core.redis_client import redis_client
+
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
+    async for key in redis_client.scan_iter("rl:kiosk_unlock:*"):
+        await redis_client.delete(key)
+    yield
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_kiosk_unlock_is_refused_from_outside(client, kiosk_budget, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post(
+        "/api/v1/auth/kiosk-unlock", json={"password": KIOSK_PASSWORD}, headers=_wan()
+    )
+    # The whole point of the cookie is to mark a device standing in the plant,
+    # so there is no case where this should answer the internet — not even
+    # with the right password.
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == WORKER_LOGIN_LAN_ONLY_DETAIL
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_kiosk_password_gets_no_cookie(client, kiosk_budget, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": "guess"})
+    assert resp.status_code == 401
+    assert "set-cookie" not in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_the_right_kiosk_password_mints_a_kiosk_cookie(client, kiosk_budget, monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": KIOSK_PASSWORD})
+
+    assert resp.status_code == 200
+    token = resp.cookies.get("kiosk_token")
+    assert token, "the tablet is identified by this cookie and nothing else"
+    assert kiosk_token_is_valid(token) is True
+    assert "httponly" in resp.headers["set-cookie"].lower()
+
+
+@pytest.mark.asyncio
+async def test_an_unconfigured_password_cannot_be_matched_by_an_empty_one(client, kiosk_budget):
+    """
+    Fail-open means the WebSocket stops asking, NOT that the endpoint starts
+    handing out cookies: with no password configured, `""` must not match `""`.
+    """
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": ""})
+    assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
 # Address attribution (the spoofing surface)
 # ---------------------------------------------------------------------------
 
@@ -215,3 +298,59 @@ def test_factory_lan_membership():
     assert ip_on_factory_lan("127.0.0.1") is True
     assert ip_on_factory_lan(WAN_ADDRESS) is False
     assert ip_on_factory_lan("not-an-address") is False
+
+
+# ---------------------------------------------------------------------------
+# How the policy reads its own configuration
+# ---------------------------------------------------------------------------
+
+
+def _reload_with(monkeypatch, cidrs: str | None):
+    """
+    Re-run core.netpolicy's module body under a different FACTORY_LAN_CIDRS.
+
+    The networks are parsed once, at import, so this is the only way to test
+    what the parsing does. reload() mutates the existing module object in
+    place, which means every caller that imported these functions by name sees
+    the change too — hence the unconditional restore in each test's finally.
+    """
+    if cidrs is None:
+        monkeypatch.delenv("FACTORY_LAN_CIDRS", raising=False)
+    else:
+        monkeypatch.setenv("FACTORY_LAN_CIDRS", cidrs)
+    importlib.reload(netpolicy)
+
+
+def test_a_public_range_in_the_config_is_dropped_rather_than_obeyed(monkeypatch, caplog):
+    """
+    `0.0.0.0/0` is a plausible typo and it parses perfectly. Obeyed, it would
+    declare the whole internet to be the factory LAN — switching off every
+    check in this module at once, silently, while the plant kept working and
+    nobody had any reason to look. The entry has to cost itself, not the policy.
+    """
+    try:
+        with caplog.at_level("CRITICAL"):
+            _reload_with(monkeypatch, "192.168.0.0/24,0.0.0.0/0")
+
+        assert netpolicy.ip_on_factory_lan("192.168.0.42") is True
+        assert netpolicy.ip_on_factory_lan(WAN_ADDRESS) is False
+        assert "0.0.0.0/0" in caplog.text
+    finally:
+        monkeypatch.undo()
+        importlib.reload(netpolicy)
+
+
+def test_a_config_with_nothing_usable_left_falls_back_to_the_plant(monkeypatch):
+    """
+    Not fail-closed, deliberately: "nobody is on the LAN" locks every worker
+    out of the QR login and stops the shop floor. The default list is the
+    plant's real address plan, so falling back to it keeps people working.
+    """
+    try:
+        _reload_with(monkeypatch, "0.0.0.0/0")
+
+        assert netpolicy.ip_on_factory_lan("192.168.0.42") is True
+        assert netpolicy.ip_on_factory_lan(WAN_ADDRESS) is False
+    finally:
+        monkeypatch.undo()
+        importlib.reload(netpolicy)

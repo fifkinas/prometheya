@@ -31,11 +31,29 @@ _DEFAULT_FACTORY_CIDRS = "127.0.0.0/8,::1/128,192.168.0.0/24"
 
 _raw_cidrs = os.getenv("FACTORY_LAN_CIDRS") or _DEFAULT_FACTORY_CIDRS
 FACTORY_NETWORKS = _parse_networks(_raw_cidrs, source="FACTORY_LAN_CIDRS")
-if not FACTORY_NETWORKS:
-    # An unparseable value must not turn into "nobody is on the LAN" — that
-    # would lock every worker out and stop the plant. Fall back loudly.
+
+# A typo here is silent in a way the parse failure below is not. `0.0.0.0/0`
+# parses perfectly and declares the entire internet to be the factory LAN,
+# which switches off every check in this module at once — worker sessions
+# would work from anywhere and nothing would be logged. So: a factory network
+# is a private one, and anything reaching outside private space is dropped.
+# is_private covers loopback, link-local and the RFC1918/ULA ranges, which is
+# the whole of what a plant LAN can legitimately be.
+_public = [net for net in FACTORY_NETWORKS if not net.is_private]
+if _public:
     logger.critical(
-        "[NETPOLICY] FACTORY_LAN_CIDRS не містить жодної коректної підмережі (%s) — "
+        "[NETPOLICY] FACTORY_LAN_CIDRS містить публічні адреси (%s) — їх відкинуто. "
+        "Заводська мережа може складатися лише з приватних підмереж.",
+        ", ".join(str(net) for net in _public),
+    )
+    FACTORY_NETWORKS = [net for net in FACTORY_NETWORKS if net.is_private]
+
+if not FACTORY_NETWORKS:
+    # A value that is unparseable, or that survived the filter above with
+    # nothing left, must not turn into "nobody is on the LAN" — that would
+    # lock every worker out and stop the plant. Fall back loudly.
+    logger.critical(
+        "[NETPOLICY] FACTORY_LAN_CIDRS не містить жодної коректної приватної підмережі (%s) — "
         "використовую типовий перелік %s",
         _raw_cidrs,
         _DEFAULT_FACTORY_CIDRS,
