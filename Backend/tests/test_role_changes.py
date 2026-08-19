@@ -141,12 +141,54 @@ async def test_a_director_hands_out_the_top_tier(client, db, make_worker, auth_c
     assert target.system_role == role
 
 
-async def test_own_role_is_off_limits(client, make_worker, auth_cookie):
+async def test_nobody_lowers_their_own_role(client, make_worker, auth_cookie):
+    """Downward is the direction that can leave the plant with no one in charge."""
     director = await make_worker("director")
 
     resp = await _change_role(client, auth_cookie(director), director.id, "worker")
     assert resp.status_code == 403, resp.text
-    assert "власну роль" in resp.json()["detail"]
+    assert "Власну роль" in resp.json()["detail"]
+
+
+async def test_a_middle_role_gets_no_sideways_move_of_its_own(db, make_worker):
+    """The sideways allowance below is for full authority and no one else.
+
+    On the service directly, for the same reason as the strictly-below test
+    above: no role short of director carries MANAGE_SYSTEM today, so the route
+    guard would stop a supervisor long before this line. It is what keeps a
+    middle role from re-badging itself the day one of them is allowed near
+    roles at all.
+    """
+    supervisor = await make_worker("shift_supervisor")
+
+    with pytest.raises(HTTPException) as exc:
+        await update_worker_role(db, supervisor.id, "shift_supervisor", supervisor)
+    assert exc.value.status_code == 403
+    assert "Власну роль" in exc.value.detail
+
+
+@pytest.mark.parametrize(
+    ("mine", "theirs"), [("super_admin", "director"), ("director", "super_admin")]
+)
+async def test_the_top_tier_moves_sideways_on_its_own(
+    client, db, make_worker, auth_cookie, mine, theirs
+):
+    """«Директор» and «Керівник» share rank 6, so the swap gains nothing.
+
+    Refusing it outright left the plant's only «Керівник» unable to become
+    «Директор» — there was nobody senior enough to do it for him, because
+    nobody is (owner report, 19.08.2026).
+    """
+    boss = await make_worker(mine)
+
+    resp = await _change_role(client, auth_cookie(boss), boss.id, theirs)
+    assert resp.status_code == 200, resp.text
+
+    await db.refresh(boss)
+    assert boss.system_role == theirs
+    # The cookie in his browser still carries the old version, so the move
+    # signs him out — the same revocation every other role change performs.
+    assert boss.token_version == 1
 
 
 async def test_promotion_into_management_requires_telegram(client, make_worker, auth_cookie):

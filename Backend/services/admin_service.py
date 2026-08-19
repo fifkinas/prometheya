@@ -567,19 +567,18 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         # edit sitting dirty in the session, to fail at some later flush -- far
         # from here and unable to explain itself.
         #
-        # Rating exclusion is deliberately not part of the test, exactly as in
-        # ck_workers_stealth_reason: it keeps a name off one board, it does not
-        # hide a person from the plant.
+        # Rating exclusion is deliberately not part of the test: it keeps a
+        # name off one board, it does not hide a person from the plant.
         is_stealthed = bool(
             requested_stealth.get("is_hidden", worker.is_hidden)
             or requested_stealth.get("is_hidden_from_status", worker.is_hidden_from_status)
         )
 
-        if is_stealthed and not new_reason:
-            # The same rule as unlocking an exported day: an action nobody can
-            # see the result of has to say why it happened. The schema holds the
-            # same line (ck_workers_stealth_reason) for writers that are not us.
-            raise HTTPException(status_code=422, detail="Вкажіть причину стелс-режиму")
+        # The reason used to be mandatory here and in ck_workers_stealth_reason
+        # under it. The owner dropped that in batch 13: hiding somebody is
+        # usually urgent and always logged -- AdminActionLog names who did it
+        # and when either way -- and a required field only bought a second
+        # attempt with the word «треба» typed into it.
         if new_until and new_until < today_kyiv():
             # A deadline already in the past would hide the person until the
             # 03:00 job runs and then quietly un-hide them — a state nobody asked
@@ -596,14 +595,19 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
 
         if is_stealthed:
             if new_reason != (worker.stealth_reason or ""):
-                stealth_changes.append(f"причина стелсу: «{new_reason}»")
+                stealth_changes.append(
+                    f"причина стелсу: «{new_reason}»" if new_reason else "прибрано причину стелсу"
+                )
             if new_until != worker.stealth_until:
                 stealth_changes.append(
                     f"термін стелсу: до {new_until.isoformat()}"
                     if new_until
                     else "стелс безстроково"
                 )
-            worker.stealth_reason = new_reason
+            # NULL, never "": the column is nullable and every reader treats
+            # absence as "no reason given". An empty string would print as an
+            # empty quote on the roster card.
+            worker.stealth_reason = new_reason or None
             worker.stealth_until = new_until
             if stealth_changes:
                 # Author and timestamp describe the stealth that is in force
@@ -649,24 +653,40 @@ async def update_worker_role(
     The rules: you assign only roles below your own and only to people below
     you — but a full-authority actor (director and up) counts their own tier as
     reachable, so one director may demote another and hand out «Директор»
-    itself. Never to yourself, in either case. A promotion into management needs
-    Telegram linked first (the second factor). Every change bumps
-    token_version, so the person's live cookie dies with the old role.
+    itself. A promotion into management needs Telegram linked first (the second
+    factor). Every change bumps token_version, so the person's live cookie dies
+    with the old role.
+
+    Your OWN role is the one exception, and it is narrow: a full-authority
+    actor may move sideways within their own rank and nowhere else. «Директор»
+    and «Керівник» share rank 6, so that swap gains nothing and costs nothing —
+    yet it was refused outright, leaving the only «Керівник» on the plant with
+    no way to become «Директор» at all (owner report, 19.08.2026). Downward is
+    still forbidden, and that is the point of the rule: nobody may strip their
+    own authority and leave the plant with no one able to give it back.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    # Before _assert_can_manage: its self-edit allowance is for profile
-    # fields, not for the role — nobody rewrites their own rank.
-    if worker.id == current_user.id:
-        raise HTTPException(status_code=403, detail="Не можна змінювати власну роль")
-    _assert_can_manage(current_user, worker)
-
     if not known_role(new_role):
         raise HTTPException(status_code=422, detail="Невідома роль")
     actor_rank = role_rank(current_user.system_role)
+
+    # Before _assert_can_manage: its self-edit allowance is for profile fields,
+    # and the rank ladder below reads "may I hand this out", not "to whom".
+    # Sideways within your own rank is the whole of what is allowed here.
+    if worker.id == current_user.id and not (
+        _has_full_authority(current_user) and role_rank(new_role) == actor_rank
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Власну роль можна змінити лише на рівну за рівнем — "
+            "знизити чи підвищити її може лише інший керівник",
+        )
+    _assert_can_manage(current_user, worker)
+
     if _has_full_authority(current_user):
         if role_rank(new_role) > actor_rank:
             raise HTTPException(status_code=403, detail="Не можна призначити роль, вищу за вашу")

@@ -13,10 +13,10 @@ import {
 } from 'lucide-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { useAuthStore } from '@/store/useAuthStore';
 import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
+import { useLogout } from '@/features/auth/hooks/useLogout';
 
 import {
     Button,
@@ -27,7 +27,6 @@ import {
     Input,
     Modal,
     TabPanel,
-    useConfirm,
 } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
@@ -109,8 +108,7 @@ export default function ControlPanel() {
         role,
         permissions,
     } = useManagementSession('access_control_panel');
-    const { clearAuth } = useAuthStore();
-    const confirm = useConfirm();
+    const logout = useLogout();
 
     const [storedTab, setActiveTab] = usePersistentState<TabId>('director_active_tab', 'main');
     const [attDate, setAttDate] = useState<string>(todayLocalISO());
@@ -147,15 +145,6 @@ export default function ControlPanel() {
     const [salaryError, setSalaryError] = useState<string | null>(null);
     const [rateHigh, setRateHigh] = usePersistentState<number>('director_rate_high', 180);
     const [rateLow, setRateLow] = usePersistentState<number>('director_rate_low', 150);
-
-    const handleLogout = async () => {
-        const ok = await confirm({
-            title: 'Вийти з профілю?',
-            confirmLabel: 'Вийти',
-            danger: true,
-        });
-        if (ok) clearAuth();
-    };
 
     const salaryExport = useMutation({
         mutationFn: () => directorApi.exportSalary(salaryStart, salaryEnd, rateHigh, rateLow),
@@ -225,7 +214,7 @@ export default function ControlPanel() {
             roleLabel={
                 role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
             }
-            onLogout={handleLogout}
+            onLogout={() => void logout()}
             permissions={permissions}
         >
             {/* This used to be its own portal with a backdrop: no Escape, no focus
@@ -291,6 +280,7 @@ export default function ControlPanel() {
                         live={isLive}
                         canGrantElite={permissions.includes('manage_system')}
                         viewerRole={role || ''}
+                        viewerCode={adminCode ?? null}
                         loadData={loadData}
                         attDate={attDate}
                         setAttDate={setAttDate}

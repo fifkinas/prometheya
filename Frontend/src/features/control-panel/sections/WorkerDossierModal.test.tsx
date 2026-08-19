@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,7 +73,13 @@ const liveAttendance = [
 ];
 
 function renderDossier(
-    overrides: { worker?: StaffMember; canGrantElite?: boolean; viewerRole?: string } = {},
+    overrides: {
+        worker?: StaffMember;
+        canGrantElite?: boolean;
+        viewerRole?: string;
+        /** Set to the subject's own code to render their own dossier. */
+        viewerCode?: string | null;
+    } = {},
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -89,6 +95,7 @@ function renderDossier(
         <WorkerDossierModal
             worker={overrides.worker ?? worker}
             canGrantElite={overrides.canGrantElite ?? false}
+            viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'director'}
             onClose={vi.fn()}
             loadData={vi.fn()}
@@ -122,6 +129,8 @@ function bundle(over: Partial<SystemRolesPayload['data'][number]> = {}) {
 const SERVER_ROLES: SystemRolesPayload = {
     status: 'success',
     data: [
+        // The top tier opens the panel by role, and that is what makes
+        // `is_elite` dead weight on it — see the access tests below.
         bundle({
             role: 'director',
             label: 'Директор',
@@ -129,6 +138,7 @@ const SERVER_ROLES: SystemRolesPayload = {
             display_order: 10,
             is_management: true,
             long_session: true,
+            permissions: [{ code: 'access_control_panel', label: 'Доступ до панелі' }],
         }),
         bundle({
             role: 'super_admin',
@@ -137,6 +147,7 @@ const SERVER_ROLES: SystemRolesPayload = {
             display_order: 20,
             is_management: true,
             long_session: true,
+            permissions: [{ code: 'access_control_panel', label: 'Доступ до панелі' }],
         }),
         bundle({
             role: 'sub_admin',
@@ -384,6 +395,113 @@ describe('WorkerDossierModal control-panel access', () => {
             expect(await eliteSwitch()).toBeDisabled();
         });
         expect(adminApi.setWorkerElite).toHaveBeenCalledTimes(1);
+    });
+
+    // The rest of the same report, 19.08.2026: «написано, что у меня нет доступа».
+    // Said by somebody standing inside the panel. The switch reads `is_elite`,
+    // which core/security.py consults ONLY when the role has not already
+    // granted the right — so on a «Керівник» it read «вимкнено», and flipping
+    // it changed nothing at all.
+    it('names the role as the source when the role already opens the panel', async () => {
+        renderDossier({
+            worker: { ...worker, id: 22, system_role: 'super_admin' },
+            canGrantElite: true,
+        });
+
+        expect(
+            await screen.findByText('Доступ до Панелі керування — за роллю «Керівник»'),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('switch', { name: /Доступ до Панелі керування/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    // And the case the switch exists for: a foreman whose role opens nothing,
+    // handed the panel by name. That one is a real override and stays live.
+    it('keeps the live switch for a role that opens nothing on its own', async () => {
+        renderDossier({ worker: foreman, canGrantElite: true });
+
+        expect(await eliteSwitch()).toBeEnabled();
+        expect(screen.queryByText(/за роллю/)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Не можу свою власну роль поміняти на директора» — the owner, 19.08.2026.
+ *
+ * «Директор» and «Керівник» are one rank, so moving between them hands out
+ * nothing and takes nothing away; the server allows exactly that one sideways
+ * step on your own profile and refuses every other. The dossier used to offer
+ * the whole ladder and let the server answer with a flat «не можна».
+ */
+describe('WorkerDossierModal on the viewer own dossier', () => {
+    const boss: StaffMember = {
+        ...worker,
+        id: 1,
+        unique_code: 'D-001',
+        system_role: 'super_admin',
+    };
+
+    /** The «Інші права…» picker — this screen carries several selects. */
+    function roleSelect(current: string) {
+        const found = screen
+            .getAllByRole('combobox')
+            .find((el) => (el as HTMLSelectElement).value === current);
+        if (!found) throw new Error(`no role select showing «${current}»`);
+        return found as HTMLSelectElement;
+    }
+
+    async function openOtherRights() {
+        await userEvent.click(await screen.findByRole('button', { name: 'Інші права…' }));
+    }
+
+    it('offers only the roles of your own rank on your own profile', async () => {
+        renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
+        await openOtherRights();
+
+        const labels = within(roleSelect('super_admin'))
+            .getAllByRole('option')
+            .map((option) => option.textContent);
+        expect(labels).toEqual(['Директор', 'Керівник']);
+        expect(
+            screen.getByText(/собі можна призначити лише роль того самого рівня/),
+        ).toBeInTheDocument();
+    });
+
+    it('says the session ends before it sends the change', async () => {
+        vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
+            status: 'success',
+            system_role: 'director',
+        });
+        renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
+        await openOtherRights();
+
+        await userEvent.selectOptions(roleSelect('super_admin'), 'director');
+
+        expect(
+            await screen.findByText(/Це ваш власний профіль — вашу сесію буде завершено/),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Змінити роль' }));
+
+        await waitFor(() => {
+            expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(1, 'director');
+        });
+    });
+
+    // The narrowing is about whose dossier is open, not about who is looking:
+    // the same director editing somebody else still gets the whole ladder.
+    it('leaves the full ladder on everybody else', async () => {
+        renderDossier({
+            worker: { ...worker, system_role: 'sub_admin' },
+            canGrantElite: true,
+            viewerCode: 'D-001',
+        });
+        await openOtherRights();
+
+        const labels = within(roleSelect('sub_admin'))
+            .getAllByRole('option')
+            .map((option) => option.textContent);
+        expect(labels).toEqual(['Директор', 'Керівник', 'Бригадир', 'Працівник']);
     });
 });
 

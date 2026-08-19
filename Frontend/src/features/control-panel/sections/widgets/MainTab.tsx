@@ -30,6 +30,8 @@ interface MainTabProps {
     canGrantElite: boolean;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
+    /** The viewer's own payroll number, so the dossier knows when it is theirs. */
+    viewerCode: string | null;
     loadData: () => void;
     attDate: string;
     setAttDate: (date: string) => void;
@@ -47,6 +49,7 @@ export default function MainTab({
     live,
     canGrantElite,
     viewerRole,
+    viewerCode,
     loadData,
     attDate,
     setAttDate,
@@ -111,6 +114,7 @@ export default function MainTab({
                 <WorkerDossierModal
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
+                    viewerCode={viewerCode}
                     viewerRole={viewerRole}
                     onClose={() => setSelectedWorkerId(null)}
                     loadData={loadData}
