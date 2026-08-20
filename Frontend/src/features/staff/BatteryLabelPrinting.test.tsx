@@ -204,6 +204,54 @@ describe('the box labels', () => {
         expect(screen.queryByText(/× «Кількість: 1»/)).not.toBeInTheDocument();
     });
 
+    it('draws the box that is actually going to be printed, not the field', async () => {
+        // «5 по 6» is one box holding five. The split under the fields said
+        // «1 × Кількість: 5» while the picture beside it said «Кількість: 6» —
+        // the number from the field, which no label in that run will carry.
+        const user = userEvent.setup();
+        renderWithProviders(<BoxPrintForm batteries={[THREE_S_NINE_P]} />);
+
+        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '8');
+        await user.type(screen.getByLabelText(/Всього батарей/), '5');
+
+        expect(screen.getByText('1 × «Кількість: 5»')).toBeInTheDocument();
+        await waitFor(
+            () =>
+                expect(staffApi.previewLabel).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ kind: 'box', batteryId: 8, unitsPerBox: 5 }),
+                ),
+            { timeout: 3000 },
+        );
+    });
+
+    it('draws the full box, and says in words what the last one will say', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<BoxPrintForm batteries={[SIX_S_THREE_P]} />);
+
+        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
+        await user.type(screen.getByLabelText(/Всього батарей/), '100');
+
+        expect(screen.getByText(/Остання, неповна, буде з написом «Кількість: 1»/)).toBeVisible();
+        await waitFor(
+            () =>
+                expect(staffApi.previewLabel).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ unitsPerBox: 9 }),
+                ),
+            { timeout: 3000 },
+        );
+    });
+
+    it('counts one label as one label', async () => {
+        // «1 наклейок» is what a single box used to be called.
+        const user = userEvent.setup();
+        renderWithProviders(<BoxPrintForm batteries={[THREE_S_NINE_P]} />);
+
+        await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '8');
+        await user.type(screen.getByLabelText(/Всього батарей/), '3');
+
+        expect(screen.getByText(/3 батареї по 6 у коробці — 1 наклейка/)).toBeInTheDocument();
+    });
+
     it('sends the total, not the boxes, in the mode that does the arithmetic', async () => {
         const user = userEvent.setup();
         renderWithProviders(<BoxPrintForm batteries={[SIX_S_THREE_P]} />);

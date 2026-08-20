@@ -38,9 +38,24 @@ interface BoxRun {
     labels: number;
 }
 
-// The same split the backend makes, shown before the button is pressed. Not
-// exported: a second export from a component file costs fast refresh, and the
-// arithmetic is asserted through what the form renders anyway.
+/**
+ * «1 наклейка», «2 наклейки», «5 наклейок».
+ *
+ * The line above the button counted in one form for every number, so a run of
+ * a single box announced itself as «1 наклейок».
+ */
+const plural = (n: number, one: string, few: string, many: string): string => {
+    const teens = n % 100;
+    if (teens >= 11 && teens <= 14) return many;
+    const last = n % 10;
+    if (last === 1) return one;
+    if (last >= 2 && last <= 4) return few;
+    return many;
+};
+
+// The same split the backend makes, shown before the button is pressed. Neither
+// this nor `plural` is exported: a second export from a component file costs
+// fast refresh, and the arithmetic is asserted through what the form renders.
 const boxRuns = (totalUnits: number, unitsPerBox: number): BoxRun[] => {
     if (totalUnits < 1 || unitsPerBox < 1) return [];
     const full = Math.floor(totalUnits / unitsPerBox);
@@ -78,12 +93,20 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
         ? runs.reduce((sum, run) => sum + run.labels, 0)
         : clamp(boxes, MAX_BOXES);
 
+    // The picture is ONE label, and a run is often two different labels: 100 at
+    // 9 to a box is eleven boxes of nine and one box of one. Drawing the number
+    // from the field made the preview disagree with the split shown right above
+    // it — «1 × Кількість: 5» in the list and «Кількість: 6» in the picture,
+    // for an order of 5 that will never fill a box.
+    const previewUnits = runs[0]?.units ?? perBoxNumber;
+    const lastRun = runs.length > 1 ? runs[runs.length - 1] : undefined;
+
     const previewRequest =
-        battery && perBoxNumber
+        battery && previewUnits
             ? {
                   kind: 'box' as const,
                   batteryId: battery.id,
-                  unitsPerBox: perBoxNumber,
+                  unitsPerBox: previewUnits,
                   dateStr,
               }
             : null;
@@ -195,7 +218,9 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
             {byTotal && runs.length > 0 && (
                 <div className="rounded-lg border border-line bg-surface-raised p-3 text-sm">
                     <p className="font-semibold text-ink">
-                        {totalNumber} батарей по {perBoxNumber} у коробці — {labelCount} наклейок
+                        {totalNumber} {plural(totalNumber, 'батарея', 'батареї', 'батарей')} по{' '}
+                        {perBoxNumber} у коробці — {labelCount}{' '}
+                        {plural(labelCount, 'наклейка', 'наклейки', 'наклейок')}
                     </p>
                     <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
                         {runs.map((run) => (
@@ -209,7 +234,12 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
 
             <LabelPreview
                 request={previewRequest}
-                caption="Кожна коробка з неповним залишком отримає свою наклейку."
+                placeholder="Оберіть батарею і вкажіть, скільки в коробці"
+                caption={
+                    lastRun
+                        ? `Показано першу коробку. Остання, неповна, буде з написом «Кількість: ${lastRun.units}».`
+                        : 'Усі коробки отримають однакову наклейку.'
+                }
             />
 
             <Button
