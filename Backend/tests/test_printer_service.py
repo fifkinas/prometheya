@@ -12,10 +12,17 @@ never reaches /dev.
 
 import pytest
 
+from core.printer_registry import (
+    BUILTIN_LABEL_KINDS,
+    BUILTIN_PRINTERS,
+    ezpl_setup,
+    printer_for_kind,
+)
 from services.printer_service import (
     generate_battery_ezpl_command,
     generate_ezpl_command,
     get_printer_port_by_serial,
+    label_kind_for_job,
     send_to_hardware,
 )
 
@@ -79,3 +86,96 @@ def test_send_to_hardware_mock_never_opens_a_device(monkeypatch):
 def test_missing_device_fails_loudly():
     with pytest.raises(FileNotFoundError):
         send_to_hardware("/dev/usb/lp-does-not-exist", b"data")
+
+
+# ---------------------------------------------------------------------------
+# Printers as data (f5c1e8a3b0d7)
+#
+# The dangerous half of moving serials and geometry into a table is that a wrong
+# value does not fail: it prints battery labels onto the roll of worker
+# stickers, and nobody finds out until somebody collects them. These tests pin
+# the seed against the constants it replaced.
+# ---------------------------------------------------------------------------
+
+
+def test_the_seed_reproduces_the_setup_block_the_code_used_to_hardcode():
+    # Byte for byte, both of them. These two strings are the literals that stood
+    # in printer_service before the table existed; if a card is edited into
+    # disagreeing with them, that is a decision somebody made on a screen, but it
+    # must never happen by accident on deploy day.
+    people = ezpl_setup(BUILTIN_PRINTERS["people"])
+    batteries = ezpl_setup(BUILTIN_PRINTERS["batteries"], extra="^I8\r\n")
+
+    assert people == "^G1\r\n^Q20,2,0\r\n^W30\r\n^H12\r\n^P1\r\n^S5\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
+    assert batteries == (
+        "^G1\r\n^Q20,3,0\r\n^W65\r\n^H12\r\n^P1\r\n^S4\r\n^I8\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
+    )
+
+
+def test_the_third_printer_carries_the_roll_the_owner_measured():
+    spec = BUILTIN_PRINTERS["spec"]
+    # 58x40 mm, and the serial read off the machine's own self-test page.
+    assert (spec.width_mm, spec.height_mm) == (58, 40)
+    assert spec.usb_serial == "254607F6"
+    # A different machine from the battery printer, whose serial is one batch
+    # apart and easy to mistake for it.
+    assert spec.usb_serial != BUILTIN_PRINTERS["batteries"].usb_serial
+
+
+def test_every_label_kind_names_a_printer_that_exists():
+    for kind in BUILTIN_LABEL_KINDS.values():
+        assert kind.printer_code in BUILTIN_PRINTERS, kind.code
+
+
+def test_the_big_labels_share_the_third_printer():
+    # One roll, two layouts: the extended battery label and the box label are
+    # physically the same 58x40 sticker.
+    assert printer_for_kind("battery_spec").code == "spec"
+    assert printer_for_kind("box").code == "spec"
+    assert printer_for_kind("people").code == "people"
+    assert printer_for_kind("battery_small").code == "batteries"
+
+
+def test_a_legacy_job_still_finds_its_printer():
+    # Jobs queued before label kinds existed carry job_type, and the websocket
+    # path carries neither — those are worker labels by construction.
+    assert label_kind_for_job({"job_type": "batteries"}) == "battery_small"
+    assert label_kind_for_job({"job_type": "workers"}) == "people"
+    assert label_kind_for_job({}) == "people"
+    # An explicit kind wins, which is how the new label types arrive.
+    assert label_kind_for_job({"job_type": "workers", "label_kind": "box"}) == "box"
+
+
+@pytest.mark.asyncio
+async def test_a_dead_printer_does_not_print_on_its_neighbour():
+    # «Выключить — каждый своё» (owner, 19.08.2026). Failover used to reroute a
+    # failed run to the other machine, which carries a different roll: the label
+    # is unusable AND the roll is spent. The job must stop and say so.
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import _attempt_print
+
+    dead = PrinterRecord(
+        "spec", "Великі наклейки", "254607F6", "/dev/usb/lp-nope", 58, 40, 3, 12, 4
+    )
+    said = []
+
+    class Socket:
+        async def send_json(self, payload):
+            said.append(payload)
+
+    with pytest.raises((FileNotFoundError, OSError)):
+        await _attempt_print(b"^L\r\nE\r\n", dead, Socket())
+
+    assert said, "the person who pressed print has to be told"
+    assert said[-1]["type"] == "print_error"
+    assert "Великі наклейки" in said[-1]["message"], "name the machine, not «a printer»"
+
+
+def test_an_empty_table_leaves_the_plant_printing():
+    # Same floor as the role registry: a wiped table is not a plant that cannot
+    # print, it is a plant printing on the map that shipped in the image.
+    import core.printer_registry as registry
+
+    registry.reset_printers()
+    assert registry.loaded_from_database() is False
+    assert registry.printer_for("people").usb_serial == "250207F4"

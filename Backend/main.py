@@ -28,6 +28,7 @@ from core.errors import DomainError
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
+from core.printer_registry import refresh_printers
 from core.role_registry import refresh_roles
 from core.security import kiosk_password_is_set
 from database.config import AsyncSessionLocal
@@ -56,6 +57,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # director in to fix it.
     async with AsyncSessionLocal() as db:
         await refresh_roles(db)
+        # Printer cards, for the same reason and with the same floor: a failure
+        # leaves the map that ships in the image, so the shop keeps printing on
+        # this morning's geometry rather than not at all.
+        await refresh_printers(db)
 
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()
@@ -125,6 +130,14 @@ CONSTRAINT_MESSAGES = {
     "ck_attendance_history_action": "Невідомий тип запису в історії явки",
     "uq_day_exports_date_revision": "Цю ревізію звіту за день уже створено",
     "ck_day_exports_revision_positive": "Номер ревізії звіту має починатися з 1",
+    "uq_printers_code": "Принтер із таким кодом уже існує",
+    "ck_printers_width": "Ширина наклейки має бути від 1 до 110 мм",
+    "ck_printers_height": "Висота наклейки має бути від 1 до 300 мм",
+    "ck_printers_gap": "Проміжок між наклейками має бути від 0 до 20 мм",
+    "ck_printers_darkness": "Насиченість друку має бути від 0 до 20",
+    "ck_printers_speed": "Швидкість друку має бути від 1 до 10",
+    "uq_label_kinds_code": "Такий тип наклейки вже існує",
+    "fk_label_kinds_printer_code": "Невідомий принтер для цього типу наклейки",
 }
 
 

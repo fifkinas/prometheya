@@ -59,6 +59,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Auth, QR login, `ws_manager.py`, 2FA, rate limits, permissions | `docs/auth.md` |
 | Shift close/export/merge, timesheets, scheduler jobs, reports | `docs/shifts-and-exports.md` |
 | Warehouse, stock, `BatterySpec`, material transactions | `docs/warehouse.md` |
+| Printers, EZPL, label layouts, the print queue | `docs/printing.md` |
 | Frontend styling, state, API layer, dashboards, PWA | `docs/frontend.md` |
 | CI, tsconfigs, Node version, `deploy.yml`, Dockerfiles, secrets | `docs/ci.md` |
 | Test fixtures, concurrency tests, structural checks | `docs/testing.md` |
@@ -76,7 +77,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | `/tv` | shop-floor display | leaderboard |
 
 - **QR pairing over WebSocket** is the central mechanism: the tablet renders a QR `session_id` from `/ws`; the phone sends it to `/api/v1/auth/check` (autologin from a live cookie) or `/api/v1/auth/login`; the backend pushes `auth_success` to whatever socket that **tablet** is on right now. Sessions live in Redis and outlive the socket. There is no `/auth/register` — a phone cannot create an account. Label printing rides the same socket (`{action:'print'}`), not HTTP. Details: `docs/auth.md`.
-- **Label printers**: two Godex printers found by hardcoded USB serials in `services/printer_service.py`, EZPL encoded **cp1251**, one asyncio print queue with failover to the other printer. `PRINTER_DEVICE=MOCK` (the default) emulates printing off-hardware; the real thing needs the `privileged` container from `docker-compose.yml`.
+- **Label printers**: three Godex printers, described by rows in `printers` (`core/printer_registry.py` holds the map that ships in the image as a floor), EZPL encoded **cp1251**. One queue in, one drain task per printer, and **no failover** — each machine carries its own roll. `PRINTER_DEVICE=MOCK` (the default) emulates printing off-hardware; the real thing needs the `privileged` container from `docker-compose.yml`. Details: `docs/printing.md`.
 - **Shifts**: status `draft` → `closed` → `exported`; several foremen own separate `Shift` rows per date, merged at the 17:40 export. The merge rule lives in `core/timesheet.py` and nowhere else. Details: `docs/shifts-and-exports.md`.
 - **Auth**: a signed cookie is the only identity. Workers — QR-only JWT cookie; management — password + Telegram 2FA with two distinct single-use tokens. Details: `docs/auth.md`.
 - **Background jobs**: APScheduler (`Europe/Kyiv`), all in `start_scheduler()`, every one wrapped in `job_guard` and reporting via Telegram. Details: `docs/shifts-and-exports.md`.

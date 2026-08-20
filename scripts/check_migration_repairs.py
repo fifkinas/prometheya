@@ -549,6 +549,31 @@ def verify(conn: psycopg.Connection) -> None:
           "ADD COLUMN with a DEFAULT fills every existing row, so e4a9c7b2f651 adds the "
           "column bare, backfills, and only then sets the default")
 
+    print("\n three printers, seeded as a photograph of the code they replaced")
+    check(one("SELECT usb_serial = '250207F4' AND width_mm = 30 AND height_mm = 20 "
+              "AND gap_mm = 2 AND darkness = 12 AND speed = 5 FROM printers WHERE code = 'people'"),
+          "the worker-sticker printer kept every number printer_service hardcoded — a "
+          "wrong one here does not fail, it prints onto the wrong roll and nobody finds "
+          "out until somebody collects the labels")
+    check(one("SELECT usb_serial = '254607DA' AND width_mm = 65 AND height_mm = 20 "
+              "AND gap_mm = 3 AND darkness = 12 AND speed = 4 FROM printers "
+              "WHERE code = 'batteries'"),
+          "and so did the battery printer")
+    check(one("SELECT usb_serial = '254607F6' AND width_mm = 58 AND height_mm = 40 "
+              "FROM printers WHERE code = 'spec'"),
+          "the third machine carries the serial off its own self-test page and the roll "
+          "the owner measured — 58x40, not a guess copied off a neighbour")
+    check(one("SELECT count(DISTINCT usb_serial) FROM printers") == 3,
+          "and no two printers answer to one serial: 254607DA and 254607F6 are one batch "
+          "apart, and a copy-paste between them is invisible until the rolls come out wrong")
+    check(one("SELECT count(*) FROM label_kinds k WHERE NOT EXISTS "
+              "(SELECT 1 FROM printers p WHERE p.code = k.printer_code)") == 0,
+          "every label kind points at a printer that exists — the FK is RESTRICT, so the "
+          "database refuses to lose the machine a sticker is still assigned to")
+    check(one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 2,
+          "the extended battery label and the box label share the third machine: one roll, "
+          "two layouts")
+
     print("\n the director's attendance lock")
     check(one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,
           "every attendance row that predates c4e8b2f7a091 reads as unlocked — two "

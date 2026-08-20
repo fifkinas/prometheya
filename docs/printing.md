@@ -1,0 +1,46 @@
+# Printing
+
+Read this before touching `services/printer_service.py`, `core/printer_registry.py`, the `printers` / `label_kinds` tables, or anything that builds an EZPL stream.
+
+## The machines are rows, and the code is the floor
+
+There were two Godex printers, their USB serials were two module-level constants, and choosing between them was a pair of positional arguments in an `if/else`. A third machine does not fit that shape, and neither does choosing which printer a label goes to without a deploy.
+
+Since `f5c1e8a3b0d7` a printer is a row in `printers` — serial, fallback device, roll geometry (`width_mm`, `height_mm`, `gap_mm`), `darkness`, `speed` — and `label_kinds` says which kind of sticker goes to which machine.
+
+This is the same trade `roles` made, and it carries the same floor for the same reason. **A wrong printer card does not fail.** It prints battery labels onto the roll of worker stickers, and nobody finds out until somebody comes to collect them. So:
+
+- **`BUILTIN_PRINTERS` in `core/printer_registry.py` is exactly what the code hardcoded before the table existed** — 30×20 gap 2 darkness 12 speed 5 for people, 65×20 gap 3 darkness 12 speed 4 for batteries. It ships in the image, the migration seeds from the same numbers, and every lookup falls back to it when `printers` is empty or unreadable. `test_printer_service.py` asserts the setup block still comes out byte-identical to the two literals it replaced.
+- **The cache never empties itself on a failed read.** A database hiccup must not turn every printer into an emulation that silently produces nothing.
+- `scripts/check_migration_repairs.py` re-checks the seed against those numbers on every CI run, including that no two printers answer to one serial — `254607DA` and `254607F6` are one batch apart and a copy-paste between them is invisible until the rolls come out wrong.
+
+The third printer is USB S/N `254607F6`, read off its own self-test page, on a 58 × 40 mm roll measured by the owner. Its gap is seeded at the 3 mm the printer itself reports; if the roll disagrees, that is one edit on the printer card, not a deploy.
+
+## There is no failover
+
+Printing used to reroute a failed run to the other machine. That is switched off by owner decision (19.08.2026): each Godex carries a different roll, so a battery run rescued onto the worker-sticker printer is not a rescue — it is a ruined roll plus a label nobody can use. `_attempt_print` reports the machine **by its Ukrainian name** and lets the job fail. Do not reintroduce a fallback printer.
+
+For the same reason **`MOCK` is never a safe default for a machine that physically exists**: `send_to_hardware` returns success without touching `/dev`, so the panel says «Готово» and no label comes out. `printers.device_fallback` is seeded from `PRINTER_DEVICE` / `PRINTER_BATTERIES` / `PRINTER_SPEC` in `docker-compose.yml`, each a udev symlink on the factory server. A missing symlink raises, which is the point.
+
+## One queue in, one drain task per printer
+
+Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher that resolves the label kind to a machine and fans the job into a per-printer queue, creating that printer's drain task on first use and cancelling it on shutdown. Sequential within a printer — two runs interleaved on one head produce two half-labels — and parallel between them, because a hundred box labels used to sit in front of six worker stickers in the single queue.
+
+**No retries, ever.** The printer may already have produced some of the labels, and a retry would print duplicates carrying the same numbers. A failure is surfaced to the person who pressed the button, who decides whether to print again.
+
+## Finding a printer
+
+`get_printer_port_by_serial` probes `/sys/class/usbmisc/lp*/device/serial`, which needs `privileged: true` and the `/dev` + `/sys` mounts from `docker-compose.yml`. To read the serials off a machine nobody has configured yet:
+
+```bash
+docker compose exec backend python /app/list_printers.py
+```
+
+It reports every slot, its serial, and whether a printer card already claims it. The known serials come from `BUILTIN_PRINTERS`, never from a copy pasted into the script.
+
+## EZPL
+
+- **cp1251, strictly.** The printer prints mojibake for anything else and nobody sees it until the labels are on batteries. `test_ezpl_output_is_strict_cp1251` decodes with `errors='strict'` as the assertion.
+- **It is a line protocol.** A `\r` or `\n` inside a value starts a new command — a free hand over printer configuration, up to and including a reset. That is why `BatteryPrintRequest` restricts its fields by pattern rather than escaping them.
+- `ezpl_setup()` builds the `^G1 ^Q ^W ^H ^P ^S` block from the printer card, and is the only place that does. Its `extra` parameter exists solely to keep the battery run byte-identical: it has always sent `^I8` and the people run has not, and which spelling the printer honours is a question for a test print rather than for a refactor meant to change nothing.
+- 203 dpi, so **8 dots per millimetre**: the coordinates in `AG,`/`AD,` are dots, the `^W`/`^Q` values are millimetres.

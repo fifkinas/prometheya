@@ -1,0 +1,252 @@
+"""The printers, and which label goes to which one — as data, with a floor.
+
+Two Godex printers were two module-level serials and an if/else. That shape
+answered "which of the two" and nothing else: a third machine had no place to be
+named, a roll change was a deploy, and the owner's «выбирать принтер» of
+19.08.2026 — choosing the machine a label goes to — was not expressible at all.
+
+This is `core/role_registry.py`'s trade made a second time, and it carries the
+same floor for the same reason. Rights that are data can be switched off with a
+click; printers that are data can be *misconfigured* with one — and a printer
+card with the wrong serial does not fail, it prints battery labels onto the roll
+of worker stickers. So:
+
+1.  **`BUILTIN_PRINTERS` below is exactly what the code hardcoded before this
+    module existed.** It ships in the image, the migration seeds the table from
+    the same numbers, and every lookup falls back to it when `printers` is empty
+    or unreadable. A wiped table is a plant that still prints this morning's
+    labels.
+2.  **The cache never empties itself on a failed read.** `refresh_printers`
+    keeps the last good snapshot when the query raises: a database hiccup must
+    not turn every printer into an emulation that silently produces nothing.
+3.  Lookups stay synchronous, because the print worker resolves a card while
+    draining a queue and has no session to hand.
+
+**One backend replica**, same as the role cache: the API refreshes after every
+write and at startup. A second replica would need an invalidation key in Redis.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.logger import logger
+
+
+class PrinterRecord:
+    """One machine: how to find it, and what its roll is.
+
+    Immutable by convention — the cache hands the same object to every print
+    job, and a job that edited it would edit everybody's geometry.
+    """
+
+    __slots__ = (
+        "code",
+        "darkness",
+        "device_fallback",
+        "gap_mm",
+        "height_mm",
+        "is_active",
+        "label_uk",
+        "speed",
+        "usb_serial",
+        "width_mm",
+    )
+
+    def __init__(
+        self,
+        code: str,
+        label_uk: str,
+        usb_serial: str,
+        device_fallback: str,
+        width_mm: int,
+        height_mm: int,
+        gap_mm: int,
+        darkness: int,
+        speed: int,
+        is_active: bool = True,
+    ) -> None:
+        self.code = code
+        self.label_uk = label_uk
+        self.usb_serial = usb_serial
+        self.device_fallback = device_fallback
+        self.width_mm = width_mm
+        self.height_mm = height_mm
+        self.gap_mm = gap_mm
+        self.darkness = darkness
+        self.speed = speed
+        self.is_active = is_active
+
+
+class LabelKindRecord:
+    """One assignment: this kind of sticker prints on that machine."""
+
+    __slots__ = ("code", "label_uk", "position", "printer_code")
+
+    def __init__(self, code: str, label_uk: str, printer_code: str, position: int) -> None:
+        self.code = code
+        self.label_uk = label_uk
+        self.printer_code = printer_code
+        self.position = position
+
+
+# Lifted from printer_service as it stood before this module: ^Q20,2,0 ^W30
+# ^H12 ^S5 for people, ^Q20,3,0 ^W65 ^H12 ^S4 for batteries. Do not "tidy" these
+# numbers — they are the roll that is physically in each machine.
+#
+# The third printer's serial was read off its own self-test page (254607F6) and
+# its roll measured by the owner at 58x40; the gap is the 3 mm the printer itself
+# reports. Its fallback is MOCK here and the udev path on the factory server,
+# where compose sets PRINTER_SPEC — the migration seeds the column from that env.
+BUILTIN_PRINTERS: dict[str, PrinterRecord] = {
+    "people": PrinterRecord("people", "Працівники", "250207F4", "MOCK", 30, 20, 2, 12, 5),
+    "batteries": PrinterRecord("batteries", "Батареї", "254607DA", "MOCK", 65, 20, 3, 12, 4),
+    "spec": PrinterRecord("spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4),
+}
+
+BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
+    "people": LabelKindRecord("people", "Етикетки працівників", "people", 1),
+    "battery_small": LabelKindRecord("battery_small", "Батарея (мала)", "batteries", 2),
+    "battery_spec": LabelKindRecord("battery_spec", "Батарея (характеристики)", "spec", 3),
+    "box": LabelKindRecord("box", "Коробка", "spec", 4),
+}
+
+_printers: dict[str, PrinterRecord] = dict(BUILTIN_PRINTERS)
+_label_kinds: dict[str, LabelKindRecord] = dict(BUILTIN_LABEL_KINDS)
+_loaded_from_db = False
+
+
+def reset_printers() -> None:
+    """Back to the map that ships in the image. For tests."""
+    global _loaded_from_db
+    _printers.clear()
+    _printers.update(BUILTIN_PRINTERS)
+    _label_kinds.clear()
+    _label_kinds.update(BUILTIN_LABEL_KINDS)
+    _loaded_from_db = False
+
+
+def loaded_from_database() -> bool:
+    return _loaded_from_db
+
+
+async def refresh_printers(db: AsyncSession) -> None:
+    """Reload both tables into the process cache, or keep what we have.
+
+    Deliberately does not raise: printing is the one thing the shop floor cannot
+    wait for a fix on, and the fallback map is a working configuration.
+    """
+    global _loaded_from_db
+    from database.models import LabelKind, Printer
+
+    # Columns, not the entity, for the reason `role_registry._read_roles` gives:
+    # `database.models` still declares plain `Column()` without `Mapped[]`, so a
+    # loaded instance reads as `Column[str]` to the type checker.
+    try:
+        printer_rows = (
+            await db.execute(
+                select(
+                    Printer.code,
+                    Printer.label_uk,
+                    Printer.usb_serial,
+                    Printer.device_fallback,
+                    Printer.width_mm,
+                    Printer.height_mm,
+                    Printer.gap_mm,
+                    Printer.darkness,
+                    Printer.speed,
+                    Printer.is_active,
+                )
+            )
+        ).all()
+        kind_rows = (
+            await db.execute(
+                select(
+                    LabelKind.code,
+                    LabelKind.label_uk,
+                    LabelKind.printer_code,
+                    LabelKind.position,
+                )
+            )
+        ).all()
+    except Exception as exc:
+        logger.warning(f"[ПРИНТЕРИ] Не вдалося прочитати налаштування принтерів: {exc}")
+        return
+
+    if not printer_rows:
+        logger.warning("[ПРИНТЕРИ] Таблиця принтерів порожня — працюємо за картою з образу")
+        return
+
+    _printers.clear()
+    for code, label_uk, serial, device, width, height, gap, dark, speed, active in printer_rows:
+        _printers[code] = PrinterRecord(
+            code=code,
+            label_uk=label_uk,
+            usb_serial=serial,
+            device_fallback=device,
+            width_mm=width,
+            height_mm=height,
+            gap_mm=gap,
+            darkness=dark,
+            speed=speed,
+            is_active=bool(active),
+        )
+
+    if kind_rows:
+        _label_kinds.clear()
+        for kind_code, kind_label, printer_code, position in kind_rows:
+            _label_kinds[kind_code] = LabelKindRecord(
+                code=kind_code,
+                label_uk=kind_label,
+                printer_code=printer_code,
+                position=position,
+            )
+
+    _loaded_from_db = True
+    logger.info(f"[ПРИНТЕРИ] Завантажено принтерів: {len(_printers)}")
+
+
+def printer_for(code: str) -> PrinterRecord:
+    """The card for one machine, falling back to the map from the image."""
+    found = _printers.get(code) or BUILTIN_PRINTERS.get(code)
+    if found is None:
+        raise KeyError(f"unknown printer code: {code}")
+    return found
+
+
+def printer_for_kind(kind_code: str) -> PrinterRecord:
+    """Which machine this kind of sticker goes to, today."""
+    kind = _label_kinds.get(kind_code) or BUILTIN_LABEL_KINDS.get(kind_code)
+    if kind is None:
+        raise KeyError(f"unknown label kind: {kind_code}")
+    return printer_for(kind.printer_code)
+
+
+def ordered_printers() -> list[PrinterRecord]:
+    return sorted(_printers.values(), key=lambda p: p.code)
+
+
+def ordered_label_kinds() -> list[LabelKindRecord]:
+    return sorted(_label_kinds.values(), key=lambda k: (k.position, k.code))
+
+
+def ezpl_setup(printer: PrinterRecord, copies: int = 1, extra: str = "") -> str:
+    """The command block every label run opens with, built from the card.
+
+    `extra` exists to keep the battery run byte-identical: it has always sent
+    `^I8` between ^S and ^XSET and the people run has not. Which of the two
+    spellings the printer actually honours is a question for a test print, not
+    for a refactor that is supposed to change nothing.
+    """
+    return (
+        "^G1\r\n"
+        f"^Q{printer.height_mm},{printer.gap_mm},0\r\n"
+        f"^W{printer.width_mm}\r\n"
+        f"^H{printer.darkness}\r\n"
+        f"^P{copies}\r\n"
+        f"^S{printer.speed}\r\n"
+        f"{extra}"
+        "^XSET,CODEPAGE,16\r\n"
+        "^AD\r\n"
+    )

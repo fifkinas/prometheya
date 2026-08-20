@@ -1,6 +1,5 @@
 # services/printer_service.py
 import asyncio
-import os
 import time
 from pathlib import Path
 
@@ -9,18 +8,26 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
+from core.printer_registry import PrinterRecord, ezpl_setup, printer_for_kind
 from core.security import Permission, permissions_for
 from database.models import Worker
 
+# The one entry point every caller still uses. Behind it the worker fans jobs
+# out to one queue per printer, so a run of a hundred box labels cannot hold up
+# a welder waiting for six worker stickers.
 print_queue = asyncio.Queue()
+_printer_queues: dict[str, asyncio.Queue] = {}
 
-SERIAL_PEOPLE = "250207F4"
-SERIAL_BATTERIES = "254607DA"
-PRINTER_DEVICE = os.getenv("PRINTER_DEVICE", "MOCK")
-PRINTER_BATTERIES = os.getenv("PRINTER_BATTERIES", "MOCK")
+# Which kind of sticker a job is asking for. The two legacy job_type values map
+# onto the label kinds seeded by f5c1e8a3b0d7; anything newer sets `label_kind`
+# outright. Serials and geometry are no longer here at all — they are rows in
+# `printers`, with core/printer_registry.py holding the floor under them.
+JOB_TYPE_TO_LABEL_KIND = {
+    "workers": "people",
+    "batteries": "battery_small",
+}
 
 
-# ... (get_printer_port_by_serial, generate_ezpl_command and generate_battery_ezpl_command are unchanged) ...
 def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
     if default_mock == "MOCK":
         return "MOCK"
@@ -50,11 +57,19 @@ LABEL_PREFIXES = {
 
 
 def generate_ezpl_command(
-    unique_code: str, role: str, amount: int, start_from: int = 1
+    unique_code: str,
+    role: str,
+    amount: int,
+    start_from: int = 1,
+    printer: PrinterRecord | None = None,
 ) -> tuple[bytes, str]:
+    # `printer=None` means «the card for this kind of label», which off a
+    # database is the map that ships in the image — so this function still
+    # answers on its own, exactly as it did when the geometry was a literal.
+    printer = printer or printer_for_kind("people")
     short_name, specific_x = LABEL_PREFIXES.get(role, LABEL_PREFIXES["solderer"])
     final_text = f"{short_name}_{unique_code}"
-    setup_commands = "^G1\r\n^Q20,2,0\r\n^W30\r\n^H12\r\n^P1\r\n^S5\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
+    setup_commands = ezpl_setup(printer)
     labels_commands = ""
     for i in range(start_from, amount + start_from):
         counter_text = str(i)
@@ -64,7 +79,10 @@ def generate_ezpl_command(
     return (setup_commands + labels_commands).encode("cp1251"), final_text
 
 
-def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int) -> bytes:
+def generate_battery_ezpl_command(
+    battery_type: str, date_str: str, amount: int, printer: PrinterRecord | None = None
+) -> bytes:
+    printer = printer or printer_for_kind("battery_small")
     full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
     if battery_type.lower() == "6s3p":
         weight_text = "Вага: 1,32 кг"
@@ -73,10 +91,7 @@ def generate_battery_ezpl_command(battery_type: str, date_str: str, amount: int)
     else:
         weight_text = "Вага: --- кг"
 
-    setup_str = (
-        "^G1\r\n^Q20,3,0\r\n^W65\r\n^H12\r\n^P1\r\n^S4\r\n^I8\r\n^XSET,CODEPAGE,16\r\n^AD\r\n"
-    )
-    command_bytes = bytearray(setup_str.encode("ascii"))
+    command_bytes = bytearray(ezpl_setup(printer, extra="^I8\r\n").encode("ascii"))
     ua_bytes = "Дата виробництва: ".encode("cp1251")
     weight_bytes = weight_text.encode("cp1251")
 
@@ -126,31 +141,33 @@ async def _notify(websocket, payload: dict) -> None:
         logger.debug(f"[ДРУК] Планшет не отримав '{payload.get('type')}': {e}")
 
 
-async def _attempt_print(
-    ezpl_bytes: bytes,
-    target_serial: str,
-    target_mock: str,
-    fallback_serial: str,
-    fallback_mock: str,
-    websocket,
-    task_name: str,
-):
-    actual_port = get_printer_port_by_serial(target_serial, target_mock)
+async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -> str:
+    """Send one run to one machine. There is no second machine.
+
+    This used to fall back to the other printer, and the owner switched that off
+    on 19.08.2026 — «выключить, каждый своё». Each Godex carries a different
+    roll, so a battery run rescued onto the worker-sticker printer is not a
+    rescue: it is a ruined roll plus a label nobody can use, discovered by
+    whoever comes to collect the stickers. A machine that does not answer is a
+    fact somebody has to act on, so it is reported and the job stops.
+    """
+    port = get_printer_port_by_serial(printer.usb_serial, printer.device_fallback)
     try:
-        await asyncio.to_thread(send_to_hardware, actual_port, ezpl_bytes)
+        await asyncio.to_thread(send_to_hardware, port, ezpl_bytes)
         return "success"
-    except (FileNotFoundError, OSError):
-        logger.warning(f"[FAILOVER] Принтер {task_name} недоступний. Шукаємо резервний...")
-        fallback_port = get_printer_port_by_serial(fallback_serial, fallback_mock)
-        try:
-            await asyncio.to_thread(send_to_hardware, fallback_port, ezpl_bytes)
-            await _notify(
-                websocket, {"type": "print_warning", "message": "⚠️ Друкуємо на резервному!"}
-            )
-            return "failover_success"
-        except (FileNotFoundError, OSError) as double_fault:
-            logger.critical("[ФАТАЛЬНА ПОМИЛКА] Обидва принтери недоступні!")
-            raise double_fault
+    except (FileNotFoundError, OSError) as exc:
+        logger.error(
+            f"[ДРУК] Принтер «{printer.label_uk}» ({printer.usb_serial}) недоступний: {exc}"
+        )
+        await _notify(
+            websocket,
+            {
+                "type": "print_error",
+                "message": f"Принтер «{printer.label_uk}» не відповідає. "
+                f"Перевірте живлення і кабель.",
+            },
+        )
+        raise
 
 
 # ==========================================
@@ -266,70 +283,110 @@ async def submit_battery_print_job(request) -> None:
     logger.info(f"[ДРУК] Черга батарей {request.battery_type} — {request.amount} шт.")
 
 
-# 🔥 FULLY ASYNCHRONOUS WORKER
-async def print_worker():
-    logger.info("[СИСТЕМА] Воркер друку запущено.")
+def label_kind_for_job(job: dict) -> str:
+    """Which kind of sticker this job wants.
+
+    `label_kind` if the caller said so; otherwise the legacy `job_type`, whose
+    two values are the two label kinds that existed before there were four.
+    """
+    kind = job.get("label_kind")
+    if kind:
+        return str(kind)
+    return JOB_TYPE_TO_LABEL_KIND.get(job.get("job_type", "workers"), "people")
+
+
+async def _run_one_job(job: dict) -> None:
+    """Build the command stream for one job and send it to its machine."""
+    kind = label_kind_for_job(job)
+    printer = printer_for_kind(kind)
+    websocket = job.get("websocket")
+
+    await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
+
+    if kind == "battery_small":
+        ezpl_bytes = generate_battery_ezpl_command(
+            job.get("battery_type"), job.get("date_str"), job.get("amount"), printer
+        )
+        await _attempt_print(ezpl_bytes, printer, websocket)
+        await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
+        return
+
+    ezpl_bytes, final_text = generate_ezpl_command(
+        job.get("unique_code"),
+        job.get("role"),
+        job.get("amount"),
+        job.get("start_from", 1),
+        printer,
+    )
+    await _attempt_print(ezpl_bytes, printer, websocket)
+    await _notify(websocket, {"type": "print_success", "message": f"Готово: {final_text}"})
+
+
+async def _drain_printer(printer_code: str, queue: asyncio.Queue) -> None:
+    """Print everything queued for ONE machine, one run at a time.
+
+    Sequential within a printer on purpose — two runs interleaved on one head
+    would produce two half-labels — and separate between printers, because a
+    hundred box labels used to sit in front of six worker stickers in the single
+    queue and a welder waited out the whole box run to get his.
+    """
+    logger.info(f"[ДРУК] Воркер принтера «{printer_code}» запущено.")
     while True:
-        job = await print_queue.get()
-        job_type = job.get("job_type", "workers")
-        websocket = job.get("websocket")
-
+        job = await queue.get()
         try:
-            await _notify(
-                websocket, {"type": "print_processing", "message": "Відправка на принтер..."}
-            )
-
-            if job_type == "batteries":
-                ezpl_bytes = generate_battery_ezpl_command(
-                    job.get("battery_type"), job.get("date_str"), job.get("amount")
-                )
-                status = await _attempt_print(
-                    ezpl_bytes,
-                    SERIAL_BATTERIES,
-                    PRINTER_BATTERIES,
-                    SERIAL_PEOPLE,
-                    PRINTER_DEVICE,
-                    websocket,
-                    "БАТАРЕЇ",
-                )
-                if status == "success":
-                    await _notify(
-                        websocket, {"type": "print_success", "message": "Готово: Батареї"}
-                    )
-            else:
-                ezpl_bytes, final_text = generate_ezpl_command(
-                    job.get("unique_code"),
-                    job.get("role"),
-                    job.get("amount"),
-                    job.get("start_from", 1),
-                )
-                status = await _attempt_print(
-                    ezpl_bytes,
-                    SERIAL_PEOPLE,
-                    PRINTER_DEVICE,
-                    SERIAL_BATTERIES,
-                    PRINTER_BATTERIES,
-                    websocket,
-                    "ЛЮДИ",
-                )
-
-                if status == "success":
-                    await _notify(
-                        websocket, {"type": "print_success", "message": f"Готово: {final_text}"}
-                    )
-
+            await _run_one_job(job)
         except asyncio.CancelledError:
-            # A server shutdown is not a printing error. Re-raise it, or the worker never
-            # finishes and the container hangs until it is killed.
+            # A server shutdown is not a printing error. Re-raise, or the task
+            # never finishes and the container hangs until it is killed.
             raise
         except Exception as e:
-            # There are deliberately NO retries here: the printer may already have
-            # produced some of the labels, and a retry would print duplicates
-            # carrying the same numbers. The failure is surfaced to a person, who
-            # decides whether to print again.
-            logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({job_type}): {e}", exc_info=True)
+            # There are deliberately NO retries here: the printer may already
+            # have produced some of the labels, and a retry would print
+            # duplicates carrying the same numbers. The failure is surfaced to a
+            # person, who decides whether to print again.
+            logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({printer_code}): {e}", exc_info=True)
+            # _attempt_print has already named the machine when it was the
+            # machine's fault; this covers everything else.
             await _notify(
-                websocket, {"type": "print_error", "message": "Системна помилка принтера."}
+                job.get("websocket"),
+                {"type": "print_error", "message": "Системна помилка принтера."},
             )
         finally:
+            queue.task_done()
+
+
+# 🔥 FULLY ASYNCHRONOUS WORKER
+async def print_worker():
+    """The dispatcher: one queue in, one drain task per printer out.
+
+    Every caller still puts onto `print_queue`, so nothing upstream had to know
+    that there are now three machines instead of two. The per-printer tasks are
+    created on first use and cancelled with this one, so a shutdown does not
+    leave a task holding an open device.
+    """
+    logger.info("[СИСТЕМА] Воркер друку запущено.")
+    drains: dict[str, asyncio.Task] = {}
+    try:
+        while True:
+            job = await print_queue.get()
+            try:
+                printer = printer_for_kind(label_kind_for_job(job))
+            except KeyError:
+                # An unknown label kind is a bug upstream, not a printer fault.
+                logger.error(f"[ДРУК] Невідомий тип наклейки у завданні: {job.get('label_kind')}")
+                await _notify(
+                    job.get("websocket"),
+                    {"type": "print_error", "message": "Невідомий тип наклейки."},
+                )
+                print_queue.task_done()
+                continue
+
+            queue = _printer_queues.setdefault(printer.code, asyncio.Queue())
+            task = drains.get(printer.code)
+            if task is None or task.done():
+                drains[printer.code] = asyncio.create_task(_drain_printer(printer.code, queue))
+            await queue.put(job)
             print_queue.task_done()
+    finally:
+        for task in drains.values():
+            task.cancel()

@@ -70,8 +70,15 @@ services:
       - ${PULSE_SOCKET_DIR:-/run/user/1000/pulse}:/run/pulse:ro
       - ${PULSE_COOKIE_FILE:-/dev/null}:/root/.config/pulse/cookie:ro
     environment:
+      # Where to write when the serial probe finds nothing. Read ONCE, by the
+      # migration that seeds `printers.device_fallback` (f5c1e8a3b0d7); after
+      # that the column is the source and these are the value it started from.
+      # Each name is a udev symlink on the server -- a missing one raises, which
+      # is the point: MOCK here would mean the panel says «Готово» and no label
+      # comes out. /dev/godex_spec is the third printer (USB S/N 254607F6).
       - PRINTER_DEVICE=/dev/godex
       - PRINTER_BATTERIES=/dev/godex_bat
+      - PRINTER_SPEC=/dev/godex_spec
       - PULSE_SERVER=unix:/run/pulse/native
       - PULSE_COOKIE=/root/.config/pulse/cookie
       # The Redis host is the service name on this compose network. The code's

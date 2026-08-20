@@ -870,3 +870,92 @@ class DayExport(Base):
         UniqueConstraint("work_date", "revision", name="uq_day_exports_date_revision"),
         CheckConstraint("revision >= 1", name="ck_day_exports_revision_positive"),
     )
+
+
+# 🔥 ENTITY 15: the printers themselves, described rather than hardcoded
+class Printer(Base):
+    """One Godex on the shop floor.
+
+    There were two, their USB serials were two module-level constants, and
+    choosing between them was a pair of positional arguments in an if/else. A
+    third printer does not fit that shape -- and neither does the owner's
+    «выбирать принтер» of 19.08.2026, which is a request to change the assignment
+    without a deploy.
+
+    Geometry lives here because it is the owner's business: a roll is bought,
+    measured in GoLabel2 and typed in. `^W`, `^Q`, `^H` and `^S` are built from
+    these columns for every label kind, so one roll change is one edit rather
+    than a grep through the command builders.
+
+    `usb_serial` is how a printer is FOUND (`/sys/class/usbmisc/lp*/device/serial`);
+    `device_fallback` is where to write when the probe finds nothing -- the udev
+    symlink on the factory server, or the literal «MOCK», which is also the
+    switch that makes printing an emulation off-hardware. The migration seeds it
+    from the PRINTER_DEVICE / PRINTER_BATTERIES the container already carries, so
+    deploy day changes nothing; from then on this column is the only source.
+    """
+
+    __tablename__ = "printers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, index=True, nullable=False)
+    label_uk = Column(String, nullable=False)
+
+    usb_serial = Column(String, nullable=False)
+    device_fallback = Column(String, nullable=False, server_default=sa_text("'MOCK'"))
+
+    width_mm = Column(Integer, nullable=False)
+    height_mm = Column(Integer, nullable=False)
+    gap_mm = Column(Integer, nullable=False)
+    darkness = Column(Integer, nullable=False)
+    speed = Column(Integer, nullable=False)
+
+    is_active = Column(Boolean, default=True, server_default=sa_text("true"), nullable=False)
+
+    __table_args__ = (
+        # Named, because label_kinds.printer_code points at it and because a
+        # duplicate has to reach CONSTRAINT_MESSAGES as Ukrainian, not a 500.
+        UniqueConstraint("code", name="uq_printers_code"),
+        # The bounds are the printer's, not a guess: ^W and ^Q are millimetres
+        # on a 4-inch head, ^H is 0..20 and ^S is 1..10 in the EZPL manual. A
+        # value outside them is not a wrong label, it is a printer that stops
+        # answering until somebody power-cycles it.
+        CheckConstraint("width_mm BETWEEN 1 AND 110", name="ck_printers_width"),
+        CheckConstraint("height_mm BETWEEN 1 AND 300", name="ck_printers_height"),
+        CheckConstraint("gap_mm BETWEEN 0 AND 20", name="ck_printers_gap"),
+        CheckConstraint("darkness BETWEEN 0 AND 20", name="ck_printers_darkness"),
+        CheckConstraint("speed BETWEEN 1 AND 10", name="ck_printers_speed"),
+    )
+
+
+# 🔥 ENTITY 16: what kind of label goes to which printer
+class LabelKind(Base):
+    """The assignment «this kind of sticker prints on that machine».
+
+    A separate table rather than a column on `printers` because the mapping is
+    many-to-one and moves: the extended battery label and the box label share
+    the third printer today, and the owner may split them across two rolls
+    tomorrow without anybody rebuilding an image.
+
+    `printer_code` is RESTRICT for the same reason `workers.system_role` is:
+    deleting the machine a label kind still points at would leave the queue
+    with nowhere to send it, and it would be discovered at the printer.
+    """
+
+    __tablename__ = "label_kinds"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String, index=True, nullable=False)
+    label_uk = Column(String, nullable=False)
+    printer_code = Column(
+        String,
+        ForeignKey("printers.code", ondelete="RESTRICT", name="fk_label_kinds_printer_code"),
+        nullable=False,
+    )
+    # The order the print screen lists them in -- the same idea as
+    # specializations.position, so the foreman's cards do not shuffle.
+    position = Column(Integer, nullable=False, server_default=sa_text("0"))
+
+    printer = relationship("Printer")
+
+    __table_args__ = (UniqueConstraint("code", name="uq_label_kinds_code"),)
