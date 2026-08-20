@@ -75,15 +75,22 @@ export default function Sidebar({
             </nav>
 
             <div className="flex flex-col gap-1 border-t border-line p-2 lg:p-3">
-                <button
-                    title="Панель бригадира"
-                    aria-label="Панель бригадира"
-                    onClick={() => navigate('/foreman-dashboard')}
-                    className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
-                >
-                    <ClipboardCheck size={20} aria-hidden="true" className="shrink-0" />
-                    <span className="hidden lg:inline">Панель бригадира</span>
-                </button>
+                {/* The one nav control that was drawn unconditionally, while
+                    every section above it went through the filter. An HR
+                    manager saw a «Панель бригадира» button on a screen that is
+                    supposed to be the attendance calendar and nothing else
+                    (owner, 19.08.2026). Same right the panel's own work needs. */}
+                {permissions.includes('submit_reports') && (
+                    <button
+                        title="Панель бригадира"
+                        aria-label="Панель бригадира"
+                        onClick={() => navigate('/foreman-dashboard')}
+                        className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
+                    >
+                        <ClipboardCheck size={20} aria-hidden="true" className="shrink-0" />
+                        <span className="hidden lg:inline">Панель бригадира</span>
+                    </button>
+                )}
                 <div className="hidden lg:flex items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0">
                         <div className="truncate text-sm font-semibold text-ink">{userName}</div>

@@ -8,6 +8,7 @@ import { FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { todayLocalISO } from '@/lib/date';
+import { systemRoleLabel } from '@/lib/roles';
 
 // A single-screen shell: one section, so the sidebar shows where the user is
 // rather than offering navigation. Logout lives in the sidebar footer.
@@ -26,7 +27,10 @@ export default function HRDashboardDirect() {
 
     const logout = useLogout();
 
-    const [attDate] = useState<string>(todayLocalISO());
+    // Was read-only, so this screen was permanently nailed to today. The
+    // calendar owns the control now; the state stays here because the
+    // dashboard query is keyed on it.
+    const [attDate, setAttDate] = useState<string>(todayLocalISO());
     const {
         data: dashboardData,
         isLoading: isDataLoading,
@@ -48,9 +52,7 @@ export default function HRDashboardDirect() {
             onSelect={() => undefined}
             title="HR-календар"
             userName={userName}
-            roleLabel={
-                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
-            }
+            roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
             permissions={permissions}
         >
@@ -64,7 +66,15 @@ export default function HRDashboardDirect() {
             {/* No «Показати чернетки» here: this screen is a fixed HR view with
                 no controls of its own, so it reads submitted statements only —
                 the same thing the backend returns by default. */}
-            {dashboardData && <HRTab data={dashboardData} showDrafts={false} />}
+            {dashboardData && (
+                <HRTab
+                    data={dashboardData}
+                    showDrafts={false}
+                    attDate={attDate}
+                    setAttDate={setAttDate}
+                    canDownload={permissions.includes('download_excel')}
+                />
+            )}
         </AppShell>
     );
 }

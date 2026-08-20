@@ -12,7 +12,7 @@ const nav: NavItem[] = [
     { id: 'hr', label: 'Персонал', icon: Users, permission: 'MANAGE_STAFF' },
 ];
 
-function renderSidebar(permissions: string[] = ['MANAGE_STAFF']) {
+function renderSidebar(permissions: string[] = ['MANAGE_STAFF', 'submit_reports']) {
     return render(
         // useNavigate drives the foreman-panel button, so a router has to wrap it.
         <MemoryRouter>
@@ -60,6 +60,17 @@ describe('Sidebar', () => {
 
         expect(screen.queryByRole('button', { name: 'Персонал' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Огляд' })).toBeInTheDocument();
+    });
+
+    it('hides the foreman panel from a session that may not submit reports', () => {
+        // The one control in this rail that was drawn unconditionally while
+        // every section above it went through the filter. An HR manager,
+        // whose whole screen is supposed to be the attendance calendar, had a
+        // «Панель бригадира» button sitting under it.
+        renderSidebar(['MANAGE_STAFF']);
+
+        expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
     });
 
     it('has no accessibility violations', async () => {

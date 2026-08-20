@@ -118,6 +118,12 @@ export const LiveAttendanceMarkSchema = z.object({
     // The foreman's note on the mark — shown in the dossier and roster tooltip.
     comment: z.string().nullable().optional(),
     submitted_at: z.number().optional(),
+    // When THIS person was decided about, ISO with the Kyiv offset. Distinct
+    // from `submitted_at`, which is when the whole statement was handed in —
+    // one value shared by every row in it, and absent while it is a draft.
+    // Nullable: rows that predate the column have no honest time, and the
+    // calendar then names the marker without an hour.
+    marked_at: z.string().nullable().optional(),
     // Written by the foreman submitting his own shift, not by a person marking
     // him — any manual mark outranks it in the payroll merge.
     is_auto: z.boolean().optional(),

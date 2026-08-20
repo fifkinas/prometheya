@@ -20,7 +20,7 @@ class MaterialUpdate(BaseModel):
 @router.get("/materials")
 async def get_materials(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
 ):
     return await warehouse_service.get_all_materials(db)
 
@@ -56,7 +56,7 @@ async def add_transaction(
 @router.get("/specs")
 async def get_specs(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
 ):
     data = await warehouse_service.get_all_specs(db)
     return {"status": "success", "data": data}

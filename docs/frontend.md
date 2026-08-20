@@ -71,6 +71,40 @@ rendering. Two rules came out of the fourth look (19.08.2026):
   «Показати всіх», which clears the post filter and the search box together
   (`useForemanStore.clearRosterFilters`). `AttendanceTab.test.tsx`.
 
+## Two screens that answer the same question answer it with the same code
+
+The HR calendar and the roster both say who was here today, and they used to
+derive it separately — so they disagreed. `HRTab` walked `liveAttendance` and
+skipped every row whose status came back unmarked, which meant a person nobody
+had decided about was not merely unlabelled: they were absent from the screen.
+«HR заходит, и у него есть сразу весь список всех» (owner, 19.08.2026) is a
+description of `RosterPanel`, which has walked `workers` and looked attendance
+up by id since batch 12.
+
+- **The roster is the list; attendance is a lookup.** Build a
+  `Map<worker_id, LiveAttendanceRow>` and iterate `workers` — never the other
+  way round, or the screen can only show people somebody has already touched.
+  Key by `worker.id`: `ix_workers_full_name_lower` is deliberately not unique,
+  and a list keyed by name silently collapses two namesakes into one card.
+- **`director.utils.ts` owns the three states.** `resolveAttendanceStatus`,
+  `matchesStatusFilter` and `ROSTER_STATE_FILTERS` are the single source for
+  `present | absent | unmarked`, and `ABSENCE_REASONS` carries both visual
+  dialects (chip classes and `BadgeTone`) so the two screens cannot drift on
+  what «Лікарняний» looks like. `unmarked` is not a kind of absence — collapsing
+  it into «Прогул» is what made the panel read as a list of absentees.
+- **A counter nobody can open is a complaint waiting to happen.** Every StatCard
+  on the calendar is a filter button, the same move as `MainTab.focusRoster`,
+  and the counters keep describing the whole day while the list below narrows.
+- **«Відмітив: Бражник С. · 09:14».** The hour comes from
+  `attendances.marked_at` via `formatMarkClock`, which reads `HH:MM` out of the
+  ISO text rather than re-parsing it — the backend has already converted to
+  Europe/Kyiv, and `new Date()` would re-render it in the viewer's own zone. No
+  stamp means no hour: the card names the foreman and stops, because a marked
+  row whose minute is unknown is not the same as one nobody touched.
+
+`attendance-visibility.test.tsx` pins all of it, including the empty board — a
+day with no marks is a roster waiting to be marked, not «сьогодні всі присутні».
+
 ## Dialogs, and what an open one costs
 
 «Модалки страдают, лагают» (19.08.2026) was three separate things, and none of

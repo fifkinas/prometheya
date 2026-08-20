@@ -191,14 +191,45 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
 # --------------------------------------------------------------------------
 # The third round, applied at ROLES_ARE_DATA. From batch 10 onwards the
 # director invents permission bundles from the panel, so every later migration
-# that grants a right meets rows nobody in this repository wrote. Seeding one
-# here is the only way to prove b7d1c93a0f45 leaves them alone.
+# that grants a right meets rows nobody in this repository wrote. Seeding them
+# here is the only way to prove what those migrations do with such a row.
+#
+# Two bundles, because the right answer is not the same for both:
+#
+# - `night_lead` holds one right and opens nothing a later migration hands out.
+#   b7d1c93a0f45 must leave it exactly as found — who prints for trainees is the
+#   director's decision, not a migration's.
+# - `stock_keeper` holds `view_all_logs`, which until d8b3f1c6a742 was also the
+#   key to the warehouse. That migration renames a capability rather than
+#   handing out a new one, so this bundle MUST come out of it holding
+#   `view_warehouse` — skipping it would quietly take away a screen the
+#   director had already granted.
 # --------------------------------------------------------------------------
 DIRECTOR_MADE_BUNDLE = """
 INSERT INTO roles (code, label_uk, rank, display_order, is_builtin) VALUES
-    ('night_lead', 'Нічний старший', 2, 90, false);
+    ('night_lead', 'Нічний старший', 2, 90, false),
+    ('stock_keeper', 'Комірник', 2, 91, false);
 INSERT INTO role_permissions (role_code, permission_code) VALUES
-    ('night_lead', 'view_own_logs');
+    ('night_lead', 'view_own_logs'),
+    ('stock_keeper', 'view_own_logs'),
+    ('stock_keeper', 'view_all_logs');
+"""
+
+
+# --------------------------------------------------------------------------
+# Also at ROLES_ARE_DATA: a shift nobody has ever submitted, only autosaved.
+#
+# e4a9c7b2f651 backfills `attendances.marked_at` from the shift, and a draft
+# has no `submitted_at` at all — the fallback to `last_activity_at` is the only
+# thing that gives a day still in progress any time whatsoever. Nothing else in
+# this fixture exercises it: every shift in SEED either carries a submission
+# stamp or has no stamp of any kind.
+# --------------------------------------------------------------------------
+DRAFT_STILL_OPEN = """
+INSERT INTO shifts (id, date, foreman_id, status, submitted_at, last_activity_at) VALUES
+    (9106, DATE '2026-03-06', 9001, 'draft', NULL, TIMESTAMPTZ '2026-03-06 11:20+02');
+INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes) VALUES
+    (9206, 9106, 9002, true, 6, 0);
 """
 
 
@@ -251,6 +282,7 @@ def main() -> int:
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(DIRECTOR_MADE_BUNDLE)
+            conn.execute(DRAFT_STILL_OPEN)
 
         print("[6/8] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -440,12 +472,13 @@ def verify(conn: psycopg.Connection) -> None:
     print("\n roles became data")
     check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
           "the seven bundles the code shipped with are rows now")
-    # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45.
-    # The number is spelled out on purpose: a bundle that silently gains a right
-    # in a migration is the one thing this file exists to catch.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 11,
+    # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
+    # plus view_warehouse from d8b3f1c6a742. The number is spelled out on
+    # purpose: a bundle that silently gains a right in a migration is the one
+    # thing this file exists to catch.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 12,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
-          "trainee labels")
+          "trainee labels and the warehouse read split out of view_all_logs")
     check(one("SELECT rank FROM roles WHERE code = 'director'")
           == one("SELECT rank FROM roles WHERE code = 'super_admin'"),
           "«Директор» and «Керівник» are still level with each other")
@@ -474,6 +507,47 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead'") == 1,
           "a bundle the director invented was left exactly as found — who prints for "
           "trainees is their decision to make, not a migration's")
+
+    print("\n the warehouse door gets its own key")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'view_warehouse' "
+              "AND role_code = 'hr'") == 0,
+          "«HR-Менеджер» is the one bundle that came out of the split without the "
+          "warehouse — the whole reason the right was split off view_all_logs")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+              "AND permission_code = 'view_all_logs'") == 1,
+          "and kept view_all_logs, because the attendance calendar is built on it")
+    check(one("SELECT count(*) FROM role_permissions rp WHERE rp.permission_code = 'view_all_logs' "
+              "AND rp.role_code <> 'hr' AND NOT EXISTS (SELECT 1 FROM role_permissions w "
+              "WHERE w.role_code = rp.role_code AND w.permission_code = 'view_warehouse')") == 0,
+          "every other holder of view_all_logs kept the screen it already opened — the "
+          "split renamed a capability and was not allowed to take one away")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
+              "AND permission_code = 'view_warehouse'") == 1,
+          "including a bundle the director invented. This is the deliberate difference "
+          "from the trainee labels above: that migration handed out NEW capability and "
+          "had no business touching an invented bundle, while this one gave an existing "
+          "capability a name — passing it over would have shut a door already open")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
+              "AND permission_code = 'view_warehouse'") == 0,
+          "and no further: a bundle that never opened the warehouse did not acquire it")
+
+    print("\n when a person was marked, not when the statement was handed in")
+    check(one("SELECT marked_at = TIMESTAMPTZ '2026-03-02 17:05+02' "
+              "FROM attendances WHERE id = 9202"),
+          "a mark on a submitted statement took that statement's time — the best thing "
+          "the shift can honestly say about when somebody decided")
+    check(one("SELECT marked_at = TIMESTAMPTZ '2026-03-06 11:20+02' "
+              "FROM attendances WHERE id = 9206"),
+          "and one on a draft fell back to its last autosave, which is the only time an "
+          "unsubmitted day has at all")
+    check(one("SELECT marked_at IS NULL FROM attendances WHERE id = 9204"),
+          "a shift carrying neither stamp left the time empty — an invented one would "
+          "read on the calendar as a precise fact")
+    check(one("SELECT count(*) FROM attendances "
+              "WHERE marked_at > TIMESTAMPTZ '2026-06-01'") == 0,
+          "and no row was stamped with the moment of the deploy: since PostgreSQL 11 "
+          "ADD COLUMN with a DEFAULT fills every existing row, so e4a9c7b2f651 adds the "
+          "column bare, backfills, and only then sets the default")
 
     print("\n the director's attendance lock")
     check(one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,

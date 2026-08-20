@@ -255,6 +255,11 @@ async def get_live_attendance_board(
                 "absence_reason": getattr(att, "absence_reason", None),
                 "comment": getattr(att, "comment", None),
                 "submitted_at": submitted_timestamp,
+                # When this person was decided about, as opposed to when the
+                # statement holding them was handed in. The HR calendar reports
+                # it as «Відмітив: Бражник С. · 09:14»; NULL for the rows that
+                # predate the column, and the card then simply says who.
+                "marked_at": _to_kyiv_time(att.marked_at).isoformat() if att.marked_at else None,
                 # A foreman's own auto row (written by his submit) -- shown with
                 # an «Авто» badge, and outranked by manual marks in the merge.
                 "is_auto": att.is_auto_self,
@@ -579,6 +584,9 @@ async def override_day_attendance(
         "edited_by_id": director.id,
         # A director's override is the most deliberate mark there is.
         "is_auto_self": False,
+        # The same instant as the lock below, and for the same reason: one
+        # override is one decision, however many shifts it lands in.
+        "marked_at": now_kyiv(),
         # The lock, stamped here and nowhere else. now_kyiv() rather than
         # func.now() so every row of one override carries the identical
         # instant — locked_record() breaks ties on it, and a per-row clock
@@ -599,6 +607,9 @@ async def override_day_attendance(
         "is_auto_self": stmt.excluded.is_auto_self,
         "locked_at": stmt.excluded.locked_at,
         "locked_by_id": stmt.excluded.locked_by_id,
+        # DO UPDATE skips the column default; without this an overridden row
+        # would still report the time the foreman first marked the person.
+        "marked_at": stmt.excluded.marked_at,
     }
     if comment is not None:
         set_["comment"] = stmt.excluded.comment
@@ -702,6 +713,8 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     att.edited_by_id = director.id
     # A director's override is the most deliberate mark there is.
     att.is_auto_self = False
+    # Whoever decided last is who the calendar reports, and when.
+    att.marked_at = now_kyiv()
 
     db.add(
         AdminActionLog(

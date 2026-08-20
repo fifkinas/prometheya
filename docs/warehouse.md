@@ -18,4 +18,4 @@ The automatic write-off skips a material it cannot deduct rather than failing �
 
 ## Routing
 
-The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.
+The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`. Warehouse **writes** require `MANAGE_WAREHOUSE`; the two reads require `VIEW_WAREHOUSE`, which was split out of `VIEW_ALL_LOGS` so an HR manager could hold the attendance calendar without the stock — see «Two screens on one right» in `docs/auth.md`.

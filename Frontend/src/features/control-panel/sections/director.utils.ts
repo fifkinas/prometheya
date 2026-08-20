@@ -94,6 +94,14 @@ export interface AttendanceStatus {
     reason: AbsenceReason | null;
     /** Who made the deciding mark, for «Відмітив: …». */
     foreman: string | null;
+    /**
+     * When that mark was made, ISO — the second half of «хто і коли відмітив».
+     *
+     * Null for rows written before `attendances.marked_at` existed
+     * (e4a9c7b2f651 backfills what the shift could tell it and invents nothing
+     * for the rest), and the card then names the marker without an hour.
+     */
+    markedAt: string | null;
     /** Every foreman's note on this person, one per line. */
     commentTip: string | null;
     /** Hours as they stand right now — capped to the time actually elapsed. */
@@ -110,6 +118,7 @@ const UNMARKED: AttendanceStatus = {
     mark: null,
     reason: null,
     foreman: null,
+    markedAt: null,
     commentTip: null,
     hours: 0,
     minutes: 0,
@@ -137,6 +146,7 @@ export const resolveAttendanceStatus = (
             mark,
             reason: findAbsenceReason(mark.absence_reason) ?? null,
             foreman: mark.foreman,
+            markedAt: mark.marked_at ?? null,
             commentTip,
             hours: 0,
             minutes: 0,
@@ -150,6 +160,7 @@ export const resolveAttendanceStatus = (
         mark,
         reason: null,
         foreman: mark.foreman,
+        markedAt: mark.marked_at ?? null,
         commentTip,
         // `??`, not a bare read: validate() lets a payload through when it
         // fails the schema, so a backend that stopped sending live_hours
@@ -208,6 +219,22 @@ function collectComments(record: LiveAttendanceRow | undefined): string | null {
         .map((m) => `${shortenName(m.foreman)}: ${m.comment}`);
     return comments.length > 0 ? comments.join('\n') : null;
 }
+
+/**
+ * «09:14» out of the `marked_at` the board sends — plant time, always.
+ *
+ * Read out of the string rather than through `new Date()`: the backend has
+ * already converted the stamp to Europe/Kyiv, so the hour in the text is the
+ * hour on the shop floor. Re-parsing it would re-render it in the browser's own
+ * zone, and a director looking from anywhere else would be told that a foreman
+ * marked the morning shift at a time nobody was in the building.
+ *
+ * Returns '' for anything that isn't an ISO stamp — the caller then prints the
+ * marker's name alone rather than «Відмітив: Бражник С. · Invalid Date».
+ */
+export const formatMarkClock = (iso: string | null | undefined): string => {
+    return /T(\d{2}:\d{2})/.exec(iso ?? '')?.[1] ?? '';
+};
 
 export const formatTime = (h: number, m: number) => {
     if (h > 0 && m > 0) return `${h}г ${m}хв`;

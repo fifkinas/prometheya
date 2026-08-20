@@ -30,6 +30,14 @@ class Permission(str, Enum):
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
     SUBMIT_REPORTS = "submit_reports"
+    # Reading stock: the `/warehouse` screen and the two GET routes behind it.
+    # Split off VIEW_ALL_LOGS on 20.08.2026, when the owner asked for an HR
+    # manager who sees the attendance calendar and nothing else. HR needs
+    # VIEW_ALL_LOGS — the calendar itself is built on it — so the only way to
+    # shut the warehouse door was to give that door its own key. Re-gating the
+    # reads on MANAGE_WAREHOUSE instead would have been the other mistake: it
+    # would take the screen away from everyone who may look but not touch.
+    VIEW_WAREHOUSE = "view_warehouse"
     # Changing warehouse stock and catalogues. Writing to the warehouse used to be
     # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
     MANAGE_WAREHOUSE = "manage_warehouse"
@@ -67,6 +75,7 @@ PERMISSION_LABELS = {
     Permission.REGISTER_WORKERS: "Додає нових працівників",
     Permission.DELETE_WORKERS: "Видаляє працівників",
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
+    Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
     Permission.MANAGE_SYSTEM: "Керує системою: посади, налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",

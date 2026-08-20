@@ -70,6 +70,48 @@ def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
         assert Permission.VIEW_ALL_LOGS in perms
 
 
+def test_hr_reads_the_calendar_and_not_the_warehouse():
+    """
+    «HR менеджер должен видеть только HR календарь» — the owner, 19.08.2026.
+
+    The calendar and the warehouse screen were both gated on VIEW_ALL_LOGS, so
+    they came as a pair and neither could be handed over without the other.
+    Breaking that pair is the entire reason VIEW_WAREHOUSE exists — an hr
+    bundle that quietly picks it back up puts the stock on the HR manager's
+    screen again.
+    """
+    perms = ROLE_PERMISSIONS["hr"]
+    assert Permission.VIEW_ALL_LOGS in perms
+    assert Permission.VIEW_WAREHOUSE not in perms
+    # And the two rights the foreman panel needs. The panel itself is open to
+    # any signed-in manager by design (D-2); what keeps HR out of it is holding
+    # neither of these.
+    assert Permission.SUBMIT_REPORTS not in perms
+    assert Permission.PRINT_LABELS not in perms
+
+
+def test_the_warehouse_split_took_the_screen_from_nobody_else():
+    """
+    Before VIEW_WAREHOUSE, VIEW_ALL_LOGS opened `/warehouse`. Every other
+    holder of it therefore has to come out of the split with the new right as
+    well, or the screen goes dark for a shift supervisor who has had it since
+    the beginning. Exactly one bundle is meant to lose it.
+    """
+    lost = {
+        role
+        for role, perms in ROLE_PERMISSIONS.items()
+        if Permission.VIEW_ALL_LOGS in perms and Permission.VIEW_WAREHOUSE not in perms
+    }
+    assert lost == {"hr"}
+
+
+def test_writing_the_warehouse_implies_reading_it():
+    """A bundle that may change stock but not see it can only work blind."""
+    for role, perms in ROLE_PERMISSIONS.items():
+        if Permission.MANAGE_WAREHOUSE in perms:
+            assert Permission.VIEW_WAREHOUSE in perms, f"{role} пише склад, але не бачить його"
+
+
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
     assert holders == {"super_admin", "director"}

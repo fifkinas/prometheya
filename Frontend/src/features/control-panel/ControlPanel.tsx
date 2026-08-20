@@ -41,6 +41,7 @@ import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
 import { directorKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
+import { systemRoleLabel } from '@/lib/roles';
 
 type TabId = 'main' | 'quality' | 'warehouse' | 'hr' | 'batteries' | 'audit' | 'staff' | 'print';
 
@@ -50,7 +51,7 @@ type TabId = 'main' | 'quality' | 'warehouse' | 'hr' | 'batteries' | 'audit' | '
 const NAV: NavItem[] = [
     { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
     { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
-    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_all_logs' },
+    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
     { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
     { id: 'staff', label: 'Штат', icon: Users, permission: 'register_workers' },
@@ -211,9 +212,7 @@ export default function ControlPanel() {
                 </>
             }
             userName={userName}
-            roleLabel={
-                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
-            }
+            roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
             permissions={permissions}
         >
@@ -307,7 +306,19 @@ export default function ControlPanel() {
                 )}
             </TabPanel>
             <TabPanel id="hr" active={activeTab}>
-                {dashboardData && <HRTab data={dashboardData} showDrafts={showDrafts} />}
+                {dashboardData && (
+                    <HRTab
+                        data={dashboardData}
+                        showDrafts={showDrafts}
+                        // The same day the whole panel is showing. The picker in
+                        // «Огляд» and the one in the calendar are two views of
+                        // one piece of state — a director who changes the date
+                        // here finds the counters above already agreeing.
+                        attDate={attDate}
+                        setAttDate={setAttDate}
+                        canDownload={permissions.includes('download_excel')}
+                    />
+                )}
             </TabPanel>
             <TabPanel id="batteries" active={activeTab}>
                 <BatteriesTab />

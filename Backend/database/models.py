@@ -439,6 +439,21 @@ class Attendance(Base):
     # string = clear — so flipping a switch never eats an existing note.
     comment = Column(String, nullable=True)
 
+    # When this mark was last decided. Added on the owner's instruction of
+    # 19.08.2026: the HR calendar has to say who marked a person AND when.
+    #
+    # The board used to answer «коли» with `shifts.submitted_at` — the moment a
+    # whole statement was handed in, identical for all fifty rows in it, and
+    # NULL for a draft. That is a fact about the shift, not about the person.
+    #
+    # Nullable, with a server default. The default covers every plain INSERT,
+    # including ones written after this; ON CONFLICT DO UPDATE does not re-apply
+    # defaults, so each of the four update paths sets it by hand. It stays
+    # nullable because history has rows whose time is genuinely unknown — the
+    # backfill in e4a9c7b2f651 takes what the shift can tell it and invents
+    # nothing for the rest.
+    marked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
+
     # Stamped by «Перезаписати явку в усіх бригадирів» and by nothing else.
     #
     # The button used to write its value into every shift of the date and then

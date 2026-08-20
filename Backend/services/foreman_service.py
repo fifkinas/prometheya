@@ -1004,6 +1004,12 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
             # the tablet's queue carries the note the foreman typed offline.
             # Other foremen's notes live in other shifts' rows, untouched here.
             "comment": (getattr(a, "comment", None) or "").strip() or None,
+            # When the mark was decided, for the HR calendar's «Відмітив о …».
+            # The replay's own clock, not the tablet's: a queue drained after a
+            # day of no signal would otherwise stamp yesterday's marks with the
+            # moment the Wi-Fi came back, and there is no honest offline time to
+            # use — the payload has never carried one.
+            "marked_at": now_kyiv(),
         }
         for a in by_worker.values()
     ]
@@ -1018,6 +1024,10 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
                 "absence_reason": stmt.excluded.absence_reason,
                 "is_auto_self": stmt.excluded.is_auto_self,
                 "comment": stmt.excluded.comment,
+                # DO UPDATE does not re-apply the column default, so without
+                # this line a re-marked person would keep the time of the first
+                # decision anybody ever made about them.
+                "marked_at": stmt.excluded.marked_at,
             },
             # A day the director locked is not this panel's to rewrite. THIS is
             # what made «Перезаписати явку в усіх бригадирів» look broken: the
@@ -1233,6 +1243,8 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         "absence_reason": final_reason,
         # A hand-placed mark, so any auto-self row it overwrites stops being one.
         "is_auto_self": False,
+        # This is the moment the HR calendar reports as «відмічено о HH:MM».
+        "marked_at": now_kyiv(),
     }
     # Schema convention: an absent comment leaves the stored note alone, so a
     # switch flip never eats it; "" clears; text sets.
@@ -1251,6 +1263,9 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         "minutes": stmt.excluded.minutes,
         "absence_reason": stmt.excluded.absence_reason,
         "is_auto_self": stmt.excluded.is_auto_self,
+        # DO UPDATE skips column defaults — re-marking somebody has to move the
+        # stamp, or the calendar reports when they were first decided about.
+        "marked_at": stmt.excluded.marked_at,
     }
     if comment is not None:
         set_["comment"] = stmt.excluded.comment

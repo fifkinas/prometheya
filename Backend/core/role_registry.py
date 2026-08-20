@@ -123,6 +123,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
             Permission.SUBMIT_REPORTS,
+            Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
@@ -144,6 +145,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
             Permission.SUBMIT_REPORTS,
+            Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
@@ -168,6 +170,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.DOWNLOAD_EXCEL,
             Permission.SUBMIT_REPORTS,
             Permission.REGISTER_WORKERS,
+            Permission.VIEW_WAREHOUSE,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -186,8 +189,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
             Permission.SUBMIT_REPORTS,
+            Permission.VIEW_WAREHOUSE,
         ],
     ),
+    # The one bundle that deliberately does NOT get VIEW_WAREHOUSE. The owner's
+    # instruction of 19.08.2026 is that an HR manager sees the attendance
+    # calendar and nothing else — that, the Excel export, and adding people.
+    # VIEW_ALL_LOGS stays, because the calendar itself is built on it.
     "hr": RoleRecord(
         code="hr",
         label_uk="HR-Менеджер",

@@ -208,6 +208,20 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
 };
 
 /**
+ * The caption under a name in the sidebar: whatever bundle the session says,
+ * named in Ukrainian.
+ *
+ * Falls back to the raw code on purpose. Since batch 10 a bundle can be
+ * invented from the control panel, and its code («kontroler_yakosti») is what
+ * the session answer carries — this map only knows the seven that ship. The
+ * two screens this replaced answered every unknown code with «Бригадир», so an
+ * HR manager read as a foreman on their own screen. A latin code on screen is
+ * ugly; a wrong job title is a lie.
+ */
+export const systemRoleLabel = (role: string | null | undefined): string =>
+    (role && SYSTEM_ROLE_LABELS[role]) || role || '';
+
+/**
  * Ukrainian → the latin code a «набір прав» is stored under.
  *
  * The director names the bundle «Контролер якості»; the code is what fourteen

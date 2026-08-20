@@ -242,6 +242,16 @@ Adding a right is the one thing that still takes a deploy — it is code — but
 
 Note what the right is *not*: `PRINT_LABELS` is held by every worker, for their own labels. A trainee's number belongs to nobody and is typed by hand, which is a different decision about a different person — so it is a right of its own rather than a role check bolted onto the first one.
 
+### Two screens on one right, and what that cost
+
+`VIEW_ALL_LOGS` opened two unrelated things: the attendance calendar and the warehouse (`/warehouse` plus `GET /warehouse/materials` and `GET /warehouse/specs`). Nobody had reason to notice until the owner asked for an HR manager who sees the calendar **and nothing else** (19.08.2026) — at which point there was no way to hand over one without the other. Neither obvious move works: taking `VIEW_ALL_LOGS` off `hr` takes the calendar with it, and re-gating the warehouse reads on `MANAGE_WAREHOUSE` shuts the screen to everyone who may look but not touch.
+
+So the read became `VIEW_WAREHOUSE`, seeded by `d8b3f1c6a742`. That migration deliberately does what the paragraph above says not to do — it reaches into bundles the director invented — and the difference is worth naming. `print_trainee_labels` was **new capability being handed out**, so touching a director's bundle would have been inventing policy on their behalf. `view_warehouse` is **existing capability being given a name**: a bundle holding `view_all_logs` opens the warehouse today, and skipping it would quietly take a screen away. The seed therefore follows the capability — every bundle with `view_all_logs` or `manage_warehouse`, minus `hr` by code — and `tests/test_permissions.py` pins that `hr` is the only bundle that came out of it having lost something.
+
+A permission split is never only a permission. The same change closed two ways back out of the HR screen: the «Панель бригадира» button in `Sidebar` was drawn unconditionally while every section above it went through the permission filter (now gated on `submit_reports`), and `/foreman-dashboard`, whose sign-in form stays open to every role by design (D-2), now sends anyone holding neither `submit_reports` nor `print_labels` home **after** the check succeeds — the form is the management login, but passing it is not the same as belonging on that screen.
+
+**`workers.is_elite` overrides all of it.** Flipping it on an HR manager grants `ACCESS_CONTROL_PANEL` and undoes the restriction in one click. That is the flag doing exactly its job; it simply must not be given to the person the restriction exists for.
+
 ### The registry, and why an empty table is survivable
 
 `core/role_registry.py` holds the snapshot. `BUILTIN_ROLES` in that module is a **complete, working access map** — it ships in the image, the migration seeds the table from it, and every lookup falls back to it when `roles` is empty or unreadable. A wiped table is a factory running on this morning's rules, not a factory nobody can log into. `refresh_roles` also keeps the last good snapshot when the query *raises*: a database hiccup must not demote every logged-in manager for the length of one request.

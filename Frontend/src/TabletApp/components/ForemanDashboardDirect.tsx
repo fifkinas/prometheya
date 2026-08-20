@@ -35,6 +35,17 @@ export default function ForemanDashboardDirect() {
     // in again — they need the bot, not the form.
     const needsTelegram = data?.status !== 'success' && !!data?.detail?.includes('Telegram');
 
+    // The sign-in form below is open to every role on purpose (D-2) — but
+    // «may open the form» is not «may open the panel». The panel is two
+    // things: a shift report and a label printer. Whoever comes out of the
+    // form holding neither right has nothing to do on this screen, so they go
+    // home — `/` routes by role. This is the door the owner meant on
+    // 19.08.2026 when they said an HR manager sees the calendar and nothing
+    // else; the backend still guards every route behind it.
+    const permissions = data?.status === 'success' ? (data.permissions ?? []) : [];
+    const belongsHere =
+        permissions.includes('submit_reports') || permissions.includes('print_labels');
+
     useEffect(() => {
         if (isLoading || handledRef.current) return;
 
@@ -47,7 +58,18 @@ export default function ForemanDashboardDirect() {
             return;
         }
 
-        if (!data || data.status === 'success' || !needsTelegram) return;
+        if (!data) return;
+
+        if (data.status === 'success') {
+            if (!belongsHere) {
+                handledRef.current = true;
+                toast.error('Недостатньо прав для панелі бригадира', 6000);
+                void navigate('/');
+            }
+            return;
+        }
+
+        if (!needsTelegram) return;
 
         handledRef.current = true;
 
@@ -66,7 +88,7 @@ export default function ForemanDashboardDirect() {
         };
 
         void reject();
-    }, [data, isLoading, isError, needsTelegram, confirm, toast, navigate]);
+    }, [data, isLoading, isError, needsTelegram, belongsHere, confirm, toast, navigate]);
 
     if (isLoading) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
@@ -99,8 +121,11 @@ export default function ForemanDashboardDirect() {
     }
 
     // A success answer always carries worker_id; the extra check narrows the
-    // honest optional type instead of asserting it away.
-    if (data?.status !== 'success' || !data.worker_id) {
+    // honest optional type instead of asserting it away. `belongsHere` keeps
+    // the panel off the screen for the frame between the effect's decision and
+    // the navigation landing — a shift report is not something to flash at
+    // someone on their way out.
+    if (data?.status !== 'success' || !data.worker_id || !belongsHere) {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 

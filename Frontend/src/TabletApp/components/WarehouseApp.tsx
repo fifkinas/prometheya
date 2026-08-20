@@ -8,6 +8,7 @@ import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useForemenQuery } from '@/features/staff/api/staffQueries';
 import { directorKeys } from '@/api/queryKeys';
+import { systemRoleLabel } from '@/lib/roles';
 import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
@@ -27,7 +28,7 @@ export default function WarehouseApp() {
         isReady,
         role,
         permissions,
-    } = useManagementSession('view_all_logs');
+    } = useManagementSession('view_warehouse');
     const logout = useLogout();
 
     const {
@@ -116,9 +117,7 @@ export default function WarehouseApp() {
                 />
             }
             userName=""
-            roleLabel={
-                role === 'director' ? 'Директор' : role === 'super_admin' ? 'Керівник' : 'Бригадир'
-            }
+            roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
             permissions={permissions}
         >

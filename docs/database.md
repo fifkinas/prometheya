@@ -74,6 +74,14 @@ Changing somebody's role bumps `token_version`, which retires their cookie on th
 
 The migration is `ADD COLUMN IF NOT EXISTS` throughout, then repair-then-constrain on the boolean (invariant 10) — `UPDATE … WHERE must_change_password IS NULL` before the `ALTER … SET NOT NULL`, so it survives a database where an earlier partial run left the column nullable. `tests/test_schema.py` lists all three among the columns the application writes, so dropping one fails a test rather than a shift.
 
+## When a person was marked (`attendances.marked_at`, `e4a9c7b2f651`)
+
+The owner asked the HR calendar to say who marked each person **and when**. «Who» was already there; «when» was not, because `attendances` had no time column at all and the board answered with `shifts.submitted_at` — one value shared by every row on the statement, and NULL while the shift is still a draft. It is a fact about the shift, not about the person.
+
+- **Nullable, and it stays nullable.** The backfill takes the best thing the shift can honestly say (`COALESCE(submitted_at, last_activity_at)`) and leaves the rest empty. A stamp invented for a shift that has neither would read on the calendar as a precise fact; the card drops the hour instead and names only the foreman.
+- **The order of the two ALTERs is the whole migration.** Since PostgreSQL 11, `ADD COLUMN` with a `DEFAULT` fills every existing row with it — here that would stamp the plant's entire attendance history with the moment of the deploy. So: add bare → backfill → `SET DEFAULT now()`. `check_migration_repairs.py` asserts all four cases, including that no historic row carries the deploy time.
+- **A server default does not survive `ON CONFLICT DO UPDATE`** — an update path takes only the columns it names. All four writers therefore set it explicitly: `_upsert_attendance` and `upsert_attendance` in `foreman_service.py`, `override_all_shifts` and `update_attendance` in `director_service.py`. A director's correction re-stamps the row on purpose: the mark that stands is the one that was made last.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

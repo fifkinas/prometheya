@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import { ToastProvider } from '@/components/ui';
+import { directorApi } from '@/api/director.api';
 import HRTab from './HRTab';
 import RosterPanel from './widgets/RosterPanel';
 import StatsRow from './widgets/StatsRow';
 import {
+    formatMarkClock,
     matchesStatusFilter,
     resolveAttendanceStatus,
     type RosterStatusFilter,
@@ -15,6 +19,17 @@ import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
 import { expectNoA11yViolations } from '@/test/a11y';
+
+// The calendar's one call to the outside world. Everything else in this file is
+// pure rendering, so this is the whole mock surface.
+vi.mock('@/api/director.api', () => ({
+    directorApi: { downloadAttendanceMerge: vi.fn().mockResolvedValue(undefined) },
+}));
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
+});
 
 /**
  * The director must be able to see everyone, not only who is missing.
@@ -48,6 +63,8 @@ const mark = (over: Partial<LiveAttendanceMark> = {}): LiveAttendanceMark => ({
     minutes: 0,
     live_hours: 9,
     live_minutes: 0,
+    // Already in Europe/Kyiv when it leaves the backend (+03:00 in August).
+    marked_at: '2026-08-20T09:14:23+03:00',
     ...over,
 });
 
@@ -100,12 +117,37 @@ describe('resolveAttendanceStatus', () => {
         expect(status.isStandard).toBe(true);
     });
 
+    it('carries when the mark was made, and null when nothing knows', () => {
+        expect(resolveAttendanceStatus(ATTENDANCE[0]).markedAt).toBe('2026-08-20T09:14:23+03:00');
+        // Rows written before e4a9c7b2f651 whose shift could not date them.
+        expect(resolveAttendanceStatus(row(7, 'Старий', [mark({ marked_at: null })])).markedAt).toBe(
+            null,
+        );
+        expect(resolveAttendanceStatus(undefined).markedAt).toBe(null);
+    });
+
     it('flags a mark from an unsubmitted shift', () => {
         expect(resolveAttendanceStatus(row(6, 'Чернетка', [mark()])).isPreliminary).toBe(false);
         expect(
             resolveAttendanceStatus(row(6, 'Чернетка', [mark({ is_preliminary: true })]))
                 .isPreliminary,
         ).toBe(true);
+    });
+});
+
+describe('formatMarkClock', () => {
+    it('reads the hour off the stamp instead of re-zoning it', () => {
+        // The backend converts to Europe/Kyiv before sending. A director opening
+        // the calendar from another zone must still be told the hour that was on
+        // the wall clock in the shop, so the text is read, not re-parsed.
+        expect(formatMarkClock('2026-08-20T09:14:23+03:00')).toBe('09:14');
+        expect(formatMarkClock('2026-01-15T23:59:00+02:00')).toBe('23:59');
+    });
+
+    it('gives back nothing rather than a guess', () => {
+        expect(formatMarkClock(null)).toBe('');
+        expect(formatMarkClock(undefined)).toBe('');
+        expect(formatMarkClock('не дата')).toBe('');
     });
 });
 
@@ -283,65 +325,207 @@ const HR_DATA = {
     specs: [],
 } satisfies DashboardData;
 
-describe('HRTab modes', () => {
-    it('opens on the absentees, which is what the tab is for', () => {
-        render(<HRTab data={HR_DATA} showDrafts={false} />);
+/**
+ * The calendar is a real screen now — a date, an export button, a toast — so it
+ * needs the providers those depend on. Nothing here reaches the network: the
+ * download is the only call it can make, and it is mocked.
+ */
+function renderHR(
+    over: Partial<{ data: DashboardData; showDrafts: boolean; canDownload: boolean }> = {},
+) {
+    const setAttDate = vi.fn();
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const result = render(
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <HRTab
+                    data={over.data ?? HR_DATA}
+                    showDrafts={over.showDrafts ?? false}
+                    attDate="2026-08-20"
+                    setAttDate={setAttDate}
+                    canDownload={over.canDownload ?? true}
+                />
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+    return { ...result, setAttDate };
+}
 
-        expect(screen.getByText(SICK.full_name)).toBeInTheDocument();
-        expect(screen.queryByText(PRESENT.full_name)).not.toBeInTheDocument();
+/**
+ * «HR заходит, и у него есть сразу весь список всех» — the owner, 19.08.2026,
+ * meaning the people who are here and the people who are not, on one screen.
+ *
+ * The calendar was built by walking the attendance board and skipping every row
+ * that came back unmarked, so a person nobody had decided about was not merely
+ * unlabelled — they were not on the screen at all. It now walks the roster and
+ * looks attendance up, which is what «Персонал та явка» has done since batch 12.
+ */
+describe('HRTab lists the whole roster', () => {
+    it('opens on everyone, unmarked people included', () => {
+        renderHR();
+
+        for (const w of WORKERS) {
+            expect(screen.getByText(w.full_name)).toBeInTheDocument();
+        }
+        expect(screen.getByRole('button', { name: 'Всі' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
     });
 
-    it('«Присутні» switches the list and the title', async () => {
+    it('says how many of how many are on screen', () => {
+        renderHR();
+        expect(screen.getByText('4 з 4')).toBeInTheDocument();
+    });
+
+    it('«Присутні» narrows to the people who are here', async () => {
         const user = userEvent.setup();
-        render(<HRTab data={HR_DATA} showDrafts={false} />);
+        renderHR();
 
         await user.click(screen.getByRole('button', { name: 'Присутні' }));
 
         expect(screen.getByText(PRESENT.full_name)).toBeInTheDocument();
         expect(screen.queryByText(SICK.full_name)).not.toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: /Присутні на зміні/ })).toBeInTheDocument();
-    });
-
-    it('«Всі» lists everyone who has a mark today', async () => {
-        const user = userEvent.setup();
-        render(<HRTab data={HR_DATA} showDrafts={false} />);
-
-        await user.click(screen.getByRole('button', { name: 'Всі' }));
-
-        expect(screen.getByText(PRESENT.full_name)).toBeInTheDocument();
-        expect(screen.getByText(SICK.full_name)).toBeInTheDocument();
-        // Nobody marked him, so there is nothing to show on a calendar of marks.
         expect(screen.queryByText(UNMARKED.full_name)).not.toBeInTheDocument();
     });
 
-    it('the absence counters stay put when the mode changes', async () => {
+    it('«Не відмічені» finds the person nobody has decided about', async () => {
         const user = userEvent.setup();
-        render(<HRTab data={HR_DATA} showDrafts={false} />);
+        renderHR();
 
-        const total = () => screen.getByText('Всього відсутніх').parentElement?.textContent;
-        const before = total();
-        await user.click(screen.getByRole('button', { name: 'Присутні' }));
+        await user.click(screen.getByRole('button', { name: 'Не відмічені' }));
 
-        // Switching to «Присутні» does not make today's sick leave stop existing.
-        expect(total()).toBe(before);
+        expect(screen.getByText(UNMARKED.full_name)).toBeInTheDocument();
+        expect(screen.queryByText(PRESENT.full_name)).not.toBeInTheDocument();
+    });
+
+    it('a reason chip narrows the absentees rather than the whole roster', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: 'Лікарняний' }));
+
+        expect(screen.getByText(SICK.full_name)).toBeInTheDocument();
+        expect(screen.queryByText(TRUANT.full_name)).not.toBeInTheDocument();
+    });
+
+    it('names who marked each person, and «Ніхто» when nobody did', () => {
+        renderHR();
+
+        // shortenName («Бражник Станіслав» → «Бражник С.») — the same rendering
+        // the roster uses, so the two screens name one foreman one way.
+        expect(screen.getAllByText('Бражник С.').length).toBeGreaterThan(0);
+        expect(screen.getByText('Ніхто')).toBeInTheDocument();
+    });
+
+    it('says when each person was marked, not when the statement was handed in', () => {
+        // «нужно видеть кто отметил и когда» — the owner, 19.08.2026. The board
+        // used to answer with the shift's submission time, one value shared by
+        // everyone on the statement; this is the person's own mark.
+        renderHR();
+        expect(screen.getAllByText('· 09:14')).toHaveLength(3);
+    });
+
+    it('names the foreman with no hour when the hour is not known', () => {
+        // A row from before e4a9c7b2f651 whose shift could not date it. The mark
+        // is real and the person made it; the minute is simply not recorded, and
+        // a stamp invented for it would read on screen as a fact.
+        renderHR({
+            data: {
+                ...HR_DATA,
+                liveAttendance: [row(PRESENT.id, PRESENT.full_name, [mark({ marked_at: null })])],
+            },
+        });
+
+        expect(screen.getByText('Бражник С.')).toBeInTheDocument();
+        expect(screen.queryByText(/· \d\d:\d\d/)).not.toBeInTheDocument();
+    });
+
+    it('shows an empty board as a roster nobody has marked yet', () => {
+        // Not «сьогодні відсутніх немає»: a day with no marks on it is four
+        // people waiting to be marked, and that is the actionable reading.
+        renderHR({ data: { ...HR_DATA, liveAttendance: [] } });
+
+        for (const w of WORKERS) {
+            expect(screen.getByText(w.full_name)).toBeInTheDocument();
+        }
+        expect(screen.getAllByText('Ніхто')).toHaveLength(WORKERS.length);
     });
 
     it('says so when the numbers include unsubmitted shifts', () => {
-        const { rerender } = render(<HRTab data={HR_DATA} showDrafts={false} />);
+        renderHR();
         expect(screen.queryByText(/разом із чернетками/)).not.toBeInTheDocument();
 
-        rerender(<HRTab data={HR_DATA} showDrafts={true} />);
+        renderHR({ showDrafts: true });
         expect(screen.getByText(/разом із чернетками/)).toBeInTheDocument();
     });
 
-    it('an empty board explains itself instead of claiming nobody is absent', () => {
-        render(<HRTab data={{ ...HR_DATA, liveAttendance: [] }} showDrafts={false} />);
-        expect(screen.getByText(/Зберегти зміну/)).toBeInTheDocument();
+    it('has no accessibility violations', async () => {
+        const { container } = renderHR();
+        await expectNoA11yViolations(container);
+    });
+});
+
+describe('HRTab counters', () => {
+    it('are filters — a figure nobody can open was the original complaint', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(
+            screen.getByRole('button', { name: 'Показати тих, кого ніхто не відмітив' }),
+        );
+
+        expect(screen.getByText(UNMARKED.full_name)).toBeInTheDocument();
+        expect(screen.queryByText(PRESENT.full_name)).not.toBeInTheDocument();
     });
 
-    it('has no accessibility violations', async () => {
-        const { container } = render(<HRTab data={HR_DATA} showDrafts={false} />);
-        await expectNoA11yViolations(container);
+    it('describe the whole day, not the filtered list', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        const absentCard = () =>
+            screen.getByRole('button', { name: 'Показати відсутніх' }).textContent;
+        const before = absentCard();
+
+        await user.click(screen.getByRole('button', { name: 'Присутні' }));
+
+        // Narrowing to «Присутні» does not make today's sick leave stop existing.
+        expect(absentCard()).toBe(before);
+    });
+});
+
+describe('HRTab day and export', () => {
+    it('lets the day be chosen — it used to be nailed to today', async () => {
+        const user = userEvent.setup();
+        const { setAttDate } = renderHR();
+
+        const field = screen.getByLabelText('Явка за день');
+        expect(field).toHaveValue('2026-08-20');
+
+        await user.clear(field);
+        await user.type(field, '2026-08-14');
+        expect(setAttDate).toHaveBeenCalled();
+    });
+
+    it('offers the Excel button only to a session that may download', () => {
+        renderHR({ canDownload: false });
+        expect(
+            screen.queryByRole('button', { name: /Вивантажити явку/ }),
+        ).not.toBeInTheDocument();
+
+        renderHR({ canDownload: true });
+        expect(screen.getByRole('button', { name: /Вивантажити явку/ })).toBeInTheDocument();
+    });
+
+    it('exports the day on screen, drafts included only when they are shown', async () => {
+        const user = userEvent.setup();
+        renderHR({ showDrafts: true });
+
+        await user.click(screen.getByRole('button', { name: /Вивантажити явку/ }));
+
+        expect(directorApi.downloadAttendanceMerge).toHaveBeenCalledWith('2026-08-20', 'preview');
     });
 });
 
@@ -364,7 +548,7 @@ describe('two people sharing a name', () => {
             ],
         } satisfies DashboardData;
 
-        render(<HRTab data={data} showDrafts={false} />);
+        renderHR({ data });
         expect(screen.getAllByText('Коваль Іван Тезка')).toHaveLength(2);
     });
 });
