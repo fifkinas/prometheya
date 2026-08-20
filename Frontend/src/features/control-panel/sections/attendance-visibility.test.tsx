@@ -120,9 +120,9 @@ describe('resolveAttendanceStatus', () => {
     it('carries when the mark was made, and null when nothing knows', () => {
         expect(resolveAttendanceStatus(ATTENDANCE[0]).markedAt).toBe('2026-08-20T09:14:23+03:00');
         // Rows written before e4a9c7b2f651 whose shift could not date them.
-        expect(resolveAttendanceStatus(row(7, 'Старий', [mark({ marked_at: null })])).markedAt).toBe(
-            null,
-        );
+        expect(
+            resolveAttendanceStatus(row(7, 'Старий', [mark({ marked_at: null })])).markedAt,
+        ).toBe(null);
         expect(resolveAttendanceStatus(undefined).markedAt).toBe(null);
     });
 
@@ -369,10 +369,7 @@ describe('HRTab lists the whole roster', () => {
         for (const w of WORKERS) {
             expect(screen.getByText(w.full_name)).toBeInTheDocument();
         }
-        expect(screen.getByRole('button', { name: 'Всі' })).toHaveAttribute(
-            'aria-pressed',
-            'true',
-        );
+        expect(screen.getByRole('button', { name: 'Всі' })).toHaveAttribute('aria-pressed', 'true');
     });
 
     it('says how many of how many are on screen', () => {
@@ -511,9 +508,7 @@ describe('HRTab day and export', () => {
 
     it('offers the Excel button only to a session that may download', () => {
         renderHR({ canDownload: false });
-        expect(
-            screen.queryByRole('button', { name: /Вивантажити явку/ }),
-        ).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Вивантажити явку/ })).not.toBeInTheDocument();
 
         renderHR({ canDownload: true });
         expect(screen.getByRole('button', { name: /Вивантажити явку/ })).toBeInTheDocument();

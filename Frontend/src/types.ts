@@ -19,12 +19,7 @@ export type ServerMessage =
 
 // Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
 export type AppStep =
-    | 'KIOSK_LOCKED'
-    | 'QR_SCAN'
-    | 'ROLE_SELECT'
-    | 'AMOUNT_INPUT'
-    | 'PRINTING'
-    | 'RESULT';
+    'KIOSK_LOCKED' | 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 'RESULT';
 
 // Added 'assembler' ('Збірка') for full compatibility
 export type Role = 'solderer' | 'welder' | 'assembler' | null;

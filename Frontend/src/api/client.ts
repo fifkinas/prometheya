@@ -201,7 +201,11 @@ async function downloadFile(
  * to revoke it, and handing back a URL is how the Excel download once leaked
  * one for the lifetime of a tab that stays open for weeks.
  */
-async function postBlob(endpoint: string, body: unknown, options: FetchOptions = {}): Promise<Blob> {
+async function postBlob(
+    endpoint: string,
+    body: unknown,
+    options: FetchOptions = {},
+): Promise<Blob> {
     const { headers, ...customOptions } = options;
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 

@@ -246,14 +246,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 }
             })();
         },
-        [
-            confirm,
-            queryClient,
-            reopenShiftMut,
-            shiftStatus,
-            showStatus,
-            updateAttMut,
-        ],
+        [confirm, queryClient, reopenShiftMut, shiftStatus, showStatus, updateAttMut],
     );
 
     const toggleAttendance = useCallback(

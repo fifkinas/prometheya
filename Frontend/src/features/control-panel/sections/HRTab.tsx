@@ -67,13 +67,7 @@ interface Person {
     isPreliminary: boolean;
 }
 
-export default function HRTab({
-    data,
-    showDrafts,
-    attDate,
-    setAttDate,
-    canDownload,
-}: HRTabProps) {
+export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownload }: HRTabProps) {
     const { liveAttendance, workers } = data;
     const toast = useToast();
     const [searchQuery, setSearchQuery] = useState('');
@@ -193,9 +187,9 @@ export default function HRTab({
 
     const uniqueSpecs = useMemo(
         () =>
-            Array.from(
-                new Set(roster.map((p) => normalizeRoleKey(p.role)).filter(Boolean)),
-            ).sort((a, b) => getRoleLabel(a).localeCompare(getRoleLabel(b))),
+            Array.from(new Set(roster.map((p) => normalizeRoleKey(p.role)).filter(Boolean))).sort(
+                (a, b) => getRoleLabel(a).localeCompare(getRoleLabel(b)),
+            ),
         [roster],
     );
 
