@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
-import { validate } from '@/api/validate';
+import { validate, validateList } from '@/api/validate';
 
 /**
  * Staff registration and label printing straight from a management dashboard.
@@ -139,6 +139,28 @@ export interface WorkerCreatePayload {
 
 export type PrintRole = 'welder' | 'solderer';
 
+/**
+ * One battery card, as the print forms need it.
+ *
+ * `position` travels with each line because a run may leave one off — printing
+ * a batch without «Елементи» is a decision about that batch, and the form sends
+ * back the positions it kept rather than an edited copy of the card.
+ */
+export const PrintableBatteryLineSchema = z.object({
+    position: z.number(),
+    label: z.string(),
+    value: z.string(),
+});
+
+export const PrintableBatterySchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    weight: z.string().nullable(),
+    units_per_box: z.number().nullable(),
+    label_lines: z.array(PrintableBatteryLineSchema),
+});
+export type PrintableBattery = z.infer<typeof PrintableBatterySchema>;
+
 export const staffApi = {
     getSpecializations: async (): Promise<Specialization[]> => {
         const data = await api.get<unknown>('/api/v1/admin/specializations');
@@ -262,10 +284,89 @@ export const staffApi = {
             start_from: startFrom,
         }),
 
-    printBatteryLabels: (batteryType: string, dateStr: string, amount: number) =>
+    /**
+     * The battery cards the print forms offer.
+     *
+     * Its own route under `print_labels` rather than the director's catalogue,
+     * which asks for `view_all_logs` — a right the HR manager holds for the
+     * attendance calendar and has no business getting a printer for.
+     */
+    getPrintableBatteries: async (): Promise<PrintableBattery[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/print/batteries');
+        return validateList(PrintableBatterySchema, res.data ?? [], 'print/batteries');
+    },
+
+    printBatteryLabels: (batteryId: number, dateStr: string, amount: number) =>
         api.post<{ status: string; message: string }>('/api/v1/print/battery', {
-            battery_type: batteryType,
+            battery_id: batteryId,
             date_str: dateStr,
             amount,
+        }),
+
+    /** The extended label: everything the battery card has filled in. */
+    printBatterySpecLabels: (
+        batteryId: number,
+        amount: number,
+        includePositions: number[] | null,
+    ) =>
+        api.post<{ status: string; message: string }>('/api/v1/print/battery-spec', {
+            battery_id: batteryId,
+            amount,
+            include_positions: includePositions,
+        }),
+
+    /**
+     * Box labels. Exactly one of `totalUnits` and `boxes`: the first does the
+     * arithmetic (100 at 9 to a box is eleven of nine and one of one), the
+     * second is the plain «print me N identical ones».
+     */
+    printBoxLabels: (payload: {
+        batteryId: number;
+        unitsPerBox: number;
+        totalUnits?: number;
+        boxes?: number;
+        dateStr: string;
+    }) =>
+        api.post<{
+            status: string;
+            message: string;
+            labels: number;
+            date_str: string;
+            runs: { units: number; labels: number }[];
+        }>('/api/v1/print/box', {
+            battery_id: payload.batteryId,
+            units_per_box: payload.unitsPerBox,
+            ...(payload.totalUnits !== undefined ? { total_units: payload.totalUnits } : {}),
+            ...(payload.boxes !== undefined ? { boxes: payload.boxes } : {}),
+            date_str: payload.dateStr,
+        }),
+
+    /**
+     * The PNG of a label nobody has printed. Drawn by the same function that
+     * draws the bitmap sent to the head, so this is the label rather than a
+     * picture of one.
+     *
+     * `lines` sends the draft on screen — the card editor is arranging rows
+     * that have not been saved, and «save it to see it» is the wrong way round
+     * for a screen whose whole job is arranging them. `batteryId` alone asks
+     * for what the saved card says today.
+     */
+    previewLabel: (payload: {
+        kind: 'battery_spec' | 'box';
+        batteryId?: number;
+        title?: string;
+        lines?: { label: string; value: string }[];
+        includePositions?: number[];
+        unitsPerBox?: number;
+        dateStr?: string;
+    }) =>
+        api.postBlob('/api/v1/print/preview', {
+            kind: payload.kind,
+            battery_id: payload.batteryId ?? null,
+            title: payload.title ?? '',
+            lines: payload.lines ?? null,
+            include_positions: payload.includePositions ?? null,
+            units_per_box: payload.unitsPerBox ?? null,
+            date_str: payload.dateStr ?? '',
         }),
 };

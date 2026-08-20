@@ -188,6 +188,46 @@ async function downloadFile(
     }
 }
 
+/**
+ * A POST whose answer is an image rather than JSON.
+ *
+ * One caller: the label preview. `render_label_preview` returns the exact
+ * bitmap the printer will burn, and `fetchClient` always parses the body as
+ * JSON. A refused preview still answers in JSON — that is where the Ukrainian
+ * `detail` lives — so failures surface as the same `ApiError` as everywhere
+ * else and a caller can show `error.message` without knowing the difference.
+ *
+ * Returns the Blob and not an object URL, deliberately: whoever renders it has
+ * to revoke it, and handing back a URL is how the Excel download once leaked
+ * one for the lifetime of a tab that stays open for weeks.
+ */
+async function postBlob(endpoint: string, body: unknown, options: FetchOptions = {}): Promise<Blob> {
+    const { headers, ...customOptions } = options;
+    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+
+    let response: Response;
+    try {
+        response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json', ...(headers ?? {}) },
+            body: JSON.stringify(body),
+            ...customOptions,
+        });
+    } catch (error) {
+        log.warn('[network] preview failed:', error);
+        throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
+    }
+
+    if (!response.ok) {
+        const data: unknown = await response.json().catch(() => ({}));
+        if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+        throw new ApiError(response.status, data);
+    }
+
+    return response.blob();
+}
+
 // STAGE 5: type `body` as `unknown` so bugs are not waved through
 export const api = {
     get: <T>(url: string, options?: FetchOptions) =>
@@ -211,4 +251,5 @@ export const api = {
         fetchClient<T>(url, { ...options, method: 'DELETE' }),
 
     download: downloadFile,
+    postBlob,
 };

@@ -9,12 +9,14 @@ import {
     Card,
     EmptyState,
     Input,
+    LabelPreview,
     Modal,
     Skeleton,
     Switch,
     useToast,
 } from '@/components/ui';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
+import LabelLinesEditor from '@/features/control-panel/sections/widgets/LabelLinesEditor';
 
 /** A blank battery, pre-filled with the prefix every model here starts with. */
 const emptyDraft = (): BatteryConfigPayload & { id: number | null } => ({
@@ -23,7 +25,16 @@ const emptyDraft = (): BatteryConfigPayload & { id: number | null } => ({
     norm: 1,
     weight: '',
     is_active: true,
+    units_per_box: null,
+    label_lines: [],
 });
+
+/** «9» becomes 9, and an emptied field becomes «нікому не відомо», not zero. */
+const parseBoxCount = (raw: string): number | null => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return null;
+    return Math.max(1, parseInt(digits, 10));
+};
 
 export default function BatteriesTab() {
     const toast = useToast();
@@ -44,6 +55,11 @@ export default function BatteriesTab() {
                 norm: editData.norm,
                 weight: editData.weight || null,
                 is_active: editData.is_active,
+                units_per_box: editData.units_per_box,
+                // A line with no wording is a row somebody added and left
+                // blank; it would print as «: значення». The value may be
+                // empty — that is how a line is switched off.
+                label_lines: editData.label_lines.filter((line) => line.label.trim()),
             };
             return editData.id
                 ? directorApi.updateBattery(editData.id, payload)
@@ -62,9 +78,29 @@ export default function BatteriesTab() {
     });
 
     const openEdit = (battery: BatteryConfig) => {
-        setEditData({ ...battery, weight: battery.weight ?? '' });
+        setEditData({
+            ...battery,
+            weight: battery.weight ?? '',
+            // Copied, not aliased: the editor mutates this list on every
+            // keystroke, and the cached query result must not move under it.
+            label_lines: battery.label_lines.map((line) => ({ ...line })),
+        });
         setModalOpen(true);
     };
+
+    // Nothing to draw until there is a name and at least one filled-in line;
+    // an incomplete card should show no preview rather than an error, because
+    // the person is still typing.
+    const previewRequest =
+        editData.name.trim() && editData.label_lines.some((line) => line.value.trim())
+            ? {
+                  kind: 'battery_spec' as const,
+                  title: editData.name.trim(),
+                  lines: editData.label_lines
+                      .filter((line) => line.label.trim())
+                      .map((line) => ({ label: line.label.trim(), value: line.value.trim() })),
+              }
+            : null;
 
     return (
         <div className="animate-fade-in">
@@ -143,7 +179,7 @@ export default function BatteriesTab() {
                 isOpen={modalOpen}
                 onClose={() => setModalOpen(false)}
                 title={editData.id ? 'Редагувати батарею' : 'Створити батарею'}
-                size="sm"
+                size="lg"
                 footer={
                     <Button
                         variant="success"
@@ -158,34 +194,64 @@ export default function BatteriesTab() {
                     </Button>
                 }
             >
-                <div className="flex flex-col gap-4">
-                    <Input
-                        label="Назва (PRO-6S3P…)"
-                        value={editData.name}
-                        onChange={(e) => setEditData({ ...editData, name: e.target.value })}
-                    />
-
-                    <div className="flex gap-3">
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-[1fr_260px]">
+                    <div className="flex min-w-0 flex-col gap-4">
                         <Input
-                            label="Норма (шт)"
-                            type="number"
-                            value={editData.norm}
-                            onChange={(e) =>
-                                setEditData({ ...editData, norm: Number(e.target.value) })
-                            }
+                            label="Назва (PRO-6S3P…)"
+                            value={editData.name}
+                            onChange={(e) => setEditData({ ...editData, name: e.target.value })}
                         />
+
+                        <div className="flex gap-3">
+                            <Input
+                                label="Норма (шт)"
+                                type="number"
+                                value={editData.norm}
+                                onChange={(e) =>
+                                    setEditData({ ...editData, norm: Number(e.target.value) })
+                                }
+                            />
+                            <Input
+                                label="Вага (необов'язково)"
+                                value={editData.weight ?? ''}
+                                onChange={(e) =>
+                                    setEditData({ ...editData, weight: e.target.value })
+                                }
+                            />
+                        </div>
+
                         <Input
-                            label="Вага (необов'язково)"
-                            value={editData.weight ?? ''}
-                            onChange={(e) => setEditData({ ...editData, weight: e.target.value })}
+                            label="Скільки вміщується в коробку"
+                            type="tel"
+                            inputMode="numeric"
+                            value={editData.units_per_box ?? ''}
+                            onChange={(e) =>
+                                setEditData({
+                                    ...editData,
+                                    units_per_box: parseBoxCount(e.target.value),
+                                })
+                            }
+                            hint="Можна лишити порожнім — тоді форма друку запитає"
+                        />
+
+                        <LabelLinesEditor
+                            lines={editData.label_lines}
+                            onChange={(label_lines) => setEditData({ ...editData, label_lines })}
+                        />
+
+                        <Switch
+                            checked={editData.is_active}
+                            onChange={(checked) => setEditData({ ...editData, is_active: checked })}
+                            label="Відображати у Бригадирів"
                         />
                     </div>
 
-                    <Switch
-                        checked={editData.is_active}
-                        onChange={(checked) => setEditData({ ...editData, is_active: checked })}
-                        label="Відображати у Бригадирів"
-                    />
+                    <div className="md:sticky md:top-0 md:self-start">
+                        <LabelPreview
+                            request={previewRequest}
+                            caption="Малюється тим самим кодом, що й наклейка на принтері."
+                        />
+                    </div>
                 </div>
             </Modal>
         </div>

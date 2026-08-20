@@ -43,8 +43,8 @@ def test_solderer_uses_its_own_prefix():
     assert final_text == "П_012"
 
 
-def test_battery_labels_state_the_weight_for_known_types():
-    data = generate_battery_ezpl_command("6s3p", "08.2026", amount=2)
+def test_battery_labels_say_what_the_card_says():
+    data = generate_battery_ezpl_command("PRO-6S3P-21700-EVE50E-01", "1,32", "08.2026", amount=2)
     text = data.decode("cp1251")
 
     assert "PRO-6S3P-21700-EVE50E-01" in text
@@ -53,8 +53,28 @@ def test_battery_labels_state_the_weight_for_known_types():
 
 
 def test_battery_labels_admit_not_knowing_a_weight():
-    text = generate_battery_ezpl_command("9s9p", "01.2026", amount=1).decode("cp1251")
-    assert "Вага: --- кг" in text, "an unknown type must not inherit another type's weight"
+    text = generate_battery_ezpl_command("PRO-9S9P", None, "01.2026", amount=1).decode("cp1251")
+    assert "Вага: --- кг" in text, "a card with no weight must not print a blank"
+
+
+def test_a_cyrillic_model_name_reaches_the_roll_instead_of_raising():
+    # The name is a card field now, and nothing stops the owner naming one in
+    # Ukrainian. The old ascii encode would have thrown here.
+    text = generate_battery_ezpl_command("Тягова-48", "2,10", "08.2026", amount=1).decode("cp1251")
+    assert "Тягова-48" in text
+
+
+def test_a_newline_saved_in_a_card_cannot_start_a_new_printer_command():
+    # The card editor's schema forbids it; a card saved before that schema
+    # existed does not know it. EZPL is a line protocol, so this is the whole
+    # difference between one label and a reconfigured printer.
+    crlf = chr(13) + chr(10)
+    name = "PRO-6S3P" + crlf + "^Q100,3,0"
+    text = generate_battery_ezpl_command(name, None, "08.2026", amount=1).decode("cp1251")
+
+    assert "^Q100,3,0" in text, "the text itself is kept, it is only defused"
+    commands = [line for line in text.split(crlf) if line.startswith("^Q")]
+    assert len(commands) == 1, "the only ^Q on a line of its own is ezpl_setup's"
 
 
 def test_ezpl_output_is_strict_cp1251():
@@ -62,7 +82,7 @@ def test_ezpl_output_is_strict_cp1251():
     # with errors='strict' IS the assertion.
     data, _ = generate_ezpl_command("001", "welder", amount=2, start_from=1)
     data.decode("cp1251")
-    generate_battery_ezpl_command("3s9p", "12.2026", amount=1).decode("cp1251")
+    generate_battery_ezpl_command("PRO-3S9P", "1,95", "12.2026", amount=1).decode("cp1251")
 
 
 def test_mock_port_short_circuits_before_touching_dev():

@@ -91,17 +91,36 @@ def generate_ezpl_command(
     return (setup_commands + labels_commands).encode("cp1251"), final_text
 
 
+def ezpl_text(value: str) -> str:
+    """Strip what would end an EZPL command early.
+
+    The two big labels are drawn, so nothing typed ever reaches the protocol.
+    This one is still EZPL text, and its wording now comes from a battery card
+    somebody edits rather than from a pattern-guarded request field. A card
+    saved before that schema existed can still carry a newline, and one newline
+    in the middle of an AD command is a free hand over the printer.
+    """
+    return value.replace("\r", " ").replace("\n", " ").strip()
+
+
 def generate_battery_ezpl_command(
-    battery_type: str, date_str: str, amount: int, printer: PrinterRecord | None = None
+    name: str,
+    weight: str | None,
+    date_str: str,
+    amount: int,
+    printer: PrinterRecord | None = None,
 ) -> bytes:
+    # Both values come from the battery card. They used to be a format string —
+    # `PRO-{тип}-21700-EVE50E-01` — and a two-branch if/elif that knew «6s3p»
+    # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
+    # afterwards.
     printer = printer or printer_for_kind("battery_small")
-    full_text = f"PRO-{battery_type.upper()}-21700-EVE50E-01"
-    if battery_type.lower() == "6s3p":
-        weight_text = "Вага: 1,32 кг"
-    elif battery_type.lower() == "3s9p":
-        weight_text = "Вага: 1,95 кг"
-    else:
-        weight_text = "Вага: --- кг"
+    full_text = ezpl_text(name)
+    weight_value = ezpl_text(weight or "")
+    # «Вага: --- кг» was what the label said for a type the if/elif did not
+    # know. A card with the field left empty is the same admission, and saying
+    # it out loud beats a label with a blank where a number belongs.
+    weight_text = f"Вага: {weight_value} кг" if weight_value else "Вага: --- кг"
 
     command_bytes = bytearray(ezpl_setup(printer, extra="^I8\r\n").encode("ascii"))
     ua_bytes = "Дата виробництва: ".encode("cp1251")
@@ -109,7 +128,9 @@ def generate_battery_ezpl_command(
 
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
-        command_bytes.extend(f"AD,40,20,1,1,0,0,{full_text}\r\n".encode("ascii"))
+        # cp1251 rather than ascii: a model name is a card field now, and
+        # nothing stops the owner naming one «Тягова-48».
+        command_bytes.extend(f"AD,40,20,1,1,0,0,{full_text}\r\n".encode("cp1251"))
         command_bytes.extend(b"AD,40,60,1,1,0,0,")
         command_bytes.extend(weight_bytes)
         command_bytes.extend(b"\r\n")
@@ -282,17 +303,37 @@ async def submit_trainee_print_job(db: AsyncSession, request, current_user: Work
     return code
 
 
-async def submit_battery_print_job(request) -> None:
-    """Queues label printing for batteries (a separate printer)."""
+async def submit_battery_print_job(db: AsyncSession, request, current_user: Worker) -> str:
+    """Queue the small battery label. Returns the model it names.
+
+    The name and the weight are read here rather than in the drain task for the
+    reason the big labels are rendered here: the worker has no session.
+    """
+    row = (
+        await db.execute(
+            select(BatteryConfig.name, BatteryConfig.weight).where(
+                BatteryConfig.id == request.battery_id
+            )
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Батарею не знайдено")
+    name: str = row[0]
+    weight: str | None = row[1]
+
     await print_queue.put(
         {
             "job_type": "batteries",
-            "battery_type": request.battery_type,
+            "battery_name": name,
+            "battery_weight": weight,
             "date_str": request.date_str,
             "amount": request.amount,
         }
     )
-    logger.info(f"[ДРУК] Черга батарей {request.battery_type} — {request.amount} шт.")
+    logger.info(
+        f"[ДРУК] {current_user.full_name} поставив у чергу {request.amount} наклейок «{name}»"
+    )
+    return name
 
 
 def label_kind_for_job(job: dict) -> str:
@@ -328,7 +369,11 @@ async def _run_one_job(job: dict) -> None:
 
     if kind == "battery_small":
         ezpl_bytes = generate_battery_ezpl_command(
-            job.get("battery_type"), job.get("date_str"), job.get("amount"), printer
+            job.get("battery_name", ""),
+            job.get("battery_weight"),
+            job.get("date_str", ""),
+            job.get("amount", 1),
+            printer,
         )
         await _attempt_print(ezpl_bytes, printer, websocket)
         await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
@@ -432,6 +477,65 @@ class BatteryLabelCard:
     name: str
     units_per_box: int | None
     rows: list[LabelRow]
+
+
+async def list_printable_batteries(db: AsyncSession) -> list[dict]:
+    """The battery cards the print forms offer, with what their labels need.
+
+    Sits under PRINT_LABELS rather than reusing the director's catalogue route,
+    which asks for VIEW_ALL_LOGS — a right the HR manager holds for the
+    attendance calendar and a foreman holds by accident of the same bundle.
+    Whoever may print needs this list; whoever may not, does not.
+
+    Retired cards are left out. The forms print, they do not administer, and a
+    battery the plant stopped making is a wrong sticker waiting in a dropdown.
+    """
+    batteries = (
+        await db.execute(
+            select(
+                BatteryConfig.id,
+                BatteryConfig.name,
+                BatteryConfig.weight,
+                BatteryConfig.units_per_box,
+            )
+            .where(BatteryConfig.is_active.isnot(False))
+            .order_by(BatteryConfig.name)
+        )
+    ).all()
+    if not batteries:
+        return []
+
+    # One query for every card's lines rather than one per card: this list is
+    # loaded when the print screen opens, and the catalogue is not small.
+    lines = (
+        await db.execute(
+            select(
+                BatteryLabelLine.battery_id,
+                BatteryLabelLine.position,
+                BatteryLabelLine.label,
+                BatteryLabelLine.value,
+            )
+            .where(BatteryLabelLine.battery_id.in_([row[0] for row in batteries]))
+            .order_by(BatteryLabelLine.battery_id, BatteryLabelLine.position)
+        )
+    ).all()
+
+    grouped: dict[int, list[dict]] = {}
+    for battery_id, position, label, value in lines:
+        grouped.setdefault(battery_id, []).append(
+            {"position": position, "label": label, "value": value}
+        )
+
+    return [
+        {
+            "id": battery_id,
+            "name": name,
+            "weight": weight,
+            "units_per_box": units_per_box,
+            "label_lines": grouped.get(battery_id, []),
+        }
+        for battery_id, name, weight, units_per_box in batteries
+    ]
 
 
 async def load_battery_card(
@@ -560,18 +664,33 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
     Drawn by the same function that draws the bitmap sent to the head, which is
     the whole reason the big labels are pictures: a preview built by different
     code is a drawing of a label rather than the label.
+
+    Two doors in. The print form sends a battery id and gets what the card says
+    today. The card editor sends the draft on the screen, because the lines it
+    is showing have not been saved and «save it to see it» is the wrong way
+    round for a screen whose whole job is arranging them.
     """
+    if request.lines is not None:
+        title = (request.title or "").strip()
+        card_rows = rows_from_pairs([(line.label, line.value) for line in request.lines])
+        per_box = request.units_per_box
+    else:
+        card = await load_battery_card(db, request.battery_id, request.include_positions)
+        title = card.name
+        card_rows = card.rows
+        per_box = request.units_per_box or card.units_per_box
+
+    if not title:
+        raise HTTPException(status_code=422, detail="Вкажіть назву батареї")
+
     if request.kind == "box":
-        card = await load_battery_card(db, request.battery_id)
-        per_box = request.units_per_box or card.units_per_box or 1
         rows = [
-            LabelRow("Кількість", str(per_box)),
+            LabelRow("Кількість", str(per_box or 1)),
             LabelRow("Дата виробництва", request.date_str or default_production_month()),
         ]
         printer = printer_for_kind("box")
     else:
-        card = await load_battery_card(db, request.battery_id, request.include_positions)
-        rows = card.rows
+        rows = card_rows
         printer = printer_for_kind("battery_spec")
 
     if not rows:
@@ -581,7 +700,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         )
 
     try:
-        image = await asyncio.to_thread(render_label, card.name, rows, printer)
+        image = await asyncio.to_thread(render_label, title, rows, printer)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await asyncio.to_thread(label_png, image, 3)

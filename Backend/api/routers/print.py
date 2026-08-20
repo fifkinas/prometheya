@@ -31,13 +31,16 @@ class PrintRequest(BaseModel):
 
 
 class BatteryPrintRequest(BaseModel):
-    # Both values are interpolated straight into the EZPL command stream sent
-    # to the Godex printer (services/printer_service.py). EZPL is a line
-    # protocol, so a newline in either field starts a new command — a free
-    # hand over printer configuration, up to and including a reset. The
-    # restriction is a pattern rather than an escape: battery names and dates
-    # have never needed anything outside it.
-    battery_type: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9 ._-]+$")
+    # The model used to be a free string, `6s3p`, pattern-restricted because it
+    # was interpolated straight into the EZPL command stream. It is a battery
+    # card now: the name and the weight are read from the row, and the card
+    # editor's own schema forbids a newline in either. `printer_service.ezpl_text`
+    # still strips one, for cards saved before that schema existed.
+    battery_id: int = Field(gt=0)
+    # This one is still typed by hand, and EZPL is a line protocol: a newline
+    # here would start a new command — a free hand over printer configuration,
+    # up to and including a reset. The restriction is a pattern rather than an
+    # escape, because a production date has never needed anything outside it.
     date_str: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9 ./-]+$")
     amount: int = Field(gt=0, le=1000)
 
@@ -95,12 +98,31 @@ class BoxPrintRequest(BaseModel):
         return self
 
 
+class PreviewLine(BaseModel):
+    label: str = Field(min_length=1, max_length=40, pattern=NO_NEWLINES)
+    value: str = Field(default="", max_length=60, pattern=NO_NEWLINES)
+
+
 class LabelPreviewRequest(BaseModel):
     kind: Literal["battery_spec", "box"]
-    battery_id: int = Field(gt=0)
+
+    # Two ways in, because there are two screens. The print form knows a
+    # battery id and wants what the card says today. The card editor is
+    # showing lines that have not been saved yet, and «save it to see what it
+    # looks like» is the wrong way round -- so it sends the draft instead.
+    battery_id: int | None = Field(default=None, gt=0)
+    title: str = Field(default="", max_length=60, pattern=NO_NEWLINES)
+    lines: list[PreviewLine] | None = Field(default=None, max_length=20)
+
     include_positions: list[int] | None = Field(default=None, max_length=20)
     units_per_box: int | None = Field(default=None, gt=0, le=10000)
     date_str: str = Field(default="", max_length=20, pattern=NO_NEWLINES)
+
+    @model_validator(mode="after")
+    def something_to_draw(self):
+        if self.battery_id is None and self.lines is None:
+            raise ValueError("Немає що показувати: вкажіть батарею або рядки наклейки")
+        return self
 
 
 @router.post("/mobile")
@@ -117,12 +139,13 @@ async def create_mobile_print_job(
 @router.post("/battery")
 async def create_battery_print_job(
     request: BatteryPrintRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS)),
 ):
     # This route used to be open: anyone on the plant network could send a queue of
     # up to 1000 labels to the physical printer.
-    await printer_service.submit_battery_print_job(request)
-    return {"status": "success", "message": f"Черга батарей {request.battery_type} запущена!"}
+    name = await printer_service.submit_battery_print_job(db, request, current_user)
+    return {"status": "success", "message": f"Черга батарей «{name}» запущена!"}
 
 
 @router.post("/trainee")
@@ -145,6 +168,21 @@ async def create_trainee_print_job(
 # own, higher one because it draws on every keystroke and prints nothing.
 _print_rate = Depends(RateLimit("label_print", limit=200, window=600))
 _preview_rate = Depends(RateLimit("label_preview", limit=1200, window=600))
+
+
+@router.get("/batteries")
+async def list_printable_batteries(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.PRINT_LABELS)),
+):
+    """What the three battery forms offer, straight from the cards.
+
+    The list used to be `BATTERY_TYPES = ['6s3p', '3s9p']` in the frontend, so
+    every battery the plant added after that literal was written could not be
+    printed at all.
+    """
+    data = await printer_service.list_printable_batteries(db)
+    return {"status": "success", "data": data}
 
 
 @router.post("/battery-spec", dependencies=[_print_rate])

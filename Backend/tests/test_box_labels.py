@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from core.boxes import BoxRun, box_runs, total_labels
 from database.models import BatteryConfig, BatteryLabelLine
 from services import printer_service
+from services.label_render import LabelRow
 
 
 @pytest.fixture
@@ -36,6 +37,13 @@ def drain_queue():
     _drain()
 
 
+class SmallRequest:
+    def __init__(self, battery_id, date_str="08.2026", amount=1):
+        self.battery_id = battery_id
+        self.date_str = date_str
+        self.amount = amount
+
+
 class SpecRequest:
     def __init__(self, battery_id, amount=1, include_positions=None):
         self.battery_id = battery_id
@@ -53,16 +61,29 @@ class BoxRequest:
 
 
 class PreviewRequest:
-    def __init__(self, kind, battery_id, include_positions=None, units_per_box=None, date_str=""):
+    def __init__(
+        self,
+        kind,
+        battery_id=None,
+        include_positions=None,
+        units_per_box=None,
+        date_str="",
+        title="",
+        lines=None,
+    ):
         self.kind = kind
         self.battery_id = battery_id
         self.include_positions = include_positions
         self.units_per_box = units_per_box
         self.date_str = date_str
+        self.title = title
+        self.lines = lines
 
 
-async def make_battery(db, name="PRO-6S3P", units_per_box=9, lines=()):
-    battery = BatteryConfig(name=name, norm=10, units_per_box=units_per_box)
+async def make_battery(db, name="PRO-6S3P", units_per_box=9, lines=(), weight=None, is_active=True):
+    battery = BatteryConfig(
+        name=name, norm=10, units_per_box=units_per_box, weight=weight, is_active=is_active
+    )
     db.add(battery)
     await db.flush()
     for position, (label, value) in enumerate(lines, start=1):
@@ -70,6 +91,8 @@ async def make_battery(db, name="PRO-6S3P", units_per_box=9, lines=()):
     await db.flush()
     return battery
 
+
+PNG_MAGIC = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
 FIVE_LINES = (
     ("Конфігурація", "6S3P"),
@@ -249,3 +272,97 @@ async def test_the_box_preview_falls_back_to_the_number_on_the_card(db, drain_qu
 
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     assert drain_queue() == []
+
+
+@pytest.mark.asyncio
+async def test_the_card_editor_previews_what_it_is_showing_not_what_was_saved(db, drain_queue):
+    # The whole job of that screen is arranging lines nobody has saved yet, so
+    # a preview that could only draw the saved version would be useless there.
+    battery = await make_battery(db, lines=FIVE_LINES)
+    draft = [LabelRow("Ємність", "20 Ah"), LabelRow("Напруга", "48 В")]
+
+    from_draft = await printer_service.render_label_preview(
+        db, PreviewRequest("battery_spec", title="PRO-НОВА", lines=draft)
+    )
+    from_card = await printer_service.render_label_preview(
+        db, PreviewRequest("battery_spec", battery_id=battery.id)
+    )
+
+    assert from_draft.startswith(PNG_MAGIC)
+    assert from_draft != from_card, "the draft was drawn, not the saved card"
+    assert drain_queue() == []
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_no_name_is_refused_rather_than_drawn_headless(db):
+    with pytest.raises(HTTPException) as excinfo:
+        await printer_service.render_label_preview(
+            db, PreviewRequest("battery_spec", title="  ", lines=[LabelRow("Ємність", "20 Ah")])
+        )
+
+    assert excinfo.value.status_code == 422
+
+
+# --- the small label, and the list all three forms read --------------------
+
+
+@pytest.mark.asyncio
+async def test_the_small_label_takes_its_name_and_weight_from_the_card(
+    db, make_worker, drain_queue
+):
+    # It used to build «PRO-{тип}-21700-EVE50E-01» from a format string and pick
+    # the weight with a two-branch if/elif that knew «6s3p» and «3s9p». Every
+    # battery added afterwards printed «Вага: --- кг».
+    director = await make_worker(role="director")
+    battery = await make_battery(db, name="PRO-12S2P-21700-EVE50E-01", weight="2,40")
+
+    name = await printer_service.submit_battery_print_job(
+        db, SmallRequest(battery.id, date_str="08.2026", amount=2), director
+    )
+
+    assert name == "PRO-12S2P-21700-EVE50E-01"
+    jobs = drain_queue()
+    assert len(jobs) == 1
+    assert jobs[0]["battery_name"] == "PRO-12S2P-21700-EVE50E-01"
+    assert jobs[0]["battery_weight"] == "2,40"
+    assert jobs[0]["job_type"] == "batteries", "the legacy key still names its printer"
+
+
+@pytest.mark.asyncio
+async def test_the_small_label_for_a_battery_that_is_gone_is_a_404(db, make_worker, drain_queue):
+    director = await make_worker(role="director")
+
+    with pytest.raises(HTTPException) as excinfo:
+        await printer_service.submit_battery_print_job(db, SmallRequest(999_999), director)
+
+    assert excinfo.value.status_code == 404
+    assert drain_queue() == []
+
+
+@pytest.mark.asyncio
+async def test_the_print_forms_are_offered_every_card_with_what_its_labels_need(db):
+    await make_battery(db, name="PRO-6S3P", weight="1,32", units_per_box=9, lines=FIVE_LINES)
+    await make_battery(db, name="PRO-3S9P", weight="1,95", units_per_box=6)
+
+    listed = await printer_service.list_printable_batteries(db)
+    by_name = {row["name"]: row for row in listed}
+
+    assert set(by_name) == {"PRO-3S9P", "PRO-6S3P"}
+    assert [row["name"] for row in listed] == ["PRO-3S9P", "PRO-6S3P"], "sorted for the dropdown"
+    assert by_name["PRO-6S3P"]["weight"] == "1,32"
+    assert by_name["PRO-6S3P"]["units_per_box"] == 9
+    assert by_name["PRO-3S9P"]["label_lines"] == []
+
+    lines = by_name["PRO-6S3P"]["label_lines"]
+    assert [line["position"] for line in lines] == [1, 2, 3, 4, 5], "positions, so a run can filter"
+    assert lines[4] == {"position": 5, "label": "Елементи", "value": "EVE 50E"}
+
+
+@pytest.mark.asyncio
+async def test_a_retired_card_is_not_offered_for_printing(db):
+    await make_battery(db, name="PRO-СТАРА", is_active=False)
+    await make_battery(db, name="PRO-6S3P")
+
+    listed = await printer_service.list_printable_batteries(db)
+
+    assert [row["name"] for row in listed] == ["PRO-6S3P"], "a battery nobody makes is a wrong roll"

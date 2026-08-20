@@ -15,6 +15,7 @@ export {
     Spinner,
 } from './Feedback';
 export { Input, type InputProps } from './Input';
+export { LabelPreview } from './LabelPreview';
 export { Modal, type ModalProps } from './Modal';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { StatCard, type StatCardProps } from './StatCard';

@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { Button, Card, Input, Select, useToast } from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
+import BatterySpecPrintForm from '@/features/staff/BatterySpecPrintForm';
+import BoxPrintForm from '@/features/staff/BoxPrintForm';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
 import type { WorkerInfo } from '@/types';
@@ -10,19 +13,22 @@ import type { WorkerInfo } from '@/types';
 /**
  * Label printing from a management dashboard.
  *
- * Both printers were previously reachable only from the wall kiosk: worker
+ * All three printers were previously reachable only from the wall kiosk: worker
  * labels required the worker to scan the QR themselves, and battery labels
  * broke outright once /print/battery started demanding a session, since the
  * kiosk's battery screen is anonymous. A foreman with a signed-in session can
- * do both from here.
+ * do all of it from here — and only from here: the tablet in the shop shows a
+ * QR code and nothing else.
+ *
+ * The battery list is the plant's own catalogue, not `['6s3p', '3s9p']` as it
+ * was until the third printer arrived; every battery added after that literal
+ * was written simply could not be printed.
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
     { value: 'solderer', label: 'Паяльник' },
     { value: 'welder', label: 'Зварник' },
 ];
-
-const BATTERY_TYPES = ['6s3p', '3s9p'];
 
 const clampAmount = (raw: string): number => {
     const digits = raw.replace(/\D/g, '');
@@ -51,10 +57,19 @@ export default function PrintPanel({
 
     // --- Battery labels ---
     const now = new Date();
-    const [batteryType, setBatteryType] = useState(BATTERY_TYPES[0] ?? '6s3p');
+    const [batteryId, setBatteryId] = useState('');
     const [month, setMonth] = useState(String(now.getMonth() + 1).padStart(2, '0'));
     const [year, setYear] = useState(String(now.getFullYear()));
     const [batteryAmount, setBatteryAmount] = useState('1');
+
+    // One request for all three battery forms. Its own route under
+    // `print_labels`, not the director's catalogue — that one asks for
+    // `view_all_logs`, which a foreman holds only by accident of their bundle.
+    const { data: batteries = [] } = useQuery({
+        queryKey: staffKeys.printableBatteries(),
+        queryFn: staffApi.getPrintableBatteries,
+        staleTime: 5 * 60 * 1000,
+    });
 
     const workerOptions = useMemo(
         () =>
@@ -85,7 +100,7 @@ export default function PrintPanel({
     const batteryPrintMut = useMutation({
         mutationFn: () =>
             staffApi.printBatteryLabels(
-                batteryType,
+                Number(batteryId),
                 `${month}.${year}`,
                 clampAmount(batteryAmount),
             ),
@@ -105,8 +120,14 @@ export default function PrintPanel({
 
     const submitBattery = (e: React.SyntheticEvent) => {
         e.preventDefault();
+        if (!batteryId) {
+            toast.error('Оберіть батарею');
+            return;
+        }
         batteryPrintMut.mutate();
     };
+
+    const batteryOptions = batteries.map((b) => ({ value: String(b.id), label: b.name }));
 
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
@@ -177,18 +198,33 @@ export default function PrintPanel({
                 </Card>
             )}
 
+            {batteries.length === 0 && (
+                <Card padding="lg">
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Наклейки на батареї
+                    </h2>
+                    <p className="text-sm text-ink-muted">
+                        Жодної батареї не заведено. Картки батарей створює директор у розділі
+                        «Батареї» — там же вказують вагу, кількість у коробці та рядки наклейки.
+                    </p>
+                </Card>
+            )}
+
             <Card padding="lg">
                 <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Етикетки батарей
+                    Маленькі етикетки батарей
                 </h2>
-                <p className="mb-5 text-sm text-ink-muted">Окремий принтер, окрема черга.</p>
+                <p className="mb-5 text-sm text-ink-muted">
+                    Назва і вага — з картки батареї. Окремий принтер, окрема черга.
+                </p>
 
                 <form onSubmit={submitBattery} className="flex flex-col gap-4">
                     <Select
-                        label="Тип батареї"
-                        value={batteryType}
-                        onChange={(e) => setBatteryType(e.target.value)}
-                        options={BATTERY_TYPES.map((t) => ({ value: t, label: t.toUpperCase() }))}
+                        label="Батарея"
+                        placeholder="Оберіть батарею"
+                        value={batteryId}
+                        onChange={(e) => setBatteryId(e.target.value)}
+                        options={batteryOptions}
                     />
 
                     <div className="flex gap-3">
@@ -231,6 +267,26 @@ export default function PrintPanel({
                         Друкувати батареї
                     </Button>
                 </form>
+            </Card>
+
+            <Card padding="lg">
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                    Великі наклейки на батарею
+                </h2>
+                <p className="mb-5 text-sm text-ink-muted">
+                    Усе, що заповнено в картці батареї. Порожній рядок не друкується.
+                </p>
+                <BatterySpecPrintForm batteries={batteries} />
+            </Card>
+
+            <Card padding="lg">
+                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                    Наклейки на коробки
+                </h2>
+                <p className="mb-5 text-sm text-ink-muted">
+                    Назва, кількість у коробці та дата виробництва.
+                </p>
+                <BoxPrintForm batteries={batteries} />
             </Card>
         </div>
     );

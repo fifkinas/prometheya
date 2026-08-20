@@ -131,28 +131,30 @@ async def test_yesterdays_sync_still_works(db, make_worker):
 
 
 @pytest.mark.parametrize(
-    "battery_type",
-    ["6s3p\r\nZ", "6s3p\n^@", "6s3p;Q", "«6s3p»", "6s3p" * 20],
+    "date_str",
+    ["08.2026" + chr(13) + chr(10) + "Z", "08.2026" + chr(10) + "^@", "08.2026;Q", "08.2026" * 20],
 )
-def test_an_ezpl_control_sequence_is_refused(battery_type):
-    """Both fields are interpolated straight into the command stream, so a
-    newline starts a new EZPL command — a free hand over printer settings."""
+def test_an_ezpl_control_sequence_is_refused(date_str):
+    """The date is typed by hand and interpolated straight into the command
+    stream, so a newline starts a new EZPL command — a free hand over printer
+    settings. The model is a card id now and carries no text at all."""
     from api.routers.print import BatteryPrintRequest
 
     with pytest.raises(ValidationError):
-        BatteryPrintRequest(battery_type=battery_type, date_str="08.2026", amount=1)
+        BatteryPrintRequest(battery_id=1, date_str=date_str, amount=1)
 
 
 def test_the_real_print_payload_still_validates():
-    """Exactly what PrintPanel.tsx sends: a battery type and MM.YYYY."""
+    """Exactly what PrintPanel.tsx sends: a battery card and MM.YYYY."""
     from api.routers.print import BatteryPrintRequest
 
-    req = BatteryPrintRequest(battery_type="6s3p", date_str="08.2026", amount=1)
-    assert req.battery_type == "6s3p"
+    req = BatteryPrintRequest(battery_id=7, date_str="08.2026", amount=1)
+    assert req.battery_id == 7
 
 
-def test_a_newline_in_the_date_is_refused():
+@pytest.mark.parametrize("battery_id", [0, -1])
+def test_a_battery_id_that_cannot_name_a_card_is_refused(battery_id):
     from api.routers.print import BatteryPrintRequest
 
     with pytest.raises(ValidationError):
-        BatteryPrintRequest(battery_type="6s3p", date_str="08.2026\nZ", amount=1)
+        BatteryPrintRequest(battery_id=battery_id, date_str="08.2026", amount=1)

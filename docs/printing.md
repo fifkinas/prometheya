@@ -88,7 +88,8 @@ Runs rather than a flat list of twelve, because identical labels ride one bitmap
 
 | Route | What it does |
 |---|---|
-| `POST /print/battery` | the small battery sticker, unchanged, EZPL text |
+| `GET /print/batteries` | the battery cards all three forms offer |
+| `POST /print/battery` | the small battery sticker: EZPL text, name and weight from the card |
 | `POST /print/battery-spec` | the extended label: everything on the battery card, drawn |
 | `POST /print/box` | box labels, either from a total (`total_units`) or a plain count (`boxes`) |
 | `POST /print/preview` | the PNG of either big label. Prints nothing, queues nothing |
@@ -101,3 +102,17 @@ Two behaviours worth not rediscovering:
 
 - **An empty value drops its line, and unticking a line drops it from one run only.** `include_positions` filters what this batch prints; it never writes to the card. Printing one batch without «Елементи» must not clear a value somebody typed.
 - **An empty `date_str` becomes the current month**, `MM.YYYY` in Kyiv time — «Авто, но можно изменить». The date is right almost every time, and retyping it per run is how a wrong month reaches a pallet.
+
+## The small sticker stopped being hardcoded
+
+Until 20.08.2026 the small battery label built its text as `PRO-{тип}-21700-EVE50E-01` from a request field, and picked the weight with a two-branch `if/elif` on `6s3p` / `3s9p`. Every battery the plant added afterwards printed «Вага: --- кг» under a name assembled from a cell format that may not have been its own. The frontend matched: `BATTERY_TYPES = ['6s3p', '3s9p']`, a literal, so those batteries could not be selected at all.
+
+Both now come from `battery_configs`. `POST /print/battery` takes a `battery_id`, and `submit_battery_print_job` reads the name and the weight — at submit time, for the same reason the big labels are drawn there: the drain task has no session.
+
+Three consequences worth knowing:
+
+- **`GET /print/batteries` exists rather than reusing `GET /director/batteries`.** The catalogue route asks for `VIEW_ALL_LOGS`, which is the right the HR manager holds for the attendance calendar. Whoever may print needs this list; whoever may not, does not. The print list also leaves out retired cards — a battery nobody makes is a wrong roll waiting in a dropdown.
+- **A card's name reaches the EZPL stream, and a card is edited by a person.** The card editor's schema forbids `\r` and `\n` in a line, but the `name` and `weight` columns predate it, so `printer_service.ezpl_text` replaces both with a space before the text is encoded. A newline mid-`AD` command is the difference between one label and a reconfigured printer.
+- **The name is encoded cp1251, not ascii.** It used to be an ascii f-string, which would have thrown on a card named «Тягова-48».
+
+An empty weight prints «Вага: --- кг» — the same admission the unknown-type branch used to make, and better than a blank where a number belongs.

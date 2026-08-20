@@ -53,6 +53,15 @@ export const staffKeys = {
     specializationDictionary: () => ['staff', 'specializations', 'manage'] as const,
     /** The «набори прав» and the rights matrix built from them (GET /admin/roles). */
     systemRoles: () => ['staff', 'system-roles'] as const,
+    /**
+     * The battery cards the print forms offer (GET /print/batteries).
+     *
+     * Deliberately not `directorKeys.batteries()`, though both read the same
+     * rows: this one is served to anybody who may print, and sharing a key
+     * would serve the director's cached catalogue — retired cards and all — to
+     * a foreman's dropdown.
+     */
+    printableBatteries: () => ['staff', 'printable-batteries'] as const,
 };
 
 export const directorKeys = {

@@ -28,12 +28,23 @@ export const BatterySpecSchema = z.object({
 });
 export type BatterySpec = z.infer<typeof BatterySpecSchema>;
 
+/** One «підпис: значення» line of the big label, in the order it prints. */
+export const BatteryLabelLineSchema = z.object({
+    label: z.string(),
+    value: z.string(),
+});
+export type BatteryLabelLine = z.infer<typeof BatteryLabelLineSchema>;
+
 export const BatteryConfigSchema = z.object({
     id: z.number(),
     name: z.string(),
     norm: z.number(),
     weight: z.string().nullable(),
     is_active: z.boolean(),
+    // null means nobody has said yet, which is not the same as zero: the box
+    // form asks rather than dividing an order into infinitely many boxes.
+    units_per_box: z.number().nullable(),
+    label_lines: z.array(BatteryLabelLineSchema),
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
 
@@ -227,6 +238,10 @@ export interface BatteryConfigPayload {
     norm: number;
     weight: string | null;
     is_active: boolean;
+    units_per_box: number | null;
+    // The whole list every time: the server replaces it wholesale, so a line
+    // left out here is a line deleted.
+    label_lines: BatteryLabelLine[];
 }
 
 // ==========================================
