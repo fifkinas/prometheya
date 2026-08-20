@@ -21,7 +21,7 @@ from core.security import (
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from services import admin_service, role_service
+from services import admin_service, printer_admin_service, role_service
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 
@@ -240,6 +240,114 @@ async def delete_system_role(
 ):
     await role_service.delete_role(db, code, current_user)
     return {"status": "success"}
+
+
+class PrinterCreate(BaseModel):
+    # Latin lowercase, checked again in the service: this code is what
+    # `label_kinds.printer_code` points at and what four call sites pass by
+    # literal. The name a person reads is `label_uk`.
+    code: str = Field(min_length=2, max_length=40)
+    label_uk: str = Field(min_length=2, max_length=60)
+    # Read off the printer's own self-test page, or by scripts/list_printers.py
+    # on the server. `device_fallback` is where to write when the USB probe
+    # finds nothing — a udev symlink, or «MOCK», which is also the switch that
+    # makes printing an emulation off-hardware.
+    usb_serial: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    device_fallback: str = Field(default="MOCK", max_length=120, pattern=r"^[A-Za-z0-9_/.-]*$")
+    width_mm: int = Field(ge=10, le=200)
+    height_mm: int = Field(ge=10, le=200)
+    gap_mm: int = Field(ge=0, le=20)
+    darkness: int = Field(ge=0, le=20)
+    speed: int = Field(ge=1, le=10)
+    is_active: bool = True
+    # Whether this machine reads a set bit in a `GW` bitmap as white. One
+    # checkbox, so a first test print that comes out a black rectangle costs a
+    # label rather than a deploy.
+    graphic_invert: bool = False
+
+
+class PrinterEdit(BaseModel):
+    # None = leave unchanged, the partial-payload contract of this whole router.
+    # `code` is absent on purpose: renaming it would silently reassign every
+    # label kind pointing at the old one.
+    label_uk: str | None = Field(default=None, min_length=2, max_length=60)
+    usb_serial: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    device_fallback: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9_/.-]*$")
+    width_mm: int | None = Field(default=None, ge=10, le=200)
+    height_mm: int | None = Field(default=None, ge=10, le=200)
+    gap_mm: int | None = Field(default=None, ge=0, le=20)
+    darkness: int | None = Field(default=None, ge=0, le=20)
+    speed: int | None = Field(default=None, ge=1, le=10)
+    is_active: bool | None = None
+    graphic_invert: bool | None = None
+
+
+class LabelKindAssign(BaseModel):
+    printer_code: str = Field(min_length=2, max_length=40)
+
+
+@router.get("/printers")
+async def list_printers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Принтери та формати»: the machines, and what prints on each.
+
+    Read from the tables rather than from the registry cache — this is the
+    screen somebody just saved on, and it has to show what was saved.
+    """
+    return {"status": "success", **await printer_admin_service.list_printers(db)}
+
+
+@router.post("/printers", status_code=201)
+async def create_printer(
+    data: PrinterCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    return {
+        "status": "success",
+        "data": await printer_admin_service.create_printer(db, data, current_user),
+    }
+
+
+@router.put("/printers/{code}")
+async def update_printer(
+    code: str,
+    data: PrinterEdit,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    return {
+        "status": "success",
+        "data": await printer_admin_service.update_printer(db, code, data, current_user),
+    }
+
+
+@router.delete("/printers/{code}")
+async def delete_printer(
+    code: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    await printer_admin_service.delete_printer(db, code, current_user)
+    return {"status": "success"}
+
+
+@router.put("/label-kinds/{code}")
+async def assign_label_kind(
+    code: str,
+    data: LabelKindAssign,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Send one kind of sticker to a different machine — no deploy involved."""
+    return {
+        "status": "success",
+        "data": await printer_admin_service.assign_label_kind(
+            db, code, data.printer_code, current_user
+        ),
+    }
 
 
 @router.post("/specializations", status_code=201)

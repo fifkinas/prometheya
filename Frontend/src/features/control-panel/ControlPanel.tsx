@@ -7,6 +7,7 @@ import {
     LayoutDashboard,
     Package,
     Printer,
+    Settings,
     ShieldCheck,
     User,
     Users,
@@ -36,6 +37,7 @@ import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
+import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 
@@ -56,6 +58,7 @@ const NAV: NavItem[] = [
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
     { id: 'staff', label: 'Штат', icon: Users, permission: 'register_workers' },
     { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
+    { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
 ];
 
@@ -330,6 +333,9 @@ export default function ControlPanel() {
                 uses it to gate the workers query, same as the foreman panel. */}
             <TabPanel id="print" active={activeTab}>
                 <PrintPanel foremanCode={adminCode || ''} permissions={permissions} />
+            </TabPanel>
+            <TabPanel id="printers" active={activeTab}>
+                <PrintersTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab />

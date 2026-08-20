@@ -111,6 +111,23 @@ def fresh_role_registry():
     role_registry.reset_roles()
 
 
+@pytest.fixture(autouse=True)
+def fresh_printer_registry():
+    """Every test starts on the printer map that ships in the image.
+
+    Same reasoning as `fresh_role_registry`, and the same failure without it:
+    the printer registry is module-level state, every write in
+    `printer_admin_service` calls `refresh_printers`, and the row it read was
+    rolled back the moment that test ended. The next test would then print onto
+    a card that no longer exists in the database.
+    """
+    from core import printer_registry
+
+    printer_registry.reset_printers()
+    yield
+    printer_registry.reset_printers()
+
+
 @pytest_asyncio.fixture
 async def db() -> AsyncSession:
     """A session inside a transaction that will be rolled back."""

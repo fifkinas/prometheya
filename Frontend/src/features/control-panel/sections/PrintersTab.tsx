@@ -1,0 +1,404 @@
+import { useState } from 'react';
+import { Plus, Printer as PrinterIcon } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import {
+    staffApi,
+    type PrinterCard,
+    type PrinterCreatePayload,
+    type PrinterUpdatePayload,
+} from '@/api/staff.api';
+import {
+    Badge,
+    Button,
+    Card,
+    Input,
+    Modal,
+    Select,
+    Skeleton,
+    Switch,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
+import { staffKeys } from '@/api/queryKeys';
+
+/**
+ * «Принтери та формати» — the machines, their rolls, and what prints on each.
+ *
+ * Everything on this screen used to be a constant in the image: two USB serials
+ * at the top of `printer_service.py`, the geometry spelled into the command
+ * builders, and the choice between the two machines an `if/else`. A third
+ * printer did not fit that shape, a roll change was a deploy, and the owner's
+ * «выбирать принтер, на который это печатать» was not expressible at all.
+ *
+ * Two things are deliberately harder here than they look.
+ *
+ * **A printer card is not a preference.** A wrong serial does not fail — it
+ * prints battery labels onto the roll of worker stickers, and the first person
+ * to find out is whoever comes to collect them. So every field says what it is
+ * for, and every change lands in «Журнал» with the old value beside the new.
+ *
+ * **A built-in card cannot be deleted.** Its numbers also ship inside the image
+ * as the fallback that keeps the plant printing when the table is unreadable,
+ * so deleting the row would not remove the printer — only make it uneditable.
+ * Switching it off is the honest version of that intention.
+ */
+
+const emptyDraft = (): PrinterCreatePayload => ({
+    code: '',
+    label_uk: '',
+    usb_serial: '',
+    // «MOCK» is also the switch that makes printing an emulation off-hardware,
+    // which is exactly what a card nobody has wired up yet should do.
+    device_fallback: 'MOCK',
+    width_mm: 58,
+    height_mm: 40,
+    gap_mm: 3,
+    darkness: 12,
+    speed: 4,
+    is_active: true,
+    graphic_invert: false,
+});
+
+const clampNumber = (raw: string, min: number, max: number): number => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return min;
+    return Math.min(max, Math.max(min, parseInt(digits, 10)));
+};
+
+export default function PrintersTab() {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const queryClient = useQueryClient();
+
+    const [modalOpen, setModalOpen] = useState(false);
+    const [editingCode, setEditingCode] = useState<string | null>(null);
+    const [draft, setDraft] = useState<PrinterCreatePayload>(emptyDraft());
+
+    const { data, isLoading } = useQuery({
+        queryKey: staffKeys.printers(),
+        queryFn: staffApi.getPrinters,
+    });
+    const printers = data?.printers ?? [];
+    const labelKinds = data?.label_kinds ?? [];
+
+    const refresh = () => queryClient.invalidateQueries({ queryKey: staffKeys.printers() });
+
+    const saveMutation = useMutation({
+        mutationFn: () => {
+            if (!editingCode) return staffApi.createPrinter(draft);
+            // `code` is left out on purpose: it is what the label kinds point
+            // at, so renaming it would be a silent reassignment.
+            const patch: PrinterUpdatePayload = {
+                label_uk: draft.label_uk,
+                usb_serial: draft.usb_serial,
+                device_fallback: draft.device_fallback,
+                width_mm: draft.width_mm,
+                height_mm: draft.height_mm,
+                gap_mm: draft.gap_mm,
+                darkness: draft.darkness,
+                speed: draft.speed,
+                is_active: draft.is_active,
+                graphic_invert: draft.graphic_invert,
+            };
+            return staffApi.updatePrinter(editingCode, patch);
+        },
+        onSuccess: () => {
+            setModalOpen(false);
+            void refresh();
+            toast.success('Збережено');
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти', 6000),
+    });
+
+    const assignMutation = useMutation({
+        mutationFn: ({ kind, printerCode }: { kind: string; printerCode: string }) =>
+            staffApi.assignLabelKind(kind, printerCode),
+        onSuccess: () => void refresh(),
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося переназначити', 6000),
+    });
+
+    const deleteMutation = useMutation({
+        mutationFn: (code: string) => staffApi.deletePrinter(code),
+        onSuccess: () => {
+            setModalOpen(false);
+            void refresh();
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося видалити', 6000),
+    });
+
+    const openNew = () => {
+        setEditingCode(null);
+        setDraft(emptyDraft());
+        setModalOpen(true);
+    };
+
+    const openEdit = (printer: PrinterCard) => {
+        setEditingCode(printer.code);
+        setDraft({
+            code: printer.code,
+            label_uk: printer.label_uk,
+            usb_serial: printer.usb_serial,
+            device_fallback: printer.device_fallback,
+            width_mm: printer.width_mm,
+            height_mm: printer.height_mm,
+            gap_mm: printer.gap_mm,
+            darkness: printer.darkness,
+            speed: printer.speed,
+            is_active: printer.is_active,
+            graphic_invert: printer.graphic_invert,
+        });
+        setModalOpen(true);
+    };
+
+    const editing = editingCode ? printers.find((p) => p.code === editingCode) : undefined;
+
+    const removeEditing = async () => {
+        if (!editing) return;
+        const yes = await confirm({
+            title: `Видалити принтер «${editing.label_uk}»?`,
+            message: 'Картку буде стерто. Наклейки, що друкуються на ньому, треба переназначити.',
+            confirmLabel: 'Видалити',
+            danger: true,
+        });
+        if (yes) deleteMutation.mutate(editing.code);
+    };
+
+    return (
+        <div className="animate-fade-in">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="m-0 flex items-center gap-2 text-xl font-semibold tracking-tight text-accent-text">
+                    Принтери та формати
+                    <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
+                        {printers.length}
+                    </span>
+                </h2>
+                <Button variant="success" size="sm" onClick={openNew}>
+                    <Plus size={16} aria-hidden="true" />
+                    Новий принтер
+                </Button>
+            </div>
+
+            {isLoading && <Skeleton lines={3} className="h-[130px]" />}
+
+            <div className="-m-2 grid grid-cols-1 gap-3 p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
+                {printers.map((printer) => (
+                    <button
+                        key={printer.code}
+                        type="button"
+                        onClick={() => openEdit(printer)}
+                        className={`min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${printer.is_active ? 'opacity-100' : 'opacity-50'}`}
+                    >
+                        <Card
+                            interactive
+                            surface="raised"
+                            padding="sm"
+                            className="flex h-full min-w-0 flex-col gap-2 overflow-hidden"
+                        >
+                            <span className="flex items-center gap-2">
+                                <PrinterIcon size={16} aria-hidden="true" className="shrink-0" />
+                                <span className="truncate text-base font-semibold text-ink">
+                                    {printer.label_uk}
+                                </span>
+                            </span>
+                            <span className="text-sm text-ink-muted">
+                                Рулон{' '}
+                                <b className="text-accent-text">
+                                    {printer.width_mm}×{printer.height_mm} мм
+                                </b>
+                                , зазор {printer.gap_mm} мм
+                            </span>
+                            <span className="truncate text-xs text-ink-subtle">
+                                Серійний {printer.usb_serial} · {printer.device_fallback}
+                            </span>
+                            <span className="flex flex-wrap gap-1 pt-1">
+                                <Badge tone={printer.is_active ? 'success' : 'danger'} size="sm">
+                                    {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
+                                </Badge>
+                                {printer.label_kinds.map((kind) => (
+                                    <Badge key={kind} tone="neutral" size="sm">
+                                        {kind}
+                                    </Badge>
+                                ))}
+                            </span>
+                        </Card>
+                    </button>
+                ))}
+            </div>
+
+            {/* The owner's «выбирать принтер, на который это печатать»: one
+                dropdown per kind of sticker, and no deploy in sight. */}
+            {labelKinds.length > 0 && (
+                <Card padding="lg" className="mt-6">
+                    <h3 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Що на якому принтері друкується
+                    </h3>
+                    <p className="mb-4 text-sm text-ink-muted">
+                        Кожен принтер має свій рулон. Наклейка, надрукована не на тому рулоні, —
+                        зіпсований рулон, а не врятований друк.
+                    </p>
+                    <div className="flex flex-col gap-3">
+                        {labelKinds.map((kind) => (
+                            <Select
+                                key={kind.code}
+                                label={kind.label_uk}
+                                value={kind.printer_code}
+                                disabled={assignMutation.isPending}
+                                onChange={(e) =>
+                                    assignMutation.mutate({
+                                        kind: kind.code,
+                                        printerCode: e.target.value,
+                                    })
+                                }
+                                options={printers.map((p) => ({
+                                    value: p.code,
+                                    label: `${p.label_uk} (${p.width_mm}×${p.height_mm} мм)`,
+                                }))}
+                            />
+                        ))}
+                    </div>
+                </Card>
+            )}
+
+            <Modal
+                isOpen={modalOpen}
+                onClose={() => setModalOpen(false)}
+                title={editing ? `Принтер «${editing.label_uk}»` : 'Новий принтер'}
+                size="md"
+            >
+                <div className="flex flex-col gap-4">
+                    {!editingCode && (
+                        <Input
+                            label="Код"
+                            value={draft.code}
+                            onChange={(e) =>
+                                setDraft({ ...draft, code: e.target.value.toLowerCase() })
+                            }
+                            placeholder="spec"
+                            hint="Латиниця, малими літерами. Змінити потім не можна."
+                        />
+                    )}
+
+                    <Input
+                        label="Назва"
+                        value={draft.label_uk}
+                        onChange={(e) => setDraft({ ...draft, label_uk: e.target.value })}
+                        placeholder="Великі наклейки"
+                    />
+
+                    <Input
+                        label="Серійний номер USB"
+                        value={draft.usb_serial}
+                        onChange={(e) => setDraft({ ...draft, usb_serial: e.target.value })}
+                        placeholder="254607F6"
+                        hint="З самотесту принтера або scripts/list_printers.py на сервері"
+                    />
+
+                    <Input
+                        label="Пристрій, якщо серійник не знайдено"
+                        value={draft.device_fallback}
+                        onChange={(e) => setDraft({ ...draft, device_fallback: e.target.value })}
+                        placeholder="MOCK"
+                        hint="MOCK — друк лише емулюється"
+                    />
+
+                    <div className="flex gap-3">
+                        <Input
+                            label="Ширина, мм"
+                            type="tel"
+                            inputMode="numeric"
+                            value={String(draft.width_mm)}
+                            onChange={(e) =>
+                                setDraft({
+                                    ...draft,
+                                    width_mm: clampNumber(e.target.value, 10, 200),
+                                })
+                            }
+                        />
+                        <Input
+                            label="Висота, мм"
+                            type="tel"
+                            inputMode="numeric"
+                            value={String(draft.height_mm)}
+                            onChange={(e) =>
+                                setDraft({
+                                    ...draft,
+                                    height_mm: clampNumber(e.target.value, 10, 200),
+                                })
+                            }
+                        />
+                        <Input
+                            label="Зазор, мм"
+                            type="tel"
+                            inputMode="numeric"
+                            value={String(draft.gap_mm)}
+                            onChange={(e) =>
+                                setDraft({ ...draft, gap_mm: clampNumber(e.target.value, 0, 20) })
+                            }
+                        />
+                    </div>
+
+                    <div className="flex gap-3">
+                        <Input
+                            label="Насиченість"
+                            type="tel"
+                            inputMode="numeric"
+                            value={String(draft.darkness)}
+                            onChange={(e) =>
+                                setDraft({ ...draft, darkness: clampNumber(e.target.value, 0, 20) })
+                            }
+                            hint="0–20"
+                        />
+                        <Input
+                            label="Швидкість"
+                            type="tel"
+                            inputMode="numeric"
+                            value={String(draft.speed)}
+                            onChange={(e) =>
+                                setDraft({ ...draft, speed: clampNumber(e.target.value, 1, 10) })
+                            }
+                            hint="1–10"
+                        />
+                    </div>
+
+                    <Switch
+                        label="Увімкнений"
+                        description="Вимкнений принтер не приймає завдань"
+                        checked={draft.is_active}
+                        onChange={(on) => setDraft({ ...draft, is_active: on })}
+                    />
+
+                    <Switch
+                        label="Інвертувати малюнок"
+                        description="Якщо тестова наклейка вийшла суцільно чорною — увімкніть"
+                        checked={draft.graphic_invert}
+                        onChange={(on) => setDraft({ ...draft, graphic_invert: on })}
+                    />
+
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            onClick={() => saveMutation.mutate()}
+                            isLoading={saveMutation.isPending}
+                        >
+                            Зберегти
+                        </Button>
+                        {editing && !editing.is_builtin && (
+                            <Button
+                                variant="danger"
+                                onClick={() => void removeEditing()}
+                                isLoading={deleteMutation.isPending}
+                            >
+                                Видалити
+                            </Button>
+                        )}
+                        {editing?.is_builtin && (
+                            <span className="self-center text-xs text-ink-subtle">
+                                Вбудований принтер — його можна вимкнути, але не видалити.
+                            </span>
+                        )}
+                    </div>
+                </div>
+            </Modal>
+        </div>
+    );
+}

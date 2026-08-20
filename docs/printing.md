@@ -116,3 +116,27 @@ Three consequences worth knowing:
 - **The name is encoded cp1251, not ascii.** It used to be an ascii f-string, which would have thrown on a card named «Тягова-48».
 
 An empty weight prints «Вага: --- кг» — the same admission the unknown-type branch used to make, and better than a blank where a number belongs.
+
+## Editing the cards (`services/printer_admin_service.py`)
+
+The table is only half the trade: a row nobody can edit is still a deploy. The other half is the control-panel tab «Принтери та формати», `MANAGE_SYSTEM`, five routes:
+
+| Route | What it does |
+|---|---|
+| `GET /admin/printers` | every card plus the label-to-printer assignment |
+| `POST /admin/printers` | a new machine, or a second roll size on one that exists |
+| `PUT /admin/printers/{code}` | edit one card; an omitted field is left as it was |
+| `DELETE /admin/printers/{code}` | remove a machine nothing prints on any more |
+| `PUT /admin/label-kinds/{code}` | send one kind of sticker to a different machine |
+
+This is `role_service` again, for a different table and with a different failure mode: a wrong permission bundle produces a 403 somebody complains about, a wrong printer card produces battery labels on the roll of worker stickers. So the guards are about what cannot be undone from the shop floor.
+
+- **`code` is immutable, and the edit form does not render the field.** It is what `label_kinds.printer_code` points at, what `BUILTIN_PRINTERS` falls back to, and what four `printer_for_kind` call sites pass as a literal. Renaming it would be a silent reassignment, so `PrinterUpdatePayload` is `Partial<Omit<PrinterCreatePayload, 'code'>>` and the service takes no `code` at all.
+- **A built-in card can be switched off but not deleted.** `printer_for` falls back to the map in the image, so deleting the row would not remove the printer — only make it uneditable.
+- **A machine a label kind still points at cannot be deleted**, and the refusal names the kinds rather than counting them — «Спочатку переназначте наклейки на інший принтер: Коробка». The FK is RESTRICT, so this holds against a hand-written DELETE too; what the service adds is a Ukrainian sentence instead of a constraint name.
+- **Geometry is bounded** (`LIMITS`): width and height 10–200 mm, gap 0–20, darkness 0–20, speed 1–10. Not opinions about printing — the range in which a typo is still a roll. `^W300` on a 30 mm roll does not fail; it prints one label across ten. The panel clamps the same numbers as you type.
+- **Every write refreshes the registry and lands in `AdminActionLog`** with the old value beside the new (`darkness: 12 -> 15`). A roll that suddenly prints 30 mm wide is a question of who changed what, and the answer has to survive the person not remembering.
+
+**«Активний» is honoured where the job is sent, not only where it is assigned.** `is_active` was carried by the registry and consulted nowhere: unticking it changed nothing, which is worse than having no switch — it reads as an assurance nobody is honouring. `_run_one_job` now refuses the job — «Принтер Батареї вимкнений у налаштуваннях.» — before it reaches the device, and `assign_label_kind` refuses to point a sticker at a machine that is off.
+
+**Adding a new label *kind* from the screen is deliberately not offered.** A `label_kinds` row only matters if some code path asks `printer_for_kind(code)` for it, so a user-invented kind would be a dropdown that prints nothing. The owner's «размеры наклеек должны быть добавляемыми» is served by adding a **printer card** with a new roll size, and «выбирать принтер, на который это печатать» by the per-kind dropdown on the same screen.

@@ -1,0 +1,214 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import PrintersTab from './PrintersTab';
+import { staffApi, type PrintersPayload } from '@/api/staff.api';
+
+vi.mock('@/api/staff.api', () => ({
+    staffApi: {
+        getPrinters: vi.fn(),
+        createPrinter: vi.fn(),
+        updatePrinter: vi.fn(),
+        deletePrinter: vi.fn(),
+        assignLabelKind: vi.fn(),
+    },
+}));
+
+/** Two machines that ship inside the image, and one somebody added on the screen. */
+const PAYLOAD: PrintersPayload = {
+    status: 'success',
+    printers: [
+        {
+            code: 'people',
+            label_uk: 'Наклейки працівників',
+            usb_serial: '250207F4',
+            device_fallback: 'MOCK',
+            width_mm: 30,
+            height_mm: 20,
+            gap_mm: 2,
+            darkness: 12,
+            speed: 5,
+            is_active: true,
+            graphic_invert: false,
+            is_builtin: true,
+            label_kinds: ['Наклейка працівника'],
+        },
+        {
+            code: 'spec',
+            label_uk: 'Великі наклейки',
+            usb_serial: '254607F6',
+            device_fallback: 'MOCK',
+            width_mm: 58,
+            height_mm: 40,
+            gap_mm: 3,
+            darkness: 12,
+            speed: 4,
+            is_active: true,
+            graphic_invert: false,
+            is_builtin: true,
+            label_kinds: ['Коробка'],
+        },
+        {
+            code: 'wide',
+            label_uk: 'Широкий',
+            usb_serial: 'AAAA1111',
+            device_fallback: 'MOCK',
+            width_mm: 100,
+            height_mm: 60,
+            gap_mm: 3,
+            darkness: 12,
+            speed: 4,
+            is_active: false,
+            graphic_invert: false,
+            is_builtin: false,
+            label_kinds: [],
+        },
+    ],
+    label_kinds: [
+        { code: 'people', label_uk: 'Наклейка працівника', printer_code: 'people' },
+        { code: 'box', label_uk: 'Коробка', printer_code: 'spec' },
+    ],
+};
+
+function renderTab() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<PrintersTab />, { wrapper });
+}
+
+/** Opens one machine's card by the name printed on it. */
+async function openCard(name: string) {
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: new RegExp(name) }));
+    return user;
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(staffApi.getPrinters).mockResolvedValue(PAYLOAD);
+    vi.mocked(staffApi.createPrinter).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.updatePrinter).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.deletePrinter).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.assignLabelKind).mockResolvedValue({ status: 'success' });
+});
+
+describe('PrintersTab', () => {
+    it('shows each machine with the roll it carries and what prints on it', async () => {
+        renderTab();
+
+        const card = (await screen.findByText('Великі наклейки')).closest('button');
+        expect(card).not.toBeNull();
+        expect(within(card!).getByText('58×40 мм')).toBeInTheDocument();
+        expect(within(card!).getByText(/254607F6/)).toBeInTheDocument();
+        // Named rather than counted: this is what has to move before a deletion.
+        expect(within(card!).getByText('Коробка')).toBeInTheDocument();
+        expect(within(card!).getByText('Увімкнений')).toBeInTheDocument();
+    });
+
+    it('moves one kind of sticker to another machine without a deploy', async () => {
+        // The owner's «выбирать принтер, на который это печатать», 19.08.2026.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.selectOptions(await screen.findByLabelText('Коробка'), 'people');
+
+        await waitFor(() => {
+            expect(staffApi.assignLabelKind).toHaveBeenCalledWith('box', 'people');
+        });
+    });
+
+    it('never sends the code back when a card is edited', async () => {
+        // `code` is what the label kinds point at: renaming it on this screen
+        // would silently reassign every sticker that prints on the machine.
+        renderTab();
+        const user = await openCard('Великі наклейки');
+
+        expect(screen.queryByLabelText('Код')).not.toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Насиченість'), { target: { value: '15' } });
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(staffApi.updatePrinter).toHaveBeenCalled();
+        });
+        const [code, patch] = vi.mocked(staffApi.updatePrinter).mock.calls[0]!;
+        expect(code).toBe('spec');
+        expect(patch).not.toHaveProperty('code');
+        expect(patch.darkness).toBe(15);
+    });
+
+    it('will not offer to delete a machine that also ships inside the image', async () => {
+        // Deleting the row would not remove the printer, only make it
+        // uneditable: the print worker falls back to the built-in card.
+        renderTab();
+        await openCard('Наклейки працівників');
+
+        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+        expect(screen.getByText(/Вбудований принтер/)).toBeInTheDocument();
+    });
+
+    it('asks before deleting a machine somebody added', async () => {
+        renderTab();
+        const user = await openCard('Широкий');
+
+        await user.click(screen.getByRole('button', { name: 'Видалити' }));
+        const dialog = await screen.findByRole('dialog', { name: /Видалити принтер/ });
+        expect(staffApi.deletePrinter).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Видалити' }));
+
+        await waitFor(() => {
+            expect(staffApi.deletePrinter).toHaveBeenCalledWith('wide');
+        });
+    });
+
+    it('holds geometry inside what a roll can be', async () => {
+        // ^W900 does not fail on a 58 mm roll — it prints one label across ten.
+        renderTab();
+        const user = await openCard('Широкий');
+
+        const width = screen.getByLabelText('Ширина, мм');
+        fireEvent.change(width, { target: { value: '900' } });
+        expect(width).toHaveValue('200');
+
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await waitFor(() => {
+            expect(staffApi.updatePrinter).toHaveBeenCalled();
+        });
+        expect(vi.mocked(staffApi.updatePrinter).mock.calls[0]![1].width_mm).toBe(200);
+    });
+
+    it('adds a machine with the code that was typed', async () => {
+        // «Размеры наклеек должны быть добавляемыми» — a new card, not a deploy.
+        renderTab();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: /Новий принтер/ }));
+
+        await user.type(screen.getByLabelText('Код'), 'BOX2');
+        await user.type(screen.getByLabelText('Назва'), 'Коробкові наклейки');
+        await user.type(screen.getByLabelText('Серійний номер USB'), '254607F7');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(staffApi.createPrinter).toHaveBeenCalled();
+        });
+        expect(vi.mocked(staffApi.createPrinter).mock.calls[0]![0]).toMatchObject({
+            // Lower-cased as it is typed: the code is a key, not a caption.
+            code: 'box2',
+            label_uk: 'Коробкові наклейки',
+            usb_serial: '254607F7',
+            device_fallback: 'MOCK',
+            is_active: true,
+        });
+    });
+});

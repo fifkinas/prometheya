@@ -62,6 +62,8 @@ export const staffKeys = {
      * a foreman's dropdown.
      */
     printableBatteries: () => ['staff', 'printable-batteries'] as const,
+    /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
+    printers: () => ['staff', 'printers'] as const,
 };
 
 export const directorKeys = {

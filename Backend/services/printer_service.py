@@ -354,6 +354,15 @@ async def _run_one_job(job: dict) -> None:
     printer = printer_for_kind(kind)
     websocket = job.get("websocket")
 
+    if not printer.is_active:
+        # The switch on the printer card has to mean something, and the only
+        # place it can mean it is here. Without this a director unticking
+        # «Активний» changes nothing at all, which is worse than no switch.
+        message = f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях."
+        logger.warning(f"[ДРУК] Завдання «{kind}» відхилено: {message}")
+        await _notify(websocket, {"type": "print_error", "message": message})
+        return
+
     await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
 
     # The big labels arrive already drawn: they are bitmaps built from a battery

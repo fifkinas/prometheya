@@ -161,6 +161,66 @@ export const PrintableBatterySchema = z.object({
 });
 export type PrintableBattery = z.infer<typeof PrintableBatterySchema>;
 
+/**
+ * One Godex on the shop floor, as «Принтери та формати» edits it.
+ *
+ * Geometry is the owner's business: a roll is bought, measured in GoLabel2 and
+ * typed in here, and every label kind on that machine is built from these
+ * numbers. `is_builtin` marks a card that also ships inside the image as a
+ * fallback — it can be switched off, never deleted, because deleting the row
+ * would not remove the printer, only make it uneditable.
+ */
+export const PrinterCardSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    usb_serial: z.string(),
+    device_fallback: z.string(),
+    width_mm: z.number(),
+    height_mm: z.number(),
+    gap_mm: z.number(),
+    darkness: z.number(),
+    speed: z.number(),
+    is_active: z.boolean(),
+    /** Whether this machine reads a set bit in a bitmap as white rather than black. */
+    graphic_invert: z.boolean(),
+    is_builtin: z.boolean(),
+    /** What prints on it today — named, because these are what must move first. */
+    label_kinds: z.array(z.string()),
+});
+export type PrinterCard = z.infer<typeof PrinterCardSchema>;
+
+export const LabelKindSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    printer_code: z.string(),
+});
+export type LabelKindRow = z.infer<typeof LabelKindSchema>;
+
+const PrintersResponseSchema = z.object({
+    status: z.string(),
+    printers: z.array(PrinterCardSchema),
+    label_kinds: z.array(LabelKindSchema),
+});
+export type PrintersPayload = z.infer<typeof PrintersResponseSchema>;
+
+/** A new machine. Everything is required — a card with a guess in it prints. */
+export interface PrinterCreatePayload {
+    code: string;
+    label_uk: string;
+    usb_serial: string;
+    device_fallback: string;
+    width_mm: number;
+    height_mm: number;
+    gap_mm: number;
+    darkness: number;
+    speed: number;
+    is_active: boolean;
+    graphic_invert: boolean;
+}
+
+/** A partial edit: an omitted field is left as it was. `code` never moves. */
+export type PrinterUpdatePayload = Partial<Omit<PrinterCreatePayload, 'code'>>;
+
 export const staffApi = {
     getSpecializations: async (): Promise<Specialization[]> => {
         const data = await api.get<unknown>('/api/v1/admin/specializations');
@@ -282,6 +342,34 @@ export const staffApi = {
             trainee_number: traineeNumber,
             amount,
             start_from: startFrom,
+        }),
+
+    // ---- «Принтери та формати» (manage_system) ----
+
+    /**
+     * The machines and what prints on each.
+     *
+     * Read from the tables rather than from the backend's registry cache: this
+     * is the screen somebody just saved on, and it has to show what was saved.
+     */
+    getPrinters: async (): Promise<PrintersPayload> => {
+        const data = await api.get<unknown>('/api/v1/admin/printers');
+        return validate(PrintersResponseSchema, data, 'admin/printers');
+    },
+
+    createPrinter: (payload: PrinterCreatePayload) =>
+        api.post<{ status: string }>('/api/v1/admin/printers', payload),
+
+    updatePrinter: (code: string, payload: PrinterUpdatePayload) =>
+        api.put<{ status: string }>(`/api/v1/admin/printers/${code}`, payload),
+
+    deletePrinter: (code: string) =>
+        api.delete<{ status: string }>(`/api/v1/admin/printers/${code}`),
+
+    /** Send one kind of sticker to a different machine — no deploy involved. */
+    assignLabelKind: (code: string, printerCode: string) =>
+        api.put<{ status: string }>(`/api/v1/admin/label-kinds/${code}`, {
+            printer_code: printerCode,
         }),
 
     /**
