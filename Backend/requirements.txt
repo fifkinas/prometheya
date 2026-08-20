@@ -1,6 +1,7 @@
 # GENERATED from requirements.in — do not hand-edit.
 # Regenerate: uv pip compile requirements.in -o requirements.txt --universal --python-version 3.11
-# Pinned to the versions verified running in production on 2026-08-10.
+# Pinned to the versions verified running in production on 2026-08-10; Pillow added 20.08.2026
+# under -c against that freeze, so nothing but Pillow moved.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.3
 aiosignal==1.4.0
@@ -41,6 +42,7 @@ multidict==6.7.1
 numpy==2.4.6
 oauthlib==3.3.1
 pandas==3.0.5
+pillow==12.3.0
 propcache==0.5.2
 proto-plus==1.28.3
 protobuf==7.35.1

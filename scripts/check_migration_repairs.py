@@ -589,6 +589,15 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 2,
           "the extended battery label and the box label share the third machine: one roll, "
           "two layouts")
+    check(one("SELECT count(*) FROM printers WHERE graphic_invert") == 0,
+          "and every one of them came out of b3e7a1d5c084 reading «a set bit is "
+          "black»: which way a Godex packs a GW bitmap is the one thing nobody can "
+          "settle without the machine, so it is a checkbox on the card and the "
+          "migration takes the reading that costs a single label to disprove")
+    check(one("SELECT is_nullable FROM information_schema.columns "
+              "WHERE table_name = 'printers' AND column_name = 'graphic_invert'") == "NO",
+          "and NOT NULL, because a NULL polarity is neither black nor white and would "
+          "reach the packer as «do not invert» by accident rather than by decision")
 
     print("\n what a battery card may say about its box and its big label")
     check(one("SELECT units_per_box IS NULL FROM battery_configs WHERE id = 9901"),

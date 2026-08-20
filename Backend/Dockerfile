@@ -29,8 +29,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # the TTS mp3 to WAV, paplay/pactl talk to the HOST's PulseAudio over the
 # socket mounted in docker-compose.yml — the Bluetooth speakers belong to the
 # host's audio session and are unreachable any other way (docs/audio-runbook.md).
+#
+# fonts-dejavu-core is what the big labels are drawn with (services/label_render.py).
+# It is here rather than vendored into the repo because DejaVu Sans is the one
+# font in Debian's base set that carries «і», «ї», «є» and «ґ» — and a label
+# missing a glyph does not fail, it prints a box.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata mpg123 pulseaudio-utils \
+       fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 ENV TZ=Europe/Kyiv
 

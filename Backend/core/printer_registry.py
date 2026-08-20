@@ -46,6 +46,7 @@ class PrinterRecord:
         "darkness",
         "device_fallback",
         "gap_mm",
+        "graphic_invert",
         "height_mm",
         "is_active",
         "label_uk",
@@ -66,6 +67,7 @@ class PrinterRecord:
         darkness: int,
         speed: int,
         is_active: bool = True,
+        graphic_invert: bool = False,
     ) -> None:
         self.code = code
         self.label_uk = label_uk
@@ -77,6 +79,11 @@ class PrinterRecord:
         self.darkness = darkness
         self.speed = speed
         self.is_active = is_active
+        # Whether this machine reads a set bit in a `GW` bitmap as white rather
+        # than black. Nobody can answer that from here: it is one checkbox on
+        # the printer card so a first test print that comes out as a black
+        # rectangle costs one label instead of a deploy.
+        self.graphic_invert = graphic_invert
 
 
 class LabelKindRecord:
@@ -157,6 +164,7 @@ async def refresh_printers(db: AsyncSession) -> None:
                     Printer.darkness,
                     Printer.speed,
                     Printer.is_active,
+                    Printer.graphic_invert,
                 )
             )
         ).all()
@@ -179,7 +187,8 @@ async def refresh_printers(db: AsyncSession) -> None:
         return
 
     _printers.clear()
-    for code, label_uk, serial, device, width, height, gap, dark, speed, active in printer_rows:
+    for row in printer_rows:
+        code, label_uk, serial, device, width, height, gap, dark, speed, active, invert = row
         _printers[code] = PrinterRecord(
             code=code,
             label_uk=label_uk,
@@ -191,6 +200,7 @@ async def refresh_printers(db: AsyncSession) -> None:
             darkness=dark,
             speed=speed,
             is_active=bool(active),
+            graphic_invert=bool(invert),
         )
 
     if kind_rows:

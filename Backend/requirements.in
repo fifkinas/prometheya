@@ -40,3 +40,11 @@ cryptography>=42
 # Only switches on when SENTRY_DSN is set (see core/observability.py). Without
 # the variable the package just sits there.
 sentry-sdk[fastapi]>=2.0.0
+
+# --- Label rendering ---
+# The extended battery label and the box label are drawn as an image and sent
+# to the printer as a graphic, not as EZPL text commands (docs/printing.md).
+# Pillow's textbbox is what makes "shrink everything until it fits" a
+# measurement instead of a guess, and the same call renders the browser
+# preview, so what the owner approves is what comes off the roll.
+Pillow>=10.0.0

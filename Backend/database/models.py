@@ -976,6 +976,13 @@ class Printer(Base):
 
     is_active = Column(Boolean, default=True, server_default=sa_text("true"), nullable=False)
 
+    # The big labels are sent as a bitmap (services/label_render.py), and Godex
+    # firmware lines disagree about whether a set bit in a `GW` row means black
+    # or white. Nobody can settle that from a development machine, so it is a
+    # checkbox on the card: a first test print that comes out as a solid
+    # rectangle costs one label rather than a release.
+    graphic_invert = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
+
     __table_args__ = (
         # Named, because label_kinds.printer_code points at it and because a
         # duplicate has to reach CONSTRAINT_MESSAGES as Ukrainian, not a 500.
