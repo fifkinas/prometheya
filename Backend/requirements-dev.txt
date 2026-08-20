@@ -1,7 +1,11 @@
 # GENERATED from requirements-dev.in — do not hand-edit.
-# Regenerate: uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 -c requirements.txt
+# Regenerate: uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 --no-header --no-annotate -c requirements.txt
 # Test-only dependencies never reach the production image: the Dockerfile
 # installs requirements.txt and nothing else.
+# What DOES have to reach here is everything requirements.txt carries: CI installs
+# this file alone. Pillow was added to requirements.in on 20.08.2026 and not
+# recompiled here, so every backend job died on `import PIL` — see
+# scripts/check_requirements_sync.py, which now refuses that state.
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.3
 aiosignal==1.4.0
@@ -49,6 +53,7 @@ oauthlib==3.3.1
 packaging==26.3
 pandas==3.0.5
 pathspec==1.1.1
+pillow==12.3.0
 pluggy==1.6.0
 propcache==0.5.2
 proto-plus==1.28.3

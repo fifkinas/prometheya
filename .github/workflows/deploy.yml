@@ -138,6 +138,12 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
 
+      # Before anything is installed, because this is what decides whether the
+      # install is complete. Pillow reached requirements.txt and not the dev
+      # file, and every step below died on `import PIL` without naming why.
+      - name: 📋 The dev pins carry the runtime pins
+        run: python3 scripts/check_requirements_sync.py
+
       - name: 🐍 Setup Python
         uses: actions/setup-python@v5
         with:
@@ -155,6 +161,16 @@ jobs:
       - name: 🗃️ Apply migrations
         working-directory: ./Backend
         run: alembic upgrade head
+
+      # The big labels are DRAWN (services/label_render.py) and `_font()` raises
+      # instead of falling back: a missing glyph does not fail, it prints a box.
+      # Same package Backend/Dockerfile installs, so CI measures the text with
+      # the font the roll will carry.
+      - name: 🔤 DejaVu Sans
+        run: |
+          ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf 2>/dev/null \
+            || (sudo apt-get update -qq \
+                && sudo apt-get install -y --no-install-recommends fonts-dejavu-core)
 
       - name: 🧪 pytest
         working-directory: ./Backend

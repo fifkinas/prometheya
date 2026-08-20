@@ -3,9 +3,17 @@ name: 🔍 PR checks
 # The same gates deploy.yml runs on main, applied to every pull request —
 # plus the backend lint/format/type gates that only exist since Phase B.
 # A PR that is red here would have been red on main; better to know before merge.
+#
+# And to every push to `dev`, because that is how this repository is actually
+# worked: code goes to `dev` directly and `main` is the deploy button. Gated on
+# pull requests alone, eight commits reached `main` unchecked and the first
+# thing that ran them was the deploy the owner was waiting for (20.08.2026).
+# Green here is what makes `dev` -> `main` a formality rather than a gamble.
 
 on:
   pull_request:
+  push:
+    branches: [ "dev" ]
   workflow_dispatch:
 
 concurrency:
@@ -95,6 +103,12 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
 
+      # Before anything is installed, because this is what decides whether the
+      # install is complete — see the script's own docstring for the deploy it
+      # cost.
+      - name: 📋 The dev pins carry the runtime pins
+        run: python3 scripts/check_requirements_sync.py
+
       - name: 🐍 Setup Python
         uses: actions/setup-python@v5
         with:
@@ -105,6 +119,14 @@ jobs:
       - name: 📦 Install dependencies
         working-directory: ./Backend
         run: pip install -r requirements-dev.txt
+
+      # The big labels are DRAWN (services/label_render.py) and `_font()` raises
+      # instead of falling back: a missing glyph does not fail, it prints a box.
+      - name: 🔤 DejaVu Sans
+        run: |
+          ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf 2>/dev/null \
+            || (sudo apt-get update -qq \
+                && sudo apt-get install -y --no-install-recommends fonts-dejavu-core)
 
       - name: 🧹 ruff check
         working-directory: ./Backend
