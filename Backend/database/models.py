@@ -73,6 +73,13 @@ class Worker(Base):
     # they only ever sign in through the tablet's QR code.
     password_hash = Column(String, nullable=True)
 
+    # Set by issue_temp_password, cleared by change_own_pin. A director-issued
+    # password is meant to survive exactly one login: it is spoken aloud across
+    # a shop floor, and until it is replaced two people know it. Same NOT NULL
+    # + server_default shape as is_hidden — a nullable boolean here would
+    # resurrect the NULL-rows bug documented below.
+    must_change_password = Column(Boolean, default=False, server_default="false", nullable=False)
+
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and
     # the reason is invisible.
@@ -155,6 +162,19 @@ class Worker(Base):
     # a director kills their live cookie instead of waiting out the 12 h TTL.
     # Legacy tokens without "ver" read as 0 — valid until the first bump.
     token_version = Column(Integer, default=0, server_default="0", nullable=False)
+
+    # «Вашу роль змінено: X → Y», waiting to be shown. The role the person wore
+    # BEFORE the change; `system_role` above is the Y, so one column carries the
+    # whole sentence. NULL is the normal state and means there is nothing to
+    # tell them — the pair is stamped by update_worker_role and cleared
+    # together when the person acknowledges the notice.
+    #
+    # Why a column at all: the change kills their cookie, so there is no live
+    # session left to show a toast in. Whatever they are told has to survive
+    # until they next sign in, and AdminActionLog is free text written for a
+    # director to read, not a per-person queue.
+    role_notice_from = Column(String, nullable=True)
+    role_notice_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere

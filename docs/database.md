@@ -64,6 +64,16 @@ The consequence to remember is in the reports: a row with no worker is dropped b
 
 A wiped `roles` table does not lock the plant out: `core/role_registry.py` falls back to the map that ships in the image (`docs/auth.md`).
 
+### Three columns a promotion writes while the person is signed out (`c1f7b4e3d902`)
+
+Changing somebody's role bumps `token_version`, which retires their cookie on the spot — so anything the change has to tell them cannot be told in the session it happened in. All three columns are written by somebody else and read by the subject on their way back in.
+
+- **`must_change_password`** — `BOOLEAN NOT NULL DEFAULT false`, NOT NULL with a server default for the same reason as `is_hidden` (invariant 4: a NULL silently breaks the filter). Set by `issue_temp_password`, cleared only by `change_own_pin`. While it is true the frontend holds every panel shut behind the change form.
+- **`role_notice_from`** — `VARCHAR NULL`, the role code the person wore **before**. The new one is `system_role`, so a second column would only be a copy that can disagree with it.
+- **`role_notice_at`** — `TIMESTAMP WITH TIME ZONE NULL`, written with `now_kyiv()` (invariant 2). Cleared together with `role_notice_from` by `POST /auth/role-notice/ack`.
+
+The migration is `ADD COLUMN IF NOT EXISTS` throughout, then repair-then-constrain on the boolean (invariant 10) — `UPDATE … WHERE must_change_password IS NULL` before the `ALTER … SET NOT NULL`, so it survives a database where an earlier partial run left the column nullable. `tests/test_schema.py` lists all three among the columns the application writes, so dropping one fails a test rather than a shift.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

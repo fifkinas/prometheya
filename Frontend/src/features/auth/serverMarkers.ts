@@ -1,0 +1,26 @@
+/**
+ * Fragments of server error text the login screens branch on.
+ *
+ * Matching on a message is a compromise, not a design: these routes answer
+ * with a bare `detail` string, and the alternative — an error code the backend
+ * does not currently send — is a change to every caller of every auth route.
+ * What the compromise cannot survive is the same literal copied into three
+ * files, because the strings are Ukrainian UI text and will be reworded. They
+ * live here so a reword is one edit and a failed match is one grep away.
+ *
+ * Each is a short, distinctive fragment rather than the whole sentence: the
+ * wording around it is allowed to change without silently disarming a branch.
+ */
+
+/** `auth_service`: this account signs in with a password, not a QR code. */
+export const MANAGEMENT_DOOR_MARKER = 'Вхід для керівництва';
+
+/** `foreman_service`: management account with no `tg_chat_id` at all. */
+export const TELEGRAM_UNLINKED_MARKER = "Telegram не прив'язано";
+
+/**
+ * `foreman_service` 502: a chat id exists, Telegram refused to deliver to it
+ * (deleted chat, stale id). Fixed the same way — /start in the bot — but the
+ * person deserves to be told which of the two they are in.
+ */
+export const TELEGRAM_UNDELIVERABLE_MARKER = 'Не вдалося надіслати повідомлення в Telegram';

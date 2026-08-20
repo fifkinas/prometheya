@@ -72,9 +72,33 @@ This replaced a URL button, and the reason is worth keeping: Telegram **validate
 
 **The bot dialog is a hand-rolled state machine** (`user_states` stages `id` → `pin` / `appeal`, plus a text router registered after the command handlers so `/start` keeps precedence mid-dialog). Do not "simplify" it back to `register_next_step_handler`: that is a sync-TeleBot feature, `AsyncTeleBot` does not have it, and the old code calling it meant every `/start` died with `AttributeError` — the person saw «Системна помилка», replies went unhandled, and linking an account through the bot was impossible for as long as the bot had been async.
 
-Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`.
+Passwords are **bcrypt** in `workers.password_hash` (`core/passwords.py`, shared with `auth_bot.py`). The legacy `pin_code` column (unsalted sha256, sometimes plaintext) is accepted exactly once per account and immediately rehashed to bcrypt with `pin_code` nulled — so the factory is not locked out on deploy day. Once `password_hash` is set, `pin_code` is never read again. Self-service change: `POST /foreman/change-pin`, which needs the current password.
 
 Note: `passlib` is **not** usable here — 1.7.4 raises `ValueError` against bcrypt 5.x. Call `bcrypt` directly via `core/passwords.py`.
+
+### The first password, and the order the login checks things in
+
+`POST /admin/worker/{id}/temp-password` (`admin_service.issue_temp_password`, `MANAGE_SYSTEM`) is the **only** way one person's password is ever set by another. Before it existed there was none at all: `change_own_pin` needs the current password and `create_worker` writes `password_hash=None`, so every manager on the plant got theirs typed straight into the database by hand.
+
+That gap is what made the old rule unfollowable. Promoting somebody into a `password_2fa_roles()` role used to answer 409 «Спочатку прив'яжіть Telegram працівника» — and linking Telegram means proving yourself to the bot **with a password**, which a shop-floor worker has never had. The advice could not be taken, and the plant could not appoint an HR manager at all (owner report, 19.08.2026). The 409 is gone; the second factor did not become optional, it moved to the door.
+
+What the issuing route does, and each part matters:
+
+- six digits from `secrets.choice` — it is read aloud across a shop floor and typed on a tablet keyboard, and it lives only until the first login;
+- `password_hash = hash_secret(code)`, **`pin_code = None`** (a legacy value beside it would stay usable), `must_change_password = True`, `token_version += 1` — issuing a password is a credential reset and revokes like one;
+- **`DEL lockout:{id}` and `fails:{id}`.** The usual reason somebody needs this is three failed guesses in the bot with a password they were never given. A new password behind a fifteen-minute wall is not a repair;
+- `AdminActionLog` records that a password was issued, by whom, for whom. **Never the code** — the plaintext exists in one HTTP response and nowhere else, not in the log and not in Telegram;
+- refused on yourself (400 — `/foreman/change-pin` is your own door), on a peer or superior (`_assert_can_manage`), and on a plain worker (409 — a QR scan is their credential, a password would be one nothing checks).
+
+**`process_auth_request` answers «Пароль ще не видано» BEFORE it checks `tg_chat_id`, and the order is the whole fix.** The person used to be sent to the binding screen first, and the bot then asked for a password they did not have: three guesses, fifteen-minute lockout, on an account whose owner had done nothing wrong. Nothing is counted against them here — an account with no password cannot have got one wrong. Yes, this tells «management account awaiting a password» apart from everything else; that is the same trade-off already accepted for «Telegram не прив'язано!», on the same terms — the answer only reaches somebody who already knows a management payroll number, and the repair is theirs to ask for.
+
+**The bot keeps its single generic answer.** `process_id_step` refuses a credential-less account with exactly the `unknown_retry` / `unknown_final` text a plain worker gets, because a distinguishable reply would turn the sequential payroll numbers (001, 002, 003…) back into a directory of management. What changes there is only what does *not* happen: the dialog never reaches the `pin` stage, so there are no inevitable wrong guesses to lock the account with. The honest explanation lives on the web login screen, which is where the director sends them.
+
+**`must_change_password` rides `/foreman/check-session`**, which every panel already reads on mount, so the frontend gate needs no route of its own. `change_own_pin` is the only thing that clears it.
+
+**Requirement unchanged: no Telegram, no account.** `get_current_user` (`core/security.py`) 403s any `password_2fa_roles()` holder without `tg_chat_id`, and `process_auth_request` refuses to start a login. `test_a_manager_without_telegram_is_refused_at_every_door` and `test_telegram_is_still_demanded_once_a_password_exists` fail if either ever softens.
+
+The whole path, end to end: assign the role → issue the temporary password → the person opens the site, presses «Вхід для керівництва», types their payroll number and the code → binding screen → `/start` in the bot with the same code → login → «Придумайте свій пароль» → «Вашу роль змінено».
 
 ## Rate limiting
 
@@ -247,6 +271,17 @@ out, because the open page kept sending a cookie the bump had just killed
 (report, 19.08.2026). The replacement's lifetime comes from
 `session_expire_minutes(new_role)`, not the old one: a bundle that drops
 `long_session` has to shorten the cookie along with the rights.
+
+**Because the bump kills the session, a role change cannot be announced with a
+toast.** `update_worker_role` stamps `role_notice_from` / `role_notice_at` on
+the *victim's* row (never the actor's — they are the one who just did it), and
+`GET /auth/role-notice` reads it back at the person's next login;
+`POST /auth/role-notice/ack` clears both columns. One pair of routes rather
+than a field on two different session answers, because the notice is owed
+equally to a promoted manager (`/foreman/check-session`) and a demoted worker
+(`/auth/check`), and the frontend then needs one component instead of two cache
+readers. Anybody who already has a linked chat also gets a Telegram message on
+the spot; the column is for everybody else.
 
 The other revocation path, a permission-bundle edit (`_bump_holders` in
 `role_service.py`), needs no such exception and has none: `_assert_rank_below_actor`

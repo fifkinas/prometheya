@@ -33,6 +33,16 @@ function renderAuth(sessionId: string | null) {
     return renderHook(() => useWorkerAuth(sessionId), { wrapper });
 }
 
+function renderAuthWithHandler(sessionId: string | null, onManagementAccount: () => void) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
+    );
+    return renderHook(() => useWorkerAuth(sessionId, { onManagementAccount }), { wrapper });
+}
+
 beforeEach(() => {
     vi.clearAllMocks();
     useAuthStore.getState().clearAuth();
@@ -109,5 +119,55 @@ describe('useWorkerAuth with a QR code the server refuses', () => {
         await waitFor(() => expect(authApi.login).toHaveBeenCalled());
         expect(result.current.hasQrSession).toBe(true);
         expect(window.location.search).toBe('?session=alive');
+    });
+});
+
+/**
+ * «Ваш обліковий запис тепер керівний» — the far side of a promotion.
+ *
+ * Somebody promoted while signed out comes back to the QR screen they have
+ * always used, types the phone number they have always typed, and the server
+ * refuses: management has its own door. The refusal used to be a red sentence
+ * on a form that could never succeed. It is now the door itself.
+ */
+describe('useWorkerAuth when the account has been promoted', () => {
+    it('hands the caller the management door instead of a toast', async () => {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+        vi.mocked(authApi.login).mockRejectedValue(
+            new ApiError(403, {
+                detail:
+                    'Для цього облікового запису вхід через QR недоступний. ' +
+                    'Скористайтеся кнопкою «Вхід для керівництва».',
+            }),
+        );
+        const onManagementAccount = vi.fn();
+
+        const { result } = renderAuthWithHandler('alive', onManagementAccount);
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+
+        act(() => result.current.login('0501112233'));
+
+        await waitFor(() => expect(onManagementAccount).toHaveBeenCalled());
+        // The QR session is untouched: it was never the thing that was wrong,
+        // and striking it out would cost the person a fresh scan for nothing.
+        expect(result.current.hasQrSession).toBe(true);
+    });
+
+    it('leaves every other refusal alone', async () => {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+        vi.mocked(authApi.login).mockRejectedValue(
+            new ApiError(403, { detail: 'Вхід дозволено лише з мережі заводу' }),
+        );
+        const onManagementAccount = vi.fn();
+
+        const { result } = renderAuthWithHandler('alive', onManagementAccount);
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+
+        act(() => result.current.login('0501112233'));
+
+        await waitFor(() => expect(authApi.login).toHaveBeenCalled());
+        expect(onManagementAccount).not.toHaveBeenCalled();
     });
 });

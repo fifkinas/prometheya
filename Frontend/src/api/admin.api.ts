@@ -104,11 +104,29 @@ export const adminApi = {
      * Changing your own role is the exception: the response carries a
      * replacement cookie and `session_refreshed: true`, so the panel refreshes
      * in place instead of dropping the actor onto the login form.
+     *
+     * `needs_password` finishes the job: a role that signs in with a password
+     * is useless to somebody who has none, and a shop-floor worker never had
+     * one. The dossier offers to issue a temporary one on the spot.
      */
     updateWorkerRole: (workerId: number, systemRole: string) =>
-        api.put<{ status: string; system_role: string; session_refreshed: boolean }>(
-            `/api/v1/admin/worker/${workerId}/role`,
-            { system_role: systemRole },
+        api.put<{
+            status: string;
+            system_role: string;
+            session_refreshed: boolean;
+            needs_password: boolean;
+        }>(`/api/v1/admin/worker/${workerId}/role`, { system_role: systemRole }),
+
+    /**
+     * Issues the first password of somebody's management life and returns it
+     * ONCE — it exists nowhere else, not in the log and not in Telegram. The
+     * person is forced to replace it on their first login, and their live
+     * session dies here because issuing a password is a credential reset.
+     */
+    issueTempPassword: (workerId: number) =>
+        api.post<{ status: string; temp_password: string }>(
+            `/api/v1/admin/worker/${workerId}/temp-password`,
+            {},
         ),
 
     exportDailyShift: (targetDate: string) =>

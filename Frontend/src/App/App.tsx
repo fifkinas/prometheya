@@ -1,6 +1,8 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
+import { PasswordChangeGate } from './PasswordChangeGate';
+import { RoleChangeNotice } from './RoleChangeNotice';
 import { SessionExpiredGate } from './SessionExpiredGate';
 
 /**
@@ -54,10 +56,18 @@ export default function App() {
                 header on every screen. It wraps the router rather than each page
                 so that <main> can never appear twice on one page, which breaks
                 the landmark just as thoroughly as its absence. */}
-            {/* Outside <main> and outside <Routes>: it must survive every
-                navigation and cover whatever screen is on top when a session
-                dies. Renders nothing until that happens. */}
+            {/* Outside <main> and outside <Routes>: each must survive every
+                navigation and cover whatever screen is on top. All three
+                render nothing until they have something to say, and none of
+                them appears on the wall tablet or the shop-floor display —
+                see unattendedRoutes.ts.
+
+                Order is the stacking order they were given: the password gate
+                sits above the modal layer, so a role notice underneath it
+                waits its turn rather than competing for the same click. */}
             <SessionExpiredGate />
+            <RoleChangeNotice />
+            <PasswordChangeGate />
             <main>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes>

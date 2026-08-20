@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ClipboardCheck, KeyRound, Printer, QrCode } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
@@ -11,7 +11,7 @@ import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
-import { foremanKeys } from '@/api/queryKeys';
+import { authKeys, foremanKeys } from '@/api/queryKeys';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
@@ -28,6 +28,7 @@ export default function MobileAuth() {
     const sessionId = searchParams.get('session');
     const navigate = useNavigate();
     const toast = useToast();
+    const queryClient = useQueryClient();
     const setAuthData = useAuthStore((state) => state.setAuthData);
 
     // The password + Telegram flow for management and seniors — reachable from
@@ -53,7 +54,16 @@ export default function MobileAuth() {
         isSubmitting,
         login,
         register,
-    } = useWorkerAuth(sessionId);
+    } = useWorkerAuth(sessionId, {
+        // Promoted while signed out: the phone number they typed belongs to a
+        // management account now, and the QR door is shut to it. Opening the
+        // password form for them is the difference between an explanation
+        // nobody can act on and one extra field.
+        onManagementAccount: () => {
+            toast.error('Ваш обліковий запис тепер керівний — увійдіть за паролем.', 6000);
+            setManagementLogin(true);
+        },
+    });
     const { stats, fetchStats } = useStats(workerNumber);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
@@ -76,6 +86,12 @@ export default function MobileAuth() {
         // to instead of trusting client state (same rule as ForemanDashboardDirect).
         try {
             const session = await foremanApi.checkSession();
+            // Hand the answer to the app-wide overlays instead of making them
+            // ask for it again: this login happened without a page load, so
+            // nothing else would tell them a session had appeared — and the
+            // very next thing that has to happen is the password gate, if the
+            // password this person just used was issued by a director.
+            queryClient.setQueryData(authKeys.managementSession(), session);
             if (session.status === 'success' && session.worker_id) {
                 setAuthData({
                     workerCode: session.worker_id,

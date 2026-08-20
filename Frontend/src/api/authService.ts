@@ -19,6 +19,22 @@ export const AuthResponseSchema = z.object({
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
+// «Вашу роль змінено: X → Y». `null` is the normal answer — the notice exists
+// only between somebody's role changing and their next sign-in, because the
+// change kills the session any toast would have been drawn in.
+export const RoleNoticeSchema = z.object({
+    notice: z
+        .object({
+            from: z.string(),
+            from_label: z.string(),
+            to: z.string(),
+            to_label: z.string(),
+            at: z.string().nullable(),
+        })
+        .nullable(),
+});
+export type RoleNotice = z.infer<typeof RoleNoticeSchema>['notice'];
+
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
@@ -51,6 +67,20 @@ export const authApi = {
 
     logout: async () => {
         return api.post<{ status: string }>('/api/v1/auth/logout');
+    },
+
+    /**
+     * Whether anything is waiting to be told to whoever holds this cookie.
+     * One route for both doors: a promotion is read by somebody who now signs
+     * in with a password, a demotion by somebody back on the QR code.
+     */
+    getRoleNotice: async (): Promise<RoleNotice> => {
+        const data = await api.get<unknown>('/api/v1/auth/role-notice');
+        return validate(RoleNoticeSchema, data, 'auth/role-notice').notice;
+    },
+
+    ackRoleNotice: async () => {
+        return api.post<{ status: string }>('/api/v1/auth/role-notice/ack');
     },
 
     /**

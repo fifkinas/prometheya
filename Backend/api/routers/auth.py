@@ -1,5 +1,6 @@
 import logging
 from datetime import timedelta
+from typing import cast
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -12,7 +13,7 @@ from core.netpolicy import (
     connection_on_factory_lan,
 )
 from core.ratelimit import RateLimit
-from core.role_registry import password_2fa_roles
+from core.role_registry import password_2fa_roles, role_label
 from core.schemas import WorkerRegistration
 from core.security import (
     COOKIE_PARAMS,
@@ -20,6 +21,7 @@ from core.security import (
     KIOSK_SESSION_EXPIRE_MINUTES,
     create_kiosk_token,
     create_session_token,
+    get_current_user,
     kiosk_password_matches,
     permissions_for,
     session_expire_minutes,
@@ -235,6 +237,51 @@ async def check_session(
     else:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
         return {"status": "not_authorized"}
+
+
+@router.get("/role-notice", dependencies=[Depends(RateLimit("role_notice", limit=120, window=600))])
+async def get_role_notice(current_user: Worker = Depends(get_current_user)):
+    """
+    «Вашу роль змінено: X → Y», if anything is waiting for this person.
+
+    Why it is a route and not a field on the two session answers: a promotion
+    is read through /foreman/check-session and a demotion through /auth/check,
+    the person's role having moved them from one door to the other. One
+    endpoint behind get_current_user answers for both, so the frontend needs a
+    single component instead of two readers of two different caches.
+
+    Under /api/v1/auth/, which the frontend exempts from its global 401 handler
+    — and that is the right home for it. A cosmetic poll that has outlived its
+    cookie must not be what signs somebody out mid-shift.
+    """
+    if not current_user.role_notice_from:
+        return {"notice": None}
+
+    old_role = cast(str, current_user.role_notice_from)
+    new_role = cast(str, current_user.system_role)
+    return {
+        "notice": {
+            "from": old_role,
+            "from_label": role_label(old_role),
+            "to": new_role,
+            "to_label": role_label(new_role),
+            "at": current_user.role_notice_at.isoformat() if current_user.role_notice_at else None,
+        }
+    }
+
+
+@router.post(
+    "/role-notice/ack", dependencies=[Depends(RateLimit("role_notice_ack", limit=60, window=600))]
+)
+async def ack_role_notice(
+    db: AsyncSession = Depends(get_db), current_user: Worker = Depends(get_current_user)
+):
+    """The person has read the notice. Both columns clear together — a date
+    with no role behind it would render as «... → HR-Менеджер» forever."""
+    current_user.role_notice_from = None
+    current_user.role_notice_at = None
+    await db.commit()
+    return {"status": "success"}
 
 
 @router.post("/logout")

@@ -54,7 +54,18 @@ async def test_columns_the_application_writes_actually_exist():
     startup but mid-shift, on the very first entry.
     """
     expected = {
-        "workers": {"pin_code", "tg_chat_id", "hourly_rate", "is_hidden", "password_hash"},
+        "workers": {
+            "pin_code",
+            "tg_chat_id",
+            "hourly_rate",
+            "is_hidden",
+            "password_hash",
+            # A promotion writes these three while the person is signed out,
+            # and every one of them is read on their way back in.
+            "must_change_password",
+            "role_notice_from",
+            "role_notice_at",
+        },
         "attendances": {"hours", "minutes", "absence_reason", "edited_by_id"},
         "work_logs": {
             "battery_name",

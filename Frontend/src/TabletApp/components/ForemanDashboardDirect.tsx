@@ -6,7 +6,7 @@ import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
 import { FullScreenLoader, useConfirm, useToast } from '@/components/ui';
-import { foremanKeys } from '@/api/queryKeys';
+import { authKeys, foremanKeys } from '@/api/queryKeys';
 
 export default function ForemanDashboardDirect() {
     const navigate = useNavigate();
@@ -85,6 +85,13 @@ export default function ForemanDashboardDirect() {
                     // The 2FA poll has just set the cookie; re-ask the backend
                     // rather than trusting the client's own state.
                     void queryClient.invalidateQueries({ queryKey: foremanKeys.session() });
+                    // The same answer, read app-wide: whoever just signed in
+                    // may be holding a password a director issued, and the
+                    // gate that says so has no other way to learn about a
+                    // login that happened without a page load.
+                    void queryClient.invalidateQueries({
+                        queryKey: authKeys.managementSession(),
+                    });
                 }}
                 onBack={() => void navigate('/')}
             />

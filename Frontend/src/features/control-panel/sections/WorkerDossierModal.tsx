@@ -7,6 +7,7 @@ import {
     Eraser,
     EyeOff,
     FileText,
+    KeyRound,
     RefreshCw,
     Save,
     ShieldCheck,
@@ -125,6 +126,13 @@ export default function WorkerDossierModal({
     // swapped the session cookie, and the panel is re-reading itself under the
     // new rights. See the role mutation below.
     const [isRefreshingSession, setIsRefreshingSession] = useState(false);
+    // The temporary password, from the moment the server generates it until
+    // this modal closes. Held in state and nowhere else on purpose: it exists
+    // in exactly one response, and re-reading it means issuing a new one.
+    const [tempPassword, setTempPassword] = useState<string | null>(null);
+    // Raised right after a promotion the person cannot yet use — they hold a
+    // role that signs in with a password and have never had one.
+    const [needsPassword, setNeedsPassword] = useState(false);
     // A SNAPSHOT of the subject, for the same reason the marks below are one.
     // MainTab derives this prop from useDirectorData, which refetches every
     // 120 s (invariant 24) AND on every notify_dashboard("attendance") — that
@@ -386,14 +394,41 @@ export default function WorkerDossierModal({
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            // Half a promotion, and the half that is missing is the one that
+            // decides whether the person can work tomorrow: they now sign in
+            // with a password and have never had one. The modal stays open on
+            // that step rather than closing on a success that is not one.
+            if (res.needs_password) {
+                setWorker((prev) => ({ ...prev, system_role: newRole }));
+                setNeedsPassword(true);
+                return;
+            }
             loadData();
             onClose();
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
+    const passwordMutation = useMutation({
+        mutationFn: () => adminApi.issueTempPassword(worker.id),
+        onSuccess: (res) => {
+            setNeedsPassword(false);
+            setTempPassword(res.temp_password);
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
+    // Roles whose holders sign in with a password. Read from the server's own
+    // bundle list rather than a literal set here: `long_session` is editable
+    // data, so a bundle the director created this morning has to warn about the
+    // password the same way «Директор» does.
+    const rolePayloadOf = (code: string) => serverRoles.find((r) => r.role === code);
+    const signsInWithPassword = (code: string) => rolePayloadOf(code)?.long_session === true;
+
     const handleRoleChange = async (newRole: string) => {
         if (!newRole || newRole === worker.system_role) return;
+        const promotedToPasswordRole =
+            !isSelf && signsInWithPassword(newRole) && !signsInWithPassword(worker.system_role);
         const ok = await confirm({
             title: 'Змінити системну роль?',
             message:
@@ -401,12 +436,38 @@ export default function WorkerDossierModal({
                 `${roleLabelOf(worker.system_role)} → ${roleLabelOf(newRole)}. ` +
                 (isSelf
                     ? 'Це ваш власний профіль — панель оновиться сама, виходити з акаунта не доведеться.'
-                    : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
+                    : promotedToPasswordRole
+                      ? 'Людина вийде з акаунта. Для входу їй знадобиться тимчасовий пароль ' +
+                        '(видасте наступним кроком) і Telegram-бот.'
+                      : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
             confirmLabel: 'Змінити роль',
             danger: true,
         });
         if (!ok) return;
         roleMutation.mutate(newRole);
+    };
+
+    const handleIssuePassword = async () => {
+        const ok = await confirm({
+            title: 'Видати тимчасовий пароль?',
+            message:
+                `${worker.full_name} отримає новий пароль, а старий (якщо був) перестане діяти. ` +
+                'Активну сесію буде завершено. Пароль показуємо один раз — передайте його особисто.',
+            confirmLabel: 'Видати пароль',
+            danger: true,
+        });
+        if (!ok) return;
+        passwordMutation.mutate();
+    };
+
+    // Leaving the password step is what finally closes the dossier: the role
+    // change landed a while ago, and the roster behind it is stale until the
+    // reload the normal success path would have done.
+    const closePasswordStep = () => {
+        setTempPassword(null);
+        setNeedsPassword(false);
+        loadData();
+        onClose();
     };
 
     // Save, delete and override are mutations rather than hand-rolled async
@@ -557,6 +618,66 @@ export default function WorkerDossierModal({
                 label="Оновлюємо ваші права…"
                 hint="Роль змінено. Панель перечитує дані — це займе кілька секунд."
             />
+        );
+    }
+
+    // The password half of a promotion. Its own screen rather than a section
+    // buried in the dossier, because until it is done the promotion does not
+    // work: the person holds a role that signs in with a password and has none.
+    if (needsPassword || tempPassword) {
+        return (
+            <Modal
+                isOpen
+                onClose={closePasswordStep}
+                size="sm"
+                title={
+                    <span className="inline-flex items-center gap-2">
+                        <KeyRound size={16} aria-hidden="true" />
+                        Пароль для входу
+                    </span>
+                }
+            >
+                {tempPassword ? (
+                    <div className="flex flex-col gap-5">
+                        <p className="text-sm leading-relaxed text-ink-muted">
+                            Тимчасовий пароль для{' '}
+                            <span className="font-semibold text-ink">{worker.full_name}</span>.
+                            Продиктуйте його особисто — на екрані він більше не з’явиться.
+                        </p>
+                        <code className="block rounded-md border border-line bg-canvas px-4 py-4 text-center font-mono text-3xl tracking-[0.3em] text-accent-text select-all">
+                            {tempPassword}
+                        </code>
+                        <div className="rounded-lg border border-line bg-surface-raised p-4 text-sm leading-relaxed text-ink-muted">
+                            <p className="mb-2 font-semibold text-ink">Що робить людина далі</p>
+                            <ol className="list-decimal space-y-1 pl-5">
+                                <li>Відкриває сайт і тисне «Вхід для керівництва».</li>
+                                <li>Вводить свій табельний номер і цей пароль.</li>
+                                <li>Прив’язує Telegram-бота — без нього вхід не завершиться.</li>
+                                <li>Придумує власний пароль: цей діє лише до першого входу.</li>
+                            </ol>
+                        </div>
+                        <Button onClick={closePasswordStep}>Готово</Button>
+                    </div>
+                ) : (
+                    <div className="flex flex-col gap-5">
+                        <p className="text-sm leading-relaxed text-ink-muted">
+                            <span className="font-semibold text-ink">{worker.full_name}</span> тепер
+                            входить за паролем, але пароля ще не має. Без нього людина не зайде в
+                            акаунт і не прив’яже Telegram — бот теж питає пароль.
+                        </p>
+                        <Button
+                            onClick={() => void handleIssuePassword()}
+                            isLoading={passwordMutation.isPending}
+                        >
+                            <KeyRound size={16} aria-hidden="true" />
+                            Видати тимчасовий пароль
+                        </Button>
+                        <Button variant="ghost" onClick={closePasswordStep}>
+                            Пізніше
+                        </Button>
+                    </div>
+                )}
+            </Modal>
         );
     }
 
@@ -1032,9 +1153,12 @@ export default function WorkerDossierModal({
                 decision at all: the post carries a «набір прав» and the person
                 wears it. The full ladder is one click away for the one solderer
                 who is also a foreman. The Select offers only roles the viewer
-                may hand out (the server enforces the same ladder, plus Telegram
-                for management promotion); below the top tier the section turns
-                read-only for a peer or superior. */}
+                may hand out (the server enforces the same ladder); below the
+                top tier the section turns read-only for a peer or superior.
+                Promoting somebody with no Telegram is allowed and always was
+                the point — what they lack is a password, and the step below
+                issues one. Telegram is then demanded at their first login,
+                which is where refusing it actually keeps anybody out. */}
             {canGrantElite && (
                 <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
                     <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
@@ -1095,6 +1219,30 @@ export default function WorkerDossierModal({
                                             : 'Права окремо від посади — для людини, яка виконує ще й іншу роботу. Посада вгорі лишається професією у звітах. Після зміни активну сесію людини буде завершено.'}
                                     </p>
                                 </>
+                            )}
+
+                            {/* A forgotten temporary password has no recovery —
+                                it is shown once and stored as bcrypt — so the
+                                only repair is a new one. Not offered on your own
+                                dossier: the server refuses it there, and the
+                                place to change your own is your own cabinet. */}
+                            {!isSelf && signsInWithPassword(worker.system_role) && (
+                                <div className="mt-3 border-t border-line pt-3">
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        isLoading={passwordMutation.isPending}
+                                        onClick={() => void handleIssuePassword()}
+                                    >
+                                        <KeyRound size={16} aria-hidden="true" />
+                                        Видати тимчасовий пароль
+                                    </Button>
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        Якщо людина забула пароль або ще не отримала його. Старий
+                                        перестане діяти, активну сесію буде завершено.
+                                    </p>
+                                </div>
                             )}
                         </>
                     ) : (

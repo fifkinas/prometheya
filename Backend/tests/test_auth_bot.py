@@ -192,6 +192,42 @@ async def test_a_worker_and_an_unknown_number_read_the_same(fake_bot, make_worke
     assert fake_bot.texts_for(as_worker) == fake_bot.texts_for(as_nobody)
 
 
+async def test_a_manager_awaiting_a_password_never_reaches_the_pin_stage(fake_bot, make_worker):
+    """
+    The dead end a promotion used to walk somebody into.
+
+    Appointing an HR manager leaves an account in a password role with no
+    password at all — issuing one is a separate step. The bot asked for a PIN
+    anyway, and three inevitable wrong guesses later the account was locked
+    for fifteen minutes, holding hostage the very Telegram link the person had
+    come to make. Refusing at the ID step is what removes the lockout: there
+    is no PIN prompt, so there is nothing to get wrong.
+
+    The wording stays the generic one, and that is deliberate rather than
+    lazy. A distinguishable reply would tell anybody walking the sequential
+    payroll numbers which of them are management — the whole reason «no such
+    number» and «not a management account» already share one sentence. The
+    honest explanation is on the web login screen, which is where the director
+    sends them.
+    """
+    manager = await make_worker("hr", tg_chat_id=None)
+    assert manager.password_hash is None and manager.pin_code is None
+
+    plain = await make_worker("worker")
+    as_manager, as_worker = _chat_id(), _chat_id()
+    auth_bot.user_states[as_manager] = {"stage": "id", "attempts": 0}
+    auth_bot.user_states[as_worker] = {"stage": "id", "attempts": 0}
+
+    await auth_bot.process_id_step(_message(as_manager, manager.unique_code))
+    await auth_bot.process_id_step(_message(as_worker, plain.unique_code))
+
+    assert auth_bot.user_states[as_manager]["stage"] == "id", "жодного запиту PIN"
+    assert fake_bot.texts_for(as_manager) == fake_bot.texts_for(as_worker)
+    # Nothing was counted against the account either: it cannot have got a
+    # password wrong when it has never had one.
+    assert await redis_client.get(f"fails:{manager.id}") is None
+
+
 async def test_id_step_gives_exactly_three_attempts(fake_bot):
     chat = _chat_id()
     auth_bot.user_states[chat] = {"stage": "id", "attempts": 0}

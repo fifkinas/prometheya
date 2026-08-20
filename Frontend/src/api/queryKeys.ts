@@ -15,6 +15,22 @@
 
 export const authKeys = {
     session: (sessionId: string) => ['auth', 'session', sessionId] as const,
+    /** «Вашу роль змінено», waiting to be shown once. Read by RoleChangeNotice. */
+    roleNotice: () => ['auth', 'role-notice'] as const,
+    /**
+     * `/foreman/check-session` as the two app-wide overlays read it: who is
+     * signed in, and whether their password is still the director's temporary
+     * one.
+     *
+     * The same answer `foremanKeys.session()` holds, under a key of its own,
+     * because the two readers want opposite things from the cache. The panels
+     * tuned theirs to `gcTime: 0` so a kiosk cannot cache its way into looking
+     * signed in; these overlays are mounted for the whole life of the
+     * application, and an observer that never unmounts is an observer whose
+     * `gcTime` never fires. Sharing the key would have quietly retired that
+     * setting for every panel in the product.
+     */
+    managementSession: () => ['auth', 'management-session'] as const,
 };
 
 export const foremanKeys = {

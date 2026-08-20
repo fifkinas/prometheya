@@ -1,14 +1,15 @@
 import asyncio
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import PERMISSION_LABELS, Permission
-from core.role_registry import FULL_AUTHORITY_RANK, role_label, role_rank
+from core.ratelimit import RateLimit
+from core.role_registry import FULL_AUTHORITY_RANK, password_2fa_roles, role_label, role_rank
 from core.schemas import ROLE_TRANSLATIONS
 from core.security import (
     COOKIE_PARAMS,
@@ -333,6 +334,7 @@ async def update_worker_role(
     worker_id: int,
     data: RoleUpdate,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
@@ -357,8 +359,15 @@ async def update_worker_role(
     actor at all: role_service refuses to edit a bundle at or above the
     actor's own rank, and one's own role may only move sideways within that
     rank — so nobody ever edits a bundle they are wearing. Locked by test.
+
+    `needs_password` is the half of the promotion the panel has to finish. A
+    role that signs in with a password is useless to somebody who has none, and
+    a shop-floor worker never had one — so the answer says so and the dossier
+    offers to issue one on the spot.
     """
-    worker = await admin_service.update_worker_role(db, worker_id, data.system_role, current_user)
+    worker = await admin_service.update_worker_role(
+        db, worker_id, data.system_role, current_user, background_tasks
+    )
 
     session_refreshed = worker.id == current_user.id
     if session_refreshed:
@@ -373,7 +382,36 @@ async def update_worker_role(
         "status": "success",
         "system_role": worker.system_role,
         "session_refreshed": session_refreshed,
+        "needs_password": worker.system_role in password_2fa_roles()
+        and not worker.password_hash
+        and not worker.pin_code,
     }
+
+
+@router.post(
+    "/worker/{worker_id}/temp-password",
+    dependencies=[Depends(RateLimit("temp_password", limit=20, window=600))],
+)
+async def issue_temp_password(
+    worker_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """
+    Hand somebody the first password of their management life.
+
+    The plaintext is in this response and nowhere else — not the log, not
+    AdminActionLog, not Telegram. Whoever asked for it has one chance to read
+    it off the screen and pass it on in person, which is also why the answer
+    carries no other field worth caching.
+
+    Rate-limited despite MANAGE_SYSTEM: the route resets a credential and
+    revokes a session on every call, so a loop against it is a denial of
+    service aimed at exactly the accounts that run the plant.
+    """
+    code = await admin_service.issue_temp_password(db, worker_id, current_user, background_tasks)
+    return {"status": "success", "temp_password": code}
 
 
 @router.delete("/worker/{worker_id}")

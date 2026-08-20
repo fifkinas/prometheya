@@ -106,6 +106,9 @@ export const SessionCheckSchema = z.object({
     role: z.string().optional(),
     permissions: z.array(z.string()).optional(),
     detail: z.string().optional(),
+    // A password a director issued and spoke aloud. While it is true every
+    // panel stays shut behind the change form — see PasswordChangeGate.
+    must_change_password: z.boolean().optional(),
 });
 export type SessionCheck = z.infer<typeof SessionCheckSchema>;
 
@@ -242,6 +245,18 @@ export const foremanApi = {
         });
         return validate(SessionCheckSchema, data, 'foreman/check-session');
     },
+
+    /**
+     * Replaces your own password, proving you hold the current one. The only
+     * way out of `must_change_password`, and the only self-service password
+     * change in the system — everything else is a director issuing a temporary
+     * one to somebody else.
+     */
+    changePin: (currentPin: string, newPin: string) =>
+        api.post<{ status: string; message?: string }>('/api/v1/foreman/change-pin', {
+            current_pin: currentPin,
+            new_pin: newPin,
+        }),
 
     // ADDED: shift sync/close (IDOR fixed)
     syncShift: (payload: SyncShiftPayload) =>

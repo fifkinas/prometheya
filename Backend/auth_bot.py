@@ -491,6 +491,21 @@ async def process_id_step(message):
                 await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
                 return
 
+            # An account with no credential at all — somebody just promoted
+            # into a password role, before their director issued them one. It
+            # gets the SAME generic answer as «not a management account», and
+            # deliberately so: a distinguishable reply here would tell anyone
+            # walking the sequential payroll numbers which of them are
+            # management, which is the whole reason the two cases share one
+            # message. What matters is what does NOT happen — the dialog never
+            # reaches the `pin` stage, so three inevitable wrong guesses can no
+            # longer lock an account whose owner was never given anything to
+            # type. The honest explanation lives on the web login screen, which
+            # is where their director sends them (process_auth_request).
+            if not worker.password_hash and not worker.pin_code:
+                await _register_failed_attempt(chat_id, state, unknown_retry, unknown_final)
+                return
+
             user_states[chat_id] = {"stage": "pin", "unique_code": unique_code, "attempts": 0}
             await bot.send_message(
                 chat_id, "🔑 <b>Тепер введіть ваш 4-значний PIN-код:</b>", parse_mode="HTML"

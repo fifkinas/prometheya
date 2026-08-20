@@ -5,17 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { setSessionExpiredHandler } from '@/api/client';
 import { BlockingOverlay } from '@/components/ui';
 
-/**
- * Unattended screens, where there is nobody to sign in again.
- *
- * The wall tablet holds no personal session at all — its identity is the kiosk
- * cookie and the WebSocket — and the shop-floor display runs for a whole shift
- * with no keyboard in the room. Throwing either of them onto a login form
- * because one request answered 401 would take the kiosk off the QR screen and
- * stop the line, which is a far worse failure than the empty table this gate
- * exists to replace.
- */
-const UNATTENDED_ROUTES = ['/tablet', '/tv'];
+import { isUnattendedRoute } from './unattendedRoutes';
 
 /** How long the notice stays up before the login form replaces it. */
 const NOTICE_MS = 1600;
@@ -52,7 +42,7 @@ export function SessionExpiredGate() {
 
     const handleExpired = useCallback(() => {
         if (handledRef.current) return;
-        if (UNATTENDED_ROUTES.some((route) => pathRef.current.startsWith(route))) return;
+        if (isUnattendedRoute(pathRef.current)) return;
         handledRef.current = true;
         setExpired(true);
     }, []);

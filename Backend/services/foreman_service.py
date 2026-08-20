@@ -174,6 +174,25 @@ async def process_auth_request(
     # Telegram flow, worker rights everywhere else.
     if not foreman or foreman.system_role not in password_2fa_roles():
         raise HTTPException(status_code=404, detail="Невірний номер або пароль")
+
+    # BEFORE the Telegram check, and the order is the whole point. Somebody
+    # just promoted into a password role has no credential of any kind, and
+    # linking Telegram means proving yourself to the bot with the password they
+    # do not have: sending them to the binding screen first walked them into a
+    # fifteen-minute lockout on their third guess. Nothing is counted against
+    # them here — an account with no password cannot have got one wrong.
+    #
+    # Yes, this distinguishes «management account awaiting a password» from
+    # everything else. It is the same trade-off the note above already accepts
+    # for the «Telegram не прив'язано!» answer, on the same terms: it reaches
+    # only someone who already knows a management payroll number, and the
+    # repair is the person's own to ask for.
+    if not foreman.password_hash and not foreman.pin_code:
+        raise HTTPException(
+            status_code=403,
+            detail="Пароль ще не видано. Зверніться до керівника — він видасть тимчасовий пароль.",
+        )
+
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
@@ -1157,6 +1176,10 @@ async def change_own_pin(
 
     current_user.password_hash = hash_secret(new_pin)
     current_user.pin_code = None
+    # The one place the forced-change flag comes off. A password a director
+    # issued was spoken aloud and is known to two people; this is the moment it
+    # stops being the account's credential, so it is the moment the gate lifts.
+    current_user.must_change_password = False
     try:
         await db.commit()
     except Exception:

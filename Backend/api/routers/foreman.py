@@ -142,6 +142,11 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
         "full_name": worker.full_name,
         "role": worker.system_role,
         "permissions": [p.value for p in permissions_for(worker)],
+        # The password was issued by a director and is known to two people. The
+        # frontend holds every panel shut behind a change form until this goes
+        # false; the flag rides the session answer rather than a route of its
+        # own because every panel already reads this one on mount.
+        "must_change_password": bool(worker.must_change_password),
     }
 
 

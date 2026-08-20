@@ -1,12 +1,27 @@
 // src/features/auth/hooks/useWorkerAuth.ts
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
 import { ApiError } from '@/api/client';
+import { MANAGEMENT_DOOR_MARKER } from '@/features/auth/serverMarkers';
 
-export function useWorkerAuth(sessionId: string | null) {
+interface WorkerAuthOptions {
+    /**
+     * The account exists but signs in through the other door: it holds a
+     * management role, so the server refuses a QR login for it.
+     *
+     * A callback rather than a flag on the return value because the only
+     * sensible response is a screen change, and the screen belongs to the
+     * caller. Handed the person's own words back: the promotion that put them
+     * here happened while they were signed out, and «спробуйте ще раз» is what
+     * a QR-only screen would otherwise have told them for ever.
+     */
+    onManagementAccount?: () => void;
+}
+
+export function useWorkerAuth(sessionId: string | null, options: WorkerAuthOptions = {}) {
     const toast = useToast();
     const setAuthData = useAuthStore((state) => state.setAuthData);
     const clearAuth = useAuthStore((state) => state.clearAuth);
@@ -63,11 +78,31 @@ export function useWorkerAuth(sessionId: string | null) {
     const loginMutation = useLoginMutation();
     const registerMutation = useRegisterMutation();
 
+    // Read through a ref so the handler below stays stable: the caller passes
+    // an inline arrow, and depending on it would rebuild the handler on every
+    // render of the screen that owns it.
+    const onManagementAccountRef = useRef(options.onManagementAccount);
+    useEffect(() => {
+        onManagementAccountRef.current = options.onManagementAccount;
+    }, [options.onManagementAccount]);
+
     // 401 from these two routes means one thing only: the QR session is gone.
     // A toast alone left the person on a form still wired to the dead id.
     const handleAuthError = useCallback(
         (error: Error) => {
             if (error instanceof ApiError && error.status === 401) forgetQrSession();
+            // 403 with this sentence is not a failure to sign in — it is the
+            // right person at the wrong door, which is what a promotion does
+            // to somebody who was a worker yesterday. Send them through it
+            // instead of printing directions and leaving them on this form.
+            if (
+                error instanceof ApiError &&
+                error.status === 403 &&
+                error.message.includes(MANAGEMENT_DOOR_MARKER)
+            ) {
+                onManagementAccountRef.current?.();
+                return;
+            }
             toast.error(error.message || 'Сервер не відповідає', 6000);
         },
         [forgetQrSession, toast],

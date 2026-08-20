@@ -2,6 +2,10 @@ import { useState, useEffect } from 'react';
 
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
+import {
+    TELEGRAM_UNDELIVERABLE_MARKER,
+    TELEGRAM_UNLINKED_MARKER,
+} from '@/features/auth/serverMarkers';
 import { log } from '@/lib/log';
 
 interface UseForemanLoginProps {
@@ -96,10 +100,10 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
                 error instanceof Error && error.message ? error.message : 'Помилка авторизації';
             setErrorMsg(errText);
 
-            if (errText.includes("Telegram не прив'язано")) {
+            if (errText.includes(TELEGRAM_UNLINKED_MARKER)) {
                 setBindingReason('unlinked');
                 setShowTgBinding(true);
-            } else if (errText.includes('Не вдалося надіслати повідомлення в Telegram')) {
+            } else if (errText.includes(TELEGRAM_UNDELIVERABLE_MARKER)) {
                 // The backend's 502: the send was refused by Telegram itself.
                 // Without this branch the person was left staring at red text
                 // that says «відкрийте чат з ботом» with no way to open it.

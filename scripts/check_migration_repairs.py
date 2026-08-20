@@ -506,6 +506,20 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(DISTINCT display_order) FROM defect_reasons") == 5,
           "each at its own position, so the foreman's dropdown has a stable order")
 
+    print("\n a promotion that no longer needs Telegram first")
+    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+              "AND column_name = 'must_change_password'") == "NO",
+          "must_change_password is NOT NULL — a leftover NULL reads as neither true nor "
+          "false and would slip straight through the gate meant to hold the panel shut")
+    check(one("SELECT count(*) FROM workers WHERE must_change_password IS NOT FALSE") == 0,
+          "and every worker that predates c1f7b4e3d902 reads as false: deploy day must "
+          "not shove the whole plant's management into a change-your-password form")
+    check(one("SELECT count(*) FROM workers "
+              "WHERE role_notice_from IS NOT NULL OR role_notice_at IS NOT NULL") == 0,
+          "the two notice columns are empty — the stamp is written by whoever changes a "
+          "role, so a backfilled one would greet somebody with news of a change that "
+          "never happened")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
