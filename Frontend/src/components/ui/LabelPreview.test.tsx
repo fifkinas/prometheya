@@ -44,8 +44,17 @@ describe('the live label preview', () => {
     it('asks nothing at all until there is something to draw', async () => {
         render(<LabelPreview request={null} />);
 
-        expect(screen.getByText(/Заповніть назву/)).toBeInTheDocument();
+        expect(screen.getByText(/Заповніть картку/)).toBeInTheDocument();
         await waitFor(() => expect(staffApi.previewLabel).not.toHaveBeenCalled());
+    });
+
+    it('says what THIS screen is still missing, not what some other one is', () => {
+        // One hard-coded sentence — «Заповніть назву і хоча б один рядок» —
+        // was shown on three screens that need three different things, and on
+        // the battery card it also became untrue: a name alone draws.
+        render(<LabelPreview request={null} placeholder="Вкажіть назву батареї" />);
+
+        expect(screen.getByText('Вкажіть назву батареї')).toBeInTheDocument();
     });
 
     it('draws what it was given', async () => {

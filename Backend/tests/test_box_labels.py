@@ -303,6 +303,38 @@ async def test_a_draft_with_no_name_is_refused_rather_than_drawn_headless(db):
     assert excinfo.value.status_code == 422
 
 
+@pytest.mark.asyncio
+async def test_a_draft_that_is_only_a_name_is_drawn_rather_than_refused(db, drain_queue):
+    # «Тут ничего не рисуется» (owner, 20.08.2026). A card being typed up has
+    # a name before it has anything else, and that used to be a 422 — so the
+    # one screen whose entire job is showing what will come out of the printer
+    # showed nothing during the whole time it was being filled in.
+    png = await printer_service.render_label_preview(
+        db, PreviewRequest("battery_spec", title="PRO-НОВА", lines=[])
+    )
+
+    assert png.startswith(PNG_MAGIC)
+    assert drain_queue() == [], "a preview reaches no printer"
+
+
+@pytest.mark.asyncio
+async def test_a_draft_whose_lines_have_no_values_yet_is_drawn_too(db, drain_queue):
+    # An empty value means «this line does not print» — the switch from
+    # 19.08.2026, unchanged. What changed is that a card in that state is no
+    # longer indistinguishable from a broken screen.
+    png = await printer_service.render_label_preview(
+        db,
+        PreviewRequest(
+            "battery_spec",
+            title="PRO-НОВА",
+            lines=[LabelRow("Ємність", ""), LabelRow("Напруга", "")],
+        ),
+    )
+
+    assert png.startswith(PNG_MAGIC)
+    assert drain_queue() == []
+
+
 # --- the small label, and the list all three forms read --------------------
 
 

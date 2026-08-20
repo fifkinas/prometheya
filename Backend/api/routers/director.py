@@ -546,6 +546,23 @@ async def update_battery(
     return {"status": "success"}
 
 
+@router.delete("/batteries/{battery_id}")
+async def delete_battery(
+    battery_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Remove the card, its label lines and its warehouse specification.
+
+    The «Архів» switch on the card is the other half of the owner's choice —
+    it hides the model from foremen and keeps everything. This one is the
+    delete he asked for on 20.08.2026. Output already recorded is untouched:
+    shifts store the battery's NAME, not a reference to this row.
+    """
+    data = await director_service.delete_battery_config(db, battery_id, current_user)
+    return {"status": "success", "data": data}
+
+
 # ==========================================
 # ACTION LOG
 # ==========================================

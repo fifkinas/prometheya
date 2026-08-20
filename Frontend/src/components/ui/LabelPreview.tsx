@@ -19,9 +19,18 @@ type PreviewRequest = Parameters<typeof staffApi.previewLabel>[0];
 export function LabelPreview({
     request,
     caption,
+    placeholder = 'Заповніть картку, щоб побачити наклейку',
 }: {
     request: PreviewRequest | null;
     caption?: string;
+    /**
+     * What to say while there is nothing to draw yet.
+     *
+     * Was one hard-coded sentence — «Заповніть назву і хоча б один рядок» —
+     * shown on three screens that need three different things. On the battery
+     * card it was also wrong after 20.08.2026: a name alone draws.
+     */
+    placeholder?: string;
 }) {
     const { url, error, isLoading } = useLabelPreview(request);
 
@@ -48,7 +57,7 @@ export function LabelPreview({
                 {!url && !error && (
                     <span className="flex flex-col items-center gap-2 text-center text-sm text-ink-muted">
                         <ImageOff size={20} aria-hidden="true" />
-                        Заповніть назву і хоча б один рядок
+                        {placeholder}
                     </span>
                 )}
             </div>

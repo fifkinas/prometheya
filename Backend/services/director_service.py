@@ -31,6 +31,7 @@ from database.models import (
     AttendanceReset,
     BatteryConfig,
     BatteryLabelLine,
+    BatterySpec,
     DayExport,
     PrintLog,
     Shift,
@@ -1134,6 +1135,67 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     except Exception:
         await db.rollback()
         raise
+
+
+async def delete_battery_config(db: AsyncSession, battery_id: int, director: Worker) -> dict:
+    """Remove a battery card outright — «а удалить ее не могу? А?» (owner).
+
+    The card already had an on/off switch («Активна/Архів»), which is the right
+    answer for a model the plant has simply stopped building. What it is not is
+    a delete, and a catalogue that only ever grows is a dropdown a foreman has
+    to read past every shift.
+
+    **Past output is not touched, and cannot be.** `work_logs.battery_name` is
+    a string with no foreign key behind it (models.py), so shifts already
+    recorded keep the name they were recorded under, and payroll for them is
+    unchanged. That is what makes deleting safe here.
+
+    **The warehouse specification goes with it.** `battery_specs` rows are
+    keyed by the same name string, so leaving them would leave a material
+    write-off rule attached to a battery nothing can show — reachable by
+    `_consumption_for_output` and invisible on every screen. Orphan rules are
+    exactly the class of defect this repository keeps records about.
+
+    Returns what was removed, so the confirmation the director already accepted
+    can be checked against what actually happened.
+    """
+    res = await db.execute(select(BatteryConfig).where(BatteryConfig.id == battery_id))
+    bat = res.scalar_one_or_none()
+    if not bat:
+        raise HTTPException(status_code=404, detail="Батарею не знайдено")
+
+    name = str(bat.name)
+
+    lines = await db.execute(
+        select(func.count(BatteryLabelLine.id)).where(BatteryLabelLine.battery_id == battery_id)
+    )
+    line_count = int(lines.scalar_one() or 0)
+
+    specs = await db.execute(
+        select(func.count(BatterySpec.id)).where(BatterySpec.battery_name == name)
+    )
+    spec_count = int(specs.scalar_one() or 0)
+
+    # The label lines ride the relationship's delete-orphan cascade; the
+    # specification is keyed by name and has to be named explicitly.
+    await db.execute(delete(BatterySpec).where(BatterySpec.battery_name == name))
+    await db.delete(bat)
+
+    db.add(
+        AdminActionLog(
+            admin_name=director.full_name,
+            action_type="Видалення",
+            description=f"Видалив батарею «{name}» (рядків наклейки: {line_count}, "
+            f"позицій у складській специфікації: {spec_count}). "
+            f"Виробіток за минулі зміни збережено.",
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return {"name": name, "label_lines": line_count, "specs": spec_count}
 
 
 # ==========================================

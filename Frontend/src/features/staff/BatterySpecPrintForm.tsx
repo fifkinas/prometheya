@@ -126,6 +126,7 @@ export default function BatterySpecPrintForm({ batteries }: { batteries: Printab
 
             <LabelPreview
                 request={previewRequest}
+                placeholder="Оберіть батарею"
                 caption="Малюнок такого ж розміру, як рулон у принтері."
             />
 

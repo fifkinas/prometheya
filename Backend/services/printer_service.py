@@ -771,12 +771,10 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         rows = card_rows
         printer = printer_for_kind("battery_spec")
 
-    if not rows:
-        raise HTTPException(
-            status_code=422,
-            detail="У картці батареї немає жодного заповненого рядка — показувати нічого",
-        )
-
+    # No refusal for an empty `rows`. `render_label` draws a title on its own
+    # (`max(..., default=0)`, `if rows else 0`), and a card being typed up has
+    # a name before it has values. The old 422 made the screen whose only job
+    # is showing what will print show «тут ничего не рисуется» instead.
     try:
         image = await asyncio.to_thread(render_label, title, rows, printer)
     except LabelOverflowError as exc:

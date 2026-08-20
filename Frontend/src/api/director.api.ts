@@ -458,6 +458,20 @@ export const directorApi = {
     updateBattery: (batteryId: number, payload: BatteryConfigPayload) =>
         api.put<{ status: string }>(`/api/v1/director/batteries/${batteryId}`, payload),
 
+    /**
+     * Remove a card, its label lines and its warehouse specification.
+     *
+     * Output already recorded is untouched: shifts store the battery's NAME,
+     * not a reference to this row, so payroll for past shifts is unaffected.
+     * The «Архів» switch is the other half of the owner's choice — it hides
+     * the model from foremen and keeps everything.
+     */
+    deleteBattery: (batteryId: number) =>
+        api.delete<{
+            status: string;
+            data: { name: string; label_lines: number; specs: number };
+        }>(`/api/v1/director/batteries/${batteryId}`),
+
     // --- WAREHOUSE 2.0 AND BILLS OF MATERIAL (WMS) ---
 
     getMaterials: async (): Promise<Material[]> => {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BatteryCharging, Plus, Save } from 'lucide-react';
+import { Archive, BatteryCharging, Plus, Save, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type BatteryConfig, type BatteryConfigPayload } from '@/api/director.api';
@@ -13,6 +13,7 @@ import {
     Modal,
     Skeleton,
     Switch,
+    useConfirm,
     useToast,
 } from '@/components/ui';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
@@ -38,6 +39,7 @@ const parseBoxCount = (raw: string): number | null => {
 
 export default function BatteriesTab() {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const [modalOpen, setModalOpen] = useState(false);
@@ -47,6 +49,12 @@ export default function BatteriesTab() {
         queryKey: directorKeys.batteries(),
         queryFn: () => directorApi.getBatteries(),
     });
+
+    const invalidateBatteries = () => {
+        void queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
+        // Foremen pick from this list, so their cached copy is stale now too.
+        void queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
+    };
 
     const saveMutation = useMutation({
         mutationFn: () => {
@@ -67,15 +75,62 @@ export default function BatteriesTab() {
         },
         onSuccess: () => {
             setModalOpen(false);
-            void queryClient.invalidateQueries({ queryKey: directorKeys.batteries() });
-            // Foremen pick from this list, so their cached copy is stale now too.
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.activeBatteries() });
+            invalidateBatteries();
         },
         // The old handler awaited the response and ignored it entirely: a
         // duplicate name closed the modal and looked like a success.
         onError: (error: Error) =>
             toast.error(error.message || 'Не вдалося зберегти батарею', 6000),
     });
+
+    // «В архів» writes the card back with the switch off, so it is one code
+    // path with the switch above rather than a second way to mean the same
+    // thing. The model stays, its label lines stay, foremen stop seeing it.
+    const archiveMutation = useMutation({
+        mutationFn: (id: number) =>
+            directorApi.updateBattery(id, {
+                name: editData.name,
+                norm: editData.norm,
+                weight: editData.weight || null,
+                is_active: false,
+                units_per_box: editData.units_per_box,
+                label_lines: editData.label_lines.filter((line) => line.label.trim()),
+            }),
+        onSuccess: () => {
+            setModalOpen(false);
+            invalidateBatteries();
+            toast.success('Батарею відправлено в архів');
+        },
+        onError: (error: Error) =>
+            toast.error(error.message || 'Не вдалося відправити в архів', 6000),
+    });
+
+    const deleteMutation = useMutation({
+        mutationFn: (id: number) => directorApi.deleteBattery(id),
+        onSuccess: (res) => {
+            setModalOpen(false);
+            invalidateBatteries();
+            toast.success(`Батарею «${res.data.name}» видалено`);
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося видалити', 6000),
+    });
+
+    /** Names what goes before it goes: this one cannot be undone from a screen. */
+    const removeBattery = async () => {
+        if (editData.id === null) return;
+        const lines = editData.label_lines.filter((line) => line.label.trim()).length;
+        const yes = await confirm({
+            title: `Видалити батарею «${editData.name}»?`,
+            message:
+                `Зникне картка${lines ? `, рядків великої наклейки: ${lines}` : ''} ` +
+                'і складська специфікація цієї батареї. ' +
+                'Виробіток за минулі зміни залишиться — у змінах зберігається назва. ' +
+                'Якщо потрібно лише сховати модель від бригадирів — оберіть «В архів».',
+            confirmLabel: 'Видалити назавжди',
+            danger: true,
+        });
+        if (yes) deleteMutation.mutate(editData.id);
+    };
 
     const openEdit = (battery: BatteryConfig) => {
         setEditData({
@@ -88,19 +143,26 @@ export default function BatteriesTab() {
         setModalOpen(true);
     };
 
-    // Nothing to draw until there is a name and at least one filled-in line;
-    // an incomplete card should show no preview rather than an error, because
-    // the person is still typing.
-    const previewRequest =
-        editData.name.trim() && editData.label_lines.some((line) => line.value.trim())
-            ? {
-                  kind: 'battery_spec' as const,
-                  title: editData.name.trim(),
-                  lines: editData.label_lines
-                      .filter((line) => line.label.trim())
-                      .map((line) => ({ label: line.label.trim(), value: line.value.trim() })),
-              }
-            : null;
+    // A name is the whole requirement. It used to also demand a filled-in
+    // value on some line, so a card with its name already typed in still read
+    // «Заповніть назву і хоча б один рядок» — «тут ничего не рисуется»
+    // (owner, 20.08.2026). A title-only label draws perfectly well, and it is
+    // what would come out of the printer at that moment, which is the only
+    // thing this box is for. Empty values still do not print: that is the
+    // «з елементами / без елементів» switch, not an unfinished card.
+    const previewRequest = editData.name.trim()
+        ? {
+              kind: 'battery_spec' as const,
+              title: editData.name.trim(),
+              lines: editData.label_lines
+                  .filter((line) => line.label.trim())
+                  .map((line) => ({ label: line.label.trim(), value: line.value.trim() })),
+          }
+        : null;
+
+    // Narrowed once, so the two buttons below need no assertion: a card being
+    // created has nothing to archive and nothing to delete.
+    const editingId = editData.id;
 
     return (
         <div className="animate-fade-in">
@@ -181,17 +243,45 @@ export default function BatteriesTab() {
                 title={editData.id ? 'Редагувати батарею' : 'Створити батарею'}
                 size="lg"
                 footer={
-                    <Button
-                        variant="success"
-                        size="lg"
-                        className="w-full"
-                        onClick={() => saveMutation.mutate()}
-                        isLoading={saveMutation.isPending}
-                        disabled={!editData.name.trim()}
-                    >
-                        <Save size={16} aria-hidden="true" />
-                        Зберегти
-                    </Button>
+                    <div className="flex w-full flex-wrap items-center gap-2">
+                        <Button
+                            variant="success"
+                            size="lg"
+                            className="flex-1"
+                            onClick={() => saveMutation.mutate()}
+                            isLoading={saveMutation.isPending}
+                            disabled={!editData.name.trim()}
+                        >
+                            <Save size={16} aria-hidden="true" />
+                            Зберегти
+                        </Button>
+                        {/* «Или удалить полностью, или поместить в архив» —
+                            the owner's own two options, side by side, at the
+                            place somebody looks for a delete. The archive is
+                            the same `is_active` switch above; this is the
+                            shortcut, and the destructive one asks first. */}
+                        {editingId !== null && editData.is_active && (
+                            <Button
+                                variant="secondary"
+                                size="lg"
+                                onClick={() => archiveMutation.mutate(editingId)}
+                                isLoading={archiveMutation.isPending}
+                            >
+                                <Archive size={16} aria-hidden="true" />В архів
+                            </Button>
+                        )}
+                        {editingId !== null && (
+                            <Button
+                                variant="danger"
+                                size="lg"
+                                onClick={() => void removeBattery()}
+                                isLoading={deleteMutation.isPending}
+                            >
+                                <Trash2 size={16} aria-hidden="true" />
+                                Видалити
+                            </Button>
+                        )}
+                    </div>
                 }
             >
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-[1fr_260px]">
@@ -249,6 +339,7 @@ export default function BatteriesTab() {
                     <div className="md:sticky md:top-0 md:self-start">
                         <LabelPreview
                             request={previewRequest}
+                            placeholder="Вкажіть назву батареї"
                             caption="Малюється тим самим кодом, що й наклейка на принтері."
                         />
                     </div>
