@@ -74,6 +74,22 @@ def check(condition: bool, description: str) -> None:
         failures.append(description)
 
 
+def refused(conn: psycopg.Connection, sql: str) -> bool:
+    """
+    True when the database throws the statement out.
+
+    A CHECK that exists is not the same as a CHECK that bites: one created
+    NOT VALID, or written against the wrong column, sits in pg_constraint
+    looking exactly like one that works. The connection is autocommit, so a
+    rejected statement leaves nothing to roll back.
+    """
+    try:
+        conn.execute(sql)
+    except psycopg.errors.IntegrityError:
+        return True
+    return False
+
+
 def swap_database(url: str, name: str) -> str:
     parts = urlsplit(url)
     return urlunsplit(parts._replace(path=f"/{name}"))
@@ -574,6 +590,29 @@ def verify(conn: psycopg.Connection) -> None:
           "the extended battery label and the box label share the third machine: one roll, "
           "two layouts")
 
+    print("\n what a battery card may say about its box and its big label")
+    check(one("SELECT units_per_box IS NULL FROM battery_configs WHERE id = 9901"),
+          "every battery that predates a7d2e4f81c93 reads as «скільки в коробці — "
+          "не вказано»: a guessed number here is not a blank field, it is a wrong "
+          "count printed on a box and shipped")
+    check(one("SELECT count(*) FROM battery_label_lines") == 0,
+          "and no label line was seeded — the five items off the plant's own labels "
+          "are what the screen offers when a card is first opened, not words the "
+          "migration puts on a hundred cards nobody chose")
+    check(refused(conn, "UPDATE battery_configs SET units_per_box = 0 WHERE id = 9901"),
+          "a box holding zero batteries is refused, and refused by the database: it "
+          "is not «не вказано», it is a division that never terminates")
+    check(refused(conn, "INSERT INTO battery_label_lines (battery_id, position, label, "
+                        "value) VALUES (9901, 1, 'Ємність', "
+                        "'15 Ah' || chr(13) || chr(10) || '^Q100,3,0')"),
+          "and a carriage return inside a value is refused by the schema, not only by "
+          "the router: EZPL is a line protocol, so that value hands the printer over "
+          "to anyone who can edit a battery card")
+    check(one("SELECT confdeltype FROM pg_constraint WHERE contype = 'f' AND "
+              "conrelid = 'battery_label_lines'::regclass") == "c",
+          "the FK is ON DELETE CASCADE — a label line without its battery describes "
+          "nothing")
+
     print("\n the director's attendance lock")
     check(one("SELECT count(*) FROM attendances WHERE locked_at IS NOT NULL") == 0,
           "every attendance row that predates c4e8b2f7a091 reads as unlocked — two "
@@ -631,6 +670,8 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_print_logs_amount", "ck_print_logs_trainee",
         "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
+        "ck_battery_configs_units_per_box", "uq_battery_label_lines_battery_position",
+        "ck_battery_label_lines_no_newlines",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

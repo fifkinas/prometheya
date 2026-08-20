@@ -48,11 +48,31 @@ class DefectReasonRetirePayload(BaseModel):
     is_retired: bool
 
 
+class BatteryLabelLinePayload(BaseModel):
+    # `^[^\r\n]*$` for the reason BatteryPrintRequest is pattern-restricted:
+    # these strings end up in an EZPL stream, EZPL is a line protocol, and a
+    # newline inside a field starts a new command to the printer. A blacklist
+    # rather than a whitelist because the wording is free-form Ukrainian and
+    # the owner is the one inventing it.
+    label: str = Field(min_length=1, max_length=40, pattern=r"^[^\r\n]*$")
+    # Empty is meaningful and not an oversight: a line with no value is not
+    # printed, which is how «з елементами / без елементів» works without a
+    # second setting.
+    value: str = Field(default="", max_length=60, pattern=r"^[^\r\n]*$")
+
+
 class BatteryConfigPayload(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     norm: int = Field(default=1, gt=0)
     weight: str | None = None
     is_active: bool = True
+    # NULL means «nobody has said», and the box form asks. Zero is refused here
+    # as well as by ck_battery_configs_units_per_box.
+    units_per_box: int | None = Field(default=None, gt=0)
+    # The whole list, every time: the screen edits a card as one thing, and a
+    # wholesale replace is the only shape that cannot leave a reorder half done.
+    # 20 lines is far past anything that fits on a 58x40 sticker.
+    label_lines: list[BatteryLabelLinePayload] = Field(default_factory=list, max_length=20)
 
 
 # ==========================================

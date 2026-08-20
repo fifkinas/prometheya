@@ -82,6 +82,12 @@ The owner asked the HR calendar to say who marked each person **and when**. «Wh
 - **The order of the two ALTERs is the whole migration.** Since PostgreSQL 11, `ADD COLUMN` with a `DEFAULT` fills every existing row with it — here that would stamp the plant's entire attendance history with the moment of the deploy. So: add bare → backfill → `SET DEFAULT now()`. `check_migration_repairs.py` asserts all four cases, including that no historic row carries the deploy time.
 - **A server default does not survive `ON CONFLICT DO UPDATE`** — an update path takes only the columns it names. All four writers therefore set it explicitly: `_upsert_attendance` and `upsert_attendance` in `foreman_service.py`, `override_all_shifts` and `update_attendance` in `director_service.py`. A director's correction re-stamps the row on purpose: the mark that stands is the one that was made last.
 
+## A box count and a label that is a list (`a7d2e4f81c93`)
+
+`battery_configs.units_per_box` is nullable on purpose and `battery_label_lines` is seeded empty on purpose — both are the same rule as everywhere else in this file: a migration may repair, it may not invent. What the columns mean, and why an empty value is an instruction rather than a gap, is in `docs/printing.md`.
+
+The one thing worth repeating here: the CHECK forbidding a carriage return or a newline in `label` and `value` belongs to the schema (invariant 9). Those two characters are commands to a label printer, and the router pattern that also rejects them guards one route, while the constraint guards the table.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

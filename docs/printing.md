@@ -44,3 +44,18 @@ It reports every slot, its serial, and whether a printer card already claims it.
 - **It is a line protocol.** A `\r` or `\n` inside a value starts a new command — a free hand over printer configuration, up to and including a reset. That is why `BatteryPrintRequest` restricts its fields by pattern rather than escaping them.
 - `ezpl_setup()` builds the `^G1 ^Q ^W ^H ^P ^S` block from the printer card, and is the only place that does. Its `extra` parameter exists solely to keep the battery run byte-identical: it has always sent `^I8` and the people run has not, and which spelling the printer honours is a question for a test print rather than for a refactor meant to change nothing.
 - 203 dpi, so **8 dots per millimetre**: the coordinates in `AG,`/`AD,` are dots, the `^W`/`^Q` values are millimetres.
+
+## What a battery card carries (`a7d2e4f81c93`)
+
+`battery_configs` used to hold a name, a norm, a weight and a flag. Two things the big label needs could not be said with those.
+
+**`units_per_box`** — «сколько помещается в одной коробке» (owner, 19.08.2026). Nullable, and NULL is not a synonym for zero: NULL means nobody has answered and the print form asks, while zero would divide an order into infinitely many boxes. `ck_battery_configs_units_per_box` allows NULL and refuses zero and negatives. Nothing was backfilled — a guessed count is not a blank field, it is a wrong number printed on a box and shipped.
+
+**`battery_label_lines`** — `battery_id` / `position` / `label` / `value`, one row per line of the big label, in the order the screen shows them. Entirely free-form: the five items on today's labels («Конфігурація», «Ємність», «Напруга», «Струмовіддача», «Елементи») are what the plant happens to print, not a schema. The migration seeds none of them; the card editor offers them when a card is first opened.
+
+Two rules to keep in mind before changing anything here:
+
+- **An empty `value` means the line is not printed.** That is the owner's «автоматически» — a filled field prints, an empty one makes the row disappear — with no second setting to keep in sync. It is also why `value` is NOT NULL with a default of `''` rather than nullable: «nobody typed anything» and «somebody cleared it» are the same instruction to the printer.
+- **`ck_battery_label_lines_no_newlines` is not decoration.** EZPL is a line protocol, so a carriage return or a newline inside either field starts a new command. The pattern on the router payload closes the same hole, but the CHECK is written where the data is, because the graphic renderer will not be the last thing to read these rows.
+
+The service replaces the whole list on every save (`_replace_label_lines`), deleting and flushing before it inserts — `uq_battery_label_lines_battery_position` would otherwise collide with the row still holding position 1 during a reorder.

@@ -814,6 +814,70 @@ class BatteryConfig(Base):
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )  # If False, foremen do not see it
 
+    # How many of this battery fit in one box. NULL means «nobody has said», and
+    # the box-label form then asks -- which is different from 0, a value that
+    # would divide an order into infinitely many boxes. The number on the card is
+    # a default the person printing may override for one run.
+    units_per_box = Column(Integer, nullable=True)
+
+    # Ordered, so the label prints the lines in the order they were arranged.
+    label_lines = relationship(
+        "BatteryLabelLine",
+        back_populates="battery",
+        cascade="all, delete-orphan",
+        order_by="BatteryLabelLine.position",
+    )
+
+    __table_args__ = (
+        # Zero boxes hold zero batteries; a negative box is not a thing. NULL is
+        # allowed and means the question has not been answered yet.
+        CheckConstraint(
+            "units_per_box IS NULL OR units_per_box > 0", name="ck_battery_configs_units_per_box"
+        ),
+    )
+
+
+# 🔥 ENTITY 4b: the free-form lines printed on a battery's big label
+class BatteryLabelLine(Base):
+    """One «підпис: значення» row on the extended battery sticker.
+
+    Rows rather than columns because the owner asked to be able to add the
+    items themselves: «Конфігурація», «Ємність», «Напруга», «Струмовіддача»,
+    «Елементи» are what today's labels happen to carry, not a schema.
+
+    **An empty value means the line is not printed.** That is the automatic
+    «with elements / without elements» the owner chose on 19.08.2026 — the row
+    stays on the card so the wording is not lost, and simply disappears from the
+    sticker until somebody fills it in.
+    """
+
+    __tablename__ = "battery_label_lines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # CASCADE: a label line without its battery is meaningless.
+    battery_id = Column(
+        Integer, ForeignKey("battery_configs.id", ondelete="CASCADE"), nullable=False
+    )
+    position = Column(Integer, nullable=False)
+    label = Column(String, nullable=False)
+    value = Column(String, nullable=False, server_default=sa_text("''"))
+
+    battery = relationship("BatteryConfig", back_populates="label_lines")
+
+    __table_args__ = (
+        # One line per slot, so a reorder cannot leave two rows claiming the
+        # same place and the label cannot print the same item twice.
+        UniqueConstraint("battery_id", "position", name="uq_battery_label_lines_battery_position"),
+        # EZPL is a line protocol: a \r or \n inside either field starts a new
+        # command to the printer, up to and including a reset. The API also
+        # rejects them, but a rule about what the data may be belongs here --
+        # the graphic renderer is not the only thing that will ever read these.
+        CheckConstraint(
+            "label !~ '[\\r\\n]' AND value !~ '[\\r\\n]'",
+            name="ck_battery_label_lines_no_newlines",
+        ),
+    )
+
 
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):

@@ -30,6 +30,7 @@ from database.models import (
     AttendanceHistory,
     AttendanceReset,
     BatteryConfig,
+    BatteryLabelLine,
     DayExport,
     PrintLog,
     Shift,
@@ -1000,12 +1001,58 @@ async def reopen_exported_day(
 # ==========================================
 
 
+def _battery_dict(bat: BatteryConfig, lines: list[BatteryLabelLine]) -> dict:
+    return {
+        "id": bat.id,
+        "name": bat.name,
+        "norm": bat.norm,
+        "weight": bat.weight,
+        "is_active": bat.is_active,
+        "units_per_box": bat.units_per_box,
+        "label_lines": [{"label": ln.label, "value": ln.value} for ln in lines],
+    }
+
+
+async def _replace_label_lines(db: AsyncSession, battery_id: int, payload_lines) -> None:
+    """Rewrite one battery's label lines from the list the screen sent.
+
+    Wholesale, and flushed between the delete and the inserts: the rows carry
+    uq(battery_id, position), so a reorder that reuses a position would collide
+    with the row still holding it if both statements reached the database in one
+    flush. Replacing also makes «I deleted the third line» expressible at all —
+    a per-row PATCH would need a separate delete call the screen has no reason
+    to make.
+    """
+    await db.execute(delete(BatteryLabelLine).where(BatteryLabelLine.battery_id == battery_id))
+    await db.flush()
+    for position, line in enumerate(payload_lines, start=1):
+        db.add(
+            BatteryLabelLine(
+                battery_id=battery_id,
+                position=position,
+                label=line.label.strip(),
+                value=line.value.strip(),
+            )
+        )
+
+
 async def list_battery_configs(db: AsyncSession) -> list[dict]:
     res = await db.execute(select(BatteryConfig).order_by(BatteryConfig.name))
-    return [
-        {"id": b.id, "name": b.name, "norm": b.norm, "weight": b.weight, "is_active": b.is_active}
-        for b in res.scalars().all()
-    ]
+    batteries = list(res.scalars().all())
+
+    # One query for every battery's lines rather than one per battery: the print
+    # screen loads this list on open, and the catalogue is not small.
+    grouped: dict[int, list[BatteryLabelLine]] = {}
+    if batteries:
+        lines = await db.execute(
+            select(BatteryLabelLine)
+            .where(BatteryLabelLine.battery_id.in_([b.id for b in batteries]))
+            .order_by(BatteryLabelLine.battery_id, BatteryLabelLine.position)
+        )
+        for line in lines.scalars().all():
+            grouped.setdefault(line.battery_id, []).append(line)
+
+    return [_battery_dict(b, grouped.get(b.id, [])) for b in batteries]
 
 
 async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
@@ -1014,9 +1061,17 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         raise HTTPException(status_code=400, detail=f"Батарея «{data.name}» вже існує")
 
     bat = BatteryConfig(
-        name=data.name, norm=data.norm, weight=data.weight, is_active=data.is_active
+        name=data.name,
+        norm=data.norm,
+        weight=data.weight,
+        is_active=data.is_active,
+        units_per_box=data.units_per_box,
     )
     db.add(bat)
+    # The lines need the battery's id, which only exists after a flush.
+    await db.flush()
+    await _replace_label_lines(db, bat.id, data.label_lines)
+
     db.add(
         AdminActionLog(
             admin_name=director.full_name,
@@ -1030,13 +1085,16 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     except Exception:
         await db.rollback()
         raise
-    return {
-        "id": bat.id,
-        "name": bat.name,
-        "norm": bat.norm,
-        "weight": bat.weight,
-        "is_active": bat.is_active,
-    }
+    return _battery_dict(bat, await _read_label_lines(db, bat.id))
+
+
+async def _read_label_lines(db: AsyncSession, battery_id: int) -> list[BatteryLabelLine]:
+    res = await db.execute(
+        select(BatteryLabelLine)
+        .where(BatteryLabelLine.battery_id == battery_id)
+        .order_by(BatteryLabelLine.position)
+    )
+    return list(res.scalars().all())
 
 
 async def update_battery_config(db: AsyncSession, battery_id: int, data, director: Worker) -> None:
@@ -1055,12 +1113,20 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.norm = data.norm
     bat.weight = data.weight
     bat.is_active = data.is_active
+    bat.units_per_box = data.units_per_box
+    await _replace_label_lines(db, battery_id, data.label_lines)
 
+    box_note = (
+        f", у коробці {data.units_per_box} шт."
+        if data.units_per_box
+        else ", кількість у коробці не вказана"
+    )
     db.add(
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Редагування",
-            description=f"Змінив батарею «{bat.name}» (норма {data.norm} шт., активна={data.is_active})",
+            description=f"Змінив батарею «{bat.name}» (норма {data.norm} шт., "
+            f"активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)})",
         )
     )
     try:

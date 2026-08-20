@@ -138,6 +138,11 @@ CONSTRAINT_MESSAGES = {
     "ck_printers_speed": "Швидкість друку має бути від 1 до 10",
     "uq_label_kinds_code": "Такий тип наклейки вже існує",
     "fk_label_kinds_printer_code": "Невідомий принтер для цього типу наклейки",
+    "ck_battery_configs_units_per_box": "Кількість у коробці має бути більшою за нуль "
+    "або порожньою",
+    "uq_battery_label_lines_battery_position": "Два рядки наклейки не можуть стояти "
+    "на одному місці",
+    "ck_battery_label_lines_no_newlines": "Рядок наклейки не може містити переносу рядка",
 }
 
 
