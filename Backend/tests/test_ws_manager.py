@@ -1,13 +1,48 @@
 """
-The WebSocket channel: the memory leak (Phase 3) and the signal dashboard (Phase 6).
+The WebSocket channel: QR session lifetime, the memory leak (Phase 3) and the
+signal dashboard (Phase 6).
 
-No database is needed here -- ConnectionManager is exercised directly.
+No database is needed here -- ConnectionManager is exercised directly. Redis is
+used if it is up and silently replaced by the in-process fallback if it is not,
+so every test below holds on either leg. Ids are unique per test rather than
+cleaned up afterwards: the keys carry their own TTL, and a shared Redis must
+never be flushed by a test run.
 """
 
+import uuid
+
 import pytest
+import pytest_asyncio
 
 import services.ws_manager as wm
 from core.security import ROLE_PERMISSIONS, Permission
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis_connections():
+    """
+    Same medicine as test_auth_security.py: the module-level redis client pools
+    connections bound to whichever event loop used them first, and every test
+    here gets its own loop. Without the disconnect the QR store inherits a
+    connection from an earlier loop, dies with «Event loop is closed» and
+    silently drops into its in-process fallback — so the Redis leg, which is the
+    one that runs in the plant, would never actually be exercised.
+    """
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+class BrokenRedis:
+    """Redis, unreachable. Every call raises, whatever it is."""
+
+    def __getattr__(self, name):
+        def refuse(*args, **kwargs):
+            raise ConnectionError("Redis недоступний")
+
+        return refuse
 
 
 class FakeWS:
@@ -16,6 +51,9 @@ class FakeWS:
     def __init__(self, dead: bool = False):
         self.sent = []
         self.dead = dead
+
+    async def accept(self):
+        pass
 
     async def send_json(self, data):
         if self.dead:
@@ -31,55 +69,179 @@ def manager():
     return wm.ConnectionManager()
 
 
-def register(manager, *sockets):
+def a_wall() -> str:
+    """A tablet id nobody else in this run is using."""
+    return f"wall-{uuid.uuid4().hex[:8]}"
+
+
+async def register(manager, *sockets, tablet_id: str | None = None):
     for ws in sockets:
-        manager.active_connections.add(ws)
-        manager.ws_to_sessions[ws] = set()
+        await manager.connect(ws, tablet_id)
 
 
 # --------------------------------------------------------------------------
-# Session leak
+# QR session lifetime
+#
+# A code on a tablet screen used to be bound to the socket object it was born
+# on: get_valid_session refused any session whose socket had left
+# active_connections, and disconnect() deleted every session that socket owned.
+# So a Wi-Fi hiccup, a kiosk unlock or a deploy killed every code on every wall
+# while the codes themselves stayed on screen looking perfectly usable — which
+# is what the shop floor reported as «QR-код недійсний» (19.08.2026).
 # --------------------------------------------------------------------------
 
 
-def test_disconnect_releases_every_session_of_a_socket(manager):
-    """
-    Every get_qr overwrote the reverse map while disconnect cleared only the
-    LAST session_id. The tablet cycles its QR continuously, so earlier sessions
-    stayed forever holding dead sockets -- which was also remote memory
-    exhaustion, because /ws was open to everyone.
-    """
+async def test_a_code_outlives_the_socket_it_was_drawn_on(manager):
+    wall = a_wall()
+    first = FakeWS()
+    await register(manager, first, tablet_id=wall)
+    session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", first)
+
+    manager.disconnect(first)
+
+    assert await manager.get_valid_session(session.session_id) is not None
+
+
+async def test_the_unlock_finds_the_tablet_on_whatever_socket_it_is_on_now(manager):
+    """The socket is looked up at delivery time, not remembered from the scan."""
+    wall = a_wall()
+    before, after = FakeWS(), FakeWS()
+    await register(manager, before, tablet_id=wall)
+    session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", before)
+
+    manager.disconnect(before)
+    await register(manager, after, tablet_id=wall)
+
+    assert await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
+    assert [m["type"] for m in after.sent] == ["auth_success"]
+    assert before.sent == [], "the old socket is gone; nothing may be written to it"
+
+
+async def test_a_code_unlocks_once_and_once_only(manager):
+    wall = a_wall()
     ws = FakeWS()
-    register(manager, ws)
+    await register(manager, ws, tablet_id=wall)
+    session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
 
-    for i in range(100):
-        manager.sessions[f"session-{i}"] = ws
-        manager.ws_to_sessions[ws].add(f"session-{i}")
-
-    manager.disconnect(ws)
-
-    assert manager.sessions == {}, f"лишилося сесій: {len(manager.sessions)}"
-    assert ws not in manager.ws_to_sessions
-    assert ws not in manager.active_connections
+    assert await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
+    assert not await manager.send_auth_success(session.session_id, "008", "Хтось Інший")
+    assert len(ws.sent) == 1
 
 
-def test_a_full_kiosk_day_leaves_no_references_after_disconnect(manager):
+async def test_a_code_belongs_to_its_own_wall(manager):
+    """Two tablets, two codes: neither may unlock the other."""
+    left, right = FakeWS(), FakeWS()
+    await register(manager, left, tablet_id=a_wall())
+    await register(manager, right, tablet_id=a_wall())
+    left_code = await manager.assign_session(f"qr-{uuid.uuid4().hex}", left)
+
+    await manager.send_auth_success(left_code.session_id, "007", "Робітник Тест")
+
+    assert len(left.sent) == 1
+    assert right.sent == []
+
+
+async def test_a_tablet_keeps_only_its_last_few_codes(manager):
+    """
+    Every get_qr used to create a record without clearing the previous one, and
+    /ws was open to anyone on the LAN — a loop of requests was remote memory
+    exhaustion. The tablet redraws every 90 s all day, so the cap is what makes
+    that harmless; the previous code has left the screen anyway.
+    """
+    wall = a_wall()
+    ws = FakeWS()
+    await register(manager, ws, tablet_id=wall)
+
+    ids = [f"qr-{uuid.uuid4().hex}" for _ in range(wm.MAX_SESSIONS_PER_TABLET + 5)]
+    for session_id in ids:
+        await manager.assign_session(session_id, ws)
+
+    alive = [i for i in ids if await manager.get_valid_session(i) is not None]
+    assert len(alive) == wm.MAX_SESSIONS_PER_TABLET
+    # The one on screen is always among them; which of the older ones is evicted
+    # first is not worth pinning — they are all off the screen already.
+    assert ids[-1] in alive
+
+
+async def test_claiming_keeps_the_code_alive_without_spending_it(manager):
+    """
+    /auth/check is polled by the phone while somebody fills in a form or walks
+    to a quiet corner. It must push the expiry out and leave the code usable —
+    it used to do that only on the very first poll.
+    """
+    wall = a_wall()
+    ws = FakeWS()
+    await register(manager, ws, tablet_id=wall)
+    session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
+
+    assert await manager.claim_session(session.session_id)
+    assert await manager.claim_session(session.session_id), "the window must slide, not latch"
+
+    still_there = await manager.get_valid_session(session.session_id)
+    assert still_there is not None
+    assert still_there.claimed is True
+
+
+async def test_the_plant_keeps_working_when_redis_is_down(manager, monkeypatch):
+    """
+    Redis going away must degrade, not stop the shop floor: codes fall back to
+    process memory, which behaves exactly like the old implementation — a
+    restart forgets everything — and the store says so once, at CRITICAL.
+
+    The cap has to hold on this leg too, or an open /ws during an outage is
+    unbounded memory growth in the one process that is still standing.
+    """
+    monkeypatch.setattr(wm, "redis_client", BrokenRedis())
+    ws = FakeWS()
+    await register(manager, ws, tablet_id=a_wall())
+
+    ids = [f"qr-{uuid.uuid4().hex}" for _ in range(wm.MAX_SESSIONS_PER_TABLET + 5)]
+    for session_id in ids:
+        await manager.assign_session(session_id, ws)
+
+    alive = [i for i in ids if await manager.get_valid_session(i) is not None]
+    assert alive == ids[-wm.MAX_SESSIONS_PER_TABLET :]
+
+    assert await manager.claim_session(ids[-1])
+    assert await manager.send_auth_success(ids[-1], "007", "Робітник Тест")
+    assert await manager.get_valid_session(ids[-1]) is None, "spent is spent on this leg too"
+
+
+async def test_the_refresh_interval_stays_under_the_session_ttl():
+    """
+    Invariant 25. QR_REFRESH_MS in the tablet is 90 s; a code that expires
+    sooner than the screen redraws it is a code workers scan and cannot use.
+    """
+    assert wm.QR_SESSION_TTL > 90
+
+
+# --------------------------------------------------------------------------
+# Socket bookkeeping
+# --------------------------------------------------------------------------
+
+
+async def test_a_full_kiosk_day_leaves_no_references_after_disconnect(manager):
     """
     The practical memory-leak check for the always-on channel: after a whole
     working day — the QR cycling every 90 s, a dashboard subscription, a print
     grant issued and fully spent — disconnecting every socket must leave the
-    manager exactly as it started. Anything surviving here grows forever,
-    because the kiosks reconnect around the clock.
+    manager's in-process maps exactly as they started. Anything surviving here
+    grows forever, because the kiosks reconnect around the clock.
+
+    QR sessions are the deliberate exception and do not live here any more: they
+    are in Redis under their own TTL, capped per tablet, and outliving the
+    socket is the whole point of them.
 
     A half-spent grant deliberately survives a disconnect (the tablet reconnects
     on every network hiccup mid-print); it dies by TTL or by exhaustion, so the
     grant here is spent to the end.
     """
     kiosk, dashboard = FakeWS(), FakeWS()
-    register(manager, kiosk, dashboard)
+    await register(manager, kiosk, tablet_id=a_wall())
+    await register(manager, dashboard, tablet_id=a_wall())
 
-    for i in range(50):
-        manager.assign_session(f"qr-{i}", kiosk)
+    for _ in range(50):
+        await manager.assign_session(f"qr-{uuid.uuid4().hex}", kiosk)
     manager.subscribe_dashboard(dashboard)
     token = manager.issue_print_grant("001")
     for _ in range(wm.PRINT_GRANT_MAX_USES):
@@ -91,24 +253,49 @@ def test_a_full_kiosk_day_leaves_no_references_after_disconnect(manager):
 
     assert manager.active_connections == set()
     assert manager.dashboard_subscribers == set()
-    assert manager.sessions == {}
-    assert manager.ws_to_sessions == {}
+    assert manager.tablet_to_ws == {}
+    assert manager.ws_to_tablet == {}
     assert manager.print_grants == {}
 
 
-def test_disconnect_does_not_touch_other_sockets(manager):
+async def test_disconnect_does_not_touch_other_sockets(manager):
     a, b = FakeWS(), FakeWS()
-    register(manager, a, b)
-
-    manager.sessions["a-1"] = a
-    manager.ws_to_sessions[a].add("a-1")
-    manager.sessions["b-1"] = b
-    manager.ws_to_sessions[b].add("b-1")
+    await register(manager, a, tablet_id=a_wall())
+    await register(manager, b, tablet_id=a_wall())
 
     manager.disconnect(a)
 
-    assert "b-1" in manager.sessions
     assert b in manager.active_connections
+    assert b in manager.ws_to_tablet
+
+
+async def test_a_reconnect_that_overtakes_the_old_handler_stays_reachable(manager):
+    """
+    The tablet is back before the previous handler's `finally` has run — normal
+    on a flaky shop-floor network. The late disconnect must not erase the fresh
+    registration and leave the wall unreachable for the rest of the shift.
+    """
+    wall = a_wall()
+    old, new = FakeWS(), FakeWS()
+    await register(manager, old, tablet_id=wall)
+    await register(manager, new, tablet_id=wall)
+
+    manager.disconnect(old)
+
+    assert manager.tablet_to_ws[wall] is new
+
+
+async def test_an_unlock_to_a_tablet_that_is_away_is_reported_as_a_failure(manager):
+    wall = a_wall()
+    ws = FakeWS()
+    await register(manager, ws, tablet_id=wall)
+    session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
+    manager.disconnect(ws)
+
+    # The code is spent either way — it reached a phone that used it — but the
+    # caller is told, so /auth/login answers «Планшет не відповідає» instead of
+    # reporting a success nobody saw.
+    assert not await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
 
 
 # --------------------------------------------------------------------------
@@ -118,7 +305,7 @@ def test_disconnect_does_not_touch_other_sockets(manager):
 
 async def test_subscribers_get_the_signal_and_others_do_not(manager):
     watching, idle = FakeWS(), FakeWS()
-    register(manager, watching, idle)
+    await register(manager, watching, idle)
     manager.subscribe_dashboard(watching)
 
     await manager.notify_dashboard("attendance")
@@ -134,7 +321,7 @@ async def test_the_push_carries_a_signal_not_data(manager):
     messaging channel -- so the message carries only a type and a reason.
     """
     ws = FakeWS()
-    register(manager, ws)
+    await register(manager, ws)
     manager.subscribe_dashboard(ws)
 
     await manager.notify_dashboard("warehouse")
@@ -148,7 +335,7 @@ async def test_a_dead_socket_is_dropped_not_retried_forever(manager):
     is not unsubscribed, every timesheet edit for the rest of the shift trips over it.
     """
     dead = FakeWS(dead=True)
-    register(manager, dead)
+    await register(manager, dead)
     manager.subscribe_dashboard(dead)
 
     await manager.notify_dashboard("shift_closed")
@@ -159,7 +346,7 @@ async def test_a_dead_socket_is_dropped_not_retried_forever(manager):
 
 async def test_disconnect_also_unsubscribes_from_the_dashboard(manager):
     ws = FakeWS()
-    register(manager, ws)
+    await register(manager, ws)
     manager.subscribe_dashboard(ws)
 
     manager.disconnect(ws)

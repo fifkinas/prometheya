@@ -1,3 +1,4 @@
+import hashlib
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -242,9 +243,16 @@ def kiosk_password_matches(candidate: str) -> bool:
 
 
 def create_kiosk_token() -> str:
-    """Mint the cookie a wall tablet keeps in exchange for the password."""
+    """
+    Mint the cookie a wall tablet keeps in exchange for the password.
+
+    `tid` is this device's identity, and it is minted here rather than accepted
+    from the client for one reason: it is what `send_auth_success` addresses. A
+    tablet id a device could name for itself would let any device on the LAN
+    claim a neighbour's id and receive the unlock meant for it.
+    """
     return create_access_token(
-        {"sub": "kiosk", "typ": "kiosk"},
+        {"sub": "kiosk", "typ": "kiosk", "tid": secrets.token_urlsafe(9)},
         expires_delta=timedelta(minutes=KIOSK_SESSION_EXPIRE_MINUTES),
     )
 
@@ -271,6 +279,31 @@ def kiosk_token_is_valid(token: str | None) -> bool:
     except jwt.PyJWTError:
         return False
     return payload.get("typ") == "kiosk"
+
+
+def kiosk_device_id(token: str | None) -> str | None:
+    """
+    Which wall tablet this kiosk cookie belongs to, or None if it is not one.
+
+    Tokens minted before `tid` existed fall back to a hash of the cookie itself.
+    That is stable across reconnects, which is the whole point, and it means the
+    plant does not have to walk round every tablet re-entering the password on
+    the day this ships. Two tablets that unlocked in the same second hold
+    identical legacy cookies and would therefore share an id — re-unlocking
+    either one mints a real `tid` and separates them.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    if payload.get("typ") != "kiosk":
+        return None
+    tid = payload.get("tid")
+    if isinstance(tid, str) and tid:
+        return tid
+    return "legacy-" + hashlib.sha256(token.encode()).hexdigest()[:16]
 
 
 async def get_current_user(

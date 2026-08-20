@@ -12,6 +12,7 @@ runs the app in a portal thread with its own loop, which cannot share the
 test's rolled-back database transaction.
 """
 
+import inspect
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -70,7 +71,11 @@ class _ScriptedSocket:
         while self._script:
             item = self._script.pop(0)
             if callable(item):
-                item()
+                result = item()
+                # QR sessions live in Redis now, so looking one up mid-connection
+                # is an await. A plain callable still works.
+                if inspect.isawaitable(result):
+                    await result
                 continue
             return item
         raise WebSocketDisconnect(code=1000)
@@ -81,12 +86,17 @@ class _ScriptedSocket:
 
 @pytest.fixture(autouse=True)
 def clean_manager():
-    """The manager is a module-level singleton; no test may inherit its state."""
+    """
+    The manager is a module-level singleton; no test may inherit its state.
+
+    QR sessions are not swept: they live in Redis under their own TTL, keyed by
+    ids no other test uses, and a test run must never flush a shared Redis.
+    """
     yield
     manager.active_connections.clear()
     manager.dashboard_subscribers.clear()
-    manager.sessions.clear()
-    manager.ws_to_sessions.clear()
+    manager.tablet_to_ws.clear()
+    manager.ws_to_tablet.clear()
     manager.print_grants.clear()
 
 
@@ -115,16 +125,16 @@ def _cookie_for(worker: Worker) -> dict:
 
 async def test_get_qr_registers_a_long_random_session(wired):
     checked = {}
-    ws = _ScriptedSocket(
-        [
-            '{"action": "get_qr"}',
-            lambda: checked.update(
-                # The phone must be able to find THIS tablet by the code it shows.
-                live=ws.sent[-1]["session_id"] in manager.sessions,
-                owner=manager.sessions[ws.sent[-1]["session_id"]].websocket is ws,
-            ),
-        ]
-    )
+
+    async def inspect_session():
+        # The phone must be able to find THIS tablet by the code it shows.
+        session = await manager.get_valid_session(ws.sent[-1]["session_id"])
+        checked.update(
+            live=session is not None,
+            owner=session is not None and session.tablet_id == manager.ws_to_tablet[ws],
+        )
+
+    ws = _ScriptedSocket(['{"action": "get_qr"}', inspect_session])
 
     await websocket_endpoint(ws)
 
@@ -134,8 +144,10 @@ async def test_get_qr_registers_a_long_random_session(wired):
     # standing between a stranger and an unlocked tablet.
     assert len(reply["session_id"]) >= 16
     assert checked == {"live": True, "owner": True}
-    # The endpoint's finally must take the tablet's sessions down with it.
-    assert reply["session_id"] not in manager.sessions
+    # And the code deliberately outlives the socket: the endpoint's `finally`
+    # used to take every code on the wall down with it, which is what made a
+    # Wi-Fi blink or a deploy look like «QR-код недійсний» to the shop floor.
+    assert await manager.get_valid_session(reply["session_id"]) is not None
 
 
 async def test_garbage_frames_do_not_kill_the_connection(wired):
@@ -276,9 +288,9 @@ async def test_a_phone_on_the_factory_wifi_gets_no_qr(wired, monkeypatch):
     await websocket_endpoint(ws)
 
     # The handshake stands — that is how the tablet learns to ask for the
-    # password — but no QR session is created for it to phish anyone with.
+    # password — but no QR session is created for it to phish anyone with:
+    # a `new_qr` frame is the only way one is ever handed out.
     assert [m["type"] for m in ws.sent] == ["kiosk_locked"]
-    assert manager.sessions == {}
 
 
 async def test_the_kiosk_cookie_brings_the_qr_back(wired, monkeypatch):
@@ -288,6 +300,30 @@ async def test_the_kiosk_cookie_brings_the_qr_back(wired, monkeypatch):
     await websocket_endpoint(ws)
 
     assert [m["type"] for m in ws.sent] == ["new_qr"]
+
+
+async def test_a_tablet_keeps_its_name_across_reconnects(wired, monkeypatch):
+    """
+    The kiosk cookie carries the tablet's own id (`tid`), and the server mints
+    it. That is what makes a QR code survive a dropped socket: send_auth_success
+    addresses the tablet, not the connection it happened to be on.
+
+    It is never accepted from the client for the same reason — an id a device
+    could name for itself would let any phone on the LAN claim a wall tablet's
+    name and take delivery of the unlock meant for it.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    tablet = {"kiosk_token": create_kiosk_token()}
+    neighbour = {"kiosk_token": create_kiosk_token()}
+    names: list[str] = []
+
+    for cookies in (tablet, tablet, neighbour):
+        ws = _ScriptedSocket([], cookies=cookies)
+        ws._script = [lambda sock=ws: names.append(manager.ws_to_tablet[sock])]
+        await websocket_endpoint(ws)
+
+    assert names[0] == names[1], "one tablet, reconnecting, is still one tablet"
+    assert names[2] != names[0], "the tablet next to it is a different one"
 
 
 async def test_a_worker_token_moved_into_the_kiosk_cookie_is_not_a_kiosk(

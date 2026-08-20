@@ -13,6 +13,7 @@ from core.netpolicy import connection_on_factory_lan
 from core.schemas import PrintRequest
 from core.security import (
     Permission,
+    kiosk_device_id,
     kiosk_token_is_valid,
     permissions_for,
     session_matches,
@@ -63,7 +64,7 @@ async def _handle_get_qr(websocket: WebSocket) -> None:
     # stranger and an unlocked tablet, so it has to be
     # cryptographically random, not a truncated UUID.
     new_session_id = secrets.token_urlsafe(12)
-    manager.assign_session(new_session_id, websocket)
+    await manager.assign_session(new_session_id, websocket)
     await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
 
 
@@ -151,9 +152,12 @@ async def websocket_endpoint(websocket: WebSocket):
     # is inside the plant; this says it is one of OUR tablets and not a phone
     # somebody carried in. The handshake still succeeds without it — the socket
     # is how the kiosk learns it must ask for the password.
-    is_kiosk = kiosk_token_is_valid(websocket.cookies.get("kiosk_token"))
+    kiosk_cookie = websocket.cookies.get("kiosk_token")
+    is_kiosk = kiosk_token_is_valid(kiosk_cookie)
 
-    await manager.connect(websocket)
+    # The tablet's durable name, so its QR codes survive this socket. Read from
+    # the signed kiosk cookie, never from the client — see manager.connect.
+    await manager.connect(websocket, kiosk_device_id(kiosk_cookie))
 
     async def keep_alive():
         try:

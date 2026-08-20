@@ -69,13 +69,13 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 
 | Route | Device | Purpose |
 |---|---|---|
-| `/` | phone | worker self-registration / login (scans the tablet's QR) |
+| `/` | phone | worker login (scans the tablet's QR; a live cookie signs in automatically) |
 | `/tablet` | wall-mounted tablet | kiosk: shows QR, prints labels |
 | `/foreman-dashboard`, `/foreman-confirm` | tablet | foreman shift entry |
 | `/director`, `/hr-dashboard`, `/warehouse` | desktop | management dashboards |
 | `/tv` | shop-floor display | leaderboard |
 
-- **QR pairing over WebSocket** is the central mechanism: the tablet renders a QR `session_id` from `/ws`; the phone posts it to `/api/v1/auth/login|register`; the backend pushes `auth_success` back to that tablet's socket. Label printing rides the same socket (`{action:'print'}`), not HTTP. Details: `docs/auth.md`.
+- **QR pairing over WebSocket** is the central mechanism: the tablet renders a QR `session_id` from `/ws`; the phone sends it to `/api/v1/auth/check` (autologin from a live cookie) or `/api/v1/auth/login`; the backend pushes `auth_success` to whatever socket that **tablet** is on right now. Sessions live in Redis and outlive the socket. There is no `/auth/register` — a phone cannot create an account. Label printing rides the same socket (`{action:'print'}`), not HTTP. Details: `docs/auth.md`.
 - **Label printers**: two Godex printers found by hardcoded USB serials in `services/printer_service.py`, EZPL encoded **cp1251**, one asyncio print queue with failover to the other printer. `PRINTER_DEVICE=MOCK` (the default) emulates printing off-hardware; the real thing needs the `privileged` container from `docker-compose.yml`.
 - **Shifts**: status `draft` → `closed` → `exported`; several foremen own separate `Shift` rows per date, merged at the 17:40 export. The merge rule lives in `core/timesheet.py` and nowhere else. Details: `docs/shifts-and-exports.md`.
 - **Auth**: a signed cookie is the only identity. Workers — QR-only JWT cookie; management — password + Telegram 2FA with two distinct single-use tokens. Details: `docs/auth.md`.

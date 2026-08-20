@@ -38,17 +38,6 @@ class WorkerRole(str, Enum):
     SOLDERER = "solderer"
 
 
-class WorkerRegistration(BaseModel):
-    # Bounded: these land in the database and in every Excel export, and the
-    # route is reachable by anyone who scanned the tablet QR.
-    session_id: str = Field(max_length=64)
-    full_name: str = Field(min_length=3, max_length=120)
-    # 🔥 FIX: changed from EmailStr to str. Prevents a crash when email-validator is absent.
-    email: str = Field(max_length=254)
-    phone: str = Field(max_length=32)
-    role: str = Field(max_length=64)
-
-
 class PrintRequest(BaseModel):
     worker_id: str
     role: WorkerRole

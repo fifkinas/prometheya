@@ -539,10 +539,14 @@ async def test_a_stale_qr_still_says_the_code_expired(client):
     assert resp.json()["detail"] == QR_REQUIRED_DETAIL
 
 
-async def test_registration_without_a_qr_names_the_same_way_in(client):
-    """Registration is the other half of the loop: they try it when login fails."""
-    from api.routers.auth import QR_MISSING_DETAIL
+async def test_there_is_no_self_registration_from_a_phone(client):
+    """
+    The other half of the loop is not fixed, it is gone.
 
+    Registration was the one caller that spent a QR code without signing anyone
+    in, and it was reachable by anyone who scanned the tablet. New hires are
+    entered where the payroll number is assigned, behind REGISTER_WORKERS.
+    """
     resp = await client.post(
         "/api/v1/auth/register",
         json={
@@ -554,8 +558,7 @@ async def test_registration_without_a_qr_names_the_same_way_in(client):
         },
     )
 
-    assert resp.status_code == 401
-    assert resp.json()["detail"] == QR_MISSING_DETAIL
+    assert resp.status_code == 404
 
 
 async def test_a_live_cookie_alone_identifies_the_worker(client, make_worker, auth_cookie):
@@ -583,3 +586,60 @@ async def test_no_cookie_and_no_qr_is_a_plain_not_authorized(client):
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "not_authorized"
+
+
+def test_the_auth_check_budget_is_counted_per_qr_session(client):
+    """
+    The whole plant reaches the internet through one NAT hairpin, so counting
+    this route per address made it one counter for every phone in every shop.
+    """
+    from starlette.requests import Request
+
+    from api.routers.auth import qr_session_subject
+
+    def asked(query: str) -> str:
+        return qr_session_subject(
+            Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/v1/auth/check",
+                    "headers": [],
+                    "query_string": query.encode(),
+                    "client": ("203.0.113.9", 4242),
+                }
+            )
+        )
+
+    assert asked("session_id=abc123") == "qr:abc123"
+    # A phone opened from its home-screen icon carries no code at all; it falls
+    # back to the address, which is what the ceiling is sized for.
+    assert asked("") == "203.0.113.9"
+
+
+async def test_one_phone_running_out_of_tries_does_not_lock_the_plant_out(client):
+    """
+    /auth/check is also what keeps a scanned code alive, so a 429 here does not
+    merely delay somebody — it lets their QR code die. Under an address counter
+    the person who tripped the limit was never the person who filled it.
+    """
+    import uuid
+
+    from core.ratelimit import RateLimit
+    from core.redis_client import redis_client
+
+    # The whole suite shares one address, so the bucket arrives partly spent.
+    async for key in redis_client.scan_iter("rl:auth_check*"):
+        await redis_client.delete(key)
+
+    limit = RateLimit("auth_check", limit=240, window=600).limit
+    busy = f"busy-{uuid.uuid4().hex}"
+    quiet = f"quiet-{uuid.uuid4().hex}"
+
+    last = None
+    for _ in range(limit + 1):
+        last = await client.get(f"/api/v1/auth/check?session_id={busy}")
+    assert last is not None and last.status_code == 429, "a session does hit its own ceiling"
+
+    other = await client.get(f"/api/v1/auth/check?session_id={quiet}")
+    assert other.status_code == 200, "and it is its own — the next phone is untouched"

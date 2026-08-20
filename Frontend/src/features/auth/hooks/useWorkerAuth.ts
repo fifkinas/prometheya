@@ -1,11 +1,31 @@
 // src/features/auth/hooks/useWorkerAuth.ts
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLoginMutation, useRegisterMutation } from '@/features/auth/api/useAuthMutations.ts';
+import { useLoginMutation } from '@/features/auth/api/useAuthMutations.ts';
 import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
 import { ApiError } from '@/api/client';
 import { MANAGEMENT_DOOR_MARKER } from '@/features/auth/serverMarkers';
+
+/**
+ * What actually went wrong, in the words of the thing that broke.
+ *
+ * The error screen used to say «QR-код застарів» whatever happened — and
+ * /auth/check is the one route that cannot fail because of a QR code: a dead
+ * session id is simply not honoured and the answer is still 200. So that
+ * sentence was wrong every single time it appeared. A dropped Wi-Fi, a backend
+ * restarting mid-deploy, or a 429 shared with the whole plant through the NAT
+ * hairpin were all reported to the worker as «go and scan the code again»,
+ * which is the one thing that could not possibly help.
+ */
+function describeSessionFailure(error: unknown): string {
+    if (error instanceof ApiError) {
+        if (error.status === 429) return 'Забагато запитів. Зачекайте хвилину і спробуйте ще раз.';
+        if (error.status >= 500) return 'Сервер тимчасово не відповідає. Спробуйте ще раз.';
+        return error.message || 'Сервер відповів помилкою.';
+    }
+    return "Немає зв'язку із сервером. Перевірте Wi-Fi і спробуйте ще раз.";
+}
 
 interface WorkerAuthOptions {
     /**
@@ -37,6 +57,8 @@ export function useWorkerAuth(sessionId: string | null, options: WorkerAuthOptio
         data: sessionData,
         isLoading: isCheckingSession,
         isError: isSessionError,
+        error: sessionError,
+        refetch: recheckSession,
     } = useSessionQuery(sessionId);
 
     /**
@@ -76,7 +98,6 @@ export function useWorkerAuth(sessionId: string | null, options: WorkerAuthOptio
     }, [sessionData, setAuthData, clearAuth]);
 
     const loginMutation = useLoginMutation();
-    const registerMutation = useRegisterMutation();
 
     // Read through a ref so the handler below stays stable: the caller passes
     // an inline arrow, and depending on it would rebuild the handler on every
@@ -131,27 +152,6 @@ export function useWorkerAuth(sessionId: string | null, options: WorkerAuthOptio
         );
     };
 
-    const register = (full_name: string, email: string, phone: string, role: string) => {
-        registerMutation.mutate(
-            { session_id: sessionId || '', full_name, email, phone, role },
-            {
-                onSuccess: (data) => {
-                    if (data.status === 'success') {
-                        setAuthData({
-                            workerCode: data.worker_id ?? null,
-                            workerName: data.worker_name ?? null,
-                            role: data.role ?? null,
-                            hasTg: data.has_tg ?? false,
-                        });
-                    } else {
-                        toast.error(data.detail || data.message || 'Помилка сервера');
-                    }
-                },
-                onError: handleAuthError,
-            },
-        );
-    };
-
     let status: 'checking' | 'needs_interaction' | 'success' | 'error' = 'checking';
 
     if (isCheckingSession) {
@@ -166,18 +166,25 @@ export function useWorkerAuth(sessionId: string | null, options: WorkerAuthOptio
 
     return {
         status,
-        message: sessionData?.detail || sessionData?.message || '',
+        message: isSessionError
+            ? describeSessionFailure(sessionError)
+            : sessionData?.detail || sessionData?.message || '',
+        /**
+         * Whether the failure above is one that trying again can fix. Every one
+         * of them is: /auth/check breaks on the connection, not on the code.
+         */
+        canRetry: isSessionError,
+        retryCheck: () => void recheckSession(),
         workerNumber: workerCode || '',
         workerName: workerName || '',
         role: role || '',
         /**
          * Whether this browser holds a QR session the server might still honour.
-         * Without one the login and registration forms are pointless — every
-         * submit ends in the same 401 — so the screen asks for a scan instead.
+         * Without one the login form is pointless — every submit ends in the
+         * same 401 — so the screen asks for a scan instead.
          */
         hasQrSession: Boolean(sessionId) && !qrRejected,
-        isSubmitting: loginMutation.isPending || registerMutation.isPending,
+        isSubmitting: loginMutation.isPending,
         login,
-        register,
     };
 }

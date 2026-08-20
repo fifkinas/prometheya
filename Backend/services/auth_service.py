@@ -4,12 +4,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, text
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.role_registry import password_2fa_roles
-from core.schemas import WorkerRegistration
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -65,111 +63,20 @@ async def get_today_prints(db: AsyncSession, worker_id: int) -> dict:
     return {role: (amount or 0) for role, amount in result.all() if role}
 
 
-async def process_registration(data: WorkerRegistration, db: AsyncSession) -> Worker:
-    # The one writer that used to take `specialization` as free text, while
-    # every dashboard path goes through this check. specialization ==
-    # 'shift_supervisor' is treated as management elsewhere (director_service),
-    # so self-registering with "role": "shift_supervisor" planted exactly the
-    # privilege ladder MANAGEMENT_SPECIALIZATIONS exists to prevent.
-    #
-    # Imported here, not at module scope: admin_service imports this module for
-    # the code generator, so a top-level import would be a cycle.
-    from services.admin_service import _assert_assignable_specialization
-
-    await _assert_assignable_specialization(db, data.role)
-
-    # 1. Check whether this phone or email already belongs to a DIFFERENT person
-    stmt_conflict = select(Worker).where(
-        or_(Worker.email == data.email, Worker.phone == data.phone)
-    )
-    res_conflict = await db.execute(stmt_conflict)
-
-    if res_conflict.scalar_one_or_none():
-        raise HTTPException(
-            status_code=400, detail="Співробітник з такою поштою або телефоном вже існує"
-        )
-
-    # 2. SMART MERGE: look for an exact case-insensitive match on full name
-    stmt_existing = select(Worker).where(
-        func.lower(Worker.full_name) == data.full_name.strip().lower()
-    )
-    res_existing = await db.execute(stmt_existing)
-    existing_worker = res_existing.scalar_one_or_none()
-
-    try:
-        if existing_worker:
-            # The merge is for shop-floor workers a foreman typed into the
-            # dashboard, and ONLY for them. It used to key on the name alone,
-            # so registering under a manager's name took over their account:
-            # password_hash and tg_chat_id survive the merge, the router then
-            # minted a cookie for that row, and the rewritten unique_code
-            # broke the real person's session and changed their payroll
-            # number. Contacts are optional by design when a foreman creates
-            # a worker, so every promoted account was a standing target.
-            if existing_worker.system_role != "worker":
-                raise HTTPException(
-                    status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис."
-                )
-
-            # If the person exists (added by a foreman) but has no contacts -> UPDATE (merge)
-            if not existing_worker.phone and not existing_worker.email:
-                existing_worker.phone = data.phone
-                existing_worker.email = data.email
-                existing_worker.specialization = data.role
-                existing_worker.unique_code = await get_next_worker_code_async(db)
-                existing_worker.pin_code = None  # No passwords for shop-floor workers
-
-                await db.commit()
-                await db.refresh(existing_worker)
-
-                if data.session_id:
-                    today_prints = await get_today_prints(db, existing_worker.id)
-                    # The row is already saved, so a delivery failure to the tablet does not
-                    # undo the registration -- it only leaves the tablet on the QR screen.
-                    if not await manager.send_auth_success(
-                        data.session_id,
-                        existing_worker.unique_code,
-                        existing_worker.full_name,
-                        today_prints,
-                    ):
-                        logger.warning(
-                            "Планшет не отримав auth_success для %s", existing_worker.unique_code
-                        )
-
-                return existing_worker
-            else:
-                # Contacts already present -> either a namesake or someone already registered
-                raise HTTPException(
-                    status_code=400, detail="Співробітник з таким ім'ям вже має обліковий запис."
-                )
-
-        # 3. No such full name -> CREATE A NEW ONE
-        new_code = await get_next_worker_code_async(db)
-        new_worker = Worker(
-            full_name=data.full_name.strip(),
-            email=data.email,
-            phone=data.phone,
-            unique_code=new_code,
-            specialization=data.role,
-            system_role="worker",
-            pin_code=None,  # No passwords
-        )
-        db.add(new_worker)
-        await db.commit()
-        await db.refresh(new_worker)
-
-        if data.session_id:
-            today_prints = await get_today_prints(db, new_worker.id)
-            if not await manager.send_auth_success(
-                data.session_id, new_worker.unique_code, new_worker.full_name, today_prints
-            ):
-                logger.warning("Планшет не отримав auth_success для %s", new_worker.unique_code)
-
-        return new_worker
-
-    except IntegrityError:
-        await db.rollback()
-        raise HTTPException(status_code=400, detail="Помилка БД: порушення унікальності")
+# process_registration lived here: the phone-side «Новий співробітник» form,
+# with a smart merge onto a foreman's contactless draft row. Both are gone.
+#
+# The form was the one caller that spent a QR code without signing anyone in,
+# and it was the half of the QR screen that broke: a phone with a live cookie
+# unlocked the tablet through /auth/check on arrival, burning the code, and the
+# registration button next to it then answered «QR-код недійсний». Registration
+# now happens where the payroll number is assigned — admin_service
+# .create_worker_manually, behind REGISTER_WORKERS.
+#
+# The merge went with it. A person a foreman entered without a phone number has
+# no way to be recognised at the QR door, so give them one: fill the number in
+# from «Штат» (RosterPanel edits it). That is one field for the foreman instead
+# of a name-matching heuristic that could be aimed at somebody else's account.
 
 
 async def process_login(

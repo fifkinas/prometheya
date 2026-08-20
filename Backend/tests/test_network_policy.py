@@ -97,7 +97,8 @@ async def test_worker_login_is_lan_only(client):
 
 
 @pytest.mark.asyncio
-async def test_worker_registration_is_lan_only(client):
+async def test_worker_registration_no_longer_exists_at_all(client):
+    """The strongest form of LAN-only: the route is not there from anywhere."""
     resp = await client.post(
         "/api/v1/auth/register",
         json={
@@ -109,8 +110,7 @@ async def test_worker_registration_is_lan_only(client):
         },
         headers=_wan(),
     )
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == WORKER_LOGIN_LAN_ONLY_DETAIL
+    assert resp.status_code == 404
 
 
 @pytest.mark.asyncio

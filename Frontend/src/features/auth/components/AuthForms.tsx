@@ -2,18 +2,30 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 
-type ViewState = 'register' | 'login_phone' | 'login_email';
+/**
+ * The phone's sign-in form — and only sign-in.
+ *
+ * A «Новий співробітник? Реєстрація» tab used to live here. It is gone: a
+ * phone cannot create an account any more. New hires are entered by whoever is
+ * standing next to them, in «Штат» or the foreman's panel, where the system
+ * assigns the payroll number. From a phone the only question is «who are you»,
+ * and most of the time nobody has to answer it — a live cookie signs the
+ * person straight in when they scan the tablet (owner's decision, 19.08.2026).
+ *
+ * The person who reaches this form is therefore someone whose session has run
+ * out, or someone signing in on this phone for the first time.
+ */
+
+type ViewState = 'login_phone' | 'login_email';
 
 interface AuthFormsProps {
     isSubmitting: boolean;
     onLogin: (contactInfo: string) => void;
-    onRegister: (fullName: string, email: string, phone: string, role: string) => void;
 }
 
-export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps) {
+export function AuthForms({ isSubmitting, onLogin }: AuthFormsProps) {
     const [view, setView] = useState<ViewState>('login_phone');
     const [contactInput, setContactInput] = useState('+380');
-    const [formData, setFormData] = useState({ full_name: '', email: '', phone: '+380' });
 
     /**
      * Switching tabs also resets the contact field to the right starting value.
@@ -26,7 +38,7 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
     const changeView = (next: ViewState) => {
         setView(next);
         if (next === 'login_phone') setContactInput('+380');
-        else if (next === 'login_email') setContactInput('');
+        else setContactInput('');
     };
 
     const formatPhoneNumber = (value: string) => {
@@ -42,16 +54,6 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
     const handleLoginSubmit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         onLogin(contactInput.replace(/\s+/g, ''));
-    };
-
-    const handleRegisterSubmit = (e: React.SyntheticEvent) => {
-        e.preventDefault();
-        onRegister(
-            formData.full_name,
-            formData.email.trim(),
-            formData.phone.replace(/\s+/g, ''),
-            'handyman',
-        );
     };
 
     return (
@@ -85,13 +87,10 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             Увійти за допомогою email
                         </Button>
                         <div className="w-12 h-[2px] bg-line rounded-full"></div>
-                        <Button
-                            variant="ghost"
-                            onClick={() => changeView('register')}
-                            className="text-sm"
-                        >
-                            Новий співробітник? Реєстрація
-                        </Button>
+                        <p className="max-w-[320px] text-center text-sm text-ink-subtle">
+                            Вперше в системі? Зверніться до бригадира — він додасть вас і видасть
+                            табельний номер.
+                        </p>
                     </div>
                 </div>
             )}
@@ -124,69 +123,6 @@ export function AuthForms({ isSubmitting, onLogin, onRegister }: AuthFormsProps)
                             className="text-sm"
                         >
                             Повернутися до телефону
-                        </Button>
-                    </div>
-                </div>
-            )}
-
-            {view === 'register' && (
-                <div className="w-full max-w-[380px] flex flex-col gap-8">
-                    <h2 className="text-2xl font-semibold text-ink text-center mb-2">
-                        Новий співробітник
-                    </h2>
-
-                    <form onSubmit={handleRegisterSubmit} className="flex flex-col gap-5">
-                        <Input
-                            label="ПІБ"
-                            type="text"
-                            placeholder="Іваненко Іван"
-                            required
-                            disabled={isSubmitting}
-                            value={formData.full_name}
-                            onChange={(e) =>
-                                setFormData({ ...formData, full_name: e.target.value })
-                            }
-                        />
-                        <Input
-                            label="Електронна пошта"
-                            type="email"
-                            placeholder="mail@example.com"
-                            required
-                            disabled={isSubmitting}
-                            value={formData.email}
-                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                        />
-                        <Input
-                            label="Номер телефону"
-                            type="tel"
-                            required
-                            disabled={isSubmitting}
-                            value={formData.phone}
-                            onChange={(e) =>
-                                setFormData({
-                                    ...formData,
-                                    phone: formatPhoneNumber(e.target.value),
-                                })
-                            }
-                        />
-                        <Button
-                            variant="primary"
-                            type="submit"
-                            isLoading={isSubmitting}
-                            className="mt-2"
-                        >
-                            Зареєструватися
-                        </Button>
-                    </form>
-
-                    <div className="flex flex-col items-center mt-2 gap-4">
-                        <div className="w-12 h-[2px] bg-line rounded-full"></div>
-                        <Button
-                            variant="ghost"
-                            onClick={() => changeView('login_phone')}
-                            className="text-sm"
-                        >
-                            Вже реєструвались? Вхід
                         </Button>
                     </div>
                 </div>

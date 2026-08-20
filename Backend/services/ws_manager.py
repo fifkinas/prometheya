@@ -1,25 +1,34 @@
+import json
 import os
 import secrets
 import time
+from dataclasses import dataclass
 
 from starlette.websockets import WebSocket
 
 from core.logger import logger
+from core.redis_client import redis_client
 
 # How long a freshly displayed QR code lives while nobody has scanned it.
 # The tablet refreshes the code more often than this (see useTabletCore), so the
 # screen always shows a valid QR.
-QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 120))
+#
+# 300 rather than the old 120: the tablet redraws every 90 s, so a code on
+# screen could already be 90 s old when somebody scanned it, leaving 30 s to act
+# — enough for the one-field login, nothing else. Invariant 25 (refresh below
+# TTL) now holds with three times the margin.
+QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 300))
 
-# How long there is to fill in the form AFTER scanning. Registration asks for a
-# full name, a phone number and an email -- that does not fit in 120 seconds, so
-# the first touch from the phone extends the session's lifetime.
+# How long there is to act AFTER scanning. Extended on EVERY touch from the
+# phone, not only the first: the window used to be a fixed 600 s from the scan,
+# so a person interrupted on the shop floor came back to a dead code no matter
+# how live their page still was.
 QR_CLAIM_TTL = int(os.getenv("QR_CLAIM_TTL", 600))
 
 # A cap on how many QR sessions one tablet may hold at once. Every `get_qr` used
 # to create a new record without clearing the previous one -- an open /ws let
 # anyone exhaust the server's memory with a simple loop of requests.
-MAX_SESSIONS_PER_SOCKET = 5
+MAX_SESSIONS_PER_TABLET = int(os.getenv("MAX_SESSIONS_PER_TABLET", 5))
 
 # How long the tablet may keep printing after a successful QR scan, and how
 # many jobs that one scan is worth. Without this the /ws print action took any
@@ -33,20 +42,152 @@ PRINT_GRANT_TTL = int(os.getenv("PRINT_GRANT_TTL", 900))
 PRINT_GRANT_MAX_USES = int(os.getenv("PRINT_GRANT_MAX_USES", 5))
 
 
+@dataclass(slots=True)
 class QrSession:
-    """The tablet's single-use QR code."""
+    """
+    The tablet's single-use QR code.
 
-    __slots__ = ("claimed", "expires_at", "session_id", "websocket")
+    It names the tablet, not the socket. Binding a code to the socket object it
+    was born on is what made scanning unreliable: `get_valid_session` refused any
+    session whose socket had left `active_connections`, and `disconnect` deleted
+    every session the socket owned — so one Wi-Fi hiccup, one kiosk unlock, or
+    one deploy invalidated every code on every wall in the plant, while the codes
+    themselves stayed on screen looking perfectly good. The tablet is back three
+    seconds later and it is the same tablet; the code should still work.
+    """
 
-    def __init__(self, session_id: str, websocket: WebSocket):
-        self.session_id = session_id
-        self.websocket = websocket
-        self.expires_at = time.monotonic() + QR_SESSION_TTL
-        self.claimed = False
+    session_id: str
+    tablet_id: str
+    claimed: bool = False
 
-    @property
-    def is_expired(self) -> bool:
-        return time.monotonic() > self.expires_at
+
+class QrSessionStore:
+    """
+    Where QR codes live between the tablet drawing one and a phone using it.
+
+    Redis, so the state outlives the socket AND the process: `prestart.sh` runs
+    migrations and uvicorn restarts on every deploy, and a wall tablet mid-shift
+    keeps showing whatever code it drew last.
+
+    Redis being down must not stop people getting into the plant's system, so
+    every method falls back to an in-process dictionary on any Redis error. That
+    leg behaves exactly like the old code — a restart forgets everything — and is
+    a degraded mode, not the design; it logs the first time it is used.
+    """
+
+    _SESSION_KEY = "qr:s:{sid}"
+    _TABLET_KEY = "qr:t:{tid}"
+
+    def __init__(self) -> None:
+        self._memory: dict[str, tuple[QrSession, float]] = {}
+        self._degraded = False
+
+    # --- the in-process fallback ---
+
+    def _fall_back(self, error: Exception) -> None:
+        if not self._degraded:
+            self._degraded = True
+            logger.critical(
+                "[WS] Redis недоступний — QR-сесії тримаю в пам'яті процесу. "
+                "Вони не переживуть перезапуск бекенда: %s",
+                error,
+            )
+
+    def _memory_prune(self) -> None:
+        now = time.monotonic()
+        for sid in [sid for sid, (_, exp) in self._memory.items() if exp <= now]:
+            self._memory.pop(sid, None)
+
+    def _memory_get(self, session_id: str) -> QrSession | None:
+        self._memory_prune()
+        entry = self._memory.get(session_id)
+        return entry[0] if entry else None
+
+    # --- the real thing ---
+
+    async def assign(self, session_id: str, tablet_id: str) -> QrSession:
+        session = QrSession(session_id=session_id, tablet_id=tablet_id)
+        try:
+            tablet_key = self._TABLET_KEY.format(tid=tablet_id)
+            await redis_client.set(
+                self._SESSION_KEY.format(sid=session_id),
+                json.dumps({"t": tablet_id, "c": False}),
+                ex=QR_SESSION_TTL,
+            )
+            # The oldest codes of the SAME tablet are evicted on purpose: the
+            # previous QR has left the screen, so keeping it alive serves nobody
+            # and an open /ws would otherwise be unbounded key growth.
+            pipe = redis_client.pipeline()
+            pipe.zadd(tablet_key, {session_id: time.time()})
+            pipe.expire(tablet_key, QR_CLAIM_TTL)
+            pipe.zrange(tablet_key, 0, -(MAX_SESSIONS_PER_TABLET + 1))
+            _, _, stale = await pipe.execute()
+            if stale:
+                drop = redis_client.pipeline()
+                drop.zrem(tablet_key, *stale)
+                for sid in stale:
+                    drop.delete(self._SESSION_KEY.format(sid=sid))
+                await drop.execute()
+        except Exception as e:
+            self._fall_back(e)
+            self._memory_prune()
+            owned = [sid for sid, (s, _) in self._memory.items() if s.tablet_id == tablet_id]
+            for sid in sorted(owned, key=lambda s: self._memory[s][1])[
+                : max(0, len(owned) - MAX_SESSIONS_PER_TABLET + 1)
+            ]:
+                self._memory.pop(sid, None)
+            self._memory[session_id] = (session, time.monotonic() + QR_SESSION_TTL)
+        return session
+
+    async def get(self, session_id: str | None) -> QrSession | None:
+        if not session_id:
+            return None
+        try:
+            raw = await redis_client.get(self._SESSION_KEY.format(sid=session_id))
+        except Exception as e:
+            self._fall_back(e)
+            return self._memory_get(session_id)
+        if not raw:
+            return None
+        data = json.loads(raw)
+        return QrSession(session_id=session_id, tablet_id=data["t"], claimed=bool(data.get("c")))
+
+    async def claim(self, session_id: str) -> QrSession | None:
+        """The phone has the page open. Push the expiry out; do not spend the code."""
+        session = await self.get(session_id)
+        if not session:
+            return None
+        session.claimed = True
+        try:
+            await redis_client.set(
+                self._SESSION_KEY.format(sid=session_id),
+                json.dumps({"t": session.tablet_id, "c": True}),
+                ex=QR_CLAIM_TTL,
+            )
+        except Exception as e:
+            self._fall_back(e)
+            self._memory[session_id] = (session, time.monotonic() + QR_CLAIM_TTL)
+        return session
+
+    async def consume(self, session_id: str) -> QrSession | None:
+        """Spend the code. The same QR must never unlock a tablet twice."""
+        try:
+            raw = await redis_client.getdel(self._SESSION_KEY.format(sid=session_id))
+        except Exception as e:
+            self._fall_back(e)
+            session = self._memory_get(session_id)
+            self._memory.pop(session_id, None)
+            return session
+        if not raw:
+            return None
+        data = json.loads(raw)
+        session = QrSession(session_id=session_id, tablet_id=data["t"], claimed=bool(data.get("c")))
+        try:
+            await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
+        except Exception as e:
+            # The code is already spent; a leftover index entry expires by TTL.
+            self._fall_back(e)
+        return session
 
 
 class PrintGrant:
@@ -74,104 +215,73 @@ class ConnectionManager:
         # socket, not a separate connection.
         self.dashboard_subscribers: set[WebSocket] = set()
 
-        # session_id -> QrSession
-        self.sessions: dict[str, QrSession] = {}
+        # Where the QR codes themselves live (Redis, see QrSessionStore).
+        self.sessions = QrSessionStore()
 
-        # The reverse mapping. Deliberately a SET rather than one session_id:
-        # the tablet reissues its QR constantly, and the old disconnect cleared only
-        # the last one -- every earlier session stayed in memory forever, holding a
-        # reference to an already-dead socket.
-        self.ws_to_sessions: dict[WebSocket, set[str]] = {}
+        # Which socket is a given wall tablet reachable on RIGHT NOW. The whole
+        # point of the indirection: a tablet is a durable thing, a socket is not.
+        self.tablet_to_ws: dict[str, WebSocket] = {}
+        self.ws_to_tablet: dict[WebSocket, str] = {}
 
         # print_token -> PrintGrant
         self.print_grants: dict[str, PrintGrant] = {}
 
     # --- Connections ---
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket, tablet_id: str | None = None):
+        """
+        `tablet_id` comes from the kiosk cookie (`core.security.kiosk_device_id`)
+        and never from the client: it is the address `send_auth_success` writes
+        to, so a device that could name its own id could take delivery of a
+        neighbouring tablet's unlock. Sockets without one — a manager's dashboard,
+        a plant that has not set the kiosk password — get a per-connection id and
+        behave exactly as they did before.
+        """
         await websocket.accept()
         self.active_connections.add(websocket)
-        self.ws_to_sessions.setdefault(websocket, set())
+
+        resolved = tablet_id or f"anon-{secrets.token_hex(6)}"
+        self.ws_to_tablet[websocket] = resolved
+        self.tablet_to_ws[resolved] = websocket
+
         logger.info("[WS] Планшет підключено. Всього: %s", len(self.active_connections))
 
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
         self.dashboard_subscribers.discard(websocket)
 
-        for session_id in self.ws_to_sessions.pop(websocket, set()):
-            self.sessions.pop(session_id, None)
+        tablet_id = self.ws_to_tablet.pop(websocket, None)
+        # Only if this socket is still the current one. A tablet that reconnected
+        # before the old handler's `finally` ran would otherwise erase its own
+        # fresh registration and become unreachable.
+        if tablet_id and self.tablet_to_ws.get(tablet_id) is websocket:
+            self.tablet_to_ws.pop(tablet_id, None)
 
+        # QR sessions deliberately survive: see QrSession.
         logger.info("[WS] Планшет відключено. Всього: %s", len(self.active_connections))
 
     # --- QR sessions ---
 
-    def _prune_expired(self):
-        expired = [sid for sid, s in self.sessions.items() if s.is_expired]
-        for sid in expired:
-            session = self.sessions.pop(sid, None)
-            if session:
-                self.ws_to_sessions.get(session.websocket, set()).discard(sid)
+    async def assign_session(self, session_id: str, websocket: WebSocket) -> QrSession:
+        tablet_id = self.ws_to_tablet.get(websocket) or f"anon-{secrets.token_hex(6)}"
+        return await self.sessions.assign(session_id, tablet_id)
 
-    def assign_session(self, session_id: str, websocket: WebSocket) -> QrSession:
-        self._prune_expired()
+    async def get_valid_session(self, session_id: str | None) -> QrSession | None:
+        """A valid session is one that exists and has not expired. That is all.
 
-        owned = self.ws_to_sessions.setdefault(websocket, set())
-
-        # The oldest sessions belonging to the same tablet are evicted deliberately: the
-        # previous QR is no longer on screen, so keeping it valid serves nothing.
-        while len(owned) >= MAX_SESSIONS_PER_SOCKET:
-            oldest = min(
-                owned, key=lambda sid: self.sessions[sid].expires_at if sid in self.sessions else 0
-            )
-            owned.discard(oldest)
-            self.sessions.pop(oldest, None)
-
-        session = QrSession(session_id, websocket)
-        self.sessions[session_id] = session
-        owned.add(session_id)
-        return session
-
-    def get_valid_session(self, session_id: str | None) -> QrSession | None:
-        """A valid session exists, has not expired, and its tablet is still connected."""
-        if not session_id:
-            return None
-
-        session = self.sessions.get(session_id)
-        if not session:
-            return None
-
-        if session.is_expired or session.websocket not in self.active_connections:
-            self.sessions.pop(session_id, None)
-            self.ws_to_sessions.get(session.websocket, set()).discard(session_id)
-            return None
-
-        return session
-
-    def claim_session(self, session_id: str) -> bool:
+        It deliberately no longer asks whether the tablet is connected: it is the
+        tablet's job to be there when the unlock arrives, and it reconnects in
+        three seconds. Asking here meant a code died the moment the Wi-Fi blinked.
         """
-        First touch from the phone: the code was scanned and the form opened.
+        return await self.sessions.get(session_id)
 
-        Extends the lifetime so the worker has time to fill in the registration form,
-        but does not yet count as a login -- the session stays unused.
-        """
-        session = self.get_valid_session(session_id)
-        if not session:
-            return False
+    async def claim_session(self, session_id: str) -> bool:
+        """The phone has the page open — push the expiry out, do not spend the code."""
+        return await self.sessions.claim(session_id) is not None
 
-        if not session.claimed:
-            session.claimed = True
-            session.expires_at = time.monotonic() + QR_CLAIM_TTL
-        return True
-
-    def consume_session(self, session_id: str) -> QrSession | None:
+    async def consume_session(self, session_id: str) -> QrSession | None:
         """Takes the session away for good -- the same QR cannot be used to log in twice."""
-        session = self.get_valid_session(session_id)
-        if not session:
-            return None
-
-        self.sessions.pop(session_id, None)
-        self.ws_to_sessions.get(session.websocket, set()).discard(session_id)
-        return session
+        return await self.sessions.consume(session_id)
 
     # --- Print grants ---
 
@@ -222,12 +332,20 @@ class ConnectionManager:
         """
         Unlocks the tablet and burns the QR session.
 
-        Returns False if the session is already gone (expired, used, or the tablet
-        dropped) -- the caller decides whether that is an error.
+        Returns False if the session is already gone (expired or used) or the
+        tablet is not reachable right now -- the caller decides whether that is
+        an error. The socket is looked up at THIS moment through the tablet id,
+        not remembered from when the code was drawn, so a tablet that dropped and
+        came back still receives its unlock.
         """
-        session = self.consume_session(session_id)
+        session = await self.consume_session(session_id)
         if not session:
             logger.warning("[WS] Сесію %s не знайдено або вона вже використана.", session_id)
+            return False
+
+        websocket = self.tablet_to_ws.get(session.tablet_id)
+        if websocket is None:
+            logger.warning("[WS] Планшет %s зараз не на зв'язку.", session.tablet_id)
             return False
 
         # The print grant is issued together with the unlock: the QR session itself is
@@ -235,7 +353,7 @@ class ConnectionManager:
         print_token = self.issue_print_grant(worker_id)
 
         try:
-            await session.websocket.send_json(
+            await websocket.send_json(
                 {
                     "type": "auth_success",
                     "worker_id": worker_id,
@@ -247,7 +365,7 @@ class ConnectionManager:
             return True
         except Exception as e:
             logger.error("[WS] Помилка відправки auth_success: %s. Відключаю сокет.", e)
-            self.disconnect(session.websocket)
+            self.disconnect(websocket)
             return False
 
     # --- Management dashboard updates ---

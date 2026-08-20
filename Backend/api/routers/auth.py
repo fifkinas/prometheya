@@ -12,9 +12,8 @@ from core.netpolicy import (
     WORKERS_LAN_ONLY_DETAIL,
     connection_on_factory_lan,
 )
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from core.role_registry import password_2fa_roles, role_label
-from core.schemas import WorkerRegistration
 from core.security import (
     COOKIE_PARAMS,
     KIOSK_COOKIE_PARAMS,
@@ -30,7 +29,7 @@ from core.security import (
 )
 from database.config import get_db
 from database.models import Worker
-from services.auth_service import get_today_prints, process_login, process_registration
+from services.auth_service import get_today_prints, process_login
 from services.ws_manager import manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -51,10 +50,10 @@ QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код на 
 QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте код на планшеті ще раз."
 
 
-def require_qr_session(session_id: str | None) -> None:
+async def require_qr_session(session_id: str | None) -> None:
     if not session_id:
         raise HTTPException(status_code=401, detail=QR_MISSING_DETAIL)
-    if not manager.get_valid_session(session_id):
+    if not await manager.get_valid_session(session_id):
         raise HTTPException(status_code=401, detail=QR_REQUIRED_DETAIL)
 
 
@@ -85,32 +84,19 @@ class LoginRequest(BaseModel):
 COOKIE_DELETE_PARAMS = {k: v for k, v in COOKIE_PARAMS.items() if k != "key"}
 
 
-@router.post("/register", dependencies=[Depends(RateLimit("auth_register", limit=20, window=3600))])
-async def register_worker(
-    data: WorkerRegistration,
-    response: Response,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    require_factory_lan(request)
-    # Check the QR BEFORE creating the record: otherwise a failed attempt left a
-    # half-created worker in the database holding a payroll number.
-    require_qr_session(data.session_id)
-
-    worker = await process_registration(data, db)
-
-    minutes = session_expire_minutes(worker.system_role)
-    access_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
-    response.set_cookie(value=access_token, max_age=minutes * 60, **COOKIE_PARAMS)
-
-    return {
-        "status": "success",
-        "worker_name": worker.full_name,
-        "worker_id": worker.unique_code,
-        "role": worker.system_role,
-    }
-
-
+# There is no /register here any more, and that is the point.
+#
+# Self-registration from a phone was the only path that spent a QR code without
+# anybody signing in, and it spent it in the most common case of all: a phone
+# that already holds a session opens the QR link, /auth/check recognises the
+# cookie, unlocks the tablet and burns the code — and the «Реєстрація» button
+# still on screen then answered «QR-код недійсний» (owner report, 19.08.2026).
+#
+# It was also redundant. A new hire is entered by whoever is standing next to
+# them — the foreman's «Штат» tab or the control panel, both on
+# admin_service.create_worker_manually — where the payroll number is assigned by
+# the system and REGISTER_WORKERS says who may do it. A worker's phone needs one
+# thing from the QR: to be let in, automatically (owner's decision, 19.08.2026).
 @router.post("/login", dependencies=[Depends(RateLimit("auth_login", limit=30, window=600))])
 async def login_worker(
     data: LoginRequest,
@@ -119,7 +105,7 @@ async def login_worker(
     db: AsyncSession = Depends(get_db),
 ):
     require_factory_lan(request)
-    require_qr_session(data.session_id)
+    await require_qr_session(data.session_id)
 
     worker = await process_login(data.contact_info, db, data.session_id)
 
@@ -164,7 +150,34 @@ async def unlock_kiosk(data: KioskUnlockRequest, response: Response, request: Re
     return {"status": "success"}
 
 
-@router.get("/check", dependencies=[Depends(RateLimit("auth_check", limit=240, window=600))])
+def qr_session_subject(request: Request) -> str:
+    """
+    Count /auth/check against the QR session, and only then against the address.
+
+    The plant reaches the internet through one NAT hairpin, so every phone in
+    every shop arrives from the same address: an address counter is one counter
+    for the whole factory, and the person who trips it is never the person who
+    filled it. Since this route is also what keeps a scanned code alive, a 429
+    here does not merely delay somebody — it lets their code die.
+
+    Session ids are server-minted and unguessable, so nobody can hide behind a
+    stranger's counter. Inventing ids to spread the load is bounded by the
+    per-address ceiling stacked underneath.
+    """
+    session_id = request.query_params.get("session_id")
+    return f"qr:{session_id}" if session_id else client_ip(request)
+
+
+@router.get(
+    "/check",
+    dependencies=[
+        Depends(RateLimit("auth_check", limit=240, window=600, key_by=qr_session_subject)),
+        # The flood ceiling, sized for the whole plant behind one address rather
+        # than for one phone. It exists to bound the key space above, not to
+        # police normal use.
+        Depends(RateLimit("auth_check_ip", limit=3000, window=600)),
+    ],
+)
 async def check_session(
     request: Request,
     response: Response,
@@ -172,11 +185,12 @@ async def check_session(
     worker_code: str | None = Cookie(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    # The phone opened the page from the QR link. Mark the session as scanned: filling
-    # in the registration form can take someone a few minutes, and the 120-second
-    # window the code is displayed for is not enough for that.
+    # The phone opened the page from the QR link. Push the expiry out on every
+    # poll, not just the first: walking from the tablet to a quiet corner, being
+    # stopped on the way, or simply reading the screen slowly all used to run out
+    # a window that started counting down the moment the code was scanned.
     if session_id:
-        manager.claim_session(session_id)
+        await manager.claim_session(session_id)
 
     if not worker_code:
         return {"status": "not_authorized"}

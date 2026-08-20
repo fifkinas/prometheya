@@ -73,8 +73,9 @@ function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
         // instruction below, not the forms.
         hasQrSession: true,
         isSubmitting: false,
+        canRetry: false,
+        retryCheck: vi.fn(),
         login: vi.fn(),
-        register: vi.fn(),
         ...auth,
     } as unknown as ReturnType<typeof useWorkerAuth>);
 
@@ -224,10 +225,56 @@ describe('MobileAuth without a scanned QR code', () => {
         expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
     });
 
-    it('draws the forms once a code is in hand', () => {
+    it('draws the form once a code is in hand', () => {
         renderWithAuth({ status: 'needs_interaction', hasQrSession: true });
 
         expect(screen.queryByText('Потрібен QR-код')).not.toBeInTheDocument();
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
+    });
+});
+
+/**
+ * A phone cannot create an account any more (owner's decision, 19.08.2026).
+ * The form was the one caller that spent a QR code without signing anybody in,
+ * and it was the half of this screen that answered «QR-код недійсний» after
+ * /auth/check had already unlocked the tablet from a live cookie.
+ */
+describe('MobileAuth no longer registers anybody', () => {
+    beforeEach(() => {
+        withSession(null);
+    });
+
+    it('offers sign-in only, and says where a new hire is added', () => {
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: true });
+
+        expect(screen.queryByText('Новий співробітник? Реєстрація')).not.toBeInTheDocument();
+        expect(screen.getByText(/Зверніться до бригадира/)).toBeInTheDocument();
+    });
+});
+
+describe('MobileAuth when the check itself fails', () => {
+    beforeEach(() => {
+        withSession(null);
+    });
+
+    // The screen used to blame the QR code for every failure of /auth/check —
+    // the one route that cannot fail because of a QR code.
+    it('names the connection, not the code, and retries in place', async () => {
+        const user = userEvent.setup();
+        const retryCheck = vi.fn();
+        renderWithAuth({
+            status: 'error',
+            message: "Немає зв'язку із сервером. Перевірте Wi-Fi і спробуйте ще раз.",
+            canRetry: true,
+            retryCheck,
+        });
+
+        expect(screen.getByText(/Немає зв'язку із сервером/)).toBeInTheDocument();
+        expect(screen.queryByText(/QR-код застарів/)).not.toBeInTheDocument();
+
+        await user.click(screen.getByText('Спробувати ще раз'));
+        // Not a reload of `/`: that would throw away the scanned `?session=`
+        // and cost a fresh trip to the tablet once the network came back.
+        expect(retryCheck).toHaveBeenCalled();
     });
 });

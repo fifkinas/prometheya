@@ -4,22 +4,56 @@ A signed cookie is the **only** way to identify a user. The `admin-code` header 
 
 ## QR pairing over WebSocket — the central mechanism
 
-The tablet has no keyboard login. `useTabletCore.ts` opens `/ws`, sends `{action:'get_qr'}`, receives a `session_id`, and renders it as a QR code. The worker scans it with a phone, which opens `/` and posts `session_id` to `/api/v1/auth/login` or `/register`. The backend then looks up that tablet's socket in `ConnectionManager.sessions` (`services/ws_manager.py`) and pushes `auth_success` with the worker's name and `today_prints`, advancing the tablet's UI. The tablet uses `today_prints[role]` to pre-fill the label counter's starting number.
+The tablet has no keyboard login. `useTabletCore.ts` opens `/ws`, sends `{action:'get_qr'}`, receives a `session_id`, and renders it as a QR code. The worker scans it with a phone, which opens `/`.
+
+From there, one of two things happens, and the first is the common one:
+
+- **The phone already holds a live cookie** — `GET /auth/check?session_id=…` recognises it and unlocks the tablet on the spot. That is the autologin the plant runs on: «Сканують QR-код — і автовхід», owner's decision, 19.08.2026.
+- **It does not** — the phone shows one field, the person types their phone number, and `POST /api/v1/auth/login` does the same thing.
+
+Either way the backend looks up **the tablet** in `ConnectionManager.tablet_to_ws` (`services/ws_manager.py`) and pushes `auth_success` with the worker's name and `today_prints`, advancing the tablet's UI. The tablet uses `today_prints[role]` to pre-fill the label counter's starting number.
+
+**There is no `/auth/register`.** A phone cannot create an account; see «No self-registration from a phone» below.
 
 Label printing itself also goes over the same socket (`{action:'print'}`), not over HTTP.
 
 ## Workers — QR only
 
-`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`. Lifetime is role-based via `session_expire_minutes()` (core/security.py): plain workers get `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h — their credential is a QR scan, cheap to redo), while every `PASSWORD_2FA_ROLES` holder gets `MANAGEMENT_SESSION_EXPIRE_MINUTES` (default 30 days; owner decision 2026-08-15 — the director and foremen were re-logging every morning). Both the JWT expiry and the cookie max_age must come from that one helper. `token_version` still revokes management cookies instantly on a role change. Workers have no password; registration does a "smart merge" onto an existing name-matched row a foreman created earlier.
+`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`. Lifetime is role-based via `session_expire_minutes()` (core/security.py): plain workers get `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h — their credential is a QR scan, cheap to redo), while every `PASSWORD_2FA_ROLES` holder gets `MANAGEMENT_SESSION_EXPIRE_MINUTES` (default 30 days; owner decision 2026-08-15 — the director and foremen were re-logging every morning). Both the JWT expiry and the cookie max_age must come from that one helper. `token_version` still revokes management cookies instantly on a role change. Workers have no password.
 
-`POST /login` and `POST /register` **require a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in `services/ws_manager.py` (process memory, keyed to the tablet's socket):
+`POST /login` **requires a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in Redis (`QrSessionStore`, `services/ws_manager.py`), keyed by the **tablet**, never by the socket:
 
-- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (120 s);
-- **claimed** on the phone's first `GET /auth/check?session_id=…`, which extends the deadline to `QR_CLAIM_TTL` (600 s) so there is time to fill in the form;
+- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (300 s);
+- **claimed** on *every* `GET /auth/check?session_id=…`, which pushes the deadline out to `QR_CLAIM_TTL` (600 s) — a sliding window, so being interrupted on the shop floor does not cost a walk back to the tablet;
 - **consumed** by `send_auth_success` — one login per QR, no replay;
-- destroyed when the tablet's socket drops, and capped at `MAX_SESSIONS_PER_SOCKET`.
+- capped at `MAX_SESSIONS_PER_TABLET` (5) per tablet, and **not** destroyed when the socket drops.
 
-The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes.
+The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes (invariant 25).
+
+### Why a code outlives its socket
+
+This is the shape the plant reported as «QR-код недійсний» on 19.08.2026, and every part of it was a separate bug:
+
+- `get_valid_session` refused any session whose socket had left `active_connections`, and `disconnect()` deleted every session that socket owned. One Wi-Fi blink, one kiosk unlock, one **deploy** killed every code on every wall in the plant — while the codes stayed on the screens, looking perfectly good.
+- Sessions were a dict in the process, so a restart forgot them all.
+- `QR_SESSION_TTL` was 120 s against a 90 s redraw: a code could be 30 s from death the moment somebody scanned it.
+- `claim_session` extended the window only while `not session.claimed`, so the 600 s started at the scan and never moved.
+
+The fix has two halves that must stay separate. **State** is in Redis under `qr:s:{session_id}` (`{"t": tablet_id, "c": claimed}`) with a per-tablet index at `qr:t:{tablet_id}`, so it survives a socket, a restart and a deploy. **The live socket** is in process memory as `tablet_to_ws` / `ws_to_tablet`, resolved at the moment of delivery — so a tablet that dropped and came back three seconds later still receives the unlock for a code it drew ten minutes ago. `disconnect()` now removes only the socket entry, and only if that socket is still the current one (a reconnect that overtakes the old handler's `finally` must not erase its own fresh registration).
+
+**The tablet id comes from the kiosk cookie and is minted by the server** (`tid` in `create_kiosk_token`, read back by `kiosk_device_id`). It is never accepted from the client, because it is the *delivery address* for `auth_success`: an id a device could name for itself would let any phone on the LAN claim a wall tablet's name and take delivery of the unlock meant for it. Cookies minted before `tid` existed fall back to a hash of the cookie itself, so shipping this did not send anyone round the plant re-entering passwords.
+
+**Redis going down degrades, it does not stop the plant.** Every store method falls back to an in-process dictionary — the old behaviour exactly, a restart forgets everything — and logs CRITICAL once when it first does. `test_the_plant_keeps_working_when_redis_is_down` pins that leg, including the per-tablet cap: an open `/ws` during an outage must not be unbounded memory growth in the one process still standing.
+
+### No self-registration from a phone
+
+`POST /auth/register` and `auth_service.process_registration` are **gone**, along with the phone's «Новий співробітник» form. Do not bring either back.
+
+It was the one caller that spent a QR code without signing anybody in, and it broke in the most ordinary case there is: a phone with a live cookie opens the QR link, `/auth/check` unlocks the tablet and burns the code, and the registration button still on screen then answers «QR-код недійсний». That is exactly the owner's report.
+
+It was also redundant, and its «smart merge» — match a foreman's contactless draft row by case-insensitive full name — was a standing target: it once took over a manager's account outright (`tests/test_qr_login_roles.py` remembers why). A new hire is entered by whoever is standing next to them, in «Штат» or the foreman's panel, through `admin_service.create_worker_manually`, where the payroll number is assigned by the system and `REGISTER_WORKERS` says who may do it.
+
+**The one thing that went with it**: a person a foreman entered with no phone number now has nothing to be recognised by at the QR door. Fill the number in from «Штат» (`RosterPanel` edits it). One field, instead of a name-matching heuristic that could be aimed at somebody else's row.
 
 ### The phone must be able to get back in without a QR
 
@@ -39,7 +73,7 @@ Three rules follow, and breaking any one of them rebuilds the loop:
   clears the store when the cookie is gone. It is also the single check that
   catches a demoted manager (`token_version`), which used to need a second
   query of its own.
-- **No session id, no forms.** `MobileAuth` draws «Потрібен QR-код» instead —
+- **No session id, no form.** `MobileAuth` draws «Потрібен QR-код» instead —
   a form that cannot succeed is worse than an instruction. «Вхід для
   керівництва» stays on that screen: management needs no QR.
 - **A refused session id is struck out of the URL** (`history.replaceState`),
@@ -49,6 +83,15 @@ Three rules follow, and breaking any one of them rebuilds the loop:
 `require_qr_session()` distinguishes the two cases so the message can name the
 right action: `QR_MISSING_DETAIL` when nothing was sent, `QR_REQUIRED_DETAIL`
 when the code is stale. Both are 401, both still behind the LAN check.
+
+**A failure of `/auth/check` is never about the QR code**, and the error screen
+must not say it is. A dead session id is simply not honoured there; the answer
+is still 200. So «QR-код застарів» — which the screen showed for every failure —
+was wrong every single time it appeared: what had actually broken was the
+Wi-Fi, a backend restarting mid-deploy, or a 429. `describeSessionFailure`
+(`useWorkerAuth.ts`) names the real cause and the screen retries **in place**
+via `refetch`, never by reloading `/`: a reload throws away the scanned
+`?session=`, so the network coming back would still cost a fresh scan.
 
 ## Management — password + real Telegram 2FA
 
@@ -104,6 +147,8 @@ The whole path, end to end: assign the role → issue the temporary password →
 
 `Depends(RateLimit(bucket, limit, window))` from `core/ratelimit.py` on every auth route, Redis-backed and per-IP, fail-open if Redis is down. `X-Forwarded-For` is read **rightmost-first** and only when the peer is in `TRUSTED_PROXY_CIDRS`. Any limit is overridable via `RATE_LIMIT_<BUCKET>` / `RATE_LIMIT_<BUCKET>_WINDOW`.
 
+**`/auth/check` is the exception, and the reason generalises.** The plant reaches the internet through one NAT hairpin, so for a route every phone polls, "one address" means "everybody at once" — the first 429 lands on people who did nothing, and this particular route is what keeps a scanned code alive, so what they lose is not a delayed request but their QR code. It therefore counts against the **session id** (`key_by=qr_session_subject`, ids are server-minted and unguessable, so nobody can hide behind a stranger's counter), with a second, much looser per-address dependency (`auth_check_ip`, 3000/10 min) stacked underneath to bound the key space. Use the same pattern for any future route the whole shop floor polls; do not simply raise the address limit.
+
 ## The factory-LAN policy (netpolicy)
 
 `core/netpolicy.py`. With svarog.net.ua on the internet, WHO may connect from
@@ -115,9 +160,9 @@ sessions are honoured only from `FACTORY_LAN_CIDRS` (default loopback +
 
 - `get_current_user` — an authenticated non-management user off-LAN gets 403
   «Доступ можливий лише з мережі підприємства»;
-- `/auth/login` and `/auth/register` — checked **before** the QR session, so
-  an internet client learns nothing about QR validity: 403 «Вхід працівників
-  можливий лише з території заводу»;
+- `/auth/login` — checked **before** the QR session, so an internet client
+  learns nothing about QR validity: 403 «Вхід працівників можливий лише з
+  території заводу»;
 - `/ws` — an anonymous off-LAN socket is refused at the handshake; a
   management cookie may still subscribe to the dashboard from home, but
   `get_qr`/`print` stay LAN-only.

@@ -47,13 +47,14 @@ export default function MobileAuth() {
     const {
         status,
         message,
+        canRetry,
+        retryCheck,
         workerNumber,
         workerName,
         role,
         hasQrSession,
         isSubmitting,
         login,
-        register,
     } = useWorkerAuth(sessionId, {
         // Promoted while signed out: the phone number they typed belongs to a
         // management account now, and the QR door is shut to it. Opening the
@@ -115,16 +116,25 @@ export default function MobileAuth() {
         // the classes error-card-alert / error-icon / error-title existed
         // in no stylesheet, and the only way out of that state was clearing
         // the cookie by hand in the browser.
+        //
+        // And then it drew the wrong sentence: «QR-код застарів» for a failure
+        // that is never about the QR code — see describeSessionFailure. Retry
+        // in place rather than reloading `/`: a reload throws away the scanned
+        // `?session=`, so the connection coming back would cost a fresh scan.
         return (
             <div className="flex min-h-screen w-full flex-col items-center justify-center gap-6 bg-canvas p-6">
                 <EmptyState
                     icon={<AlertTriangle size={40} aria-hidden="true" />}
-                    title="Не вдалося увійти"
-                    description={message || 'QR-код застарів або зв’язок із сервером обірвано.'}
+                    title="Не вдалося перевірити сесію"
+                    description={message || "Немає зв'язку із сервером."}
                 />
-                <Button onClick={() => window.location.assign('/')}>Спробувати ще раз</Button>
+                {canRetry ? (
+                    <Button onClick={retryCheck}>Спробувати ще раз</Button>
+                ) : (
+                    <Button onClick={() => window.location.assign('/')}>Спробувати ще раз</Button>
+                )}
                 <p className="max-w-[320px] text-center text-sm text-ink-subtle">
-                    Якщо не допомогло — відскануйте свіжий QR-код на планшеті.
+                    Якщо не допомогло — перевірте Wi-Fi і покличте бригадира.
                 </p>
             </div>
         );
@@ -224,7 +234,7 @@ export default function MobileAuth() {
         );
     }
 
-    // No QR session, no forms. Every submit without one is refused for the
+    // No QR session, no form. Every submit without one is refused for the
     // same reason, and that is how a worker whose session had expired went
     // round in circles: the phone's home-screen icon opens `/` with no
     // `?session=` at all, so there was never a code to send with the form
@@ -239,7 +249,7 @@ export default function MobileAuth() {
                     <EmptyState
                         icon={<QrCode size={40} aria-hidden="true" />}
                         title="Потрібен QR-код"
-                        description="Підійдіть до планшета в цеху й наведіть камеру на QR-код — після цього можна увійти або зареєструватися."
+                        description="Підійдіть до планшета в цеху й наведіть камеру на QR-код — після цього ви увійдете в систему."
                     />
                     <Button onClick={() => window.location.reload()}>Оновити</Button>
                     <p className="max-w-[320px] text-center text-sm text-ink-subtle">
@@ -264,7 +274,7 @@ export default function MobileAuth() {
                 <ThemeToggleButton />
             </div>
             <div className="m-auto w-full max-w-[380px]">
-                <AuthForms isSubmitting={isSubmitting} onLogin={login} onRegister={register} />
+                <AuthForms isSubmitting={isSubmitting} onLogin={login} />
                 <div className="mt-8 flex justify-center">
                     <Button
                         variant="ghost"

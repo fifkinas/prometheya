@@ -20,7 +20,7 @@ import { useWorkerAuth } from './useWorkerAuth';
  * is still worth something (owner report, 19.08.2026).
  */
 vi.mock('@/api/authService', () => ({
-    authApi: { checkSession: vi.fn(), login: vi.fn(), register: vi.fn() },
+    authApi: { checkSession: vi.fn(), login: vi.fn() },
 }));
 
 function renderAuth(sessionId: string | null) {
@@ -169,5 +169,58 @@ describe('useWorkerAuth when the account has been promoted', () => {
 
         await waitFor(() => expect(authApi.login).toHaveBeenCalled());
         expect(onManagementAccount).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * /auth/check cannot fail because of a QR code — a dead session id is simply
+ * not honoured and the answer is still 200. So «QR-код застарів» was the wrong
+ * sentence every single time the error screen showed it: what actually broke
+ * was the Wi-Fi, a backend restarting mid-deploy, or a 429 shared with the
+ * whole plant through the NAT hairpin.
+ */
+describe('useWorkerAuth when the check itself fails', () => {
+    it('blames the connection when there was no answer at all', async () => {
+        vi.mocked(authApi.checkSession).mockRejectedValue(new Error('Network request failed'));
+
+        const { result } = renderAuth(null);
+
+        await waitFor(() => expect(result.current.status).toBe('error'));
+        expect(result.current.message).toContain("Немає зв'язку із сервером");
+        expect(result.current.canRetry).toBe(true);
+    });
+
+    it('says to wait when the plant has run the limit down', async () => {
+        vi.mocked(authApi.checkSession).mockRejectedValue(
+            new ApiError(429, { detail: 'Забагато спроб. Спробуйте пізніше.' }),
+        );
+
+        const { result } = renderAuth('alive');
+
+        await waitFor(() => expect(result.current.status).toBe('error'));
+        expect(result.current.message).toContain('Зачекайте хвилину');
+    });
+
+    it('never tells anybody to rescan a code that was never the problem', async () => {
+        vi.mocked(authApi.checkSession).mockRejectedValue(new ApiError(503, { detail: '' }));
+
+        const { result } = renderAuth('alive');
+
+        await waitFor(() => expect(result.current.status).toBe('error'));
+        expect(result.current.message).not.toContain('QR');
+        // The scanned code survives the failure: it was never refused, so
+        // striking it out would cost a walk back to the tablet for nothing.
+        expect(result.current.hasQrSession).toBe(true);
+    });
+});
+
+describe('useWorkerAuth has no way to register anybody', () => {
+    it('exposes sign-in only', async () => {
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+
+        const { result } = renderAuth('alive');
+
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+        expect('register' in result.current).toBe(false);
     });
 });

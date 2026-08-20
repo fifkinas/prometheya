@@ -54,16 +54,11 @@ export const authApi = {
         return validate(AuthResponseSchema, data, 'auth/login');
     },
 
-    register: async (payload: {
-        session_id: string;
-        full_name: string;
-        email: string;
-        phone: string;
-        role: string;
-    }): Promise<AuthResponse> => {
-        const data = await api.post<unknown>('/api/v1/auth/register', payload);
-        return validate(AuthResponseSchema, data, 'auth/register');
-    },
+    // No `register` here on purpose: a phone cannot create an account. New
+    // hires are entered from «Штат» (staffApi.createWorker), where the payroll
+    // number is assigned by the system and REGISTER_WORKERS says who may do it.
+    // The phone-side form was also what spent QR codes without signing anybody
+    // in — the «QR-код недійсний» the shop reported on 19.08.2026.
 
     logout: async () => {
         return api.post<{ status: string }>('/api/v1/auth/logout');

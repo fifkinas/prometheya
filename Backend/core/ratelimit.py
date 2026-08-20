@@ -11,6 +11,7 @@ the attempts are aimed at.
 
 import ipaddress
 import os
+from collections.abc import Callable
 
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
@@ -84,24 +85,37 @@ class RateLimit:
 
     Usage: Depends(RateLimit("auth_login", limit=20, window=600))
 
+    `key_by` replaces the address with something else worth counting — see
+    `qr_session_subject` in the auth router. The plant sits behind one NAT
+    address, so for a route every phone polls, "one address" is "everybody at
+    once" and the first 429 lands on people who did nothing. Stack the address
+    limit as a second, much looser dependency in that case; do not drop it.
+
     When Redis is unreachable we deliberately let the request through (fail-open):
     the plant must not stop because a supporting service broke, and the primary
     checks -- password, 2FA, account lockout -- are all still in place.
     """
 
-    def __init__(self, bucket: str, limit: int, window: int):
+    def __init__(
+        self,
+        bucket: str,
+        limit: int,
+        window: int,
+        key_by: Callable[[Request], str] | None = None,
+    ):
         self.bucket = bucket
         # Limits can be tuned without a release: RATE_LIMIT_AUTH_LOGIN=50 and so on.
         env_key = f"RATE_LIMIT_{bucket.upper()}"
         self.limit = int(os.getenv(env_key, limit))
         self.window = int(os.getenv(f"{env_key}_WINDOW", window))
+        self.key_by = key_by
 
     async def __call__(self, request: Request) -> None:
         if self.limit <= 0:
             return
 
-        ip = client_ip(request)
-        key = f"rl:{self.bucket}:{ip}"
+        subject = self.key_by(request) if self.key_by else client_ip(request)
+        key = f"rl:{self.bucket}:{subject}"
 
         try:
             pipe = redis_client.pipeline()
@@ -119,9 +133,9 @@ class RateLimit:
 
         if hits > self.limit:
             logger.warning(
-                "[RATE LIMIT] %s: адреса %s перевищила ліміт (%s за %s с)",
+                "[RATE LIMIT] %s: %s перевищив ліміт (%s за %s с)",
                 self.bucket,
-                ip,
+                subject,
                 self.limit,
                 self.window,
             )
