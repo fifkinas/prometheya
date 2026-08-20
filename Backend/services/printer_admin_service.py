@@ -23,6 +23,7 @@ So the guards here are about what cannot be undone from the shop floor:
   and the answer has to survive the person not remembering.
 """
 
+import asyncio
 import re
 from typing import Any, Protocol
 
@@ -33,6 +34,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
 from database.models import AdminActionLog, LabelKind, Printer, Worker
+from services.printer_service import probe_printer
 
 # Latin lowercase, like a role code and for the same reason: `printer_for_kind`
 # is called with string literals, and the Ukrainian name lives in `label_uk`.
@@ -95,7 +97,7 @@ LIMITS = {
 }
 
 
-def _printer_dict(printer: Printer, kinds: list[LabelKind]) -> dict:
+def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None = None) -> dict:
     return {
         "code": printer.code,
         "label_uk": printer.label_uk,
@@ -114,6 +116,11 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind]) -> dict:
         # What would stop a deletion, named rather than counted: «Коробка» is
         # what the director needs to move first.
         "label_kinds": [k.label_uk for k in kinds if k.printer_code == printer.code],
+        # Where the bytes would actually go if somebody pressed print now —
+        # see `printer_service.probe_printer` for why the panel has to say it
+        # out loud. Absent on the editing routes, which answer with the row
+        # they just wrote and probe nothing.
+        **({"probe": probe} if probe else {}),
     }
 
 
@@ -152,8 +159,17 @@ async def list_printers(db: AsyncSession) -> dict:
         .scalars()
         .all()
     )
+    # One probe per machine, off the event loop: each one stats up to ten
+    # /sys entries (invariant 21). Three printers, so this is a handful of
+    # syscalls on a screen that is opened by hand.
+    probes = [
+        await asyncio.to_thread(probe_printer, str(p.usb_serial), str(p.device_fallback))
+        for p in printers
+    ]
     return {
-        "printers": [_printer_dict(p, kinds) for p in printers],
+        "printers": [
+            _printer_dict(p, kinds, probe) for p, probe in zip(printers, probes, strict=True)
+        ],
         "label_kinds": [
             {"code": k.code, "label_uk": k.label_uk, "printer_code": k.printer_code} for k in kinds
         ],

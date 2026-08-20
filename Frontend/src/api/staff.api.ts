@@ -170,6 +170,20 @@ export type PrintableBattery = z.infer<typeof PrintableBatterySchema>;
  * fallback — it can be switched off, never deleted, because deleting the row
  * would not remove the printer, only make it uneditable.
  */
+/**
+ * Where this machine's bytes would actually go, asked right now.
+ *
+ * The panel used to say «Готово» whatever happened, because a card holding
+ * `MOCK` prints an emulation and a card naming a path with no udev rule behind
+ * it fails inside a queue worker. Both look identical from a print form, and on
+ * 20.08.2026 that cost a day of «печать не работает нигде».
+ */
+export const PrinterProbeSchema = z.object({
+    state: z.enum(['serial', 'fallback', 'missing', 'mock']),
+    device: z.string(),
+});
+export type PrinterProbe = z.infer<typeof PrinterProbeSchema>;
+
 export const PrinterCardSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
@@ -186,6 +200,8 @@ export const PrinterCardSchema = z.object({
     is_builtin: z.boolean(),
     /** What prints on it today — named, because these are what must move first. */
     label_kinds: z.array(z.string()),
+    /** Only the listing route probes; the edit routes answer with the saved row. */
+    probe: PrinterProbeSchema.optional(),
 });
 export type PrinterCard = z.infer<typeof PrinterCardSchema>;
 
@@ -365,6 +381,19 @@ export const staffApi = {
 
     deletePrinter: (code: string) =>
         api.delete<{ status: string }>(`/api/v1/admin/printers/${code}`),
+
+    /**
+     * One label at this machine, with the outcome in the response.
+     *
+     * Slow on purpose: the backend waits for the queue worker instead of
+     * answering «поставлено в чергу», because «did anything come out» is the
+     * whole question and a queue receipt does not answer it.
+     */
+    testPrint: (code: string) =>
+        api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
+            `/api/v1/admin/printers/${code}/test`,
+            {},
+        ),
 
     /** Send one kind of sticker to a different machine — no deploy involved. */
     assignLabelKind: (code: string, printerCode: string) =>

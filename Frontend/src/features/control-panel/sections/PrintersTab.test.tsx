@@ -15,6 +15,7 @@ vi.mock('@/api/staff.api', () => ({
         updatePrinter: vi.fn(),
         deletePrinter: vi.fn(),
         assignLabelKind: vi.fn(),
+        testPrint: vi.fn(),
     },
 }));
 
@@ -36,6 +37,7 @@ const PAYLOAD: PrintersPayload = {
             graphic_invert: false,
             is_builtin: true,
             label_kinds: ['Наклейка працівника'],
+            probe: { state: 'serial' as const, device: '/dev/usb/lp0' },
         },
         {
             code: 'spec',
@@ -51,6 +53,7 @@ const PAYLOAD: PrintersPayload = {
             graphic_invert: false,
             is_builtin: true,
             label_kinds: ['Коробка'],
+            probe: { state: 'missing' as const, device: '/dev/godex_spec' },
         },
         {
             code: 'wide',
@@ -66,6 +69,7 @@ const PAYLOAD: PrintersPayload = {
             graphic_invert: false,
             is_builtin: false,
             label_kinds: [],
+            probe: { state: 'mock' as const, device: 'MOCK' },
         },
     ],
     label_kinds: [
@@ -102,6 +106,11 @@ beforeEach(() => {
     vi.mocked(staffApi.updatePrinter).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.deletePrinter).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.assignLabelKind).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.testPrint).mockResolvedValue({
+        status: 'success',
+        state: 'serial',
+        device: '/dev/usb/lp0',
+    });
 });
 
 describe('PrintersTab', () => {
@@ -210,5 +219,47 @@ describe('PrintersTab', () => {
             device_fallback: 'MOCK',
             is_active: true,
         });
+    });
+    it('says on the card where each machine would actually print', async () => {
+        // 20.08.2026: nothing came out of any of the three printers and no
+        // screen could say why. A card holding MOCK emulates and reports
+        // success; a card naming a device with no udev rule dies in a worker.
+        renderTab();
+
+        const healthy = (await screen.findByText('Наклейки працівників')).closest('button');
+        expect(
+            within(healthy!).getByText(/Знайдено за серійним номером: .dev.usb.lp0/),
+        ).toBeInTheDocument();
+
+        const broken = (await screen.findByText('Великі наклейки')).closest('button');
+        expect(within(broken!).getByText(/не створено правило udev/)).toBeInTheDocument();
+
+        const emulated = (await screen.findByText('Широкий')).closest('button');
+        expect(within(emulated!).getByText(/Емуляція/)).toBeInTheDocument();
+    });
+
+    it('prints one test label at the machine whose card is open', async () => {
+        renderTab();
+        const user = await openCard('Наклейки працівників');
+
+        await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
+
+        await waitFor(() => {
+            expect(staffApi.testPrint).toHaveBeenCalledWith('people');
+        });
+    });
+
+    it('says the label did not print when the machine is only emulating', async () => {
+        vi.mocked(staffApi.testPrint).mockResolvedValue({
+            status: 'success',
+            state: 'mock',
+            device: 'MOCK',
+        });
+        renderTab();
+        const user = await openCard('Наклейки працівників');
+
+        await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
+
+        expect(await screen.findByText(/наклейка не друкувалася/)).toBeInTheDocument();
     });
 });

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
-from core.printer_registry import PrinterRecord, ezpl_setup, printer_for_kind
+from core.printer_registry import PrinterRecord, ezpl_setup, printer_for, printer_for_kind
 from core.security import Permission, permissions_for
 from core.timeutils import today_kyiv
 from database.models import BatteryConfig, BatteryLabelLine, Worker
@@ -53,6 +53,43 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
             except Exception:  # noqa: S112 — an unreadable lp slot is normal; probe the next one
                 continue
     return default_mock
+
+
+# What the panel is allowed to say about a machine. Codes rather than sentences:
+# the Ukrainian belongs on the screen, and a state is also what a test asserts.
+PROBE_SERIAL = "serial"  # matched by USB serial number — the good case
+PROBE_FALLBACK = "fallback"  # serial not found, but the configured path is there
+PROBE_MISSING = "missing"  # the path does not exist: no udev rule, most likely
+PROBE_MOCK = "mock"  # emulation — printing succeeds and nothing comes out
+
+
+def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
+    """Where this machine's bytes would actually go, right now.
+
+    Written because of 20.08.2026: three printers, nothing coming out of any of
+    them, and no screen anywhere in the system able to say why. Both plausible
+    causes are invisible from the outside and look identical to the person
+    pressing the button — the panel says «Готово» either way:
+
+    - `device_fallback` holding `MOCK`. Not «not configured yet»: it is the
+      switch that makes printing an emulation. The seeding migration reads it
+      from the environment (`f5c1e8a3b0d7`), so an `alembic upgrade` run
+      without PRINTER_DEVICE & co. sets all three machines to MOCK at once.
+    - The path being right and the device node absent, because the udev rule
+      naming it was never written. `/dev/godex_spec` was exactly this.
+
+    Same probe `_attempt_print` uses, so this reports the real destination
+    rather than a second opinion about it. Touches the filesystem — callers
+    hand it to `asyncio.to_thread` (invariant 21).
+    """
+    if device_fallback == "MOCK":
+        return {"state": PROBE_MOCK, "device": "MOCK"}
+    port = get_printer_port_by_serial(usb_serial, device_fallback)
+    if port != device_fallback:
+        return {"state": PROBE_SERIAL, "device": port}
+    if Path(device_fallback).exists():
+        return {"state": PROBE_FALLBACK, "device": device_fallback}
+    return {"state": PROBE_MISSING, "device": device_fallback}
 
 
 # What goes before the number on a person's label, and where that text starts.
@@ -192,14 +229,19 @@ async def _attempt_print(ezpl_bytes: bytes, printer: PrinterRecord, websocket) -
         logger.error(
             f"[ДРУК] Принтер «{printer.label_uk}» ({printer.usb_serial}) недоступний: {exc}"
         )
-        await _notify(
-            websocket,
-            {
-                "type": "print_error",
-                "message": f"Принтер «{printer.label_uk}» не відповідає. "
-                f"Перевірте живлення і кабель.",
-            },
-        )
+        # The two failures need different people. A missing device NODE is a
+        # server-side udev rule that was never written — checking the cable for
+        # it wastes a trip to the machine, which is what the old single message
+        # sent everyone on. An OSError on a node that exists really is the
+        # cable, the power switch or a jammed head.
+        if isinstance(exc, FileNotFoundError):
+            message = (
+                f"Принтер «{printer.label_uk}»: пристрій {port} не існує на сервері. "
+                f"Це не кабель — потрібне правило udev."
+            )
+        else:
+            message = f"Принтер «{printer.label_uk}» не відповідає. Перевірте живлення і кабель."
+        await _notify(websocket, {"type": "print_error", "message": message})
         raise
 
 
@@ -348,10 +390,25 @@ def label_kind_for_job(job: dict) -> str:
     return JOB_TYPE_TO_LABEL_KIND.get(job.get("job_type", "workers"), "people")
 
 
+def printer_for_job(job: dict) -> PrinterRecord:
+    """Which machine this job goes to.
+
+    Normally the label kind decides, which is the whole point of the assignment
+    screen. `printer_code` addresses ONE machine directly and exists for the
+    test print: «does this printer answer» is a question about the machine, and
+    routing it by label kind would test whichever machine that kind points at
+    today — the wrong one, and silently.
+    """
+    code = job.get("printer_code")
+    if code:
+        return printer_for(str(code))
+    return printer_for_kind(label_kind_for_job(job))
+
+
 async def _run_one_job(job: dict) -> None:
     """Build the command stream for one job and send it to its machine."""
     kind = label_kind_for_job(job)
-    printer = printer_for_kind(kind)
+    printer = printer_for_job(job)
     websocket = job.get("websocket")
 
     if not printer.is_active:
@@ -410,8 +467,15 @@ async def _drain_printer(printer_code: str, queue: asyncio.Queue) -> None:
     logger.info(f"[ДРУК] Воркер принтера «{printer_code}» запущено.")
     while True:
         job = await queue.get()
+        # Only the test print sets this. Ordinary jobs are answered over the
+        # tablet's websocket and nobody is holding an HTTP request open for
+        # them; the diagnostic button is the one caller that needs the real
+        # outcome back rather than «поставлено в чергу».
+        result: asyncio.Future | None = job.get("result")
         try:
             await _run_one_job(job)
+            if result is not None and not result.done():
+                result.set_result(True)
         except asyncio.CancelledError:
             # A server shutdown is not a printing error. Re-raise, or the task
             # never finishes and the container hangs until it is killed.
@@ -422,6 +486,8 @@ async def _drain_printer(printer_code: str, queue: asyncio.Queue) -> None:
             # duplicates carrying the same numbers. The failure is surfaced to a
             # person, who decides whether to print again.
             logger.error(f"[ПОМИЛКА ДРУКУ] Завдання втрачено ({printer_code}): {e}", exc_info=True)
+            if result is not None and not result.done():
+                result.set_exception(e)
             # _attempt_print has already named the machine when it was the
             # machine's fault; this covers everything else.
             await _notify(
@@ -447,10 +513,13 @@ async def print_worker():
         while True:
             job = await print_queue.get()
             try:
-                printer = printer_for_kind(label_kind_for_job(job))
-            except KeyError:
+                printer = printer_for_job(job)
+            except KeyError as exc:
                 # An unknown label kind is a bug upstream, not a printer fault.
                 logger.error(f"[ДРУК] Невідомий тип наклейки у завданні: {job.get('label_kind')}")
+                pending: asyncio.Future | None = job.get("result")
+                if pending is not None and not pending.done():
+                    pending.set_exception(exc)
                 await _notify(
                     job.get("websocket"),
                     {"type": "print_error", "message": "Невідомий тип наклейки."},
@@ -713,3 +782,84 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await asyncio.to_thread(label_png, image, 3)
+
+
+# Long enough for a machine that is merely busy with a run somebody else
+# started, short enough that the director does not think the page has hung.
+TEST_PRINT_TIMEOUT = 30.0
+
+
+async def queue_test_print(printer_code: str) -> dict:
+    """One label, at one machine, with the answer in the HTTP response.
+
+    The button behind «Тестовий друк». Everything else in this module answers
+    over the tablet's websocket, which is right for a worker at a wall tablet
+    and useless for a director asking «is this printer alive» — so this job
+    carries a future the drain task resolves, and the caller waits on it.
+
+    Goes through the queue rather than writing to the device directly: the
+    per-printer worker exists because two runs interleaved on one head produce
+    two half-labels, and a diagnostic that can ruin a roll is not one.
+    """
+    try:
+        printer = printer_for(printer_code)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
+
+    if not printer.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Принтер «{printer.label_uk}» вимкнений у налаштуваннях картки",
+        )
+
+    probe = await asyncio.to_thread(probe_printer, printer.usb_serial, printer.device_fallback)
+    if probe["state"] == PROBE_MISSING:
+        # Named before anything is queued: the drain task would report the same
+        # thing into a log nobody is reading at that moment.
+        raise HTTPException(
+            status_code=503,
+            detail=f"Пристрій {probe['device']} не існує на сервері. "
+            f"Перевірте правило udev для серійного номера {printer.usb_serial}.",
+        )
+
+    # The label says where it came from, so a stack of three test labels off
+    # three machines can still be told apart after the fact.
+    rows = [LabelRow("Пристрій", probe["device"])]
+    try:
+        image = await asyncio.to_thread(render_label, printer.label_uk, rows, printer)
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    ezpl_bytes = await asyncio.to_thread(ezpl_graphic, image, printer, 1)
+
+    result: asyncio.Future = asyncio.get_running_loop().create_future()
+    await print_queue.put(
+        {
+            "printer_code": printer.code,
+            "label_kind": "test",
+            "ezpl": ezpl_bytes,
+            "title": f"Тест: {printer.label_uk}",
+            "result": result,
+        }
+    )
+
+    try:
+        await asyncio.wait_for(result, TEST_PRINT_TIMEOUT)
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=f"Принтер «{printer.label_uk}» не відповів за {int(TEST_PRINT_TIMEOUT)} секунд.",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Пристрій {probe['device']} зник під час друку. "
+            f"Перевірте правило udev і кабель.",
+        ) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Принтер «{printer.label_uk}» не відповідає: {exc}",
+        ) from exc
+
+    logger.info(f"[ДРУК] Тестова наклейка «{printer.label_uk}» -> {probe['device']}")
+    return {"state": probe["state"], "device": probe["device"]}

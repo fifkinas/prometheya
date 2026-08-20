@@ -140,3 +140,36 @@ This is `role_service` again, for a different table and with a different failure
 **«Активний» is honoured where the job is sent, not only where it is assigned.** `is_active` was carried by the registry and consulted nowhere: unticking it changed nothing, which is worse than having no switch — it reads as an assurance nobody is honouring. `_run_one_job` now refuses the job — «Принтер Батареї вимкнений у налаштуваннях.» — before it reaches the device, and `assign_label_kind` refuses to point a sticker at a machine that is off.
 
 **Adding a new label *kind* from the screen is deliberately not offered.** A `label_kinds` row only matters if some code path asks `printer_for_kind(code)` for it, so a user-invented kind would be a dropdown that prints nothing. The owner's «размеры наклеек должны быть добавляемыми» is served by adding a **printer card** with a new roll size, and «выбирать принтер, на который это печатать» by the per-kind dropdown on the same screen.
+
+## When nothing comes out (`probe_printer`, «Тестовий друк»)
+
+On 20.08.2026 the owner reported «печать вообще не работает нигде» — all three machines at once — and no screen in the system could say why. Two failures produce exactly that, and both are invisible from a print form because both end with the panel saying «Готово»:
+
+1. **A card holding `MOCK`.** `MOCK` is not «not configured yet»; it is the switch that makes `send_to_hardware` emulate. The seeding migration (`f5c1e8a3b0d7`) fills `device_fallback` from the container's environment — `device = os.getenv(env_var) or "MOCK"` — so an `alembic upgrade head` run *without* `PRINTER_DEVICE`/`PRINTER_BATTERIES`/`PRINTER_SPEC` sets **every** machine to emulation in one go. That is the only failure mode that hits all three at once, which is why it is the first thing to check.
+2. **A device path with no udev rule behind it.** `/dev/godex_spec` was exactly this: the third Godex (S/N `254607F6`) is real, its card is right, and the symlink naming it was never created. The job then dies inside a queue worker whose log nobody is reading at that moment.
+
+`printer_service.probe_printer(usb_serial, device_fallback)` answers the question directly, using the same lookup `_attempt_print` uses so it reports the real destination rather than a second opinion about it. Four states:
+
+| State | Meaning | What the card says |
+|---|---|---|
+| `serial` | matched by USB serial number | «Знайдено за серійним номером: /dev/usb/lp1» |
+| `fallback` | serial not found, configured path exists | «Пристрій: /dev/godex_spec» |
+| `missing` | the path does not exist | «Пристрою … немає — не створено правило udev» (red) |
+| `mock` | emulation | «Емуляція: наклейка не виходить із принтера» (amber) |
+
+`GET /admin/printers` runs one probe per machine through `asyncio.to_thread` (invariant 21) and returns it as `probe` on each card. The edit routes do not probe: they answer with the row they just wrote.
+
+**`POST /admin/printers/{code}/test` prints one label and waits for the outcome.** Every other caller in the module reports over the tablet's websocket, which is right for a worker at a wall tablet and useless for a director asking «is this machine alive» — so the test job carries an `asyncio.Future` the drain task resolves, and the route awaits it (30 s). It goes **through the queue**, not straight to the device: the per-printer worker exists because two runs interleaved on one head produce two half-labels, and a diagnostic that can ruin a roll is not one. The job is addressed by `printer_code` rather than by label kind (`printer_for_job`) — routing a printer test by label kind would test whichever machine that kind points at today, which is the wrong one and silently so.
+
+**The failure message no longer blames the cable for a missing device node.** `_attempt_print` splits `FileNotFoundError` from the rest: a device that does not exist is a server-side udev rule and says so («Це не кабель — потрібне правило udev»), while an `OSError` on a node that does exist really is the cable, the power switch or a jammed head. The old single message sent everyone on the same wasted trip to the machine.
+
+Diagnosing from the server, in order:
+
+```bash
+docker compose exec -T db psql -U prometeya -d prometeya \
+  -c "SELECT code, usb_serial, device_fallback, is_active FROM printers ORDER BY code;"
+ls -l /dev/godex /dev/godex_bat /dev/godex_spec
+docker compose exec backend printenv | grep PRINTER_
+```
+
+A `MOCK` in that first column is fixed **without a deploy**, on the «Принтери та формати» screen: the «Пристрій» field is the same column.

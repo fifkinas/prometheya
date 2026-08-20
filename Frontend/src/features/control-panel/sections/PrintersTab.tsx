@@ -6,6 +6,7 @@ import {
     staffApi,
     type PrinterCard,
     type PrinterCreatePayload,
+    type PrinterProbe,
     type PrinterUpdatePayload,
 } from '@/api/staff.api';
 import {
@@ -66,6 +67,35 @@ const clampNumber = (raw: string, min: number, max: number): number => {
     return Math.min(max, Math.max(min, parseInt(digits, 10)));
 };
 
+/**
+ * What the machine would actually do if somebody pressed print now.
+ *
+ * On 20.08.2026 nothing came out of any of the three printers and no screen in
+ * the system could say why: a card holding «MOCK» prints an emulation and
+ * reports success, and a card naming a device with no udev rule behind it dies
+ * inside a queue worker. Neither is visible from a print form. The card says it
+ * plainly now, in the words of the thing that has to be fixed.
+ */
+const probeText = (probe: PrinterProbe): string => {
+    switch (probe.state) {
+        case 'serial':
+            return `Знайдено за серійним номером: ${probe.device}`;
+        case 'fallback':
+            return `Пристрій: ${probe.device}`;
+        case 'missing':
+            return `Пристрою ${probe.device} немає — не створено правило udev`;
+        case 'mock':
+            return 'Емуляція: наклейка не виходить із принтера';
+    }
+};
+
+/** Semantic tokens, never colour-named ones (invariant 17). */
+const probeColour = (state: PrinterProbe['state']): string => {
+    if (state === 'missing') return 'text-danger';
+    if (state === 'mock') return 'text-warning';
+    return 'text-success';
+};
+
 export default function PrintersTab() {
     const toast = useToast();
     const confirm = useConfirm();
@@ -116,6 +146,23 @@ export default function PrintersTab() {
             staffApi.assignLabelKind(kind, printerCode),
         onSuccess: () => void refresh(),
         onError: (error: Error) => toast.error(error.message || 'Не вдалося переназначити', 6000),
+    });
+
+    // Slow by design: the backend waits for the queue worker instead of
+    // reporting the queue, because «Готово» that means «queued» is exactly the
+    // answer that made three dead printers look healthy.
+    const testMutation = useMutation({
+        mutationFn: (code: string) => staffApi.testPrint(code),
+        onSuccess: (res) => {
+            void refresh();
+            toast.success(
+                res.state === 'mock'
+                    ? 'Емуляція: завдання пройшло, але наклейка не друкувалася'
+                    : `Наклейку відправлено на ${res.device}`,
+                6000,
+            );
+        },
+        onError: (error: Error) => toast.error(error.message || 'Тестовий друк не вдався', 8000),
     });
 
     const deleteMutation = useMutation({
@@ -211,6 +258,13 @@ export default function PrintersTab() {
                             <span className="truncate text-xs text-ink-subtle">
                                 Серійний {printer.usb_serial} · {printer.device_fallback}
                             </span>
+                            {printer.probe && (
+                                <span
+                                    className={`text-xs font-semibold ${probeColour(printer.probe.state)}`}
+                                >
+                                    {probeText(printer.probe)}
+                                </span>
+                            )}
                             <span className="flex flex-wrap gap-1 pt-1">
                                 <Badge tone={printer.is_active ? 'success' : 'danger'} size="sm">
                                     {printer.is_active ? 'Увімкнений' : 'Вимкнений'}
@@ -375,6 +429,16 @@ export default function PrintersTab() {
                         onChange={(on) => setDraft({ ...draft, graphic_invert: on })}
                     />
 
+                    {/* The state as the server sees it, not as the form does:
+                        an unsaved edit changes nothing until «Зберегти». */}
+                    {editing?.probe && (
+                        <p
+                            className={`m-0 text-sm font-semibold ${probeColour(editing.probe.state)}`}
+                        >
+                            {probeText(editing.probe)}
+                        </p>
+                    )}
+
                     <div className="flex flex-wrap gap-2">
                         <Button
                             onClick={() => saveMutation.mutate()}
@@ -382,6 +446,15 @@ export default function PrintersTab() {
                         >
                             Зберегти
                         </Button>
+                        {editing && (
+                            <Button
+                                variant="outline"
+                                onClick={() => testMutation.mutate(editing.code)}
+                                isLoading={testMutation.isPending}
+                            >
+                                Тестовий друк
+                            </Button>
+                        )}
                         {editing && !editing.is_builtin && (
                             <Button
                                 variant="danger"

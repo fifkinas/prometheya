@@ -21,7 +21,7 @@ from core.security import (
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from services import admin_service, printer_admin_service, role_service
+from services import admin_service, printer_admin_service, printer_service, role_service
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 
@@ -332,6 +332,21 @@ async def delete_printer(
 ):
     await printer_admin_service.delete_printer(db, code, current_user)
     return {"status": "success"}
+
+
+@router.post("/printers/{code}/test")
+async def test_print(
+    code: str,
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """One label at one machine, and the truth about what happened.
+
+    The panel could already say «Готово» while nothing came out — the card's
+    device may hold MOCK, which is emulation, or name a path no udev rule ever
+    created. Both are invisible from a print form. This waits for the outcome
+    instead of reporting the queue.
+    """
+    return {"status": "success", **await printer_service.queue_test_print(code)}
 
 
 @router.put("/label-kinds/{code}")

@@ -199,3 +199,108 @@ def test_an_empty_table_leaves_the_plant_printing():
     registry.reset_printers()
     assert registry.loaded_from_database() is False
     assert registry.printer_for("people").usb_serial == "250207F4"
+
+
+# ---------------------------------------------------------------------------
+# «Печать не работает нигде» (owner, 20.08.2026)
+#
+# Both ways a printer can be silently dead look identical from a print form:
+# a card holding MOCK emulates and reports success, and a card naming a device
+# node no udev rule ever created fails inside a queue worker whose log nobody
+# is reading. The probe is what lets the panel say which one it is.
+# ---------------------------------------------------------------------------
+
+
+def test_a_card_left_on_mock_is_reported_as_emulation():
+    # This is the state an `alembic upgrade` run without PRINTER_DEVICE & co.
+    # leaves ALL THREE machines in — the panel then says «Готово» for every
+    # label and the roll never moves.
+    from services.printer_service import PROBE_MOCK, probe_printer
+
+    probe = probe_printer("250207F4", "MOCK")
+
+    assert probe["state"] == PROBE_MOCK
+    assert probe["device"] == "MOCK"
+
+
+def test_a_device_that_does_not_exist_is_named_as_missing():
+    from services.printer_service import PROBE_MISSING, probe_printer
+
+    probe = probe_printer("254607F6", "/dev/godex_spec_definitely_not_here")
+
+    assert probe["state"] == PROBE_MISSING
+    # The path itself, because the fix is a udev rule naming exactly it.
+    assert probe["device"] == "/dev/godex_spec_definitely_not_here"
+
+
+def test_a_device_that_exists_is_reported_as_usable(tmp_path):
+    from services.printer_service import PROBE_FALLBACK, probe_printer
+
+    node = tmp_path / "godex_spec"
+    node.write_bytes(b"")
+
+    probe = probe_printer("254607F6", str(node))
+
+    assert probe["state"] == PROBE_FALLBACK
+    assert probe["device"] == str(node)
+
+
+@pytest.mark.asyncio
+async def test_a_missing_device_blames_udev_and_not_the_cable():
+    # The old single message sent whoever pressed print to check the cable.
+    # A device node that was never created is a server-side rule, and the
+    # trip to the machine is wasted.
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import _attempt_print
+
+    dead = PrinterRecord(
+        "spec", "Великі наклейки", "254607F6", "/dev/usb/lp-nope", 58, 40, 3, 12, 4
+    )
+    said = []
+
+    class Socket:
+        async def send_json(self, payload):
+            said.append(payload)
+
+    with pytest.raises((FileNotFoundError, OSError)):
+        await _attempt_print(b"^L\r\nE\r\n", dead, Socket())
+
+    assert "udev" in said[-1]["message"]
+    # Not just silent about the cable — it says outright that it is not one,
+    # because the old message sent people to check it.
+    assert "не кабель" in said[-1]["message"]
+    assert "/dev/usb/lp-nope" in said[-1]["message"], "name the path the rule has to create"
+
+
+@pytest.mark.asyncio
+async def test_a_test_print_is_addressed_to_one_machine_not_to_a_label_kind():
+    # Routing it by label kind would test whichever machine that kind points
+    # at today — the wrong one, and silently.
+    from core.printer_registry import printer_for
+    from services.printer_service import printer_for_job
+
+    chosen = printer_for_job({"printer_code": "people", "label_kind": "box"})
+
+    assert chosen.code == printer_for("people").code
+
+
+@pytest.mark.asyncio
+async def test_a_test_print_refuses_a_device_that_is_not_there():
+    from fastapi import HTTPException
+
+    import core.printer_registry as registry
+    from core.printer_registry import PrinterRecord
+    from services.printer_service import queue_test_print
+
+    registry.reset_printers()
+    registry._printers["ghost"] = PrinterRecord(
+        "ghost", "Привид", "000000", "/dev/godex_ghost_not_here", 58, 40, 3, 12, 4
+    )
+    try:
+        with pytest.raises(HTTPException) as raised:
+            await queue_test_print("ghost")
+    finally:
+        registry.reset_printers()
+
+    assert raised.value.status_code == 503
+    assert "udev" in raised.value.detail
