@@ -1,0 +1,124 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ToastProvider } from '@/components/ui';
+import HRDashboardDirect from './HRDashboardDirect';
+
+/**
+ * The HR manager's own screen, which was one section and a calendar.
+ *
+ * The owner, 20.08.2026: «доступ не только к HR-календарь, но и к штату».
+ * Adding a person was already hers by right — the `hr` role carries
+ * `register_workers` — so what was missing was a place to do it from.
+ */
+
+vi.mock('@/features/auth/hooks/useManagementSession', () => ({
+    useManagementSession: () => ({
+        isLoading: false,
+        isReady: true,
+        workerId: '101',
+        role: 'hr',
+        permissions: ['view_all_logs', 'register_workers'],
+    }),
+}));
+vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => () => undefined }));
+vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
+    useDirectorData: () => ({
+        data: {
+            liveShifts: [],
+            analytics: null,
+            liveAttendance: [],
+            workers: [
+                {
+                    id: 1,
+                    unique_code: '101',
+                    full_name: 'Кадровик Катерина',
+                    specialization: 'hr',
+                    system_role: 'hr',
+                    is_hidden: false,
+                    // Sent by /admin/leaderboard to everyone holding
+                    // `view_all_logs`, and deliberately never rendered here.
+                    hourly_rate: 250,
+                    rate_solder: 3,
+                    rate_weld: 4,
+                    rate_assemble: 5,
+                    today_total: 0,
+                    spec_order: 1,
+                },
+                {
+                    id: 2,
+                    unique_code: '102',
+                    full_name: 'Пайщик Павло',
+                    specialization: 'solderer',
+                    system_role: 'worker',
+                    is_hidden: false,
+                    hourly_rate: 120,
+                    rate_solder: 2,
+                    rate_weld: 2,
+                    rate_assemble: 2,
+                    today_total: 0,
+                    spec_order: 2,
+                },
+            ],
+            phasesData: [],
+            materials: [],
+            specs: [],
+        },
+        isLoading: false,
+        isError: false,
+    }),
+}));
+vi.mock('@/features/control-panel/sections/HRTab', () => ({
+    default: () => <div>Календар явки</div>,
+}));
+vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
+    default: () => <div>Форма реєстрації</div>,
+}));
+
+function renderDashboard() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <MemoryRouter>
+                    <HRDashboardDirect />
+                </MemoryRouter>
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+}
+
+describe('HRDashboardDirect', () => {
+    it('opens on the calendar, as it always did', () => {
+        renderDashboard();
+
+        expect(screen.getByText('Календар явки')).toBeInTheDocument();
+        expect(screen.queryByText('Форма реєстрації')).not.toBeInTheDocument();
+    });
+
+    it('gives the HR manager the form for adding people', async () => {
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
+        expect(screen.getByText('Пайщик Павло')).toBeInTheDocument();
+        expect(screen.getByText('№ 102')).toBeInTheDocument();
+    });
+
+    it('never puts a pay rate on a screen that lives in the shop', async () => {
+        // The rates arrive with the roster whether this screen wants them or
+        // not: /admin/leaderboard sends them to every `view_all_logs` holder.
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.queryByText(/250/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/120/)).not.toBeInTheDocument();
+    });
+});

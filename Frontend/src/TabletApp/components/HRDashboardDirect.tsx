@@ -1,18 +1,29 @@
-import { useState } from 'react';
-import { AlertTriangle, CalendarDays } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, CalendarDays, Users } from 'lucide-react';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
-import { FullScreenLoader } from '@/components/ui';
+import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { todayLocalISO } from '@/lib/date';
-import { systemRoleLabel } from '@/lib/roles';
+import { getRoleLabel, systemRoleLabel } from '@/lib/roles';
 
-// A single-screen shell: one section, so the sidebar shows where the user is
-// rather than offering navigation. Logout lives in the sidebar footer.
-const NAV: NavItem[] = [{ id: 'hr', label: 'HR-календар', icon: CalendarDays }];
+/**
+ * Two sections, not one — «доступ не только к HR-календарь, но и к штату»
+ * (owner, 20.08.2026), so the HR manager can add people herself.
+ *
+ * That was already hers by right: the `hr` role carries `register_workers`.
+ * She simply had no screen with the form on it.
+ */
+const NAV: NavItem[] = [
+    { id: 'hr', label: 'HR-календар', icon: CalendarDays },
+    { id: 'staff', label: 'Штат', icon: Users },
+];
+
+const TITLES: Record<string, string> = { hr: 'HR-календар', staff: 'Штат' };
 
 export default function HRDashboardDirect() {
     // Gate on the permission the screen actually needs, not a role list —
@@ -27,6 +38,8 @@ export default function HRDashboardDirect() {
 
     const logout = useLogout();
 
+    const [active, setActive] = useState('hr');
+
     // Was read-only, so this screen was permanently nailed to today. The
     // calendar owns the control now; the state stays here because the
     // dashboard query is keyed on it.
@@ -36,6 +49,25 @@ export default function HRDashboardDirect() {
         isLoading: isDataLoading,
         isError,
     } = useDirectorData(workerCode ?? null, attDate);
+
+    /**
+     * The staff list as HR is allowed to know it: who works here, under what
+     * number, on what post.
+     *
+     * **No pay rates.** `/admin/leaderboard` sends `hourly_rate` and the three
+     * piece rates to everyone holding `view_all_logs`, so they are sitting in
+     * this very object — and this screen will not be the one that puts them on
+     * a wall tablet in the shop.
+     */
+    const staff = useMemo(() => {
+        const rows = (dashboardData?.workers ?? []).filter((w) => !w.is_hidden);
+        return [...rows].sort((a, b) => {
+            const orderA = a.spec_order ?? 9999;
+            const orderB = b.spec_order ?? 9999;
+            if (orderA !== orderB) return orderA - orderB;
+            return a.full_name.localeCompare(b.full_name);
+        });
+    }, [dashboardData]);
 
     // While authorisation is being checked or data is loading, show the loader
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
@@ -48,9 +80,9 @@ export default function HRDashboardDirect() {
     return (
         <AppShell
             nav={NAV}
-            active="hr"
-            onSelect={() => undefined}
-            title="HR-календар"
+            active={active}
+            onSelect={setActive}
+            title={TITLES[active] ?? 'HR-календар'}
             userName={userName}
             roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
@@ -66,14 +98,68 @@ export default function HRDashboardDirect() {
             {/* No «Показати чернетки» here: this screen is a fixed HR view with
                 no controls of its own, so it reads submitted statements only —
                 the same thing the backend returns by default. */}
-            {dashboardData && (
+            {active === 'hr' && dashboardData && (
                 <HRTab
                     data={dashboardData}
                     showDrafts={false}
                     attDate={attDate}
                     setAttDate={setAttDate}
                     canDownload={permissions.includes('download_excel')}
+                    viewerRole={role || ''}
                 />
+            )}
+
+            {active === 'staff' && (
+                <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    <RegisterWorkerPanel />
+
+                    <Card padding="md" className="min-w-0">
+                        <h2 className="m-0 mb-5 flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
+                            <Users size={16} aria-hidden="true" />
+                            Штат
+                            <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
+                                {staff.length}
+                            </span>
+                        </h2>
+
+                        {staff.length === 0 ? (
+                            <EmptyState
+                                title="У списку нікого немає"
+                                description="Додайте першого працівника формою вище."
+                            />
+                        ) : (
+                            <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+                                {staff.map((person) => (
+                                    // Keyed by id: two people share a name often
+                                    // enough that ix_workers_full_name_lower is
+                                    // deliberately not unique.
+                                    <Card
+                                        key={person.id}
+                                        surface="raised"
+                                        padding="sm"
+                                        className="flex min-h-[100px] min-w-0 flex-col overflow-hidden"
+                                    >
+                                        <span className="w-full truncate text-base font-semibold leading-tight text-ink">
+                                            {person.full_name}
+                                        </span>
+                                        <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
+                                            <span className="w-full truncate overline">
+                                                {getRoleLabel(person.specialization)}
+                                            </span>
+                                            <Badge tone="neutral" size="sm">
+                                                № {person.unique_code}
+                                            </Badge>
+                                        </span>
+                                    </Card>
+                                ))}
+                            </div>
+                        )}
+
+                        <p className="mt-4 mb-0 text-xs text-ink-subtle">
+                            Щоб змінити посаду — відкрийте «HR-календар» і натисніть на людину.
+                        </p>
+                    </Card>
+                </div>
             )}
         </AppShell>
     );

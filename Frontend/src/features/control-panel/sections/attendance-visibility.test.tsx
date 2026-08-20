@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ToastProvider } from '@/components/ui';
+import { adminApi } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
+import { staffApi } from '@/api/staff.api';
 import HRTab from './HRTab';
 import RosterPanel from './widgets/RosterPanel';
 import StatsRow from './widgets/StatsRow';
@@ -26,9 +28,19 @@ vi.mock('@/api/director.api', () => ({
     directorApi: { downloadAttendanceMerge: vi.fn().mockResolvedValue(undefined) },
 }));
 
+// Changing a post from the calendar is the second call this screen can make.
+vi.mock('@/api/admin.api', () => ({ adminApi: { updateWorkerProfile: vi.fn() } }));
+vi.mock('@/api/staff.api', () => ({ staffApi: { getSpecializations: vi.fn() } }));
+
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
+    vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+        { value: 'trainee', label: 'Стажер' },
+        { value: 'solderer', label: 'Пайщик' },
+        { value: 'welder', label: 'Зварювальник' },
+    ]);
 });
 
 /**
@@ -40,7 +52,7 @@ beforeEach(() => {
  * pin the three states apart: present, absent, and nobody-decided-yet.
  */
 
-const worker = (id: number, name: string): StaffMember => ({
+const worker = (id: number, name: string, over: Partial<StaffMember> = {}): StaffMember => ({
     id,
     unique_code: String(100 + id),
     full_name: name,
@@ -53,6 +65,7 @@ const worker = (id: number, name: string): StaffMember => ({
     rate_assemble: 0,
     today_total: 0,
     spec_order: id,
+    ...over,
 });
 
 const mark = (over: Partial<LiveAttendanceMark> = {}): LiveAttendanceMark => ({
@@ -331,7 +344,12 @@ const HR_DATA = {
  * download is the only call it can make, and it is mocked.
  */
 function renderHR(
-    over: Partial<{ data: DashboardData; showDrafts: boolean; canDownload: boolean }> = {},
+    over: Partial<{
+        data: DashboardData;
+        showDrafts: boolean;
+        canDownload: boolean;
+        viewerRole: string;
+    }> = {},
 ) {
     const setAttDate = vi.fn();
     const queryClient = new QueryClient({
@@ -346,6 +364,7 @@ function renderHR(
                     attDate="2026-08-20"
                     setAttDate={setAttDate}
                     canDownload={over.canDownload ?? true}
+                    viewerRole={over.viewerRole ?? 'hr'}
                 />
             </ToastProvider>
         </QueryClientProvider>,
@@ -545,6 +564,92 @@ describe('two people sharing a name', () => {
 
         renderHR({ data });
         expect(screen.getAllByText('Коваль Іван Тезка')).toHaveLength(2);
+    });
+});
+
+/**
+ * The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
+ *
+ * Trainees become solderers on the day it happens, and the person who has to
+ * record it is standing in the shop with this screen open.
+ *
+ * The ladder is the backend's: an HR manager (rank 2) may re-post a worker or
+ * a senior and nobody else. A card that offered the button and then answered
+ * 403 would be the screen telling her she has a right she does not have.
+ */
+describe('changing a post from the calendar', () => {
+    it('opens the editor for a worker and sends only the post', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: /Змінити посаду: Присутній Петро/ }));
+        await user.selectOptions(await screen.findByLabelText('Нова посада'), 'welder');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+            PRESENT.id,
+            expect.objectContaining({ specialization: 'welder' }),
+        );
+    });
+
+    it('carries the pay rates back untouched rather than omitting them', async () => {
+        // The endpoint writes rates for a director and above. Omitted fields
+        // default to 0.0 on the backend model, so a director opening this same
+        // modal would zero out the person's pay by saving a post.
+        const user = userEvent.setup();
+        const paid = worker(21, 'Оплачений Остап', {
+            hourly_rate: 90,
+            rate_solder: 4,
+            rate_weld: 5,
+            rate_assemble: 6,
+        });
+        renderHR({ data: { ...HR_DATA, workers: [paid], liveAttendance: [] } });
+
+        await user.click(screen.getByRole('button', { name: /Змінити посаду: Оплачений Остап/ }));
+        await user.selectOptions(await screen.findByLabelText('Нова посада'), 'trainee');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(21, {
+            specialization: 'trainee',
+            hourly_rate: 90,
+            rate_solder: 4,
+            rate_weld: 5,
+            rate_assemble: 6,
+        });
+    });
+
+    it('offers nothing on a card the backend would refuse', () => {
+        // A foreman outranks the HR manager, so his post is not hers to change.
+        const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
+        renderHR({ data: { ...HR_DATA, workers: [foreman], liveAttendance: [] } });
+
+        expect(screen.getByText('Бригадир Богдан')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Змінити посаду: Бригадир Богдан/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('lets a director change the post of a foreman', () => {
+        const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
+        renderHR({
+            data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },
+            viewerRole: 'director',
+        });
+
+        expect(
+            screen.getByRole('button', { name: /Змінити посаду: Бригадир Богдан/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('will not save a post nobody changed', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: /Змінити посаду: Присутній Петро/ }));
+
+        expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeDisabled();
     });
 });
 

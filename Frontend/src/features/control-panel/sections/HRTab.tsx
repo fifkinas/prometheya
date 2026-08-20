@@ -1,10 +1,23 @@
 import { useMemo, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { CalendarDays, FileSpreadsheet } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CalendarDays, FileSpreadsheet, Pencil } from 'lucide-react';
 
-import { Badge, Button, Card, EmptyState, Input, StatCard, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    Modal,
+    Select,
+    StatCard,
+    useToast,
+} from '@/components/ui';
 import type { BadgeTone } from '@/components/ui';
+import { adminApi } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
+import { staffApi } from '@/api/staff.api';
+import { directorKeys, staffKeys } from '@/api/queryKeys';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -17,7 +30,7 @@ import {
     type AttendanceStatusKind,
     type RosterStatusFilter,
 } from './director.utils';
-import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
 
@@ -35,6 +48,15 @@ interface HRTabProps {
     setAttDate: (date: string) => void;
     /** Offer the Excel button — the holder needs `download_excel`. */
     canDownload: boolean;
+    /**
+     * The SYSTEM role of whoever is looking, so the same rank ladder the
+     * backend enforces decides which cards offer «Змінити посаду».
+     *
+     * An HR manager (rank 2) may re-post a worker or a senior and nobody else;
+     * a card that offered the button and then answered 403 would be the screen
+     * telling her she has a right she does not have.
+     */
+    viewerRole: string;
 }
 
 /**
@@ -65,17 +87,69 @@ interface Person {
     /** «09:14», or '' when the row predates `attendances.marked_at`. */
     markedClock: string;
     isPreliminary: boolean;
+    /** May the person looking at this card change this person's post? */
+    canEditSpec: boolean;
 }
 
-export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownload }: HRTabProps) {
+export default function HRTab({
+    data,
+    showDrafts,
+    attDate,
+    setAttDate,
+    canDownload,
+    viewerRole,
+}: HRTabProps) {
     const { liveAttendance, workers } = data;
     const toast = useToast();
+    const queryClient = useQueryClient();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState('');
     // «Всі» — the whole roster — is the default the owner asked for. It used to
     // be «Відсутні», which is the question this tab was born for and stopped
     // being the only one it is asked.
     const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
+
+    // The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
+    // Trainees become solderers on the day it happens, and the person who has
+    // to record it is standing in the shop with this screen open.
+    const [editingId, setEditingId] = useState<number | null>(null);
+    const [draftSpec, setDraftSpec] = useState('');
+    const editing = workers.find((w) => w.id === editingId) ?? null;
+
+    const { data: specs = [] } = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        staleTime: 1000 * 60 * 60,
+        enabled: editingId !== null,
+    });
+
+    const saveSpec = useMutation({
+        mutationFn: (worker: (typeof workers)[number]) =>
+            adminApi.updateWorkerProfile(worker.id, {
+                specialization: draftSpec,
+                // Carried back unchanged rather than omitted. The endpoint
+                // writes rates only for a director and above, so from an HR
+                // manager these are ignored — but a DIRECTOR opening this same
+                // modal would have the omitted fields default to 0.0 and zero
+                // out the person's pay.
+                hourly_rate: worker.hourly_rate,
+                rate_solder: worker.rate_solder,
+                rate_weld: worker.rate_weld,
+                rate_assemble: worker.rate_assemble,
+            }),
+        onSuccess: () => {
+            setEditingId(null);
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            toast.success('Посаду змінено');
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося змінити посаду', 6000),
+    });
+
+    const openSpecEditor = (person: Person) => {
+        setEditingId(person.workerId);
+        setDraftSpec(person.role);
+    };
 
     const download = useMutation({
         mutationFn: () =>
@@ -99,6 +173,7 @@ export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownlo
      * one an HR manager holds with no other rights at all.
      */
     const roster = useMemo(() => {
+        const viewerRank = SYSTEM_ROLE_RANK[viewerRole] ?? 0;
         const result: Person[] = [];
         for (const worker of workers) {
             if (worker.is_hidden) continue;
@@ -130,6 +205,7 @@ export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownlo
                 foreman: status.foreman ?? '',
                 markedClock: formatMarkClock(status.markedAt),
                 isPreliminary: status.isPreliminary,
+                canEditSpec: canManageRank(viewerRank, SYSTEM_ROLE_RANK[worker.system_role] ?? 0),
             });
         }
 
@@ -142,7 +218,7 @@ export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownlo
             if (a.specOrder !== b.specOrder) return a.specOrder - b.specOrder;
             return a.name.localeCompare(b.name);
         });
-    }, [workers, attendanceById]);
+    }, [workers, attendanceById, viewerRole]);
 
     const visible = useMemo(() => {
         let result = roster;
@@ -406,55 +482,137 @@ export default function HRTab({ data, showDrafts, attDate, setAttDate, canDownlo
                         // name often enough that ix_workers_full_name_lower is
                         // deliberately not unique, and a duplicate React key
                         // drops one of the two cards.
-                        visible.map((person) => (
-                            <Card
-                                key={person.workerId}
-                                surface="raised"
-                                padding="sm"
-                                // Only the border STYLE, never a second
-                                // `border-*` colour: Card already sets one, and
-                                // two utilities for the same property leave the
-                                // winner to stylesheet order.
-                                className={`flex min-h-[110px] min-w-0 flex-col overflow-hidden ${person.kind === 'unmarked' ? 'border-dashed' : ''}`}
-                            >
-                                <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
-                                    <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
-                                        {person.name}
-                                    </span>
-                                    <Badge tone={person.statusTone} size="sm" className="shrink-0">
-                                        {person.statusLabel}
-                                    </Badge>
-                                </div>
-                                <div className="mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden">
-                                    <span className="block w-full truncate overline">
-                                        {getRoleLabel(person.role)}
-                                    </span>
-                                    {/* «Ніхто», not a blank line: an unmarked
-                                        person is a fact about the day, and the
-                                        card has to say it out loud. */}
-                                    <span className="block w-full truncate text-[0.7rem] text-ink-subtle">
-                                        Відмітив:{' '}
-                                        <span className="text-ink">
-                                            {person.foreman ? shortenName(person.foreman) : 'Ніхто'}
+                        visible.map((person) => {
+                            const card = (
+                                <Card
+                                    surface="raised"
+                                    padding="sm"
+                                    interactive={person.canEditSpec}
+                                    // Only the border STYLE, never a second
+                                    // `border-*` colour: Card already sets one, and
+                                    // two utilities for the same property leave the
+                                    // winner to stylesheet order.
+                                    className={`flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden ${person.kind === 'unmarked' ? 'border-dashed' : ''}`}
+                                >
+                                    <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
+                                        <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
+                                            {person.name}
                                         </span>
-                                        {/* The hour is dropped, not faked, for
-                                            marks made before the column
-                                            existed — see e4a9c7b2f651. */}
-                                        {person.markedClock && (
-                                            <span className="ml-1">· {person.markedClock}</span>
-                                        )}
-                                        {person.isPreliminary && (
-                                            <span className="ml-1 text-accent-text">
-                                                · попередньо
+                                        <Badge
+                                            tone={person.statusTone}
+                                            size="sm"
+                                            className="shrink-0"
+                                        >
+                                            {person.statusLabel}
+                                        </Badge>
+                                    </div>
+                                    <div className="mt-auto flex w-full min-w-0 flex-col gap-1 overflow-hidden">
+                                        <span className="flex w-full min-w-0 items-center gap-1 overline">
+                                            <span className="truncate">
+                                                {getRoleLabel(person.role)}
                                             </span>
-                                        )}
-                                    </span>
+                                            {person.canEditSpec && (
+                                                <Pencil
+                                                    size={12}
+                                                    className="shrink-0 text-ink-subtle"
+                                                    aria-hidden="true"
+                                                />
+                                            )}
+                                        </span>
+                                        {/* «Ніхто», not a blank line: an unmarked
+                                            person is a fact about the day, and the
+                                            card has to say it out loud. */}
+                                        <span className="block w-full truncate text-[0.7rem] text-ink-subtle">
+                                            Відмітив:{' '}
+                                            <span className="text-ink">
+                                                {person.foreman
+                                                    ? shortenName(person.foreman)
+                                                    : 'Ніхто'}
+                                            </span>
+                                            {/* The hour is dropped, not faked, for
+                                                marks made before the column
+                                                existed — see e4a9c7b2f651. */}
+                                            {person.markedClock && (
+                                                <span className="ml-1">· {person.markedClock}</span>
+                                            )}
+                                            {person.isPreliminary && (
+                                                <span className="ml-1 text-accent-text">
+                                                    · попередньо
+                                                </span>
+                                            )}
+                                        </span>
+                                    </div>
+                                </Card>
+                            );
+
+                            // A real <button>, not a <div onClick>: the card
+                            // opens the post editor, so it has to be reachable
+                            // with Tab and fired with Enter. Management cards
+                            // stay inert rather than offering a button the
+                            // backend would answer with a 403.
+                            return person.canEditSpec ? (
+                                <button
+                                    key={person.workerId}
+                                    type="button"
+                                    onClick={() => openSpecEditor(person)}
+                                    aria-label={`Змінити посаду: ${person.name}`}
+                                    className="min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                >
+                                    {card}
+                                </button>
+                            ) : (
+                                <div key={person.workerId} className="min-w-0">
+                                    {card}
                                 </div>
-                            </Card>
-                        ))
+                            );
+                        })
                     )}
                 </div>
             </Card>
+
+            <Modal
+                isOpen={editing !== null}
+                onClose={() => setEditingId(null)}
+                title="Змінити посаду"
+                size="sm"
+                footer={
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="flex-1"
+                        onClick={() => editing && saveSpec.mutate(editing)}
+                        isLoading={saveSpec.isPending}
+                        disabled={!draftSpec || draftSpec === editing?.specialization}
+                    >
+                        Зберегти
+                    </Button>
+                }
+            >
+                {editing && (
+                    <div className="flex flex-col gap-4">
+                        <p className="m-0 text-sm text-ink-muted">
+                            <b className="text-ink">{editing.full_name}</b> · табельний №{' '}
+                            {editing.unique_code} · зараз:{' '}
+                            <b className="text-ink">{getRoleLabel(editing.specialization)}</b>
+                        </p>
+                        {/* No empty option on purpose. The endpoint writes the
+                            post unconditionally, so an empty value CLEARS it —
+                            «Без посади» is a state to reach deliberately from
+                            the full dossier, not by mis-picking a dropdown. */}
+                        <Select
+                            label="Нова посада"
+                            placeholder="Оберіть посаду"
+                            value={draftSpec}
+                            onChange={(e) => setDraftSpec(e.target.value)}
+                            options={specs.map((s) => ({ value: s.value, label: s.label }))}
+                        />
+                        <p className="m-0 text-xs text-ink-subtle">
+                            Змінюється лише посада. Ставки, доступи й табельний номер лишаються як
+                            були.
+                        </p>
+                    </div>
+                )}
+            </Modal>
         </div>
     );
 }

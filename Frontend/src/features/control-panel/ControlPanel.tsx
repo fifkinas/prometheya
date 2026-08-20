@@ -320,6 +320,7 @@ export default function ControlPanel() {
                         attDate={attDate}
                         setAttDate={setAttDate}
                         canDownload={permissions.includes('download_excel')}
+                        viewerRole={role || ''}
                     />
                 )}
             </TabPanel>
