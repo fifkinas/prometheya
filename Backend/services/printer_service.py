@@ -1,16 +1,28 @@
 # services/printer_service.py
 import asyncio
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
 from core.printer_registry import PrinterRecord, ezpl_setup, printer_for_kind
 from core.security import Permission, permissions_for
-from database.models import Worker
+from core.timeutils import today_kyiv
+from database.models import BatteryConfig, BatteryLabelLine, Worker
+from services.label_render import (
+    LabelOverflowError,
+    LabelRow,
+    ezpl_graphic,
+    label_png,
+    render_label,
+    rows_from_pairs,
+)
 
 # The one entry point every caller still uses. Behind it the worker fans jobs
 # out to one queue per printer, so a run of a hundred box labels cannot hold up
@@ -303,6 +315,17 @@ async def _run_one_job(job: dict) -> None:
 
     await _notify(websocket, {"type": "print_processing", "message": "Відправка на принтер..."})
 
+    # The big labels arrive already drawn: they are bitmaps built from a battery
+    # card, and there is no session here to read one with.
+    ready = job.get("ezpl")
+    if ready is not None:
+        await _attempt_print(ready, printer, websocket)
+        await _notify(
+            websocket,
+            {"type": "print_success", "message": f"Готово: {job.get('title', printer.label_uk)}"},
+        )
+        return
+
     if kind == "battery_small":
         ezpl_bytes = generate_battery_ezpl_command(
             job.get("battery_type"), job.get("date_str"), job.get("amount"), printer
@@ -390,3 +413,175 @@ async def print_worker():
     finally:
         for task in drains.values():
             task.cancel()
+
+
+# ==========================================
+# THE BIG LABELS (drawn, not spelled)
+# ==========================================
+# Both are rendered here, at submit time, and put on the queue as finished
+# bytes. The drain task has no database session -- it resolves a printer card
+# and writes to a device -- and a label that needs a battery's rows cannot be
+# built there. Rendering also costs real CPU, hence asyncio.to_thread
+# (invariant 21).
+
+
+@dataclass(frozen=True)
+class BatteryLabelCard:
+    """Everything the two big labels need from one battery's card."""
+
+    name: str
+    units_per_box: int | None
+    rows: list[LabelRow]
+
+
+async def load_battery_card(
+    db: AsyncSession, battery_id: int, include_positions: list[int] | None = None
+) -> BatteryLabelCard:
+    """Read one battery and the lines its big label carries.
+
+    `include_positions` leaves lines off THIS run without touching the card:
+    printing a batch without «Елементи» is a decision about one run, and it must
+    not clear a value somebody typed. None means «every line that has a value».
+
+    Columns rather than entities, for the reason `role_registry._read_roles`
+    gives: `database.models` still declares plain `Column()`.
+    """
+    row = (
+        await db.execute(
+            select(BatteryConfig.name, BatteryConfig.units_per_box).where(
+                BatteryConfig.id == battery_id
+            )
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Батарею не знайдено")
+    name, units_per_box = row
+
+    lines = (
+        await db.execute(
+            select(BatteryLabelLine.position, BatteryLabelLine.label, BatteryLabelLine.value)
+            .where(BatteryLabelLine.battery_id == battery_id)
+            .order_by(BatteryLabelLine.position)
+        )
+    ).all()
+
+    wanted = set(include_positions) if include_positions is not None else None
+    pairs = [
+        (label, value) for position, label, value in lines if wanted is None or position in wanted
+    ]
+    return BatteryLabelCard(name=name, units_per_box=units_per_box, rows=rows_from_pairs(pairs))
+
+
+def default_production_month() -> str:
+    """«08.2026» — the current month, which the form lets anybody change.
+
+    «Авто, но можно изменить» (owner, 19.08.2026): the date is right almost
+    every time and typing it again for every run is how a wrong month gets onto
+    a pallet.
+    """
+    today = today_kyiv()
+    return f"{today.month:02d}.{today.year}"
+
+
+def _build_graphic(title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int) -> bytes:
+    """Draw one label and wrap it in a print job. Runs in a worker thread."""
+    return ezpl_graphic(render_label(title, rows, printer), printer, copies)
+
+
+async def _render_job(
+    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
+) -> bytes:
+    try:
+        return await asyncio.to_thread(_build_graphic, title, rows, printer, copies)
+    except LabelOverflowError as exc:
+        # The message is already Ukrainian and already addressed to the person
+        # at the print form, who is the only one who can act on it.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def submit_battery_spec_print_job(db: AsyncSession, request, current_user: Worker) -> str:
+    """Queue the extended battery label and return the model it names."""
+    card = await load_battery_card(db, request.battery_id, request.include_positions)
+    if not card.rows:
+        raise HTTPException(
+            status_code=422,
+            detail="У картці батареї немає жодного заповненого рядка — друкувати нічого",
+        )
+
+    printer = printer_for_kind("battery_spec")
+    ezpl_bytes = await _render_job(card.name, card.rows, printer, request.amount)
+    await print_queue.put({"label_kind": "battery_spec", "ezpl": ezpl_bytes, "title": card.name})
+
+    logger.info(
+        f"[ДРУК] {current_user.full_name} поставив у чергу {request.amount} наклейок "
+        f"«{card.name}» ({len(card.rows)} рядків)"
+    )
+    return card.name
+
+
+async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) -> dict:
+    """Queue the box labels for an order, and say what the stack will look like.
+
+    Returns the breakdown rather than just «ok»: the person at the form has
+    already been shown it, and the reply is what the toast repeats back.
+    """
+    card = await load_battery_card(db, request.battery_id)
+    if request.total_units is not None:
+        runs = box_runs(request.total_units, request.units_per_box)
+    else:
+        runs = [BoxRun(units=request.units_per_box, labels=request.boxes)]
+
+    date_text = request.date_str or default_production_month()
+    printer = printer_for_kind("box")
+    for run in runs:
+        rows = [
+            LabelRow("Кількість", str(run.units)),
+            LabelRow("Дата виробництва", date_text),
+        ]
+        ezpl_bytes = await _render_job(card.name, rows, printer, run.labels)
+        await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
+
+    labels = total_labels(runs)
+    logger.info(
+        f"[ДРУК] {current_user.full_name} поставив у чергу {labels} коробкових наклейок "
+        f"«{card.name}» на {date_text}"
+    )
+    return {
+        "name": card.name,
+        "date_str": date_text,
+        "labels": labels,
+        "runs": [{"units": run.units, "labels": run.labels} for run in runs],
+    }
+
+
+async def render_label_preview(db: AsyncSession, request) -> bytes:
+    """The PNG of a label nobody has printed yet.
+
+    Drawn by the same function that draws the bitmap sent to the head, which is
+    the whole reason the big labels are pictures: a preview built by different
+    code is a drawing of a label rather than the label.
+    """
+    if request.kind == "box":
+        card = await load_battery_card(db, request.battery_id)
+        per_box = request.units_per_box or card.units_per_box or 1
+        rows = [
+            LabelRow("Кількість", str(per_box)),
+            LabelRow("Дата виробництва", request.date_str or default_production_month()),
+        ]
+        printer = printer_for_kind("box")
+    else:
+        card = await load_battery_card(db, request.battery_id, request.include_positions)
+        rows = card.rows
+        printer = printer_for_kind("battery_spec")
+
+    if not rows:
+        raise HTTPException(
+            status_code=422,
+            detail="У картці батареї немає жодного заповненого рядка — показувати нічого",
+        )
+
+    try:
+        image = await asyncio.to_thread(render_label, card.name, rows, printer)
+    except LabelOverflowError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return await asyncio.to_thread(label_png, image, 3)

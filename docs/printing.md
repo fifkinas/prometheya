@@ -79,3 +79,25 @@ Geometry comes from the printer card in millimetres and is converted at `DOTS_PE
 A layout that will not fit even at `MIN_FONT` raises `LabelOverflowError` with a Ukrainian message rather than printing something unreadable — the person at the print form can shorten a value, and there is nothing a developer would do about it.
 
 Running these tests needs Pillow and the DejaVu fonts, which the backend image has and a bare checkout may not: `python -m pytest tests/test_label_render.py` from a container built off `Backend/Dockerfile`.
+
+## Boxes, and the four print routes
+
+`core/boxes.py` is one line of arithmetic in its own module, because it is the line the shop checks against a pallet. `box_runs(100, 9)` is `[BoxRun(9, 11), BoxRun(1, 1)]` — eleven full boxes and one holding a single battery, twelve labels. 99 at 9 gives eleven and no remainder label; 5 at 9 gives one label saying «Кількість: 5». **Boxes are not numbered**: «там нуберация не надо» (owner, 19.08.2026), and numbering would make the labels non-interchangeable — a reprint leaves a hole in the sequence, printing a pallet twice makes two box 3s.
+
+Runs rather than a flat list of twelve, because identical labels ride one bitmap and a copy count.
+
+| Route | What it does |
+|---|---|
+| `POST /print/battery` | the small battery sticker, unchanged, EZPL text |
+| `POST /print/battery-spec` | the extended label: everything on the battery card, drawn |
+| `POST /print/box` | box labels, either from a total (`total_units`) or a plain count (`boxes`) |
+| `POST /print/preview` | the PNG of either big label. Prints nothing, queues nothing |
+
+All four sit behind `PRINT_LABELS`. The rate limits on the new three are deliberately generous: through the router's NAT hairpin the whole building arrives from one address, so a limit tight enough to stop an attacker stops a shift instead, and the permission check is the real gate.
+
+**The big labels are rendered at submit time, not at drain time.** The drain task has no database session — it resolves a printer card and writes to a device — so a label built from a battery's rows cannot be assembled there. The job carries finished bytes under `ezpl`, and `_run_one_job` sends them as they are. Rendering costs real CPU, so it goes through `asyncio.to_thread` (invariant 21).
+
+Two behaviours worth not rediscovering:
+
+- **An empty value drops its line, and unticking a line drops it from one run only.** `include_positions` filters what this batch prints; it never writes to the card. Printing one batch without «Елементи» must not clear a value somebody typed.
+- **An empty `date_str` becomes the current month**, `MM.YYYY` in Kyiv time — «Авто, но можно изменить». The date is right almost every time, and retyping it per run is how a wrong month reaches a pallet.
