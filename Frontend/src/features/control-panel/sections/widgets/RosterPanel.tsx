@@ -11,6 +11,7 @@ import {
     type RosterStatusFilter,
 } from '@/features/control-panel/sections/director.utils';
 import { normalizeRoleKey, getRoleLabel } from '@/lib/roles';
+import { hasStarted } from '@/lib/date';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
 
@@ -18,6 +19,12 @@ interface RosterPanelProps {
     workers: StaffMember[];
     liveAttendance: LiveAttendanceRow[];
     onSelectWorker: (worker: StaffMember) => void;
+    /**
+     * The day on screen, ISO. Only `starts_on` reads it, and it has to be the
+     * VIEWED day rather than today: a hire who started on the 1st was not in
+     * the crew on the 28th, and this card is opened on old dates all the time.
+     */
+    attDate: string;
     /**
      * Lifted to MainTab so the «На зміні» and «Відсутні» counters can drive it —
      * a counter has nothing to point at while the filter lives down here.
@@ -230,6 +237,7 @@ export default function RosterPanel({
     workers,
     liveAttendance,
     onSelectWorker,
+    attDate,
     statusFilter,
     setStatusFilter,
 }: RosterPanelProps) {
@@ -321,7 +329,14 @@ export default function RosterPanel({
         [attendanceById],
     );
 
-    const activeWorkers = useMemo(() => workers.filter((w) => !w.is_hidden), [workers]);
+    // A hire entered before their first day is nobody's to mark yet — the
+    // backend keeps them out of get_allowed_workers, so a card here would be a
+    // card that answers 403. They are visible in HR's «Штат», which is where
+    // somebody entered them.
+    const activeWorkers = useMemo(
+        () => workers.filter((w) => !w.is_hidden && hasStarted(w.starts_on, attDate)),
+        [workers, attDate],
+    );
 
     const filteredActiveWorkers = useMemo(
         () => filterWorkerList(activeWorkers).sort(sortWorkers),

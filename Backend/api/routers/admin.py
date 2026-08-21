@@ -55,6 +55,9 @@ class SpecUpdate(BaseModel):
     # model_fields_set to tell an omitted field from one sent as null.
     stealth_until: date | None = None
     stealth_reason: str | None = Field(default=None, max_length=300)
+    # Same contract again: null is «вже працює», and it is the only way to
+    # cancel a start date that was pushed in by mistake.
+    starts_on: date | None = None
 
 
 class WorkerCreate(BaseModel):
@@ -70,6 +73,11 @@ class WorkerCreate(BaseModel):
     # Manual «табельний номер»; empty/None means "assign the next free number".
     # Digits only — it doubles as the JWT `sub` (validated in the service).
     unique_code: str | None = Field(default=None, max_length=10)
+    # The day the person appears on the foremen's rosters.
+    # Omitted means «вже працює» — the shape every registration had before this
+    # field existed, and still the common one: a foreman adding somebody to
+    # today's crew is adding somebody who is standing in front of him.
+    starts_on: date | None = None
 
 
 class SpecializationCreate(BaseModel):

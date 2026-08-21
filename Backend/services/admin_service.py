@@ -132,6 +132,7 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 # Dates as ISO strings, not objects: this dict is serialised by
                 # FastAPI's plain JSON encoder and read by a zod schema.
                 "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
+                "starts_on": w.starts_on.isoformat() if w.starts_on else None,
                 "stealth_reason": w.stealth_reason,
                 # The author is shipped as an id, not a name — they are in this
                 # very list, so the card resolves them without a join here.
@@ -554,6 +555,12 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     granted_role = await default_role_for_specialization(db, specialization)
     _assert_usable_as_post_default(current_user, granted_role)
 
+    # A date already gone by is not a future start, it is somebody who works
+    # here: stored as NULL so no roster has to compare it every time it is read.
+    starts_on = getattr(data, "starts_on", None)
+    if starts_on is not None and starts_on <= today_kyiv():
+        starts_on = None
+
     worker = Worker(
         full_name=full_name,
         unique_code=new_code,
@@ -564,6 +571,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         pin_code=None,
         password_hash=None,
         is_hidden=False,
+        starts_on=starts_on,
     )
     db.add(worker)
     db.add(
@@ -572,7 +580,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             action_type="Реєстрація",
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
             f"{ROLE_TRANSLATIONS.get(specialization, specialization) or 'Без посади'}, "
-            f"права: «{role_label(granted_role)}»",
+            f"права: «{role_label(granted_role)}»"
+            + (f", вихід: {starts_on.strftime('%d.%m.%Y')}" if starts_on else ""),
         )
     )
 
@@ -634,6 +643,20 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
                 raise HTTPException(status_code=409, detail=conflict)
             changes.append(f"ID-код з '{worker.unique_code}' на '{new_code}'")
             worker.unique_code = new_code
+
+    # The start date, on the same authority again -- if a start slipped by a
+    # week that is not a reason to enter the person a second time. A date in
+    # the past is stored as NULL: they are here now, and every roster reads
+    # this column, so the cheapest thing it can hold is nothing.
+    if "starts_on" in data.model_fields_set:
+        new_start = data.starts_on
+        if new_start is not None and new_start <= today_kyiv():
+            new_start = None
+        if new_start != worker.starts_on:
+            old = worker.starts_on.strftime("%d.%m.%Y") if worker.starts_on else "вже працює"
+            now = new_start.strftime("%d.%m.%Y") if new_start else "вже працює"
+            changes.append(f"дата виходу: '{old}' на '{now}'")
+            worker.starts_on = new_start
 
     # Contacts, on the same authority as the number. Omitted means "leave
     # alone" and null means "clear it" -- the model_fields_set contract the

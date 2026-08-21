@@ -42,6 +42,7 @@ function renderRoster(workers: StaffMember[]) {
                 workers={workers}
                 liveAttendance={[]}
                 onSelectWorker={vi.fn()}
+                attDate="2026-08-21"
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
             />

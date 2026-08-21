@@ -62,6 +62,22 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
                     today_total: 0,
                     spec_order: 2,
                 },
+                {
+                    id: 3,
+                    unique_code: '103',
+                    full_name: 'Новенький Назар',
+                    specialization: 'solderer',
+                    system_role: 'worker',
+                    is_hidden: false,
+                    // Hired, entered, and not on the floor until September.
+                    starts_on: '2026-09-01',
+                    hourly_rate: 0,
+                    rate_solder: 0,
+                    rate_weld: 0,
+                    rate_assemble: 0,
+                    today_total: 0,
+                    spec_order: 3,
+                },
             ],
             phasesData: [],
             materials: [],
@@ -132,6 +148,19 @@ describe('HRDashboardDirect', () => {
 
         expect(screen.queryByText(/250/)).not.toBeInTheDocument();
         expect(screen.queryByText(/120/)).not.toBeInTheDocument();
+    });
+
+    it('shows a future hire with the day they start', async () => {
+        // «Скрыт у бригадиров, виден у HR»: this list is the half where they
+        // are visible, and the badge is what makes that useful rather than
+        // confusing — the person is in the staff list and in nobody's crew.
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.getByText('Новенький Назар')).toBeInTheDocument();
+        expect(screen.getByText('з 01.09')).toBeInTheDocument();
     });
 
     it('opens the worker card from the roster', async () => {

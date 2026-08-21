@@ -209,6 +209,7 @@ export default function MainTab({
                     workers={workers}
                     liveAttendance={liveAttendance}
                     onSelectWorker={selectWorker}
+                    attDate={attDate}
                     statusFilter={statusFilter}
                     setStatusFilter={setStatusFilter}
                 />

@@ -25,6 +25,27 @@ export function daysAgoLocalISO(days: number): string {
     return toLocalISO(day);
 }
 
+/**
+ * Is this person on the roster on `isoDate`?
+ *
+ * `starts_on` is null for everybody who already works here, which is almost
+ * everybody — so the common answer is the cheap one. Both sides are
+ * `YYYY-MM-DD`, and that format compares correctly as a plain string; parsing
+ * either into a Date would only add a timezone to a question that has none.
+ *
+ * The comparison is against the date being LOOKED AT, not against today: on
+ * 05.09, looking back at 28.08, somebody who started on 01.09 was not there.
+ */
+export function hasStarted(startsOn: string | null | undefined, isoDate: string): boolean {
+    return !startsOn || startsOn <= isoDate;
+}
+
+/** «з 01.09» — a start date as the staff list writes it. */
+export function formatStartDate(iso: string): string {
+    const [, month, day] = iso.split('-');
+    return day && month ? `${day}.${month}` : iso;
+}
+
 function toLocalISO(day: Date): string {
     const y = day.getFullYear();
     const m = String(day.getMonth() + 1).padStart(2, '0');

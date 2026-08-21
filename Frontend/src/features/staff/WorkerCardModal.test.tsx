@@ -123,6 +123,47 @@ describe('WorkerCardModal', () => {
         expect(payload).toMatchObject({ phone: null });
     });
 
+    it('sends a start date, and sends null to cancel one', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        await userEvent.type(screen.getByLabelText('Дата виходу'), '2026-09-01');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            starts_on: '2026-09-01',
+        });
+    });
+
+    it('offers the stored start date back for cancelling', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockClear();
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ToastProvider>
+                    <WorkerCardModal
+                        worker={{ ...worker, starts_on: '2026-09-01' }}
+                        onClose={onClose}
+                    />
+                </ToastProvider>
+            </QueryClientProvider>,
+        );
+        await contactsLoaded();
+
+        expect(screen.getByLabelText('Дата виходу')).toHaveValue('2026-09-01');
+        await userEvent.clear(screen.getByLabelText('Дата виходу'));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        // null, not an omitted key: «вже працює» is an answer.
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            starts_on: null,
+        });
+    });
+
     it('keeps the save button inert until something changes', async () => {
         renderCard();
         await contactsLoaded();

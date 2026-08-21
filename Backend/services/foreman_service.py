@@ -107,9 +107,17 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # archived_at IS NULL: somebody who no longer works here cannot be marked
     # present. Their past marks and output stay exactly where they are — this
     # filters who can be picked today, not what happened before.
+    #
+    # starts_on is the same idea pointed the other way: HR enters a new hire
+    # days before they turn up, and until they do they are not somebody a
+    # foreman can mark. NULL means «вже працює» — every row written before the
+    # column existed, and most rows since. assert_worker_on_roster is built on
+    # this function, so this is the whole guard: not just the button, the
+    # forged worker_id too.
     stmt = select(Worker).where(
         Worker.is_hidden.isnot(True),
         Worker.archived_at.is_(None),
+        or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
         Worker.id != foreman.id,
     )
 

@@ -19,6 +19,7 @@ import {
     type RosterStatusFilter,
 } from './director.utils';
 import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import { hasStarted } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
 
@@ -133,6 +134,10 @@ export default function HRTab({
         const result: Person[] = [];
         for (const worker of workers) {
             if (worker.is_hidden) continue;
+            // Not on the floor on the day being looked at. Compared against
+            // `attDate` rather than today: on 05.09, looking back at 28.08,
+            // somebody who started on 01.09 was not in that day's crew.
+            if (!hasStarted(worker.starts_on, attDate)) continue;
 
             const status = resolveAttendanceStatus(attendanceById.get(worker.id));
             const absent = status.kind === 'absent';
@@ -174,7 +179,7 @@ export default function HRTab({
             if (a.specOrder !== b.specOrder) return a.specOrder - b.specOrder;
             return a.name.localeCompare(b.name);
         });
-    }, [workers, attendanceById, viewerRole]);
+    }, [workers, attendanceById, viewerRole, attDate]);
 
     const visible = useMemo(() => {
         let result = roster;

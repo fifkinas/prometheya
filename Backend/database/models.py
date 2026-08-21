@@ -176,6 +176,21 @@ class Worker(Base):
     role_notice_from = Column(String, nullable=True)
     role_notice_at = Column(DateTime(timezone=True), nullable=True)
 
+    # The day this person starts. NULL means «вже працює» -- which is what
+    # every row written before this column existed is, so there is no backfill
+    # to invent. The owner, 21.08.2026: «выбрать дату когда человек войдёт».
+    #
+    # Read by get_allowed_workers, and therefore by assert_worker_on_roster:
+    # somebody who has not started yet cannot be marked present, not by a
+    # button and not by a forged worker_id either. HR sees them in «Штат» from
+    # the moment they are entered -- that is the whole point of entering them
+    # early -- with the date on the card.
+    #
+    # A Date, not a timestamp: nobody starts at 14:30, and a timestamptz would
+    # drag the «which day is it» question into a column that is only ever
+    # compared against today_kyiv().
+    starts_on = Column(Date, nullable=True)
+
     # «Этот номер 101 по-прежнему закрепляется за этим человеком» (owner,
     # 20.08.2026). NULL means the person works here; a timestamp means they do
     # not, and the row stays so `unique_code` stays theirs — the unique index

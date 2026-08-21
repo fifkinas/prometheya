@@ -202,6 +202,7 @@ function RosterHarness() {
             workers={WORKERS}
             liveAttendance={ATTENDANCE}
             onSelectWorker={() => undefined}
+            attDate="2026-08-21"
             statusFilter={statusFilter}
             setStatusFilter={setStatusFilter}
         />
@@ -292,6 +293,7 @@ describe('RosterPanel renders the whole roster', () => {
                 workers={crowd}
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
+                attDate="2026-08-21"
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -319,6 +321,7 @@ describe('RosterPanel stealth cards', () => {
                 workers={[director, hidden]}
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
+                attDate="2026-08-21"
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -667,6 +670,74 @@ describe('opening a worker card from the calendar', () => {
         );
 
         expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeDisabled();
+    });
+});
+
+/**
+ * The owner, 21.08.2026: «выбрать дату когда человек появится у бригадиров».
+ *
+ * Both screens compare against the date on screen, not against today. That is
+ * the half a "hide until the start date" filter usually gets wrong: the
+ * calendar is opened on old days constantly, and somebody who started on the
+ * 1st was genuinely not in the crew on the 28th.
+ */
+describe('a hire who has not started yet', () => {
+    const FUTURE = worker(9, 'Майбутній Максим', { starts_on: '2026-09-01' });
+
+    it('is off the roster on the day being looked at', () => {
+        render(
+            <RosterPanel
+                workers={[PRESENT, FUTURE]}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                attDate="2026-08-21"
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
+
+        expect(screen.getByText(PRESENT.full_name)).toBeInTheDocument();
+        expect(screen.queryByText(FUTURE.full_name)).not.toBeInTheDocument();
+    });
+
+    it('is on it from the day itself', () => {
+        render(
+            <RosterPanel
+                workers={[PRESENT, FUTURE]}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                attDate="2026-09-01"
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
+
+        expect(screen.getByText(FUTURE.full_name)).toBeInTheDocument();
+    });
+
+    it('is out of the HR calendar for that day too', () => {
+        // renderHR looks at 2026-08-20.
+        renderHR({ data: { ...HR_DATA, workers: [PRESENT, FUTURE], liveAttendance: [] } });
+
+        expect(screen.getByText(PRESENT.full_name)).toBeInTheDocument();
+        expect(screen.queryByText(FUTURE.full_name)).not.toBeInTheDocument();
+    });
+
+    it('does not disturb anybody already working here', () => {
+        // starts_on is null for the whole plant, and stays null: the column
+        // was added without a backfill precisely so it means «вже працює».
+        render(
+            <RosterPanel
+                workers={WORKERS}
+                liveAttendance={[]}
+                onSelectWorker={() => undefined}
+                attDate="2026-08-21"
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
+
+        for (const w of WORKERS) expect(screen.getByText(w.full_name)).toBeInTheDocument();
     });
 });
 

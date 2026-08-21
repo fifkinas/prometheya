@@ -9,7 +9,7 @@ import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
-import { todayLocalISO } from '@/lib/date';
+import { formatStartDate, todayLocalISO } from '@/lib/date';
 import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, systemRoleLabel } from '@/lib/roles';
 
 /**
@@ -155,9 +155,22 @@ export default function HRDashboardDirect() {
                                                 <span className="w-full truncate overline">
                                                     {getRoleLabel(person.specialization)}
                                                 </span>
-                                                <Badge tone="neutral" size="sm">
-                                                    № {person.unique_code}
-                                                </Badge>
+                                                <span className="flex flex-wrap items-center gap-1.5">
+                                                    <Badge tone="neutral" size="sm">
+                                                        № {person.unique_code}
+                                                    </Badge>
+                                                    {/* «Виден у HR» is the whole
+                                                        point of entering somebody
+                                                        early: this list is where
+                                                        the date is readable, and
+                                                        the rosters are where the
+                                                        person is not yet. */}
+                                                    {person.starts_on && (
+                                                        <Badge tone="warning" size="sm">
+                                                            з {formatStartDate(person.starts_on)}
+                                                        </Badge>
+                                                    )}
+                                                </span>
                                             </span>
                                         </Card>
                                     );

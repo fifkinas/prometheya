@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Badge, Button, Card, Input, Select, useToast } from '@/components/ui';
 import { staffApi, type CreatedWorker } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
+import { todayLocalISO } from '@/lib/date';
 
 /**
  * Add a person to the staff list without the tablet QR flow.
@@ -23,6 +24,10 @@ export default function RegisterWorkerPanel() {
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
     const [showContacts, setShowContacts] = useState(false);
+    // Empty means «вже працює», and that is the default on purpose: a foreman
+    // adding somebody to today's crew is adding somebody standing in front of
+    // him. The field is for HR, who does the hiring days ahead.
+    const [startsOn, setStartsOn] = useState('');
 
     // Errors are per-field so the message sits under the input it belongs to.
     // A single shared string put one field's problem under another's input.
@@ -51,6 +56,7 @@ export default function RegisterWorkerPanel() {
             setPhone('');
             setEmail('');
             setShowContacts(false);
+            setStartsOn('');
             setNameError(null);
             setCodeError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
@@ -89,7 +95,14 @@ export default function RegisterWorkerPanel() {
         setCodeError(codeProblem);
         if (nameProblem || codeProblem) return;
 
-        createMut.mutate({ full_name: name, specialization, phone, email, unique_code: code });
+        createMut.mutate({
+            full_name: name,
+            specialization,
+            phone,
+            email,
+            unique_code: code,
+            starts_on: startsOn,
+        });
     };
 
     return (
@@ -143,6 +156,15 @@ export default function RegisterWorkerPanel() {
                         error={codeError || undefined}
                         hint="Порожнє поле — номер призначиться автоматично"
                         autoComplete="off"
+                    />
+
+                    <Input
+                        label="Дата виходу (необов’язково)"
+                        type="date"
+                        min={todayLocalISO()}
+                        value={startsOn}
+                        onChange={(e) => setStartsOn(e.target.value)}
+                        hint="Порожнє поле — людина вже працює. З майбутньою датою вона з’явиться у бригадирів того дня"
                     />
 
                     {showContacts ? (

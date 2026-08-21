@@ -6,6 +6,7 @@ import { adminApi, type StaffMember, type WorkerProfileUpdate } from '@/api/admi
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import { todayLocalISO } from '@/lib/date';
 
 /**
  * «Картка працівника» — what the HR manager opens on a person.
@@ -47,6 +48,7 @@ export default function WorkerCardModal({
     // away the moment a refetch landed.
     const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
     const [emailDraft, setEmailDraft] = useState<string | null>(null);
+    const [startsOn, setStartsOn] = useState(worker.starts_on ?? '');
     const [error, setError] = useState<string | null>(null);
 
     const { data: specs = [] } = useQuery({
@@ -72,15 +74,20 @@ export default function WorkerCardModal({
     const nextPhone = phone.trim() || null;
     const nextEmail = email.trim().toLowerCase() || null;
     const nextCode = uniqueCode.trim();
+    // An emptied date means «вже працює» — a real answer, and the only way to
+    // cancel a start that was pushed in by mistake.
+    const nextStart = startsOn || null;
 
     // An emptied number field is not «прибрати номер» — there is no such state,
     // every person has one — so it simply means "unchanged".
     const codeChanged = nextCode !== '' && nextCode !== worker.unique_code;
     const contactsChanged =
         !contactsLoading && (nextPhone !== storedPhone || nextEmail !== storedEmail);
+    const startChanged = nextStart !== (worker.starts_on ?? null);
     const changed =
         specialization !== normalizeRoleKey(worker.specialization) ||
         codeChanged ||
+        startChanged ||
         contactsChanged;
 
     const save = useMutation({
@@ -103,6 +110,7 @@ export default function WorkerCardModal({
                 ...(codeChanged && { unique_code: nextCode }),
                 ...(nextPhone !== storedPhone && { phone: nextPhone }),
                 ...(nextEmail !== storedEmail && { email: nextEmail }),
+                ...(startChanged && { starts_on: nextStart }),
             };
             return adminApi.updateWorkerProfile(worker.id, payload);
         },
@@ -169,6 +177,15 @@ export default function WorkerCardModal({
                     onChange={(e) => setUniqueCode(e.target.value)}
                     hint="Лише цифри. Номер лишається закріпленим за людиною назавжди"
                     autoComplete="off"
+                />
+
+                <Input
+                    label="Дата виходу"
+                    type="date"
+                    min={todayLocalISO()}
+                    value={startsOn}
+                    onChange={(e) => setStartsOn(e.target.value)}
+                    hint="Порожньо — людина вже працює й видима у бригадирів"
                 />
 
                 <Input

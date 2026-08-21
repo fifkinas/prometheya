@@ -142,6 +142,11 @@ export interface WorkerCreatePayload {
     email?: string | null;
     /** Manual «табельний номер»; empty means "assign the next free number". */
     unique_code?: string | null;
+    /**
+     * First day on the floor, ISO. Empty means «вже працює» — the shape every
+     * registration had before the field existed, and still the usual one.
+     */
+    starts_on?: string | null;
 }
 
 export type PrintRole = 'welder' | 'solderer';
@@ -347,6 +352,7 @@ export const staffApi = {
             phone: payload.phone || null,
             email: payload.email || null,
             unique_code: payload.unique_code || null,
+            starts_on: payload.starts_on || null,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
     },

@@ -35,6 +35,11 @@ export const StaffMemberSchema = z.object({
     // job, not by this client — the flags are the only thing anything reads.
     stealth_until: z.string().nullable().optional(),
     stealth_reason: z.string().nullable().optional(),
+    // ISO date, null meaning «вже працює». A hire entered before their first
+    // day is off every foreman's roster until it arrives — the backend keeps
+    // them out of get_allowed_workers, and the screens that show a roster for
+    // a chosen DATE compare against that date, not against today.
+    starts_on: z.string().nullable().optional(),
     // The author as an id, not a name: they are in this very roster, so the
     // card resolves them locally instead of the server joining for it.
     stealth_set_by_id: z.number().nullable().optional(),
@@ -109,6 +114,8 @@ export interface WorkerProfileUpdate {
      */
     phone?: string | null;
     email?: string | null;
+    /** Same absent-vs-null contract once more: null means «вже працює». */
+    starts_on?: string | null;
 }
 
 /** What the worker card reads before it can offer the two fields for editing. */
