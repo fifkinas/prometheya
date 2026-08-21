@@ -50,6 +50,7 @@ function bundle(over: Partial<Bundle> = {}): Bundle {
         is_management: false,
         long_session: false,
         is_protected: false,
+        locked_permissions: [],
         holders: 0,
         posts: 0,
         permissions: [{ code: 'print_labels', label: 'Друкує етикетки' }],
@@ -115,6 +116,7 @@ beforeEach(() => {
                 is_management: true,
                 long_session: true,
                 is_protected: true,
+                locked_permissions: ['manage_system'],
                 permissions: [{ code: 'manage_system', label: 'Керує системою' }],
             }),
             bundle({
@@ -273,14 +275,30 @@ describe('SpecializationsPanel rights matrix', () => {
         expect(keril.compareDocumentPosition(worker)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
-    it('opens «Керівник» read-only, and says it is the break-glass account', async () => {
+    it('opens «Керівник» for editing but bolts down the rights it repairs with', async () => {
+        // It used to open read-only in full. The owner, 21.08.2026, wanted the
+        // checkboxes; what stays fixed is the pair without which the recovery
+        // account cannot reach the screen that would put the rest back.
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: /Керівник/ }));
 
         expect(screen.getByText(/аварійний доступ до системи/)).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Зберегти' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
         expect(screen.getByRole('switch', { name: /Керує системою/ })).toBeDisabled();
+        expect(screen.getByRole('switch', { name: /Друкує етикетки/ })).toBeEnabled();
+    });
+
+    it('lets a director edit a bundle standing on their own step', async () => {
+        // «Директор» is rank 6 and so is the director reading it. The guard
+        // demanded strictly below, which is one step stricter than the ladder
+        // the same system applies to people — and that is the whole complaint.
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Директор/ }));
+
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
+        expect(screen.getByRole('switch', { name: /Керує системою/ })).toBeEnabled();
     });
 
     it('greys out a right the viewer does not hold themselves', async () => {
@@ -295,7 +313,7 @@ describe('SpecializationsPanel rights matrix', () => {
     it('saves the whole rights row, because the matrix has no partial state', async () => {
         vi.mocked(staffApi.updateSystemRole).mockResolvedValue({
             status: 'success',
-            data: { code: 'testers', changed: true, sessions_ended: 0 },
+            data: { code: 'testers', changed: true, sessions_ended: 0, session_refreshed: false },
         });
         renderPanel();
 

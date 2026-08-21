@@ -1,0 +1,174 @@
+"""Editing «Директор» and «Керівник» — the two bundles that would not open.
+
+The owner, 21.08.2026: «я не могу поставить галочки». Two different refusals
+were behind that one sentence.
+
+«Директор» sits on rank 6, and so does the director looking at it, and the
+guard demanded strictly below. That is one step stricter than the ladder the
+same system applies to people, where full authority manages its own step.
+
+«Керівник» was a flat wall: the recovery account's rights «не змінюються».
+Removing the wall entirely would let a director untick MANAGE_SYSTEM on the
+one bundle that can put it back, so what replaces it is a floor — two rights
+and the rank, and everything else is an ordinary checkbox.
+"""
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from core.errors import ForbiddenError
+from core.role_registry import BUILTIN_ROLES
+from services import role_service
+
+pytestmark = pytest.mark.asyncio
+
+DIRECTOR_RIGHTS = [p.value for p in BUILTIN_ROLES["director"].permissions]
+RECOVERY_RIGHTS = [p.value for p in BUILTIN_ROLES["super_admin"].permissions]
+
+
+def _edit(**over) -> dict:
+    """A whole-bundle PUT body, since the matrix has no notion of a partial row."""
+    body = {
+        "label": "Директор",
+        "rank": 6,
+        "permissions": DIRECTOR_RIGHTS,
+        "is_management": True,
+        "long_session": True,
+    }
+    body.update(over)
+    return body
+
+
+async def test_a_director_may_finally_tick_a_box_on_the_director_bundle(
+    client, make_worker, auth_cookie
+):
+    director = await make_worker("director")
+
+    res = await client.put(
+        "/api/v1/admin/roles/director",
+        json=_edit(permissions=[p for p in DIRECTOR_RIGHTS if p != "print_trainee_labels"]),
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["changed"] is True
+
+
+async def test_the_recovery_bundle_is_editable_like_any_other_now(client, make_worker, auth_cookie):
+    director = await make_worker("director")
+
+    res = await client.put(
+        "/api/v1/admin/roles/super_admin",
+        json=_edit(
+            label="Керівник заводу",
+            permissions=[p for p in RECOVERY_RIGHTS if p != "manage_warehouse"],
+        ),
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["changed"] is True
+
+
+async def test_the_recovery_bundle_keeps_the_two_rights_it_repairs_with(
+    client, make_worker, auth_cookie
+):
+    director = await make_worker("director")
+
+    res = await client.put(
+        "/api/v1/admin/roles/super_admin",
+        json=_edit(
+            label="Керівник",
+            permissions=[p for p in RECOVERY_RIGHTS if p != "manage_system"],
+        ),
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 403, res.text
+    # The refusal names what it is protecting, not just «не можна».
+    assert "Керівник" in res.json()["detail"]
+
+
+async def test_the_recovery_bundle_cannot_be_walked_down_the_ladder(
+    client, make_worker, auth_cookie
+):
+    # Rank 3 would leave the account the plant is recovered with below the
+    # people it exists to outrank, which is the same lockout by another door.
+    director = await make_worker("director")
+
+    res = await client.put(
+        "/api/v1/admin/roles/super_admin",
+        json=_edit(label="Керівник", rank=3, permissions=RECOVERY_RIGHTS),
+        headers=auth_cookie(director),
+    )
+
+    assert res.status_code == 403, res.text
+
+
+async def test_the_recovery_bundle_still_cannot_be_deleted(client, make_worker, auth_cookie):
+    director = await make_worker("director")
+
+    res = await client.delete("/api/v1/admin/roles/super_admin", headers=auth_cookie(director))
+
+    assert res.status_code == 403, res.text
+
+
+async def test_a_foreman_reaches_none_of_it(client, make_worker, auth_cookie):
+    foreman = await make_worker("sub_admin")
+
+    res = await client.put(
+        "/api/v1/admin/roles/director", json=_edit(), headers=auth_cookie(foreman)
+    )
+
+    assert res.status_code == 403, res.text
+
+
+async def test_below_full_authority_the_rule_is_still_strictly_downwards(db, make_worker):
+    # The relaxation is for rank 6 only. A supervisor who somehow held
+    # MANAGE_SYSTEM must not inherit «edit your own step» along with it.
+    supervisor = await make_worker("shift_supervisor")
+    draft = SimpleNamespace(
+        label=None, rank=None, permissions=None, is_management=None, long_session=None
+    )
+
+    with pytest.raises(ForbiddenError):
+        await role_service.update_role(db, "shift_supervisor", draft, supervisor)
+
+
+async def test_a_director_creates_a_bundle_on_their_own_step(db, make_worker):
+    # The same relaxation on the create path: a director assembling a second
+    # rank-6 bundle is exactly how a deputy is given the same reach.
+    director = await make_worker("director")
+    code = f"deputy_{uuid.uuid4().hex[:6]}"
+    draft = SimpleNamespace(
+        code=code,
+        label="Заступник директора",
+        rank=6,
+        permissions=DIRECTOR_RIGHTS,
+        is_management=True,
+        long_session=True,
+    )
+
+    created = await role_service.create_role(db, draft, director)
+
+    assert created["code"] == code
+
+
+async def test_the_matrix_names_the_rights_that_cannot_be_unticked(
+    client, make_worker, auth_cookie
+):
+    # Sent, not hardcoded in the panel: the checkbox the director sees greyed
+    # out and the check the server runs have to come from the same list.
+    director = await make_worker("director")
+
+    res = await client.get("/api/v1/admin/roles", headers=auth_cookie(director))
+
+    assert res.status_code == 200, res.text
+    by_code = {row["role"]: row for row in res.json()["data"]}
+    assert by_code["super_admin"]["locked_permissions"] == [
+        "access_control_panel",
+        "manage_system",
+    ]
+    assert by_code["director"]["locked_permissions"] == []

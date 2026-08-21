@@ -120,6 +120,7 @@ function bundle(over: Partial<SystemRolesPayload['data'][number]> = {}) {
         is_management: false,
         long_session: false,
         is_protected: false,
+        locked_permissions: [],
         holders: 0,
         posts: 0,
         permissions: [],

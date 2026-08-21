@@ -5,16 +5,24 @@ holding this endpoint lock the plant out of its own system? The rights are data
 now, and data can be deleted at four in the afternoon by somebody exploring the
 panel. So:
 
-- **«Керівник» (`super_admin`) is untouchable.** It is the break-glass account.
+- **«Керівник» (`super_admin`) keeps a floor, not a wall.** It is the
+  break-glass account, so it cannot be deleted and cannot lose the two rights
+  that let it repair the system — but everything else about it is editable,
+  because a director who cannot correct the recovery account is a director
+  waiting on somebody with a database client.
 - **You cannot hand out a right you do not hold**, so nobody assembles a bundle
   more powerful than themselves and then wears it.
-- **You cannot create or edit a bundle at or above your own rank**, which is the
-  same rule as the one on assigning roles to people, applied one level up.
+- **You cannot create or edit a bundle above your own rank** — and at your own
+  rank only if you hold full authority. That is the same ladder
+  `canManageRank` applies to people, applied one level up to their bundles.
 - **A bundle somebody wears cannot be deleted** — move the people first. The FK
   is RESTRICT, so this holds even against a hand-written UPDATE.
 - **Revoking a right kills the holders' live sessions** by bumping
   `token_version`, exactly as a role change already does. A right taken away at
-  16:00 that keeps working until the cookie expires is not taken away.
+  16:00 that keeps working until the cookie expires is not taken away. Since a
+  director may now edit the bundle they are wearing, that bump can reach the
+  actor — so the answer says `session_refreshed` and the route mints them a
+  replacement, the same repair a self role change already does.
 
 Every write ends with `refresh_roles`, so the very next request reads the new
 map. The registry is also reloaded on a timer (see scheduler_service) — that is
@@ -34,6 +42,7 @@ from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
+    FULL_AUTHORITY_RANK,
     refresh_roles,
     role_rank,
     roles_snapshot,
@@ -42,11 +51,19 @@ from core.security import permissions_for
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 
-# The one bundle no edit and no deletion may reach. `super_admin` is the
-# «Творець» (id = 1) account the plant is recovered with; a director who
-# accidentally strips its rights has locked out the only person who could put
-# them back.
+# The one bundle no deletion may reach. `super_admin` is the «Творець»
+# (id = 1) account the plant is recovered with.
 PROTECTED_ROLE_CODE = "super_admin"
+
+# What that bundle may never be stripped of. Everything else on it is now a
+# normal checkbox: the owner, 21.08.2026, on «Директор» and «Керівник» —
+# «я не могу поставить галочки». The wall is gone, this pair is the floor.
+# Without ACCESS_CONTROL_PANEL the recovery account cannot reach the screen
+# that would put the rights back; without MANAGE_SYSTEM it cannot use it.
+PROTECTED_PERMISSIONS: tuple[Permission, ...] = (
+    Permission.ACCESS_CONTROL_PANEL,
+    Permission.MANAGE_SYSTEM,
+)
 
 # Latin lowercase, because the code is compared against string literals in
 # fourteen places in this repository and shipped inside a JWT-adjacent session
@@ -95,8 +112,20 @@ def _decode_permissions(codes: Iterable[str] | None) -> tuple[Permission, ...]:
     return ordered_permissions(result)
 
 
-def _assert_rank_below_actor(actor: Worker, rank: int) -> None:
+def _assert_rank_within_actor(actor: Worker, rank: int) -> None:
+    """The same ladder people are moved on, applied to their bundles.
+
+    Full authority (rank 6) manages its own step, everyone below manages
+    strictly downwards — `canManageRank` in `core/role_registry` and in
+    `Frontend/src/lib/roles.ts` say exactly this about people. Bundles used to
+    be stricter by one step, which is why a director could not tick a box on
+    the «Директор» bundle: rank 6 is not below rank 6.
+    """
     actor_rank = role_rank(cast(str, actor.system_role))
+    if actor_rank >= FULL_AUTHORITY_RANK:
+        if rank <= actor_rank:
+            return
+        raise ForbiddenError("Не можна редагувати набір прав, вищий за ваш рівень")
     if rank >= actor_rank:
         raise ForbiddenError(
             "Не можна створювати або редагувати набір прав, рівний вашому рівню або вищий"
@@ -111,9 +140,25 @@ def _assert_grants_own_rights(actor: Worker, permissions: Iterable[Permission]) 
         raise ForbiddenError(f"Не можна видати право, якого немає у вас: {names}")
 
 
-def _assert_editable(code: str) -> None:
+def _assert_deletable(code: str) -> None:
+    """Editing the recovery bundle is allowed now; removing it is not."""
     if code == PROTECTED_ROLE_CODE:
-        raise ForbiddenError("«Керівник» — аварійний доступ до системи, його права не змінюються")
+        raise ForbiddenError("«Керівник» — аварійний доступ до системи, його не можна видалити")
+
+
+def _assert_protected_floor_rank(code: str, current: int, wanted: int) -> None:
+    if code == PROTECTED_ROLE_CODE and wanted < current:
+        raise ForbiddenError("«Керівник» — аварійний доступ, його рівень не можна знижувати")
+
+
+def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> None:
+    if code != PROTECTED_ROLE_CODE:
+        return
+    kept = set(wanted)
+    missing = [p for p in PROTECTED_PERMISSIONS if p not in kept]
+    if missing:
+        names = ", ".join(PERMISSION_LABELS.get(p, p.value) for p in missing)
+        raise ForbiddenError(f"«Керівник» — аварійний доступ, ці права незнімні: {names}")
 
 
 async def _load_role(db: AsyncSession, code: str) -> Any:
@@ -226,6 +271,11 @@ async def list_roles(db: AsyncSession) -> list[dict]:
             "is_management": is_management,
             "long_session": long_session,
             "is_protected": code == PROTECTED_ROLE_CODE,
+            # The rights this bundle may not be stripped of. Sent rather than
+            # hardcoded in the panel, so the two lists cannot drift apart.
+            "locked_permissions": (
+                [p.value for p in PROTECTED_PERMISSIONS] if code == PROTECTED_ROLE_CODE else []
+            ),
             "holders": holder_counts.get(code, 0),
             "posts": post_counts.get(code, 0),
             "permissions": [
@@ -266,7 +316,7 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
         raise ConflictError(f"Набір прав «{code}» уже існує")
 
     permissions = _decode_permissions(data.permissions)
-    _assert_rank_below_actor(current_user, data.rank)
+    _assert_rank_within_actor(current_user, data.rank)
     _assert_grants_own_rights(current_user, permissions)
 
     # Appended to the end of the list. The builtin bundles sit at 10..70, so a
@@ -311,8 +361,7 @@ async def update_role(
     present one replaces them.
     """
     row = await _load_role(db, code)
-    _assert_editable(code)
-    _assert_rank_below_actor(current_user, row.rank)
+    _assert_rank_within_actor(current_user, row.rank)
 
     changes: list[str] = []
     revoked = False
@@ -326,10 +375,11 @@ async def update_role(
             row.label_uk = label
 
     if data.rank is not None and data.rank != row.rank:
-        # Both the old and the new position must be below the actor: otherwise
-        # a shift supervisor could walk a bundle up to director level in two
-        # steps, each of which looks legal on its own.
-        _assert_rank_below_actor(current_user, data.rank)
+        # Both the old and the new position must be within the actor's reach:
+        # otherwise a shift supervisor could walk a bundle up to director level
+        # in two steps, each of which looks legal on its own.
+        _assert_rank_within_actor(current_user, data.rank)
+        _assert_protected_floor_rank(code, row.rank, data.rank)
         changes.append(f"рівень: {row.rank} → {data.rank}")
         row.rank = data.rank
         revoked = True
@@ -346,6 +396,7 @@ async def update_role(
     if data.permissions is not None:
         wanted = _decode_permissions(data.permissions)
         _assert_grants_own_rights(current_user, wanted)
+        _assert_protected_floor_rights(code, wanted)
         current = set(
             (
                 await db.execute(
@@ -373,9 +424,15 @@ async def update_role(
             revoked = True
 
     if not changes:
-        return {"code": code, "changed": False, "sessions_ended": 0}
+        return {"code": code, "changed": False, "sessions_ended": 0, "session_refreshed": False}
 
     ended = await _bump_holders(db, code) if revoked else 0
+    # Editing the bundle on your own back is legal now, and `_bump_holders`
+    # does not know to spare you. Nothing is being protected by logging the
+    # actor out: this request arrived signed by a live cookie a moment ago and
+    # the server is the party that changed the rules. Same answer as a self
+    # role change, so the route can mint a replacement.
+    actor_refreshed = revoked and cast(str, current_user.system_role) == code
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
@@ -385,18 +442,27 @@ async def update_role(
     )
     await db.commit()
     await refresh_roles(db)
+    if actor_refreshed:
+        # The bump landed on this row too; the route needs the new counter to
+        # mint a cookie the very next request will accept.
+        await db.refresh(current_user)
     logger.info("[РОЛІ] %s змінив набір %s (%s)", current_user.full_name, code, "; ".join(changes))
-    return {"code": code, "changed": True, "sessions_ended": ended}
+    return {
+        "code": code,
+        "changed": True,
+        "sessions_ended": ended,
+        "session_refreshed": actor_refreshed,
+    }
 
 
 async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None:
     row = await _load_role(db, code)
-    _assert_editable(code)
+    _assert_deletable(code)
     if row.is_builtin:
         raise ForbiddenError(
             "Вбудований набір прав видалити не можна — його коди зашиті в перевірки"
         )
-    _assert_rank_below_actor(current_user, row.rank)
+    _assert_rank_within_actor(current_user, row.rank)
 
     # Checked here so the answer names the obstacle. The FK is RESTRICT and
     # would refuse anyway, but «Дані не відповідають правилам системи» tells a

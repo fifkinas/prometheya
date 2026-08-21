@@ -214,9 +214,10 @@ async def test_nobody_hands_out_a_right_they_do_not_hold(client, db, make_worker
     assert res.status_code == 201, res.text
 
 
-async def test_a_director_cannot_build_a_bundle_at_their_own_level(
-    client, make_worker, auth_cookie
-):
+async def test_a_director_builds_a_bundle_at_their_own_level(client, make_worker, auth_cookie):
+    # Full authority manages its own step — the same rule the ladder already
+    # applied to people, and since 21.08.2026 to their bundles too. A second
+    # rank-6 bundle is how a deputy is given the same reach.
     director = await make_worker("director")
 
     res = await client.post(
@@ -224,13 +225,34 @@ async def test_a_director_cannot_build_a_bundle_at_their_own_level(
         json={"code": "shadow_director", "label": "Тіньовий директор", "rank": 6},
         headers=auth_cookie(director),
     )
+    assert res.status_code == 201, res.text
+
+
+async def test_a_supervisor_still_cannot_build_a_bundle_at_their_own_level(
+    client, make_worker, auth_cookie
+):
+    # And below full authority nothing changed: strictly downwards, or the
+    # ladder is decorative.
+    supervisor = await make_worker("shift_supervisor")
+
+    res = await client.post(
+        "/api/v1/admin/roles",
+        json={"code": "shadow_supervisor", "label": "Тіньовий керівник", "rank": 4},
+        headers=auth_cookie(supervisor),
+    )
+    # MANAGE_SYSTEM is the gate on the route itself, so a supervisor never
+    # reaches the ladder check — which is the stricter of the two answers.
     assert res.status_code == 403, res.text
-    assert "рівний вашому" in res.json()["detail"]
 
 
-async def test_the_break_glass_bundle_cannot_be_touched(client, make_worker, auth_cookie):
-    """«Керівник» is how the plant is recovered. Nothing edits it, nothing
-    deletes it — including a director who outranks nobody but means well."""
+async def test_the_break_glass_bundle_keeps_its_floor(client, make_worker, auth_cookie):
+    """«Керівник» is how the plant is recovered.
+
+    It stopped being read-only on 21.08.2026 — a director could not tick a box
+    on it, and asked for that back. What it can never be is emptied, or
+    deleted: the rights that reach and use the control panel stay on it, or
+    there is nothing left to recover the plant with.
+    """
     director = await make_worker("director")
 
     res = await client.put(

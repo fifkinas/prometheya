@@ -737,18 +737,34 @@ async def test_demoting_somebody_else_mints_no_cookie_for_the_actor(
     assert victim.token_version == 1
 
 
-async def test_a_bundle_edit_can_never_reach_the_actors_own_session(
+async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
     client, make_worker, auth_cookie
 ):
-    """The second revocation path, closed by the ladder rather than by code.
+    """The second revocation path, now that it can reach the actor.
 
-    Editing a bundle bumps token_version for everyone wearing it, and nothing
-    re-issues a cookie there. It never needs to: a bundle at or above your own
-    rank is not editable, and your own role may only move sideways within your
-    rank — so nobody can ever edit the bundle they are wearing. If that ever
-    stops holding, this test fails and the role endpoint's promise quietly
-    becomes a lie.
+    A bundle at your own rank used to be off limits, so nobody could edit the
+    bundle they were wearing and the bump could never land on them. Since
+    21.08.2026 full authority edits its own step — the owner could not tick a
+    box on «Директор» — so the bump does land, and the answer has to carry a
+    replacement cookie or the director watches every panel empty out.
     """
+    director = await make_worker("director")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/director",
+        json={"permissions": ["print_labels", "manage_system", "access_control_panel"]},
+        headers=auth_cookie(director),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["session_refreshed"] is True
+    assert _session_cookie(resp) is not None
+
+
+async def test_a_rename_touches_nobodys_session(client, make_worker, auth_cookie):
+    # Only a revocation bumps the counter. A bundle that merely changed its
+    # name has taken nothing from anyone, so nobody is logged out and no
+    # replacement cookie is owed.
     director = await make_worker("director")
 
     resp = await client.put(
@@ -756,5 +772,7 @@ async def test_a_bundle_edit_can_never_reach_the_actors_own_session(
         json={"label": "Директор виробництва"},
         headers=auth_cookie(director),
     )
-    assert resp.status_code == 403, resp.text
-    assert "рівний вашому рівню" in resp.json()["detail"]
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["session_refreshed"] is False
+    assert _session_cookie(resp) is None

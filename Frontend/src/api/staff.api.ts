@@ -74,8 +74,14 @@ export const SystemRoleSchema = z.object({
     is_management: z.boolean(),
     /** Signs in with a password + Telegram instead of scanning the tablet's QR. */
     long_session: z.boolean(),
-    /** «Керівник» — the break-glass account; no edit and no deletion reach it. */
+    /** «Керівник» — the break-glass account; it can be edited, never deleted. */
     is_protected: z.boolean(),
+    /**
+     * Rights this bundle may not be stripped of, sent rather than hardcoded
+     * so the panel and `role_service.PROTECTED_PERMISSIONS` cannot drift.
+     * Empty for every bundle but «Керівник».
+     */
+    locked_permissions: z.array(z.string()).default([]),
     /** How many people wear it, and how many posts hand it out. Both block deletion. */
     holders: z.number(),
     posts: z.number(),
@@ -315,11 +321,20 @@ export const staffApi = {
     /**
      * The answer carries `sessions_ended`: taking a right away logs its holders
      * out, and the director should be told how many people that just was.
+     *
+     * `session_refreshed` means one of those holders was the director doing the
+     * editing — legal since they may edit the bundle on their own back — and the
+     * response already carries the replacement cookie, so the page keeps working.
      */
     updateSystemRole: (code: string, payload: SystemRoleUpdatePayload) =>
         api.put<{
             status: string;
-            data: { code: string; changed: boolean; sessions_ended: number };
+            data: {
+                code: string;
+                changed: boolean;
+                sessions_ended: number;
+                session_refreshed: boolean;
+            };
         }>(`/api/v1/admin/roles/${encodeURIComponent(code)}`, payload),
 
     deleteSystemRole: (code: string) =>

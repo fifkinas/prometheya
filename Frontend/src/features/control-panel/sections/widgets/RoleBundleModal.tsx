@@ -19,7 +19,7 @@ import {
     type SystemRolesPayload,
 } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import { roleCodeFromLabel } from '@/lib/roles';
+import { FULL_AUTHORITY_RANK, canAssignRank, canManageRank, roleCodeFromLabel } from '@/lib/roles';
 
 /**
  * Creating and editing one «набір прав» (batch 10).
@@ -30,8 +30,15 @@ import { roleCodeFromLabel } from '@/lib/roles';
  * (it refuses regardless) but so the director sees WHY a row is grey instead of
  * meeting a 403 after filling the form in:
  *
- * - «Керівник» is the break-glass account: no edit, no deletion, ever.
- * - A bundle at or above your own level is read-only.
+ * - «Керівник» is the break-glass account: it cannot be deleted, and the two
+ *   rights it repairs the system with cannot be unticked. Everything else on
+ *   it is an ordinary checkbox.
+ *   The owner, 21.08.2026: «я не могу поставить галочки».
+ *   It used to be read-only in full, and so did the «Директор» bundle, which
+ *   sits on the same step as the director reading it.
+ * - A bundle above your own level is read-only; one on your own level is
+ *   editable only with full authority — the ladder `canManageRank` applies to
+ *   people, applied here to their bundles.
  * - A right you do not hold yourself cannot be handed to anyone.
  * - A bundle somebody wears, or a post hands out, cannot be deleted.
  */
@@ -51,21 +58,29 @@ interface RoleBundleModalProps {
  * Derived from the bundles that actually sit on that step rather than from a
  * table of names — a hardcoded one would be wrong the day a bundle moves.
  */
-function rankOptions(roles: SystemRole[], viewerRank: number, currentRank: number): SelectOption[] {
+function rankOptions(
+    roles: SystemRole[],
+    viewerRank: number,
+    currentRank: number,
+    floor: number,
+): SelectOption[] {
     const namesByRank = new Map<number, string[]>();
     for (const role of roles) {
         namesByRank.set(role.rank, [...(namesByRank.get(role.rank) ?? []), role.label]);
     }
-    const highest = Math.max(viewerRank - 1, currentRank, 0);
+    // Full authority reaches its own step; everyone below stops one short of
+    // theirs. That is the difference that used to grey out «Директор».
+    const ceiling = viewerRank >= FULL_AUTHORITY_RANK ? viewerRank : viewerRank - 1;
+    const highest = Math.max(ceiling, currentRank, 0);
     const options: SelectOption[] = [];
     for (let rank = 0; rank <= highest; rank += 1) {
         const peers = namesByRank.get(rank) ?? [];
         options.push({
             value: String(rank),
             label: peers.length ? `Рівень ${rank} — як «${peers.join('», «')}»` : `Рівень ${rank}`,
-            // Only reachable when the bundle already sits above the viewer, in
-            // which case the whole form is read-only anyway.
-            disabled: rank >= viewerRank,
+            // Out of the viewer's reach, or below the floor a protected bundle
+            // may not sink under.
+            disabled: !canAssignRank(viewerRank, rank) || rank < floor,
         });
     }
     return options;
@@ -94,11 +109,19 @@ export default function RoleBundleModal({
     );
 
     const isNew = bundle === null;
-    const editable = isNew || (!bundle.is_protected && bundle.rank < payload.viewer_rank);
+    const editable = isNew || canManageRank(payload.viewer_rank, bundle.rank);
     const usage = bundle ? bundle.holders + bundle.posts : 0;
+    const locked = useMemo(() => bundle?.locked_permissions ?? [], [bundle]);
+    // A protected bundle keeps its step: dropping «Керівник» to rank 0 would
+    // strand the recovery account below the people it exists to outrank.
+    const rankFloor = locked.length > 0 ? (bundle?.rank ?? 0) : 0;
+    // The floor is added back on the way out, not merely drawn as ticked: a
+    // bundle that somehow arrived without one of these must not be saved
+    // without it either.
+    const toSave = useMemo(() => Array.from(new Set([...granted, ...locked])), [granted, locked]);
     const removed = useMemo(
-        () => (bundle?.permissions ?? []).filter((p) => !granted.includes(p.code)),
-        [bundle, granted],
+        () => (bundle?.permissions ?? []).filter((p) => !toSave.includes(p.code)),
+        [bundle, toSave],
     );
 
     const refresh = () => {
@@ -111,33 +134,46 @@ export default function RoleBundleModal({
     // The two calls answer differently — a creation has no sessions to end —
     // so the mutation normalises them into the one shape onSuccess reads.
     const saveMut = useMutation({
-        mutationFn: async (): Promise<{ code: string; sessionsEnded: number }> => {
+        mutationFn: async (): Promise<{
+            code: string;
+            sessionsEnded: number;
+            sessionRefreshed: boolean;
+        }> => {
             if (isNew) {
                 const res = await staffApi.createSystemRole({
                     code: code.trim(),
                     label: label.trim(),
                     rank,
-                    permissions: granted,
+                    permissions: toSave,
                     is_management: isManagement,
                     long_session: longSession,
                 });
-                return { code: res.data.code, sessionsEnded: 0 };
+                return { code: res.data.code, sessionsEnded: 0, sessionRefreshed: false };
             }
             const res = await staffApi.updateSystemRole(bundle.role, {
                 label: label.trim(),
                 rank,
-                permissions: granted,
+                permissions: toSave,
                 is_management: isManagement,
                 long_session: longSession,
             });
-            return { code: bundle.role, sessionsEnded: res.data.sessions_ended };
+            return {
+                code: bundle.role,
+                sessionsEnded: res.data.sessions_ended,
+                sessionRefreshed: res.data.session_refreshed,
+            };
         },
-        onSuccess: ({ code: savedCode, sessionsEnded }) => {
+        onSuccess: ({ code: savedCode, sessionsEnded, sessionRefreshed }) => {
+            // A director editing the bundle on their own back is counted among
+            // the holders the server logged out, but the same response handed
+            // them a replacement cookie -- so they are not one of the people
+            // who have to sign in again, and the number must not say they are.
+            const others = sessionRefreshed ? sessionsEnded - 1 : sessionsEnded;
             toast.success(
                 isNew
                     ? `Набір прав «${label.trim()}» створено`
-                    : sessionsEnded > 0
-                      ? `Набір прав збережено. Активних сесій завершено: ${sessionsEnded}`
+                    : others > 0
+                      ? `Набір прав збережено. Активних сесій завершено: ${others}`
                       : 'Набір прав збережено',
             );
             refresh();
@@ -212,9 +248,15 @@ export default function RoleBundleModal({
             <div className="flex flex-col gap-4">
                 {!editable && (
                     <p className="rounded-md bg-surface-raised px-3 py-2 text-sm text-ink-muted">
-                        {bundle?.is_protected
-                            ? '«Керівник» — аварійний доступ до системи. Його права не змінюються і він не видаляється: це той обліковий запис, яким систему відновлюють.'
-                            : 'Цей набір прав на вашому рівні або вище — змінити його може лише вищий керівник.'}
+                        Цей набір прав вище за ваш рівень — змінити його може лише вищий керівник.
+                    </p>
+                )}
+
+                {editable && locked.length > 0 && (
+                    <p className="rounded-md bg-warning/10 px-3 py-2 text-sm text-ink-muted">
+                        «Керівник» — аварійний доступ до системи. Набір змінюється як будь-який
+                        інший, але два права нижче з нього не знімаються і рівень не знижується:
+                        саме ними систему відновлюють, якщо решту вимкнено помилково.
                     </p>
                 )}
 
@@ -261,7 +303,7 @@ export default function RoleBundleModal({
                     label="Рівень"
                     value={String(rank)}
                     disabled={!editable}
-                    options={rankOptions(payload.data, payload.viewer_rank, rank)}
+                    options={rankOptions(payload.data, payload.viewer_rank, rank, rankFloor)}
                     onChange={(e) => setRank(Number(e.target.value))}
                     hint="Рівень вирішує, хто кого може редагувати. Створити набір на своєму рівні або вище не можна — саме це й не дає обійти керівника."
                 />
@@ -291,14 +333,21 @@ export default function RoleBundleModal({
                     <div className="flex flex-col gap-2">
                         {payload.all_permissions.map((permission) => {
                             const held = payload.viewer_permissions.includes(permission.code);
+                            const isLocked = locked.includes(permission.code);
                             return (
                                 <Switch
                                     key={permission.code}
-                                    checked={granted.includes(permission.code)}
-                                    disabled={!editable || !held}
+                                    checked={toSave.includes(permission.code)}
+                                    disabled={!editable || !held || isLocked}
                                     onChange={(next) => toggle(permission, next)}
                                     label={permission.label}
-                                    description={held ? undefined : 'Цього права немає у вас'}
+                                    description={
+                                        isLocked
+                                            ? 'Незнімне: цим правом систему відновлюють'
+                                            : held
+                                              ? undefined
+                                              : 'Цього права немає у вас'
+                                    }
                                     className="rounded-md bg-surface-raised px-3 py-2"
                                 />
                             );

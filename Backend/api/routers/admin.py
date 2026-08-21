@@ -227,13 +227,25 @@ async def create_system_role(
 async def update_system_role(
     code: str,
     data: RoleEdit,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    return {
-        "status": "success",
-        "data": await role_service.update_role(db, code, data, current_user),
-    }
+    """Rename a bundle, move it on the ladder, or re-tick its rights.
+
+    A director may edit the bundle they are wearing (full authority manages its
+    own step), and revoking a right bumps `token_version` for every holder —
+    the actor included. `session_refreshed` says that happened, and the cookie
+    below is the replacement: the alternative is a director who ticks a box and
+    finds every panel empty, which is exactly the report a self role change was
+    already fixed for.
+    """
+    result = await role_service.update_role(db, code, data, current_user)
+    if result.get("session_refreshed"):
+        minutes = session_expire_minutes(current_user.system_role)
+        token = create_session_token(current_user, expires_delta=timedelta(minutes=minutes))
+        response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+    return {"status": "success", "data": result}
 
 
 @router.delete("/roles/{code}")
@@ -487,10 +499,10 @@ async def update_worker_role(
     open page kept sending a cookie the bump had just killed (owner report,
     19.08.2026). So the actor gets a replacement in the same response.
 
-    The other revocation path, a permission-bundle edit, cannot reach the
-    actor at all: role_service refuses to edit a bundle at or above the
-    actor's own rank, and one's own role may only move sideways within that
-    rank — so nobody ever edits a bundle they are wearing. Locked by test.
+    The other revocation path, a permission-bundle edit, could not reach the
+    actor at all until 21.08.2026, because a bundle at your own rank was not
+    editable. Full authority manages its own step now, so that path grew the
+    same repair: see `update_system_role` below.
 
     `needs_password` is the half of the promotion the panel has to finish. A
     role that signs in with a password is useless to somebody who has none, and
