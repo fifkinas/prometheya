@@ -38,6 +38,8 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 
 **Tap targets are at least 44px** on the kiosk and on a phone. Where the icon is smaller, give it a 44px box and pull the box back with a negative margin so nothing moves visually.
 
+**The page has exactly one scroll container, and it is `<html>`.** Never put `overflow` on `body`, on `#root`, or on a wrapper above `AppShell`. An element with `overflow-y: scroll` becomes a scroll container, and `position: sticky` inside it resolves against that box rather than the window — so on `#root`, which grows with its content and therefore never scrolls itself, every sticky child sticks to nothing. That is what quietly disabled the sidebar footer after it had been written, tested and shipped (owner, 21.08.2026); the classes on `<aside>` were right the whole time. The scrollbar gutter that rule existed for is `overflow-y: scroll` on `<html>` alone, and `src/test/scroll-container.test.ts` fails the build if it spreads again.
+
 Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified by hand in the device toolbar at 360 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken.
 
 ## Long lists must admit what they are hiding

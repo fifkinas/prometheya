@@ -26,6 +26,12 @@ interface SidebarProps {
  * foreman panel, the name, the theme, «Вийти» — sat below the fold and the
  * owner had to scroll the whole warehouse table to reach «Вийти»
  * (21.08.2026: «сделай его закрепленным в левом нижнем углу»).
+ *
+ * These classes alone did not do it. `#root` carried `overflow-y: scroll` for
+ * the scrollbar gutter, which made it a scroll container that never scrolls,
+ * and a `sticky` child of a box that never scrolls sticks to nothing. The rule
+ * lives on `<html>` now; `src/test/scroll-container.test.ts` fails if it comes
+ * back, because nothing here would.
  */
 export default function Sidebar({
     nav,
