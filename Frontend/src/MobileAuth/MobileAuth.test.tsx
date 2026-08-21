@@ -6,12 +6,35 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MobileAuth from './MobileAuth';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
+import { authApi } from '@/api/authService';
 import { foremanApi } from '@/api/foreman.api';
 import { ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/foreman.api', () => ({
-    foremanApi: { checkSession: vi.fn() },
+    foremanApi: { checkSession: vi.fn(), requestAuth: vi.fn(), getAuthStatus: vi.fn() },
 }));
+
+vi.mock('@/api/authService', () => ({
+    authApi: { identify: vi.fn() },
+}));
+
+/** What POST /auth/identify answers for the contact the person typed. */
+function withIdentify(outcome: 'management' | 'promoted' | 'telegram', over = {}) {
+    vi.mocked(authApi.identify).mockResolvedValue({
+        status: 'success',
+        outcome,
+        login_ticket: outcome === 'management' ? 'ticket-1' : null,
+        telegram_ticket: null,
+        role_label: outcome === 'telegram' ? null : 'Бригадир',
+        ...over,
+    });
+}
+
+/** Type a phone number into the one field on the screen and press «Далі». */
+async function askAbout(user: ReturnType<typeof userEvent.setup>, digits = '501112233') {
+    await user.type(screen.getByLabelText('Номер телефону'), digits);
+    await user.click(screen.getByRole('button', { name: 'Далі' }));
+}
 
 vi.mock('@/features/auth/hooks/useWorkerAuth.ts', () => ({
     useWorkerAuth: vi.fn(),
@@ -181,74 +204,78 @@ describe('«Етикетки для стажерів» on the phone', () => {
     });
 });
 
-describe('MobileAuth management login entry', () => {
+/**
+ * One door instead of three (owner's decision, 21.08.2026).
+ *
+ * The screen used to decide what to draw before the person had said anything:
+ * a «Потрібен QR-код» dead end without a scanned code, a phone form with one,
+ * and a «Вхід для керівництва» button beside both. Somebody promoted overnight
+ * met all three and could act on none. Now there is one field, and the server
+ * says which of them this contact is.
+ */
+describe('MobileAuth login screen', () => {
     beforeEach(() => {
         withSession(null);
+        vi.mocked(authApi.identify).mockReset();
     });
 
-    it('always offers the management login on the idle page', () => {
-        renderWithAuth({ status: 'needs_interaction' });
-        expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
-    });
-
-    it('opens the password form on demand and comes back on «Скасувати»', async () => {
-        const user = userEvent.setup();
-        renderWithAuth({ status: 'needs_interaction' });
-
-        await user.click(screen.getByText('Вхід для керівництва'));
-        expect(screen.getByLabelText('Пароль або PIN-код')).toBeInTheDocument();
-        expect(screen.getByLabelText('Табельний номер')).toBeInTheDocument();
-
-        await user.click(screen.getByText('Скасувати'));
-        expect(screen.queryByLabelText('Пароль або PIN-код')).not.toBeInTheDocument();
-        expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
-    });
-});
-
-describe('MobileAuth without a scanned QR code', () => {
-    beforeEach(() => {
-        withSession(null);
-    });
-
-    // The loop the shop reported: the home-screen icon opens `/` with no
-    // `?session=`, so the forms could only ever answer «відскануйте QR-код».
-    it('asks for a code instead of drawing forms that cannot succeed', () => {
+    it('asks for a contact and nothing else, code or no code', () => {
         renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
 
-        expect(screen.getByText('Потрібен QR-код')).toBeInTheDocument();
-        expect(screen.queryByLabelText('Номер телефону')).not.toBeInTheDocument();
-    });
-
-    it('keeps the management way in, which needs no code', () => {
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
-
-        expect(screen.getByText('Вхід для керівництва')).toBeInTheDocument();
-    });
-
-    it('draws the form once a code is in hand', () => {
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: true });
-
+        expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
+        expect(screen.queryByText('Вхід для керівництва')).not.toBeInTheDocument();
         expect(screen.queryByText('Потрібен QR-код')).not.toBeInTheDocument();
+    });
+
+    it('opens the password step by itself for a management contact', async () => {
+        const user = userEvent.setup();
+        withIdentify('management');
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        await askAbout(user);
+
+        expect(await screen.findByLabelText('Пароль або PIN-код')).toBeInTheDocument();
+        // The payroll number never reaches the browser — a ticket stands in for
+        // it, which is the whole reason the contact is a phone number.
+        expect(screen.queryByLabelText('Табельний номер')).not.toBeInTheDocument();
+    });
+
+    it('explains a promotion instead of refusing it', async () => {
+        const user = userEvent.setup();
+        withIdentify('promoted');
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        await askAbout(user);
+
+        expect(await screen.findByText('Вас підвищено')).toBeInTheDocument();
+        expect(screen.getByText(/тимчасовий пароль/)).toBeInTheDocument();
+    });
+
+    it('sends a worker with no code to the QR instruction, and back', async () => {
+        const user = userEvent.setup();
+        withIdentify('telegram');
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        await askAbout(user);
+
+        expect(await screen.findByText('Потрібен QR-код')).toBeInTheDocument();
+        // Where a new hire is added — the plaque that used to sit under the
+        // form, now on the one screen it is an answer to.
+        expect(screen.getByText(/бригадир додасть вас/)).toBeInTheDocument();
+
+        await user.click(screen.getByText('Назад'));
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
     });
-});
 
-/**
- * A phone cannot create an account any more (owner's decision, 19.08.2026).
- * The form was the one caller that spent a QR code without signing anybody in,
- * and it was the half of this screen that answered «QR-код недійсний» after
- * /auth/check had already unlocked the tablet from a live cookie.
- */
-describe('MobileAuth no longer registers anybody', () => {
-    beforeEach(() => {
-        withSession(null);
-    });
+    it('spends a scanned code through the door that has always checked it', async () => {
+        const user = userEvent.setup();
+        const login = vi.fn();
+        withIdentify('telegram');
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: true, login });
 
-    it('offers sign-in only, and says where a new hire is added', () => {
-        renderWithAuth({ status: 'needs_interaction', hasQrSession: true });
+        await askAbout(user);
 
-        expect(screen.queryByText('Новий співробітник? Реєстрація')).not.toBeInTheDocument();
-        expect(screen.getByText(/Зверніться до бригадира/)).toBeInTheDocument();
+        await waitFor(() => expect(login).toHaveBeenCalledWith('+380501112233'));
     });
 });
 

@@ -1,15 +1,14 @@
 import { useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ClipboardCheck, KeyRound, Printer, QrCode } from 'lucide-react';
+import { AlertTriangle, ClipboardCheck, Printer } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
-import { AuthForms } from '@/features/auth/components/AuthForms.tsx';
+import { UnifiedLogin } from '@/features/auth/UnifiedLogin';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
-import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 import TraineePrintForm from '@/features/staff/TraineePrintForm';
@@ -31,10 +30,10 @@ export default function MobileAuth() {
     const queryClient = useQueryClient();
     const setAuthData = useAuthStore((state) => state.setAuthData);
 
-    // The password + Telegram flow for management and seniors — reachable from
-    // the root page at all times (owner requirement: «керівництво» signs in
-    // from anywhere without a QR code; workers keep the QR-only path).
-    const [managementLogin, setManagementLogin] = useState(false);
+    // «Вхід для керівництва» and the `managementLogin` flag it toggled are
+    // gone. There is one login screen now: it asks for a contact, asks the
+    // server which door that opens, and shows the password step by itself when
+    // the answer is a management account (owner's decision, 21.08.2026).
 
     // «Етикетки для стажерів» from the phone. The right comes from the session,
     // not from the role in the store: the director hands this one out from
@@ -55,16 +54,7 @@ export default function MobileAuth() {
         hasQrSession,
         isSubmitting,
         login,
-    } = useWorkerAuth(sessionId, {
-        // Promoted while signed out: the phone number they typed belongs to a
-        // management account now, and the QR door is shut to it. Opening the
-        // password form for them is the difference between an explanation
-        // nobody can act on and one extra field.
-        onManagementAccount: () => {
-            toast.error('Ваш обліковий запис тепер керівний — увійдіть за паролем.', 6000);
-            setManagementLogin(true);
-        },
-    });
+    } = useWorkerAuth(sessionId);
     const { stats, fetchStats } = useStats(workerNumber);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
@@ -100,7 +90,6 @@ export default function MobileAuth() {
                     role: session.role ?? null,
                     hasTg: true,
                 });
-                setManagementLogin(false);
                 return;
             }
             toast.error(session.detail || 'Не вдалося перевірити сесію');
@@ -224,68 +213,22 @@ export default function MobileAuth() {
         );
     }
 
-    if (managementLogin) {
-        return (
-            <ForemanLogin
-                title="Вхід для керівництва"
-                onLogin={() => void finishManagementLogin()}
-                onBack={() => setManagementLogin(false)}
-            />
-        );
-    }
-
-    // No QR session, no form. Every submit without one is refused for the
-    // same reason, and that is how a worker whose session had expired went
-    // round in circles: the phone's home-screen icon opens `/` with no
-    // `?session=` at all, so there was never a code to send with the form
-    // (owner report, 19.08.2026). The instruction is the honest screen here.
-    if (!hasQrSession) {
-        return (
-            <div className="flex min-h-screen w-full flex-col bg-canvas p-6">
-                <div className="flex justify-end">
-                    <ThemeToggleButton />
-                </div>
-                <div className="m-auto flex w-full max-w-[380px] flex-col items-center gap-6">
-                    <EmptyState
-                        icon={<QrCode size={40} aria-hidden="true" />}
-                        title="Потрібен QR-код"
-                        description="Підійдіть до планшета в цеху й наведіть камеру на QR-код — після цього ви увійдете в систему."
-                    />
-                    <Button onClick={() => window.location.reload()}>Оновити</Button>
-                    <p className="max-w-[320px] text-center text-sm text-ink-subtle">
-                        Код на планшеті оновлюється сам — скануйте той, що зараз на екрані.
-                    </p>
-                    <Button
-                        variant="ghost"
-                        onClick={() => setManagementLogin(true)}
-                        className="text-sm"
-                    >
-                        <KeyRound size={16} aria-hidden="true" />
-                        Вхід для керівництва
-                    </Button>
-                </div>
-            </div>
-        );
-    }
-
+    // One screen for everybody who is not signed in — with a scanned code and
+    // without one. The «Потрібен QR-код» dead end used to be reached before
+    // anybody had typed anything, which is why a promoted manager standing at
+    // their own front door was told to go and find a tablet.
     return (
-        <div className="flex min-h-screen w-full flex-col bg-canvas p-6">
-            <div className="flex justify-end">
+        <div className="relative min-h-screen w-full bg-canvas">
+            <div className="absolute top-4 right-4 z-10">
                 <ThemeToggleButton />
             </div>
-            <div className="m-auto w-full max-w-[380px]">
-                <AuthForms isSubmitting={isSubmitting} onLogin={login} />
-                <div className="mt-8 flex justify-center">
-                    <Button
-                        variant="ghost"
-                        onClick={() => setManagementLogin(true)}
-                        className="text-sm"
-                    >
-                        <KeyRound size={16} aria-hidden="true" />
-                        Вхід для керівництва
-                    </Button>
-                </div>
-            </div>
+            <UnifiedLogin
+                hasQrSession={hasQrSession}
+                sessionId={sessionId}
+                onWorkerLogin={login}
+                onManagementLogin={() => void finishManagementLogin()}
+                isSubmitting={isSubmitting}
+            />
         </div>
     );
 }

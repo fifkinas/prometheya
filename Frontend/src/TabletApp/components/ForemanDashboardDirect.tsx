@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
+import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { FullScreenLoader, useConfirm, useToast } from '@/components/ui';
 import { authKeys, foremanKeys } from '@/api/queryKeys';
 
@@ -81,7 +82,7 @@ export default function ForemanDashboardDirect() {
                 confirmLabel: 'Відкрити бота',
             });
             if (openBot) {
-                window.location.href = 'https://t.me/prometeya_auth_Bot';
+                window.location.href = TELEGRAM_BOT_URL;
                 return;
             }
             void navigate('/');

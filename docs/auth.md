@@ -9,13 +9,41 @@ The tablet has no keyboard login. `useTabletCore.ts` opens `/ws`, sends `{action
 From there, one of two things happens, and the first is the common one:
 
 - **The phone already holds a live cookie** — `GET /auth/check?session_id=…` recognises it and unlocks the tablet on the spot. That is the autologin the plant runs on: «Сканують QR-код — і автовхід», owner's decision, 19.08.2026.
-- **It does not** — the phone shows one field, the person types their phone number, and `POST /api/v1/auth/login` does the same thing.
+- **It does not** — the phone shows one field, the person types their phone number or email, `POST /api/v1/auth/identify` says which door that opens, and for a worker with a code in hand `POST /api/v1/auth/login` does the same thing.
 
 Either way the backend looks up **the tablet** in `ConnectionManager.tablet_to_ws` (`services/ws_manager.py`) and pushes `auth_success` with the worker's name and `today_prints`, advancing the tablet's UI. The tablet uses `today_prints[role]` to pre-fill the label counter's starting number.
 
 **There is no `/auth/register`.** A phone cannot create an account; see «No self-registration from a phone» below.
 
 Label printing itself also goes over the same socket (`{action:'print'}`), not over HTTP.
+
+## One door: `/auth/identify`
+
+There used to be three, and the person had to know which was theirs before they had said anything: the QR screen, a «Вхід для керівництва» button beside it, and a plaque telling everybody else to find a foreman. Somebody promoted overnight met all three and could act on none. One field now — phone or email — and the server decides (owner's decision, 21.08.2026).
+
+`services/auth_service.identify_contact` returns one of four, and the route (`api/routers/auth.py`) ships **three**:
+
+| service | wire `outcome` | what the screen shows |
+|---|---|---|
+| `management` | `management` | the password step, then the existing Telegram wait |
+| `promoted` | `promoted` | «Вас підвищено до {роль}» and the four steps to a password |
+| `worker` | `telegram` | the QR instruction and a bot link |
+| `unknown` | `telegram` | **the same answer, field for field** |
+
+**Why the last two are folded together.** A payroll number is 001, 002, 003 — walk it and you have a directory of the plant, which is why `process_auth_request` and the bot already answer «no such number» and «not a management account» with one sentence. Phone numbers do not run in sequence, so telling a manager's phone from a stranger's is not that gift; a worker's is, because the answer would confirm the person exists and then hand over their payroll number. `test_a_worker_and_a_stranger_are_answered_identically` compares the two response bodies.
+
+**The payroll number never reaches the browser.** `management` gets an opaque `login_ticket` (Redis `login:ticket:{t}`, 10 min) and `POST /foreman/request-auth` accepts `ticket` in place of `foreman_code`. It is deliberately **not** single-use: a typo is the ordinary case, burning it would cost the person their phone number again for nothing, and the ticket alone opens no door — the password and the Telegram confirmation behind it are untouched, and `auth_request` is rate-limited either way. An unresolvable ticket becomes an empty code and earns the ordinary «Невірний номер або пароль».
+
+**The bot link, and the one thing gated on the LAN.** `telegram_ticket` becomes `t.me/{BOT}?start=lnk_{t}` (Redis `tg:link:{t}`, 10 min, **single-use**). `auth_bot._open_login_link` redeems it:
+
+- **a plain worker is bound on the spot** — `_link_and_congratulate`, the owner's «все данные передаются автоматически»;
+- **management is not.** The ticket only pre-fills the payroll number and the dialog goes straight to the `pin` stage. A manager's phone number is in every workers export; a second factor that binds itself to whoever follows a link built from one is not a second factor;
+- **a manager with no password yet** is told so, and the dialog never reaches `pin` — the same lockout `process_id_step` refuses to walk them into;
+- **a spent, expired or never-issued ticket** falls through to the ordinary «Введіть ваш табельний номер».
+
+A worker's ticket is issued **only** when the identify call carries a live QR session *and* arrives from the factory LAN. Redeeming one binds a chat and greets it by name, payroll number and post; handed out on a phone number alone that is a lookup service for anybody holding somebody else's number. At a tablet it is the person themselves, proving it the way every worker proves it here. `test_the_same_worker_from_the_internet_gets_nothing` pins it.
+
+`normalise_contact` runs on **both** doors (`identify_contact` and `process_login`): half the plant writes 067… where the column holds +38067…, and a contact that identifies as an account must be the contact `/auth/login` then finds. The lookup then matches every shape the column may hold (`contact_variants`: `+380…`, `380…`, `0…`), because the rows are not normalised either — registration has written down whatever the foreman typed since the plant opened, and a normalised query alone would answer 404 to a person whose own number is in the database.
 
 ## Workers — QR only
 
@@ -141,7 +169,9 @@ What the issuing route does, and each part matters:
 
 **Requirement unchanged: no Telegram, no account.** `get_current_user` (`core/security.py`) 403s any `password_2fa_roles()` holder without `tg_chat_id`, and `process_auth_request` refuses to start a login. `test_a_manager_without_telegram_is_refused_at_every_door` and `test_telegram_is_still_demanded_once_a_password_exists` fail if either ever softens.
 
-The whole path, end to end: assign the role → issue the temporary password → the person opens the site, presses «Вхід для керівництва», types their payroll number and the code → binding screen → `/start` in the bot with the same code → login → «Придумайте свій пароль» → «Вашу роль змінено».
+The whole path, end to end: assign the role → issue the temporary password → the person opens the site and types their **phone number** → `/auth/identify` says `management` and the password field appears by itself → they type the code → binding screen with a bot link that already carries their identity → the bot asks for the same code → login → «Придумайте свій пароль» → «Вашу роль змінено».
+
+Between the promotion and the password the same phone number answers `promoted`, and the screen names the new role and the four steps. That is the case that used to have no screen at all.
 
 ## Rate limiting
 
@@ -264,11 +294,11 @@ A permission split is never only a permission. The same change closed two ways b
 
 Rights that are data can be switched off with a click, including the click that locks out the last director. `services/role_service.py`:
 
-- **«Керівник» (`super_admin`) cannot be edited or deleted** — the break-glass account.
+- **«Керівник» (`super_admin`) keeps a floor, not a wall.** It used to be uneditable outright, and the owner could not tick a box on it (21.08.2026). It is an ordinary bundle now except that `ACCESS_CONTROL_PANEL` and `MANAGE_SYSTEM` cannot be unticked, its rank cannot be lowered, and it cannot be deleted — take those away and there is nothing left to recover the plant with. `GET /admin/roles` ships the pair as `locked_permissions`, so the greyed checkbox and the check that refuses come from one list.
 - **You cannot hand out a right you do not hold** — otherwise anyone assembles a bundle stronger than themselves and then wears it.
-- **You cannot create or edit a bundle at or above your own rank** — the same ladder as assigning roles to people, applied one level up.
+- **You cannot create or edit a bundle above your own rank, and at your own rank only with full authority.** The same ladder `canManageRank` already applies to people: rank 6 manages rank 6, everyone below is strictly downwards. It used to be strictly downwards for everybody, which is what shut a director out of the «Директор» bundle.
 - **A bundle somebody wears cannot be deleted.** The FK is RESTRICT, so this survives a hand-written UPDATE too.
-- **Revoking a right bumps `token_version` for every holder.** A right taken away at 16:00 that keeps working until the cookie expires is not taken away.
+- **Revoking a right bumps `token_version` for every holder** — including the actor, now that a director may edit the bundle on their own back. A right taken away at 16:00 that keeps working until the cookie expires is not taken away; and the answer carries `session_refreshed` with a replacement cookie in the same response, the same repair a self role change already has.
 
 `GET /admin/roles` ships `viewer_rank` **and** `viewer_permissions` so the panel can grey a checkbox out instead of letting the save come back 403 — the client never guesses the viewer's rights from their role code.
 

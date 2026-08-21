@@ -26,7 +26,7 @@ from database.models import (
     ProductionOrder,
     Worker,
 )
-from services import defect_service, foreman_service
+from services import auth_service, defect_service, foreman_service
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 from services.ws_manager import manager
 
@@ -34,7 +34,12 @@ router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
 
 
 class AuthRequest(BaseModel):
-    foreman_code: str
+    # Two ways to say who is signing in, and only one of them is typed by a
+    # person. The wall tablet still asks a foreman for their payroll number;
+    # the phone asks for a phone number, and /auth/identify turns that into a
+    # `ticket` so the browser never learns the number behind it.
+    foreman_code: str | None = None
+    ticket: str | None = None
     pin_code: str
 
 
@@ -82,8 +87,18 @@ async def request_foreman_auth(
 ):
     # Returns poll_token -- for status polling only. The token that actually confirms
     # the login goes to Telegram and is never shown to the client.
+    #
+    # A ticket that has expired or never existed resolves to nothing, and the
+    # empty code below then earns the same «Невірний номер або пароль» as an
+    # unknown payroll number. One answer for both, like everywhere else on this
+    # route: a distinguishable one would say whether the contact behind the
+    # ticket was ever a management account.
+    code = payload.foreman_code or ""
+    if payload.ticket:
+        code = await auth_service.resolve_login_ticket(payload.ticket) or ""
+
     poll_token = await foreman_service.process_auth_request(
-        payload.foreman_code, payload.pin_code, db, background_tasks
+        code, payload.pin_code, db, background_tasks
     )
     return {"status": "pending", "poll_token": poll_token}
 

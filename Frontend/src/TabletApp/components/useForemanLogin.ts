@@ -10,9 +10,16 @@ import { log } from '@/lib/log';
 
 interface UseForemanLoginProps {
     onLogin: (code: string) => void;
+    /**
+     * Identity already settled by /auth/identify, because the person gave a
+     * phone number rather than a payroll number. With one of these the form
+     * asks for the password alone — and the payroll number behind it stays on
+     * the server, which is the whole reason the ticket exists.
+     */
+    ticket?: string | undefined;
 }
 
-export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
+export function useForemanLogin({ onLogin, ticket }: UseForemanLoginProps) {
     const [localCode, setLocalCode] = useState<string>('');
     const [pinCode, setPinCode] = useState<string>('');
     const [step, setStep] = useState<'INPUT' | 'WAITING'>('INPUT');
@@ -92,7 +99,10 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
     const requestAuth = async () => {
         setIsLoading(true);
         try {
-            const data = await foremanApi.requestAuth(localCode, pinCode);
+            const data = await foremanApi.requestAuth(
+                ticket ? { ticket } : { foremanCode: localCode },
+                pinCode,
+            );
             setPollToken(data.poll_token);
             setStep('WAITING');
         } catch (error) {
@@ -135,6 +145,8 @@ export function useForemanLogin({ onLogin }: UseForemanLoginProps) {
             showTgBinding,
             bindingReason,
             isChecking: false,
+            /** Whether the payroll field is being stood in for. */
+            hasTicket: Boolean(ticket),
         },
         actions: { handleCodeInput, handlePinInput, requestAuth, resetToInput, hideTgBinding },
     };

@@ -34,6 +34,40 @@ describe('useForemanLogin', () => {
         expect(result.current.state.pinCode).toBe('P@ssw0rd-довгий');
     });
 
+    it('sends a ticket instead of a payroll number when it has one', async () => {
+        // The phone asks for a phone number, so /auth/identify has already
+        // settled who this is. Sending the number the browser does not hold
+        // would be sending an empty string.
+        const requestAuth = vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'pending',
+            poll_token: 'poll-1',
+        });
+        const { result } = renderHook(() =>
+            useForemanLogin({ onLogin: vi.fn(), ticket: 'ticket-1' }),
+        );
+
+        act(() => result.current.actions.handlePinInput('1234'));
+        await act(() => result.current.actions.requestAuth());
+
+        expect(requestAuth).toHaveBeenCalledWith({ ticket: 'ticket-1' }, '1234');
+        expect(result.current.state.hasTicket).toBe(true);
+    });
+
+    it('still sends the payroll number at the wall tablet', async () => {
+        const requestAuth = vi.spyOn(foremanApi, 'requestAuth').mockResolvedValue({
+            status: 'pending',
+            poll_token: 'poll-1',
+        });
+        const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
+
+        act(() => result.current.actions.handleCodeInput('42'));
+        act(() => result.current.actions.handlePinInput('1234'));
+        await act(() => result.current.actions.requestAuth());
+
+        expect(requestAuth).toHaveBeenCalledWith({ foremanCode: '42' }, '1234');
+        expect(result.current.state.hasTicket).toBe(false);
+    });
+
     it('caps the password at 72 characters, the bcrypt input limit', () => {
         const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
 

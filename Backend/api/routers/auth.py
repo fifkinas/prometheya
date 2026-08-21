@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import cast
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -29,7 +29,13 @@ from core.security import (
 )
 from database.config import get_db
 from database.models import Worker
-from services.auth_service import get_today_prints, process_login
+from services.auth_service import (
+    get_today_prints,
+    identify_contact,
+    issue_login_ticket,
+    issue_telegram_ticket,
+    process_login,
+)
 from services.ws_manager import manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -118,6 +124,71 @@ async def login_worker(
         "worker_name": worker.full_name,
         "worker_id": worker.unique_code,
         "role": worker.system_role,
+    }
+
+
+class IdentifyRequest(BaseModel):
+    # Phone or email; the service decides which by looking for an «@».
+    contact: str = Field(min_length=3, max_length=120)
+    # The scanned QR code, when the browser has one. It is not a credential
+    # here — /auth/login still checks it properly — it is what tells this route
+    # the person is standing at a tablet in the plant, which is the only place
+    # a worker's Telegram link may be handed out. See below.
+    session_id: str | None = None
+
+
+@router.post("/identify", dependencies=[Depends(RateLimit("auth_identify", limit=20, window=600))])
+async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Which door this contact opens — the whole of the new login screen.
+
+    Three answers leave here, not four. `management` and `promoted` are told
+    apart because phone numbers do not run in sequence, so knowing that a
+    number belongs to a manager is not the directory that sequential payroll
+    numbers would be — and because a promoted person who is told nothing has
+    no screen left that can help them.
+
+    A worker and a stranger get one answer with identical fields, and that is
+    the point: otherwise the login form becomes a way to ask «does this person
+    work here», answered for any phone number in the country.
+
+    The one thing a worker gets that a stranger does not is the bot link, and
+    only with a live QR code on the plant LAN — because redeeming that link
+    binds a Telegram chat to the account and greets it by name and payroll
+    number. Off the LAN that would be a lookup service for anybody holding
+    somebody else's phone number; at the tablet it is the person themselves,
+    already proving it the way every worker proves it here.
+    """
+    outcome, worker = await identify_contact(data.contact, db)
+
+    if worker is not None and outcome in ("management", "promoted"):
+        # A promoted account has no password yet, so the bot has nothing to
+        # check and must not be handed a pre-filled number. Its screen says so
+        # in words instead.
+        ticket = await issue_login_ticket(worker) if outcome == "management" else None
+        return {
+            "status": "success",
+            "outcome": outcome,
+            "login_ticket": ticket,
+            "telegram_ticket": (
+                await issue_telegram_ticket(worker) if outcome == "management" else None
+            ),
+            "role_label": role_label(cast(str, worker.system_role)),
+        }
+
+    telegram_ticket = None
+    if (
+        worker is not None
+        and connection_on_factory_lan(request)
+        and await manager.get_valid_session(data.session_id)
+    ):
+        telegram_ticket = await issue_telegram_ticket(worker)
+
+    return {
+        "status": "success",
+        "outcome": "telegram",
+        "login_ticket": None,
+        "telegram_ticket": telegram_ticket,
+        "role_label": None,
     }
 
 

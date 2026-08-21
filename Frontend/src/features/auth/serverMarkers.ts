@@ -12,8 +12,11 @@
  * wording around it is allowed to change without silently disarming a branch.
  */
 
-/** `auth_service`: this account signs in with a password, not a QR code. */
-export const MANAGEMENT_DOOR_MARKER = 'Вхід для керівництва';
+// MANAGEMENT_DOOR_MARKER lived here, naming the «Вхід для керівництва»
+// button. There is one login screen now and it asks /auth/identify first, so
+// nothing reaches /auth/login holding a management contact and there is no
+// second door to be redirected to. The 403 that route still raises is now a
+// sentence a person can act on by itself, and it is shown as one.
 
 /** `foreman_service`: management account with no `tg_chat_id` at all. */
 export const TELEGRAM_UNLINKED_MARKER = "Telegram не прив'язано";

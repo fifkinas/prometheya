@@ -1,16 +1,28 @@
 import { ArrowLeft, Globe, Smartphone } from 'lucide-react';
 
 import { useForemanLogin } from '@/TabletApp/components/useForemanLogin';
+import { TELEGRAM_BOT_URL, botAppLink, botStartLink } from '@/features/auth/telegram';
 import { Button, Card, Input, Spinner } from '@/components/ui';
 
 interface ForemanLoginProps {
     onLogin: (code: string) => void;
     onBack: () => void;
-    /** The root page mounts this form as «Вхід для керівництва»; the tablet keeps the default. */
+    /**
+     * Stands in for the payroll number when the person signed in by phone.
+     * With one, the number field is gone: /auth/identify already knows who
+     * this is, and telling the browser would undo the point of asking for a
+     * phone number in the first place.
+     */
+    ticket?: string | undefined;
+    /**
+     * Deep-link payload for the bot, for the account that has no Telegram yet.
+     * The binding screen normally shows «/start {number}» to copy — which is
+     * not available behind a ticket, so it shows a link instead.
+     */
+    telegramTicket?: string | undefined;
+    /** The tablet's «Вхід для бригадира»; the phone's unified screen names its own step. */
     title?: string;
 }
-
-const BOT = 'prometeya_auth_Bot';
 
 /**
  * Foreman sign-in on the wall tablet.
@@ -28,16 +40,27 @@ const BOT = 'prometeya_auth_Bot';
 export default function ForemanLogin({
     onLogin,
     onBack,
+    ticket,
+    telegramTicket,
     title = 'Вхід для бригадира',
 }: ForemanLoginProps) {
-    const { state, actions } = useForemanLogin({ onLogin });
+    const { state, actions } = useForemanLogin({ onLogin, ticket });
 
     const handleLocalBack = () => {
         if (state.showTgBinding) actions.hideTgBinding();
         else onBack();
     };
 
-    const canSubmit = state.localCode.length > 0 && state.pinCode.length >= 4 && !state.isLoading;
+    // Behind a ticket there is no number to fill in, so the password alone
+    // decides whether the form can be sent.
+    const identified = state.hasTicket || state.localCode.length > 0;
+    const canSubmit = identified && state.pinCode.length >= 4 && !state.isLoading;
+
+    // What the bot is handed when the person opens it from this screen: a
+    // ticket if the server issued one, otherwise the payroll number they just
+    // typed — which is what they would have typed into the bot anyway.
+    const startPayload = telegramTicket ? `lnk_${telegramTicket}` : state.localCode;
+    const openBotHref = startPayload ? botStartLink(startPayload) : TELEGRAM_BOT_URL;
 
     return (
         <div className="flex min-h-screen w-full items-center justify-center bg-canvas p-6">
@@ -55,17 +78,19 @@ export default function ForemanLogin({
                             }}
                             className="flex flex-col gap-5"
                         >
-                            <Input
-                                label="Табельний номер"
-                                type="tel"
-                                inputMode="numeric"
-                                inputSize="lg"
-                                className="text-center tracking-[0.3em]"
-                                value={state.localCode}
-                                onChange={(e) => actions.handleCodeInput(e.target.value)}
-                                disabled={state.isLoading}
-                                autoFocus
-                            />
+                            {!state.hasTicket && (
+                                <Input
+                                    label="Табельний номер"
+                                    type="tel"
+                                    inputMode="numeric"
+                                    inputSize="lg"
+                                    className="text-center tracking-[0.3em]"
+                                    value={state.localCode}
+                                    onChange={(e) => actions.handleCodeInput(e.target.value)}
+                                    disabled={state.isLoading}
+                                    autoFocus
+                                />
+                            )}
 
                             <Input
                                 label="Пароль або PIN-код"
@@ -121,26 +146,28 @@ export default function ForemanLogin({
                             </p>
                         )}
 
-                        <div className="mb-5 rounded-lg border border-line bg-surface-raised p-5">
-                            <p className="mb-3 overline">Скопіюйте команду</p>
-                            <code className="block rounded-md border border-line bg-canvas px-4 py-3 text-center font-mono text-lg text-accent-text select-all">
-                                /start {state.localCode}
-                            </code>
-                        </div>
+                        {!state.hasTicket && (
+                            <div className="mb-5 rounded-lg border border-line bg-surface-raised p-5">
+                                <p className="mb-3 overline">Скопіюйте команду</p>
+                                <code className="block rounded-md border border-line bg-canvas px-4 py-3 text-center font-mono text-lg text-accent-text select-all">
+                                    /start {state.localCode}
+                                </code>
+                            </div>
+                        )}
 
                         <div className="flex flex-col gap-3">
                             {/* Button visuals on an <a>: the primary `lg` recipe from
                                 Button.tsx verbatim — a button nested in a link is
                                 invalid, and a link that navigates must stay a link. */}
                             <a
-                                href={`tg://resolve?domain=${BOT}&start=${state.localCode}`}
+                                href={botAppLink(startPayload)}
                                 className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
                             >
                                 <Smartphone size={16} aria-hidden="true" />
                                 Відкрити застосунок
                             </a>
                             <a
-                                href={`https://telegram.me/${BOT}?start=${state.localCode}`}
+                                href={openBotHref}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98] px-8 h-14 text-base rounded-lg w-full"
@@ -176,7 +203,7 @@ export default function ForemanLogin({
                             Бот не надіслав повідомлення або ви видалили чат?
                         </p>
                         <a
-                            href={`https://t.me/${BOT}`}
+                            href={TELEGRAM_BOT_URL}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="mb-4 w-full inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98] px-6 h-11 text-sm rounded-md"

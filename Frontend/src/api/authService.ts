@@ -35,6 +35,26 @@ export const RoleNoticeSchema = z.object({
 });
 export type RoleNotice = z.infer<typeof RoleNoticeSchema>['notice'];
 
+/**
+ * Which door a phone number or email opens.
+ *
+ * Three outcomes, not four. The server folds «a worker» and «nobody» into one
+ * `telegram` answer with identical fields on purpose — otherwise the login
+ * form would answer «does this person work here» for any number in the
+ * country. See the route's own comment for the whole rule.
+ */
+export const IdentifySchema = z.object({
+    status: z.string(),
+    outcome: z.enum(['management', 'promoted', 'telegram']),
+    /** Stands in for a payroll number on /foreman/request-auth. */
+    login_ticket: z.string().nullable(),
+    /** Payload for a `?start=lnk_…` deep link, when the server issues one. */
+    telegram_ticket: z.string().nullable(),
+    /** «Вас підвищено до …» — only ever set for a management contact. */
+    role_label: z.string().nullable(),
+});
+export type IdentifyResult = z.infer<typeof IdentifySchema>;
+
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
@@ -47,6 +67,20 @@ export const authApi = {
         const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
         const data = await api.get<unknown>(`/api/v1/auth/check${query}`);
         return validate(AuthResponseSchema, data, 'auth/check');
+    },
+
+    /**
+     * Ask the server which door this contact opens, before asking for anything
+     * else. The scanned code rides along because a worker's bot link is only
+     * handed out to somebody standing at a tablet — it is not a credential
+     * here, and /auth/login still checks it properly.
+     */
+    identify: async (payload: {
+        contact: string;
+        session_id: string | null;
+    }): Promise<IdentifyResult> => {
+        const data = await api.post<unknown>('/api/v1/auth/identify', payload);
+        return validate(IdentifySchema, data, 'auth/identify');
     },
 
     login: async (payload: { session_id: string; contact_info: string }): Promise<AuthResponse> => {

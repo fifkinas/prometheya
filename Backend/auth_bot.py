@@ -22,6 +22,7 @@ from core.redis_client import redis_client
 from core.role_registry import ensure_roles_fresh, password_2fa_roles
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
+from services.auth_service import resolve_telegram_ticket
 from services.broadcast_service import play_factory_announcement
 from services.foreman_service import confirm_session, deny_session
 from services.telegram_service import public_button_url
@@ -111,15 +112,90 @@ async def handle_start(message):
             )
             return
 
-        user_states[chat_id] = {"stage": "id", "attempts": 0}
-        await bot.send_message(
-            chat_id,
-            "🔒 <b>Вітаємо в системі Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
-            parse_mode="HTML",
-        )
+        # The one-tap link from the login screen. The person typed a phone
+        # number there, so the payroll number the next step would ask for is
+        # already known to the server and does not have to be known to them.
+        if len(args) > 1 and args[1].startswith("lnk_"):
+            await _open_login_link(chat_id, args[1][4:])
+            return
+
+        await _ask_for_payroll_number(chat_id)
     except Exception as e:
         logger.error(f"[BOT] Помилка ініціалізації /start: {e}")
         await bot.send_message(message.chat.id, "⚠️ Системна помилка. Спробуйте пізніше.")
+
+
+async def _ask_for_payroll_number(chat_id):
+    """The ordinary opening move, and the fallback for a link that led nowhere."""
+    user_states[chat_id] = {"stage": "id", "attempts": 0}
+    await bot.send_message(
+        chat_id,
+        "🔒 <b>Вітаємо в системі Prometheya!</b>\n\nВведіть ваш табельний номер (ID):",
+        parse_mode="HTML",
+    )
+
+
+async def _open_login_link(chat_id, ticket):
+    """Redeem a `?start=lnk_…` ticket minted by the web login screen.
+
+    A worker is bound here and now: the ticket is only ever issued to somebody
+    who scanned the tablet QR on the plant LAN, which is the whole of a
+    worker's credential everywhere else in this system, so there is nothing
+    left for them to prove to the bot.
+
+    Management is NOT. Their ticket saves them typing a payroll number and
+    nothing else — the password step below still happens, exactly as it would
+    after «/start 007». A manager's phone number is in every workers export,
+    and a second factor that binds itself to whoever follows a link built from
+    one is not a second factor.
+
+    A ticket that has expired, been spent, or never existed drops through to
+    the ordinary prompt. That is also what a link minted for a contact
+    belonging to nobody does — the login screen issues one either way, so that
+    a button appearing on screen never answers «that person works here».
+    """
+    worker_id = await resolve_telegram_ticket(ticket)
+    if worker_id is None:
+        await _ask_for_payroll_number(chat_id)
+        return
+
+    async with AsyncSessionLocal() as db:
+        # A separate process from the API: it learns about new permission
+        # bundles through the cache TTL, exactly as process_id_step does.
+        await ensure_roles_fresh(db)
+        res = await db.execute(select(Worker).where(Worker.id == worker_id))
+        worker = res.scalar_one_or_none()
+        if not worker:
+            await _ask_for_payroll_number(chat_id)
+            return
+
+        if worker.system_role in password_2fa_roles():
+            if not worker.password_hash and not worker.pin_code:
+                # Promoted, no password issued yet. Three inevitable wrong
+                # guesses would lock the account of somebody who was never
+                # given anything to type — the same trap process_id_step
+                # refuses to walk them into.
+                await bot.send_message(
+                    chat_id,
+                    "🔑 <b>Пароль ще не видано.</b>\n\nЗверніться до керівника — "
+                    "він видасть тимчасовий пароль, і тоді поверніться сюди.",
+                    parse_mode="HTML",
+                )
+                return
+            user_states[chat_id] = {
+                "stage": "pin",
+                "unique_code": worker.unique_code,
+                "attempts": 0,
+            }
+            await bot.send_message(
+                chat_id,
+                "🔑 <b>Введіть ваш пароль:</b>",
+                parse_mode="HTML",
+            )
+            return
+
+        user_states.pop(chat_id, None)
+        await _link_and_congratulate(db, worker, chat_id)
 
 
 # ==========================================

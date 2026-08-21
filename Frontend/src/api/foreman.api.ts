@@ -291,9 +291,17 @@ export const foremanApi = {
     // "has it been approved yet"; the secret that actually approves the login
     // is sent to the Telegram DM and never touches this device.
 
-    requestAuth: (foremanCode: string, pinCode: string) =>
+    /**
+     * Start a password login. Identity arrives one of two ways: a payroll
+     * number typed at the wall tablet, or a `ticket` from /auth/identify when
+     * the person gave a phone number instead — the browser is never told which
+     * payroll number is behind it.
+     */
+    requestAuth: (identity: { foremanCode?: string; ticket?: string }, pinCode: string) =>
         api.post<AuthRequestResponse>('/api/v1/foreman/request-auth', {
-            foreman_code: foremanCode,
+            ...(identity.ticket
+                ? { ticket: identity.ticket }
+                : { foreman_code: identity.foremanCode ?? '' }),
             pin_code: pinCode,
         }),
 

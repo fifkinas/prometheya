@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,16 +31,6 @@ function renderAuth(sessionId: string | null) {
         </QueryClientProvider>
     );
     return renderHook(() => useWorkerAuth(sessionId), { wrapper });
-}
-
-function renderAuthWithHandler(sessionId: string | null, onManagementAccount: () => void) {
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={queryClient}>
-            <ToastProvider>{children}</ToastProvider>
-        </QueryClientProvider>
-    );
-    return renderHook(() => useWorkerAuth(sessionId, { onManagementAccount }), { wrapper });
 }
 
 beforeEach(() => {
@@ -123,52 +113,51 @@ describe('useWorkerAuth with a QR code the server refuses', () => {
 });
 
 /**
- * «Ваш обліковий запис тепер керівний» — the far side of a promotion.
+ * «Вхід через QR недоступний» — the far side of a promotion.
  *
- * Somebody promoted while signed out comes back to the QR screen they have
- * always used, types the phone number they have always typed, and the server
- * refuses: management has its own door. The refusal used to be a red sentence
- * on a form that could never succeed. It is now the door itself.
+ * A callback used to live here that turned this one 403 into a screen change,
+ * because the sentence it carried named a button and the form the person was
+ * standing on could never succeed. The login screen asks /auth/identify before
+ * it asks for anything now, so a management contact never reaches /auth/login
+ * — and the refusal, if anything ever does reach it, is a sentence a person
+ * can act on. It is shown, not swallowed.
  */
 describe('useWorkerAuth when the account has been promoted', () => {
-    it('hands the caller the management door instead of a toast', async () => {
+    it('shows the refusal and keeps the scanned code', async () => {
         window.history.replaceState(null, '', '/?session=alive');
         vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
         vi.mocked(authApi.login).mockRejectedValue(
             new ApiError(403, {
                 detail:
                     'Для цього облікового запису вхід через QR недоступний. ' +
-                    'Скористайтеся кнопкою «Вхід для керівництва».',
+                    'Введіть номер телефону на сторінці входу — система запитає пароль.',
             }),
         );
-        const onManagementAccount = vi.fn();
 
-        const { result } = renderAuthWithHandler('alive', onManagementAccount);
+        const { result } = renderAuth('alive');
         await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
 
         act(() => result.current.login('0501112233'));
 
-        await waitFor(() => expect(onManagementAccount).toHaveBeenCalled());
+        expect(await screen.findByText(/система запитає пароль/)).toBeInTheDocument();
         // The QR session is untouched: it was never the thing that was wrong,
         // and striking it out would cost the person a fresh scan for nothing.
         expect(result.current.hasQrSession).toBe(true);
     });
 
-    it('leaves every other refusal alone', async () => {
+    it('says what went wrong for every other refusal too', async () => {
         window.history.replaceState(null, '', '/?session=alive');
         vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
         vi.mocked(authApi.login).mockRejectedValue(
             new ApiError(403, { detail: 'Вхід дозволено лише з мережі заводу' }),
         );
-        const onManagementAccount = vi.fn();
 
-        const { result } = renderAuthWithHandler('alive', onManagementAccount);
+        const { result } = renderAuth('alive');
         await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
 
         act(() => result.current.login('0501112233'));
 
-        await waitFor(() => expect(authApi.login).toHaveBeenCalled());
-        expect(onManagementAccount).not.toHaveBeenCalled();
+        expect(await screen.findByText(/лише з мережі заводу/)).toBeInTheDocument();
     });
 });
 

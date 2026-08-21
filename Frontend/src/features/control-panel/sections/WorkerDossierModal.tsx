@@ -701,8 +701,8 @@ export default function WorkerDossierModal({
                         <div className="rounded-lg border border-line bg-surface-raised p-4 text-sm leading-relaxed text-ink-muted">
                             <p className="mb-2 font-semibold text-ink">Що робить людина далі</p>
                             <ol className="list-decimal space-y-1 pl-5">
-                                <li>Відкриває сайт і тисне «Вхід для керівництва».</li>
-                                <li>Вводить свій табельний номер і цей пароль.</li>
+                                <li>Відкриває сайт і вводить свій номер телефону.</li>
+                                <li>Система сама запитає пароль — вводить цей.</li>
                                 <li>Прив’язує Telegram-бота — без нього вхід не завершиться.</li>
                                 <li>Придумує власний пароль: цей діє лише до першого входу.</li>
                             </ol>

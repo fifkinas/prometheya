@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
 import { foremanApi } from '@/api/foreman.api';
+import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { useConfirm, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
 
@@ -61,7 +62,7 @@ export function useManagementSession(requiredPermission?: string) {
                     confirmLabel: 'Відкрити бота',
                 });
                 if (openBot) {
-                    window.location.href = 'https://t.me/prometeya_auth_Bot';
+                    window.location.href = TELEGRAM_BOT_URL;
                     return;
                 }
             } else {
