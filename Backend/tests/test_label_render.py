@@ -20,9 +20,12 @@ from PIL import Image
 
 from core.printer_registry import PrinterRecord
 from services.label_render import (
+    CELL_H,
     CELL_W,
     DOTS_PER_MM,
+    LINE_PITCH,
     MARGIN_MM,
+    MAX_LINE_PITCH,
     LabelOverflowError,
     LabelRow,
     ezpl_graphic,
@@ -49,6 +52,12 @@ FIVE = [
 ]
 
 ONE = [LabelRow("Кількість", "9")]
+
+# The box label as the plant actually prints it. Its longest row is four
+# characters wider than the model name above it, which is what made the title's
+# old centring visible.
+BOX = [LabelRow("Кількість", "9"), LabelRow("Дата виробництва", "08.2026")]
+MODEL = "PRO-3S6P-21700-50S-01"
 
 # The trailing label both `generate_ezpl_command` and
 # `generate_battery_ezpl_command` end with. Copied, not invented.
@@ -183,6 +192,55 @@ def test_the_ink_on_the_preview_stays_off_the_edge_too():
     assert left >= margin and top >= margin
     assert right <= SPEC.width_mm * DOTS_PER_MM - margin
     assert bottom <= SPEC.height_mm * DOTS_PER_MM - margin
+
+
+def test_the_title_starts_in_the_same_column_as_the_rows():
+    plan = plan_label(MODEL, BOX, SPEC)
+
+    assert plan.title_x == plan.body_x
+
+    # And in the bytes, not only in the plan: every command but the flush label
+    # at the end of the job carries the same x.
+    job = ezpl_text_label(MODEL, BOX, SPEC)
+    columns = re.findall(rb"AD,(\d+),\d+,\d+,\d+,0,0,", job)
+    assert len(columns) == len(BOX) + 2  # title, two rows, and the flush
+    assert len(set(columns[:-1])) == 1
+
+
+def test_a_label_the_text_does_not_fill_is_spread_down_it():
+    # The size is settled by the width of the longest row, so a short label had
+    # nowhere to grow and sat as a third of a 40 mm roll with white above and
+    # below it. Vertical is the only room there is.
+    plan = plan_label(MODEL, BOX, SPEC)
+    cell = CELL_H * plan.body_mult
+
+    assert plan.line_pitch > round(cell * LINE_PITCH)
+    assert plan.line_pitch <= round(cell * MAX_LINE_PITCH)
+
+
+def test_the_block_sits_in_the_middle_when_the_roll_has_room_to_spare():
+    plan = plan_label(MODEL, BOX, SPEC)
+    margin = MARGIN_MM * DOTS_PER_MM
+    height = SPEC.height_mm * DOTS_PER_MM
+
+    last = plan.body_y + (len(plan.lines) - 1) * plan.line_pitch
+    above = plan.title_y - margin
+    below = (height - margin) - (last + CELL_H * plan.body_mult)
+
+    # One dot of slop is integer division, not a layout that leans.
+    assert abs(above - below) <= 1
+
+
+def test_a_full_label_is_held_back_by_its_bottom_rather_than_centred_past_it():
+    # Five rows use the whole roll and there is nothing left to centre into. The
+    # last row still keeps a whole step under it, because the preview draws in a
+    # face matched to the cell's width and taller than the cell.
+    plan = plan_label("PRO-6S3P", FIVE, SPEC)
+    margin = MARGIN_MM * DOTS_PER_MM
+    height = SPEC.height_mm * DOTS_PER_MM
+
+    last = plan.body_y + (len(plan.lines) - 1) * plan.line_pitch
+    assert last + plan.line_pitch <= height - margin
 
 
 def test_the_values_all_start_in_the_same_column():

@@ -68,9 +68,22 @@ CELL_H = 24
 # usefully get on a 58 mm roll and keeps the search over a handful of steps.
 MAX_MULTIPLIER = 4
 
-# Leading, as a share of the cell. 24 * 1.25 is the 30 dots that puts five rows
-# and a title comfortably on a 40 mm label.
+# Leading, as a share of the cell: the tightest the rows are ever set, and what
+# the size search below measures a layout against.
 LINE_PITCH = 1.25
+
+# And the loosest. The size is decided by the WIDTH of the longest row -- 25
+# characters of «Дата виробництва: 08.2026» is 400 of the 432 dots a 58 mm roll
+# leaves, and the next multiplier up is 800 -- so a big label came out as three
+# tight lines floating in the middle of a roll two thirds empty. Vertical is the
+# only room left to use, and «нужно чуток по высоте растянуть» (owner,
+# 21.08.2026) is where it goes. Past double the cell the rows stop reading as
+# one block, which is where this stops them.
+MAX_LINE_PITCH = 2.0
+
+# The air under the title, as a share of the row step below it. 0.4 is the 12
+# dots of 30 the fixed layout used before the rows could stretch.
+TITLE_GAP = 0.4
 
 # DejaVu Sans Mono for the preview: the printer's internal font is a fixed-width
 # bitmap face, so a proportional preview would promise line breaks and an
@@ -180,6 +193,25 @@ def _body_lines(rows: list[LabelRow]) -> tuple[str, ...]:
     )
 
 
+def _leading(
+    title_height: int, count: int, body_mult: int, avail_height: int
+) -> tuple[int, int] | None:
+    """The row step and the air under the title, opened up to use the roll.
+
+    Searched from the loosest setting down, so the first that fits wins. The
+    size search around this one has already settled how big the characters are;
+    all that is left is how far apart to set rows that are already as large as
+    the width of the label allows. `None` means even the tightest setting is
+    taller than the roll, which is the caller's cue to try a smaller title.
+    """
+    tight = round(CELL_H * body_mult * LINE_PITCH)
+    for pitch in range(round(CELL_H * body_mult * MAX_LINE_PITCH), tight - 1, -1):
+        gap = round(pitch * TITLE_GAP) if count else 0
+        if title_height + gap + count * pitch <= avail_height:
+            return pitch, gap
+    return None
+
+
 def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> LabelPlan:
     """The largest size whose layout still fits the roll in that machine.
 
@@ -205,28 +237,43 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
     for body_mult in range(MAX_MULTIPLIER, 0, -1):
         if longest * CELL_W * body_mult > avail_width:
             continue
-        pitch = round(CELL_H * body_mult * LINE_PITCH)
-        body_height = len(lines) * pitch
-        gap = round(CELL_H * body_mult * 0.5) if lines else 0
 
         for title_mult in range(min(MAX_MULTIPLIER, body_mult + 1), body_mult - 1, -1):
             title_width = len(heading) * CELL_W * title_mult
             if title_width > avail_width:
                 continue
             title_height = round(CELL_H * title_mult * LINE_PITCH)
-            total = title_height + gap + body_height
-            if total > avail_height:
+
+            leading = _leading(title_height, len(lines), body_mult, avail_height)
+            if leading is None:
                 continue
+            pitch, gap = leading
+
+            # Two heights, and they are not the same. `total` is what the layout
+            # reserves, keeping a whole row step under the last line: the preview
+            # draws in a face matched to the cell's WIDTH, which comes out taller
+            # than the cell, and that step is the slack its descenders live in.
+            # `ink` is where the black actually ends. Centring on the reservation
+            # would sit the block half a step above the middle of the roll, so it
+            # centres on the ink and is then held back to what the reservation
+            # leaves -- which on a full label is nothing.
+            total = title_height + gap + len(lines) * pitch
+            ink = total - pitch + CELL_H * body_mult if lines else total
 
             block = max(title_width, longest * CELL_W * body_mult)
             left = margin + (avail_width - block) // 2
-            top = margin + (avail_height - total) // 2
+            top = min(margin + (avail_height - ink) // 2, margin + avail_height - total)
             return LabelPlan(
                 title=heading,
                 lines=lines,
                 title_mult=title_mult,
                 body_mult=body_mult,
-                title_x=left + (block - title_width) // 2,
+                # Flush with the rows, not centred over them. The longest row is
+                # usually wider than the model name, so centring started the name
+                # a few millimetres to the right of every caption under it, which
+                # reads as a slip rather than as a heading. The owner, 21.08.2026:
+                # «почему у меня артикул по центру центруется, а не по левой стороне, как характеристики».
+                title_x=left,
                 title_y=top,
                 body_x=left,
                 body_y=top + title_height + gap,
