@@ -73,6 +73,27 @@ describe('Sidebar', () => {
         expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
     });
 
+    it('pins the rail to the viewport so the footer keeps the bottom corner', () => {
+        // Without md:h-screen the rail is as tall as the page, and on a long
+        // warehouse table «Вийти» ends up somewhere below the fold. The owner,
+        // 21.08.2026: «сделай его закрепленным в левом нижнем углу».
+        const { container } = renderSidebar();
+
+        const aside = container.querySelector('aside')!;
+        expect(aside.className).toContain('md:sticky');
+        expect(aside.className).toContain('md:h-screen');
+        // Without self-start the flex row stretches the rail to the page's
+        // height, and a sticky element as tall as its container never moves.
+        expect(aside.className).toContain('md:self-start');
+
+        // The section list takes the overflow, not the page, or the footer
+        // would be pushed out of a rail that can no longer grow.
+        expect(container.querySelector('nav')!.className).toContain('overflow-y-auto');
+        expect(screen.getByRole('button', { name: 'Вийти' }).parentElement!.className).toContain(
+            'mt-auto',
+        );
+    });
+
     it('has no accessibility violations', async () => {
         const { container } = renderSidebar();
         await expectNoA11yViolations(container);

@@ -16,9 +16,16 @@ interface SidebarProps {
 
 /**
  * ≥1024: 240px rail with labels. 768–1023: 64px icon rail (labels hidden,
- * title attr carries them). <768: not rendered — TopBar's tab strip takes
- * over. The permission filter hides sections the session may not open; the
- * server still enforces on every request.
+ * title attr carries them). <768: not rendered — TopBar carries the nav and
+ * this rail's footer instead. The permission filter hides sections the
+ * session may not open; the server still enforces on every request.
+ *
+ * The rail is its own scroll container, pinned to the viewport: `md:sticky
+ * md:top-0 md:h-screen` with the section list taking the overflow. Before
+ * that it was as tall as the page, so on any long screen the footer — the
+ * foreman panel, the name, the theme, «Вийти» — sat below the fold and the
+ * owner had to scroll the whole warehouse table to reach «Вийти»
+ * (21.08.2026: «сделай его закрепленным в левом нижнем углу»).
  */
 export default function Sidebar({
     nav,
@@ -33,7 +40,7 @@ export default function Sidebar({
     const visible = nav.filter((item) => !item.permission || permissions.includes(item.permission));
 
     return (
-        <aside className="hidden md:flex md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">
+        <aside className="hidden md:sticky md:top-0 md:flex md:h-screen md:self-start md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">
             <div className="px-3 py-5 lg:px-5">
                 <span className="hidden lg:block text-base font-semibold tracking-tight text-ink">
                     Прометея
@@ -46,7 +53,10 @@ export default function Sidebar({
                 </span>
             </div>
 
-            <nav aria-label="Розділи панелі" className="flex flex-1 flex-col gap-1 px-2 lg:px-3">
+            <nav
+                aria-label="Розділи панелі"
+                className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 lg:px-3"
+            >
                 {visible.map(({ id, label, icon: Icon }) => {
                     const selected = id === active;
                     return (
@@ -74,7 +84,7 @@ export default function Sidebar({
                 })}
             </nav>
 
-            <div className="flex flex-col gap-1 border-t border-line p-2 lg:p-3">
+            <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-line p-2 lg:p-3">
                 {/* The one nav control that was drawn unconditionally, while
                     every section above it went through the filter. An HR
                     manager saw a «Панель бригадира» button on a screen that is

@@ -148,7 +148,7 @@ export default function OutputPanel({ attDate }: OutputPanelProps) {
                         // Bounded height with its own scroll: a hundred rows
                         // inline would push everything below this card off the
                         // screen on the one day the plant is busiest.
-                        <div className="max-h-[420px] overflow-y-auto rounded-md border border-line">
+                        <div className="max-h-[420px] overflow-x-auto overflow-y-auto rounded-md border border-line">
                             <table className="w-full min-w-0 border-collapse text-sm">
                                 <thead className="sticky top-0 z-10 bg-surface-raised">
                                     <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
