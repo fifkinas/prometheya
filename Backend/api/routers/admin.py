@@ -53,9 +53,9 @@ class SpecUpdate(BaseModel):
 
 class WorkerCreate(BaseModel):
     full_name: str = Field(min_length=3, max_length=120)
-    # Optional since 21.08.2026: «можно без посады, чтобы человек просто ввёл
-    # имя и добавил в штат». The person gets a payroll number and no post;
-    # both export paths already price a postless worker as «Різноробочий».
+    # Optional since 21.08.2026, the owner: «можно без посады».
+    # The person gets a payroll number and no post; both export paths
+    # already price a postless worker as «Різноробочий».
     specialization: str | None = Field(default=None, max_length=60)
     # Optional on purpose: a foreman adding a new hire to today's crew rarely
     # has their phone or email, and demanding them blocked the whole flow.

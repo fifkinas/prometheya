@@ -9,10 +9,9 @@ import {
     Printer,
     Settings,
     ShieldCheck,
-    User,
     Users,
 } from 'lucide-react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { directorApi } from '@/api/director.api';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
@@ -41,8 +40,8 @@ import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
+import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 
-import { directorKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
 
@@ -62,46 +61,6 @@ const NAV: NavItem[] = [
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
 ];
-
-function AuditTab() {
-    const { data: logs = [] } = useQuery({
-        queryKey: directorKeys.actionLogs(),
-        queryFn: () => directorApi.getActionLogs(),
-    });
-
-    return (
-        <Card padding="md" className="mx-auto max-w-[800px]">
-            <h2 className="mb-4 flex items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-info">
-                <ShieldCheck size={20} aria-hidden="true" />
-                Журнал дій (Останні 50)
-            </h2>
-            {logs.length === 0 ? (
-                <EmptyState
-                    icon={<ShieldCheck size={20} aria-hidden="true" />}
-                    title="Журнал порожній"
-                />
-            ) : (
-                <div className="flex flex-col gap-2">
-                    {logs.map((log) => (
-                        <div
-                            key={log.id}
-                            className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
-                        >
-                            <div className="flex justify-between mb-1">
-                                <span className="text-ink inline-flex items-center gap-1.5 font-semibold">
-                                    <User size={14} aria-hidden="true" />
-                                    {log.admin}
-                                </span>
-                                <span className="text-ink-muted text-xs">{log.time}</span>
-                            </div>
-                            <div className="text-ink-muted text-sm leading-relaxed">{log.desc}</div>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </Card>
-    );
-}
 
 export default function ControlPanel() {
     // Gate on the permission, not a role list: re-listing roles here is the

@@ -122,8 +122,8 @@ async def test_an_empty_field_still_auto_assigns(client, make_worker, auth_cooki
 
 
 async def test_somebody_can_be_added_on_a_name_alone(client, make_worker, auth_cookie):
-    # The owner, 21.08.2026: «можно без посады... человек просто ввёл имя и
-    # добавил до штата». The number is still assigned by the system.
+    # The owner, 21.08.2026: «можно без посады».
+    # Just the name, and the number is still assigned by the system.
     foreman = await make_worker("sub_admin")
 
     res = await client.post(

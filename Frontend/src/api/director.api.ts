@@ -67,7 +67,15 @@ export const ActionLogSchema = z.object({
     admin: z.string(),
     action: z.string(),
     desc: z.string(),
+    /** «21.08 14:31» — what the row shows. */
     time: z.string(),
+    /**
+     * The same instant in ISO, which is what makes the journal searchable by
+     * year and by day. Nullable because a row written before the timestamp
+     * default existed has none, and optional so a server that has not been
+     * redeployed yet still validates.
+     */
+    at: z.string().nullable().optional(),
 });
 export type ActionLog = z.infer<typeof ActionLogSchema>;
 
