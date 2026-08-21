@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.passwords import hash_secret
+from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
@@ -43,7 +44,7 @@ from database.models import (
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
 from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
-from services.role_service import default_role_for_specialization
+from services.role_service import default_role_for_specialization, workers_with_permission
 from services.spec_order import UNKNOWN_ORDER, spec_priority_map
 
 # Imported as a module, not by name: the autouse test fixture stubs
@@ -252,7 +253,11 @@ def _assert_usable_as_post_default(actor: Worker, code: str) -> None:
 
 
 async def create_specialization(
-    db: AsyncSession, name: str, current_user: Worker, default_role_code: str | None = None
+    db: AsyncSession,
+    name: str,
+    current_user: Worker,
+    default_role_code: str | None = None,
+    background_tasks=None,
 ):
     """A new assignable post. The director types it in Ukrainian; the code IS
     the display string (reports already show unknown codes as-is).
@@ -260,6 +265,15 @@ async def create_specialization(
     `default_role_code` is «набір прав за замовчуванням» — what a person gets
     when they are registered onto this post. It defaults to «Працівник», which
     is what every post granted before posts carried rights at all.
+
+    Whoever keeps the dictionary is told it changed. The owner, 21.08.2026:
+    «когда бригадир добавит специальность hr, а не только в права доступа» —
+    a post appearing out of nowhere is something the person who registers
+    everybody onto posts has to find out about, and until now the only trace
+    was a line in the audit log nobody opens hourly.
+
+    `background_tasks` is optional so the service stays callable from a test
+    or a script; without it the post is still created and nobody is told.
     """
     code = " ".join((name or "").split())
     if len(code) < 2:
@@ -300,6 +314,23 @@ async def create_specialization(
     # central IntegrityError handler answers in Ukrainian (invariant 9).
     await db.commit()
     await db.refresh(spec)
+
+    if background_tasks is not None:
+        # After the commit, never before: a notice about a post that failed to
+        # save is worse than no notice. Everyone who keeps the dictionary,
+        # except the person who just typed it in.
+        keepers = await workers_with_permission(
+            db, Permission.MANAGE_POSTS, exclude_id=current_user.id
+        )
+        if keepers:
+            background_tasks.add_task(
+                telegram_service.notify_chats,
+                {w.tg_chat_id for w in keepers},
+                f"🗂 <b>Нова посада:</b> «{html.escape(code)}»\n"
+                f"Додав: {html.escape(current_user.full_name)}\n"
+                f"Права нових призначень: «{html.escape(role_label(role_code))}»",
+            )
+
     return spec
 
 

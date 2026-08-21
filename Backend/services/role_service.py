@@ -46,6 +46,7 @@ from core.role_registry import (
     refresh_roles,
     role_rank,
     roles_snapshot,
+    roles_with,
 )
 from core.security import permissions_for
 from database.config import AsyncSessionLocal
@@ -489,6 +490,41 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
     await db.commit()
     await refresh_roles(db)
     logger.info("[РОЛІ] %s видалив набір %s", current_user.full_name, code)
+
+
+async def workers_with_permission(
+    db: AsyncSession, permission: Permission, exclude_id: int | None = None
+) -> list[Worker]:
+    """Everyone who may be told about something, chosen by what they may see.
+
+    The two shift-submitted notices used to name their audience:
+    `system_role.in_(["sub_admin", "super_admin"])`. Two things were wrong with
+    that. The list has to be maintained by hand, so a bundle a director builds
+    at runtime is invisible to it — and it left the DIRECTOR out of a notice
+    about the plant's own paperwork, which nobody noticed for months because
+    the wrong answer looks exactly like the right one from outside.
+
+    The three filters below are the same three both call sites already carried:
+
+    - `tg_chat_id` — there is nowhere to send it otherwise.
+    - `is_hidden` — stealth promises «розсилки» among what it hides, and this
+      notice ignored it until 19.08.2026: a hidden foreman's phone buzzed on
+      every submitted shift. `.isnot(True)` because of the legacy NULLs.
+    - `archived_at` — somebody who left in March is not on this year's list.
+    """
+    codes = roles_with(permission)
+    if not codes:
+        return []
+
+    stmt = select(Worker).where(
+        Worker.system_role.in_(codes),
+        Worker.tg_chat_id.isnot(None),
+        Worker.is_hidden.isnot(True),
+        Worker.archived_at.is_(None),
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Worker.id != exclude_id)
+    return list((await db.execute(stmt)).scalars().all())
 
 
 async def reload_role_registry() -> None:

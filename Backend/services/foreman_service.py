@@ -16,6 +16,7 @@ from sqlalchemy.orm import aliased
 from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
+from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import management_roles, password_2fa_roles, supervisor_roles
 from core.schemas import SyncShiftRequest
@@ -36,6 +37,7 @@ from database.models import (
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
 from services import telegram_service
+from services.role_service import workers_with_permission
 from services.telegram_service import (
     notify_admins_about_shift,
     notify_chats,
@@ -625,20 +627,13 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
         )
         return
 
-    res_a = await db.execute(
-        select(Worker).where(
-            Worker.system_role.in_(["sub_admin", "super_admin"]),
-            Worker.id != foreman.id,
-            Worker.tg_chat_id.isnot(None),
-            # Stealth promises «розсилки» among what it hides, and this notice
-            # went out anyway: the query filtered by role and Telegram only, so
-            # a hidden foreman's phone still buzzed every time somebody closed a
-            # shift. Same NULL-safe idiom broadcast_service already uses.
-            Worker.is_hidden.isnot(True),
-            Worker.archived_at.is_(None),
-        )
+    # Whoever may see everybody's attendance and output — which is exactly who
+    # a submitted shift concerns. It used to be the literal list
+    # ["sub_admin", "super_admin"], which left out HR (the owner's ask,
+    # 21.08.2026), the DIRECTOR, and every bundle a director builds at runtime.
+    other_admins = await workers_with_permission(
+        db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id
     )
-    other_admins = res_a.scalars().all()
 
     if other_admins:
         background_tasks.add_task(
@@ -1093,19 +1088,12 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
 async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, background_tasks):
     """Queue the shift-submitted notice for management other than the submitter.
 
-    is_hidden is part of the WHERE for the same reason as in close_shift above:
-    stealth says it hides broadcasts, and this was the one that ignored it.
+    The offline twin of the tail of close_shift, and it picks its audience the
+    same way: by the right, not by a hand-kept list of role codes.
     """
-    res_a = await db.execute(
-        select(Worker).where(
-            Worker.system_role.in_(["sub_admin", "super_admin"]),
-            Worker.id != foreman.id,
-            Worker.tg_chat_id.isnot(None),
-            Worker.is_hidden.isnot(True),
-            Worker.archived_at.is_(None),
-        )
+    other_admins = await workers_with_permission(
+        db, Permission.VIEW_ALL_LOGS, exclude_id=foreman.id
     )
-    other_admins = res_a.scalars().all()
     if other_admins:
         background_tasks.add_task(
             notify_admins_about_shift,

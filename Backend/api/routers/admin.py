@@ -398,11 +398,12 @@ async def assign_label_kind(
 @router.post("/specializations", status_code=201)
 async def create_specialization(
     data: SpecializationCreate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     spec = await admin_service.create_specialization(
-        db, data.name, current_user, data.default_role_code
+        db, data.name, current_user, data.default_role_code, background_tasks
     )
     return {
         "status": "success",

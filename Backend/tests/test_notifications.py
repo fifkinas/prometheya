@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 import services.telegram_service as tg
+from core.timeutils import now_kyiv
 
 # These tests replace httpx inside telegram_service, so nothing reaches the
 # network -- and they need the real send_message, which the global guard in
@@ -291,3 +292,125 @@ async def test_broadcast_reaches_every_foreman_and_escapes_the_text(db, make_wor
     # parse_mode="HTML" + user text means escaping is load-bearing.
     message = next(text for chat, text in sent if chat == "chat-visible")
     assert "&lt;script&gt;" in message
+
+
+# --------------------------------------------------------------------------
+# Who is told, and how that audience is chosen.
+#
+# Both shift-submitted notices named their audience with a literal
+# `system_role.in_(["sub_admin", "super_admin"])`. A hand-kept list cannot see
+# a bundle a director builds at runtime, and this one had also been leaving the
+# DIRECTOR out of a notice about the plant's own paperwork — nobody noticed,
+# because a wrong audience looks exactly like a right one from outside.
+#
+# The owner, 21.08.2026: «оповещения о сданных отчётах hr».
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.db
+async def test_the_shift_notice_is_addressed_by_right_not_by_role_code(db, make_worker):
+    from core.permissions import Permission
+    from services.role_service import workers_with_permission
+
+    hr = await make_worker("hr", tg_chat_id="chat-hr")
+    director = await make_worker("director", tg_chat_id="chat-director")
+    foreman = await make_worker("sub_admin", tg_chat_id="chat-foreman")
+    await make_worker("worker", tg_chat_id="chat-worker")
+
+    told = await workers_with_permission(db, Permission.VIEW_ALL_LOGS)
+    chats = {w.tg_chat_id for w in told}
+
+    assert hr.tg_chat_id in chats, "HR бачить явку всіх — отже, і звіт її стосується"
+    assert director.tg_chat_id in chats, "директор не отримував це оповіщення взагалі"
+    assert foreman.tg_chat_id in chats
+    assert "chat-worker" not in chats
+
+
+@pytest.mark.db
+async def test_nobody_is_told_who_cannot_be_reached_or_should_not_be_seen(db, make_worker):
+    from core.permissions import Permission
+    from services.role_service import workers_with_permission
+
+    submitter = await make_worker("sub_admin", tg_chat_id="chat-submitter")
+    await make_worker("sub_admin", tg_chat_id="chat-stealth", is_hidden=True)
+    await make_worker("sub_admin", tg_chat_id="chat-gone", archived_at=now_kyiv())
+    await make_worker("sub_admin", tg_chat_id=None)
+
+    told = await workers_with_permission(db, Permission.VIEW_ALL_LOGS, exclude_id=submitter.id)
+    chats = {w.tg_chat_id for w in told}
+
+    # Stealth promises «розсилки» among what it hides, and this was the notice
+    # that ignored it until 19.08.2026: a hidden foreman's phone buzzed on
+    # every submitted shift.
+    assert "chat-stealth" not in chats
+    assert "chat-gone" not in chats, "той, хто звільнився у березні, не в цьогорічному списку"
+    assert None not in chats
+    assert submitter.tg_chat_id not in chats, "автор звіту не оповіщає сам себе"
+
+
+def test_the_shift_notices_no_longer_carry_a_hand_kept_role_list():
+    """Structural, because the defect was invisible from outside: the list
+    looked like an audience and was in fact a guess that had gone stale."""
+    import inspect
+
+    from services import foreman_service
+
+    source = inspect.getsource(foreman_service)
+    assert 'system_role.in_(["' not in source, (
+        "foreman_service is picking its audience from a literal role list "
+        "again -- use workers_with_permission, or supervisor_roles(), which "
+        "both follow the access map rather than a guess about it"
+    )
+
+
+@pytest.mark.db
+async def test_a_new_post_is_announced_to_whoever_keeps_the_dictionary(db, make_worker):
+    """The owner, 21.08.2026: «когда бригадир добавит специальность hr».
+
+    Until now the only trace of a new post was a line in the audit log, which
+    nobody opens hourly — and the person who registers everybody onto posts is
+    exactly the person a post appearing out of nowhere concerns.
+    """
+    import uuid
+
+    from fastapi import BackgroundTasks
+
+    from services import admin_service
+
+    author = await make_worker("director", tg_chat_id="chat-author")
+    hr = await make_worker("hr", tg_chat_id="chat-hr")
+    await make_worker("sub_admin", tg_chat_id="chat-foreman")
+
+    background = BackgroundTasks()
+    name = f"Фрезерувальник {uuid.uuid4().hex[:6]}"
+    await admin_service.create_specialization(db, name, author, None, background)
+
+    assert len(background.tasks) == 1, "оповіщення ставиться у чергу після коміту, один раз"
+    task = background.tasks[0]
+    chats, text = task.args[0], task.args[1]
+
+    assert hr.tg_chat_id in chats, "довідник веде вона — їй і знати, що він змінився"
+    assert "chat-foreman" not in chats, "бригадир посад не веде"
+    assert author.tg_chat_id not in chats, "автор і так знає"
+    assert name in text
+    assert author.full_name in text
+
+
+@pytest.mark.db
+async def test_a_post_added_by_the_only_keeper_notifies_nobody(db, make_worker):
+    # A single-keeper plant is the normal state of a small factory, and an
+    # empty audience must mean no task rather than a send to nobody.
+    import uuid
+
+    from fastapi import BackgroundTasks
+
+    from services import admin_service
+
+    author = await make_worker("director", tg_chat_id="chat-alone")
+
+    background = BackgroundTasks()
+    await admin_service.create_specialization(
+        db, f"Шліфувальник {uuid.uuid4().hex[:6]}", author, None, background
+    )
+
+    assert background.tasks == []
