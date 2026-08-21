@@ -87,7 +87,14 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     return rows
 
 
-async def get_leaderboard_data(db: AsyncSession):
+async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
+    """The roster every management screen is built from.
+
+    `include_rates` is not a display preference — it decides whether four
+    money columns leave the server at all. Everyone holding VIEW_ALL_LOGS
+    reads this route, HR included, and a field the screen does not draw is
+    still a field in the browser. The route passes _has_full_authority().
+    """
     try:
         # Archived people are gone from every roster this feeds: the director's
         # panel, the HR calendar, the mobile admin panel. They are NOT gone
@@ -131,12 +138,21 @@ async def get_leaderboard_data(db: AsyncSession):
                 "stealth_set_by_id": w.stealth_set_by_id,
                 "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
                 "is_elite": getattr(w, "is_elite", False),
-                "hourly_rate": getattr(w, "hourly_rate", 0),
-                "rate_solder": getattr(w, "rate_solder", 0),
-                "rate_weld": getattr(w, "rate_weld", 0),
-                "rate_assemble": getattr(w, "rate_assemble", 0),
                 "today_total": logs_dict.get(w.id, 0),
                 "spec_order": spec_priority.get(w.specialization or "", UNKNOWN_ORDER),
+                # Omitted entirely rather than zeroed: a zero rate is a lie the
+                # frontend would draw as a rate, and the zod schema now reads
+                # these four as optional for exactly this case.
+                **(
+                    {
+                        "hourly_rate": getattr(w, "hourly_rate", 0),
+                        "rate_solder": getattr(w, "rate_solder", 0),
+                        "rate_weld": getattr(w, "rate_weld", 0),
+                        "rate_assemble": getattr(w, "rate_assemble", 0),
+                    }
+                    if include_rates
+                    else {}
+                ),
             }
             for w in workers
         ]

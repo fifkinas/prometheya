@@ -132,10 +132,14 @@ export default function HRTab({
                 // manager these are ignored — but a DIRECTOR opening this same
                 // modal would have the omitted fields default to 0.0 and zero
                 // out the person's pay.
-                hourly_rate: worker.hourly_rate,
-                rate_solder: worker.rate_solder,
-                rate_weld: worker.rate_weld,
-                rate_assemble: worker.rate_assemble,
+                // `?? 0` because the roster no longer carries rates for
+                // anyone below full authority — and from them the endpoint
+                // ignores these four anyway. A director's roster still has
+                // the real values, which is the case that matters here.
+                hourly_rate: worker.hourly_rate ?? 0,
+                rate_solder: worker.rate_solder ?? 0,
+                rate_weld: worker.rate_weld ?? 0,
+                rate_assemble: worker.rate_assemble ?? 0,
             }),
         onSuccess: () => {
             setEditingId(null);

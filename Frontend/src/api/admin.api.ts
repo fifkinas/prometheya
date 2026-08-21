@@ -40,10 +40,14 @@ export const StaffMemberSchema = z.object({
     stealth_set_by_id: z.number().nullable().optional(),
     stealth_set_at: z.string().nullable().optional(),
     is_elite: z.boolean().optional(),
-    hourly_rate: z.number(),
-    rate_solder: z.number(),
-    rate_weld: z.number(),
-    rate_assemble: z.number(),
+    // Optional because the server now decides whether money leaves it at all:
+    // /admin/leaderboard sends the four rates only to full authority. Below
+    // that line the keys are ABSENT, not zero — a zero would be drawn as a
+    // rate, and «0 грн/год» is a worse answer than no answer.
+    hourly_rate: z.number().optional(),
+    rate_solder: z.number().optional(),
+    rate_weld: z.number().optional(),
+    rate_assemble: z.number().optional(),
     today_total: z.number(),
     // Roster sort rank from the director's drag-order of «Довідник посад» —
     // replaces the retired frontend ROLE_PRIORITY copy. Missing → sort last.

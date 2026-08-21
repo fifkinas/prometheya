@@ -54,10 +54,10 @@ export default function HRDashboardDirect() {
      * The staff list as HR is allowed to know it: who works here, under what
      * number, on what post.
      *
-     * **No pay rates.** `/admin/leaderboard` sends `hourly_rate` and the three
-     * piece rates to everyone holding `view_all_logs`, so they are sitting in
-     * this very object — and this screen will not be the one that puts them on
-     * a wall tablet in the shop.
+     * **No pay rates.** `/admin/leaderboard` used to send `hourly_rate` and the
+     * three piece rates to everyone holding `view_all_logs`, so they sat in
+     * this very object whether a screen drew them or not. The server now omits
+     * them below full authority — this screen never wanted them either way.
      */
     const staff = useMemo(() => {
         const rows = (dashboardData?.workers ?? []).filter((w) => !w.is_hidden);

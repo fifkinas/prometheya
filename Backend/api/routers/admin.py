@@ -427,7 +427,12 @@ async def get_leaderboard(
     # This route used to be open and anonymously returned each worker's
     # unique_code, every hourly rate and the is_hidden flag. This is where the codes
     # came from that were then passed in the admin-code header.
-    data = await admin_service.get_leaderboard_data(db)
+    #
+    # The rates went on leaving with it for everyone holding VIEW_ALL_LOGS —
+    # HR reads this roster too, and her screen never drew them, so nobody
+    # noticed they were in the payload. Full authority only.
+    full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
+    data = await admin_service.get_leaderboard_data(db, include_rates=full_authority)
     return {"status": "success", "data": data}
 
 

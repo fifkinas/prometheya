@@ -801,3 +801,20 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
         expect(screen.getByRole('button', { name: /В архів/ })).toBeDisabled();
     });
 });
+
+describe('WorkerDossierModal personal finances', () => {
+    it('shows the rates block to a director', () => {
+        renderDossier({ viewerRole: 'director' });
+
+        expect(screen.getByText('Персональні фінанси (грн)')).toBeInTheDocument();
+    });
+
+    it('hides it from a foreman, who cannot save a rate anyway', () => {
+        // The endpoint writes rates only for full authority, and the roster
+        // no longer carries them below that line — four inputs that show
+        // nothing and save nothing are worse than no block at all.
+        renderDossier({ viewerRole: 'sub_admin' });
+
+        expect(screen.queryByText('Персональні фінанси (грн)')).not.toBeInTheDocument();
+    });
+});

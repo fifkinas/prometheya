@@ -68,7 +68,10 @@ export function AdminDashboard({
 
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
     const valueOf = (worker: StaffMember, field: EditableField): string | number =>
-        drafts[worker.id]?.[field] ?? worker[field];
+        // The rate fields are absent for anyone below full authority, and the
+        // block that draws them is hidden for those people anyway — `?? 0`
+        // only keeps the type honest for the save payload the server ignores.
+        drafts[worker.id]?.[field] ?? worker[field] ?? 0;
 
     const setDraft = (workerId: number, field: EditableField, value: string | number) => {
         setDrafts((prev) => ({ ...prev, [workerId]: { ...prev[workerId], [field]: value } }));

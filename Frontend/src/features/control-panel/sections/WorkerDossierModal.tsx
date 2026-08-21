@@ -41,6 +41,7 @@ import { todayLocalISO } from '@/lib/date';
 import {
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
+    FULL_AUTHORITY_RANK,
     SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
     UNORDERED_ROLE,
@@ -313,6 +314,12 @@ export default function WorkerDossierModal({
 
     const viewerRank = roleRankOf(viewerRole);
     const targetRank = roleRankOf(worker.system_role);
+
+    // Pay is a director's business and nobody else's. The endpoint behind this
+    // form writes rates only for full authority, and /admin/leaderboard now
+    // sends them only to full authority — so below that line the block would
+    // draw four empty inputs that save nothing. Better it is not there.
+    const canSeeRates = viewerRank >= FULL_AUTHORITY_RANK;
 
     // Does this person's ROLE already open the panel? If it does, `is_elite`
     // is dead weight on them — security.py only consults it when the role has
@@ -998,88 +1005,90 @@ export default function WorkerDossierModal({
             )}
 
             {/* FINANCES */}
-            <div className="bg-canvas p-4 rounded-lg border border-surface-hover mb-6">
-                {/* A real button, not a <div onClick>: this is a disclosure block,
+            {canSeeRates && (
+                <div className="bg-canvas p-4 rounded-lg border border-surface-hover mb-6">
+                    {/* A real button, not a <div onClick>: this is a disclosure block,
                         and without aria-expanded a screen reader does not say whether it
                         is open, while the keyboard cannot reach it at all. */}
-                <button
-                    type="button"
-                    aria-expanded={showPersonalRates}
-                    onClick={() => setShowPersonalRates(!showPersonalRates)}
-                    className="flex w-full select-none items-center justify-between gap-2 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                    <span className="overline inline-flex min-w-0 items-center gap-2">
-                        <Wallet size={16} aria-hidden="true" className="shrink-0" />
-                        Персональні фінанси (грн)
-                    </span>
-                    {showPersonalRates ? (
-                        <ChevronUp
-                            size={16}
-                            aria-hidden="true"
-                            className="shrink-0 text-ink-muted"
-                        />
-                    ) : (
-                        <ChevronDown
-                            size={16}
-                            aria-hidden="true"
-                            className="shrink-0 text-ink-muted"
-                        />
+                    <button
+                        type="button"
+                        aria-expanded={showPersonalRates}
+                        onClick={() => setShowPersonalRates(!showPersonalRates)}
+                        className="flex w-full select-none items-center justify-between gap-2 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                        <span className="overline inline-flex min-w-0 items-center gap-2">
+                            <Wallet size={16} aria-hidden="true" className="shrink-0" />
+                            Персональні фінанси (грн)
+                        </span>
+                        {showPersonalRates ? (
+                            <ChevronUp
+                                size={16}
+                                aria-hidden="true"
+                                className="shrink-0 text-ink-muted"
+                            />
+                        ) : (
+                            <ChevronDown
+                                size={16}
+                                aria-hidden="true"
+                                className="shrink-0 text-ink-muted"
+                            />
+                        )}
+                    </button>
+                    {showPersonalRates && (
+                        <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">
+                            <Input
+                                label="Годинна ставка:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={editData.hourly_rate ?? 0}
+                                onChange={(e) =>
+                                    setEditData({
+                                        ...editData,
+                                        hourly_rate: Number(e.target.value),
+                                    })
+                                }
+                            />
+                            <Input
+                                label="За 1 паяння:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={editData.rate_solder ?? 0}
+                                onChange={(e) =>
+                                    setEditData({
+                                        ...editData,
+                                        rate_solder: Number(e.target.value),
+                                    })
+                                }
+                            />
+                            <Input
+                                label="За 1 зварювання:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={editData.rate_weld ?? 0}
+                                onChange={(e) =>
+                                    setEditData({ ...editData, rate_weld: Number(e.target.value) })
+                                }
+                            />
+                            <Input
+                                label="За 1 Збірку:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={editData.rate_assemble ?? 0}
+                                onChange={(e) =>
+                                    setEditData({
+                                        ...editData,
+                                        rate_assemble: Number(e.target.value),
+                                    })
+                                }
+                            />
+                        </div>
                     )}
-                </button>
-                {showPersonalRates && (
-                    <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">
-                        <Input
-                            label="Годинна ставка:"
-                            type="number"
-                            inputSize="sm"
-                            className="font-semibold"
-                            value={editData.hourly_rate ?? 0}
-                            onChange={(e) =>
-                                setEditData({
-                                    ...editData,
-                                    hourly_rate: Number(e.target.value),
-                                })
-                            }
-                        />
-                        <Input
-                            label="За 1 паяння:"
-                            type="number"
-                            inputSize="sm"
-                            className="font-semibold"
-                            value={editData.rate_solder ?? 0}
-                            onChange={(e) =>
-                                setEditData({
-                                    ...editData,
-                                    rate_solder: Number(e.target.value),
-                                })
-                            }
-                        />
-                        <Input
-                            label="За 1 зварювання:"
-                            type="number"
-                            inputSize="sm"
-                            className="font-semibold"
-                            value={editData.rate_weld ?? 0}
-                            onChange={(e) =>
-                                setEditData({ ...editData, rate_weld: Number(e.target.value) })
-                            }
-                        />
-                        <Input
-                            label="За 1 Збірку:"
-                            type="number"
-                            inputSize="sm"
-                            className="font-semibold"
-                            value={editData.rate_assemble ?? 0}
-                            onChange={(e) =>
-                                setEditData({
-                                    ...editData,
-                                    rate_assemble: Number(e.target.value),
-                                })
-                            }
-                        />
-                    </div>
-                )}
-            </div>
+                </div>
+            )}
 
             {/* STEALTH MODE — three levels (owner decision, 2026-08). Rendered
                 only for viewers who can actually persist it: the backend
