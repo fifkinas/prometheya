@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '@/components/ui';
 import HRDashboardDirect from './HRDashboardDirect';
@@ -15,13 +15,20 @@ import HRDashboardDirect from './HRDashboardDirect';
  * `register_workers` — so what was missing was a place to do it from.
  */
 
+// Mutable, because half of what this screen does is decided by the bundle a
+// director built rather than by the role code: «Посади» is there for a
+// manage_posts holder and gone for everybody else, HR included.
+const session = vi.hoisted(() => ({
+    permissions: ['view_all_logs', 'register_workers', 'manage_posts'],
+}));
+
 vi.mock('@/features/auth/hooks/useManagementSession', () => ({
     useManagementSession: () => ({
         isLoading: false,
         isReady: true,
         workerId: '101',
         role: 'hr',
-        permissions: ['view_all_logs', 'register_workers'],
+        permissions: session.permissions,
     }),
 }));
 vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => () => undefined }));
@@ -93,6 +100,13 @@ vi.mock('@/features/control-panel/sections/HRTab', () => ({
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
     default: () => <div>Форма реєстрації</div>,
 }));
+// Stubbed so the prop is readable: the panel itself is tested where it lives,
+// and what matters here is that HR gets it WITHOUT the rights matrix.
+vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => ({
+    default: ({ canEditBundles }: { canEditBundles?: boolean }) => (
+        <div>Довідник посад: {String(canEditBundles)}</div>
+    ),
+}));
 
 // The worker card is real here, not stubbed: what this file is about is
 // whether the roster opens it on the right person and leaves the rest alone.
@@ -120,6 +134,10 @@ function renderDashboard() {
 }
 
 describe('HRDashboardDirect', () => {
+    beforeEach(() => {
+        session.permissions = ['view_all_logs', 'register_workers', 'manage_posts'];
+    });
+
     it('opens on the calendar, as it always did', () => {
         renderDashboard();
 
@@ -175,6 +193,27 @@ describe('HRDashboardDirect', () => {
 
         const card = within(await screen.findByRole('dialog'));
         expect(card.getByLabelText('Табельний номер')).toHaveValue('102');
+    });
+
+    it('hands the posts dictionary over without the rights matrix', async () => {
+        // The owner, 21.08.2026: «когда бригадир добавит специальность hr».
+        // canEditBundles={false} is the whole difference from the director's
+        // copy: which permissions a post grants stays a MANAGE_SYSTEM question.
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Посади' }));
+
+        expect(screen.getByText('Довідник посад: false')).toBeInTheDocument();
+    });
+
+    it('has no posts section for somebody without the right', () => {
+        // A bundle a director builds decides this, so the section cannot be
+        // bolted onto the role code the way the other two are.
+        session.permissions = ['view_all_logs', 'register_workers'];
+        renderDashboard();
+
+        expect(screen.queryByRole('button', { name: 'Посади' })).not.toBeInTheDocument();
     });
 
     it('leaves a card the backend would refuse without a button', async () => {

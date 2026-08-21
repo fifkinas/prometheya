@@ -489,12 +489,22 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
           "the seven bundles the code shipped with are rows now")
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
-    # plus view_warehouse from d8b3f1c6a742. The number is spelled out on
-    # purpose: a bundle that silently gains a right in a migration is the one
-    # thing this file exists to catch.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 12,
+    # view_warehouse from d8b3f1c6a742, and manage_posts from f7d3a2c8e061.
+    # The number is spelled out on purpose: a bundle that silently gains a
+    # right in a migration is the one thing this file exists to catch. The
+    # last two are splits, not grants — the capability was already inside
+    # view_all_logs and manage_system respectively.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 13,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
-          "trainee labels and the warehouse read split out of view_all_logs")
+          "trainee labels, the warehouse read and the posts dictionary split out of it")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE role_code = 'hr' AND permission_code = 'manage_posts'") == 1,
+          "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
+          "the reason manage_posts was split off manage_system at all")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE role_code = 'hr' AND permission_code = 'manage_system'") == 0,
+          "and nothing else came with it: the audit log, the printer registry and "
+          "«скинути явку за день» are still the director's")
     check(one("SELECT rank FROM roles WHERE code = 'director'")
           == one("SELECT rank FROM roles WHERE code = 'super_admin'"),
           "«Директор» and «Керівник» are still level with each other")

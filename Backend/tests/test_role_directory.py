@@ -14,6 +14,7 @@ not put it back.
 """
 
 import pytest
+from sqlalchemy import text
 
 from core.permissions import PERMISSION_LABELS, Permission
 from core.security import ROLE_PERMISSIONS
@@ -73,3 +74,43 @@ async def test_every_permission_carries_a_ukrainian_label():
     caught here, not by a director squinting at an English code."""
     missing = [p.value for p in Permission if p not in PERMISSION_LABELS]
     assert missing == [], f"permissions without a Ukrainian label: {missing}"
+
+
+async def test_the_hr_bundle_ships_with_the_posts_dictionary():
+    """The shipped map, which is what the plant falls back to with no `roles`.
+
+    Split off MANAGE_SYSTEM on 21.08.2026: adding a post is the HR manager's,
+    and the audit log, the printer registry and «скинути явку» are not.
+    """
+    assert Permission.MANAGE_POSTS in ROLE_PERMISSIONS["hr"]
+    assert Permission.MANAGE_SYSTEM not in ROLE_PERMISSIONS["hr"]
+
+    # Nobody who kept the dictionary lost it: the right names a capability the
+    # top bundles already had, it does not hand out a new one.
+    for code in ("director", "super_admin"):
+        assert Permission.MANAGE_POSTS in ROLE_PERMISSIONS[code], code
+
+
+async def test_the_migration_gave_the_dictionary_to_whoever_already_kept_it(db):
+    """f7d3a2c8e061 on the database the tests actually ran the migrations on.
+
+    The seed follows the capability rather than the shipped list: a bundle a
+    director built with `manage_system` manages posts today, and a migration
+    that seeded only the builtins would quietly take that away.
+    """
+    rows = await db.execute(
+        text(
+            "SELECT role_code, permission_code FROM role_permissions "
+            "WHERE permission_code IN ('manage_system', 'manage_posts')"
+        )
+    )
+    holders: dict[str, set[str]] = {}
+    for role_code, permission_code in rows:
+        holders.setdefault(permission_code, set()).add(role_code)
+
+    if not holders:
+        pytest.skip("роль-таблиці порожні — завод працює на зашитій карті прав")
+
+    assert holders.get("manage_system", set()) <= holders.get("manage_posts", set())
+    assert "hr" in holders.get("manage_posts", set())
+    assert "hr" not in holders.get("manage_system", set())

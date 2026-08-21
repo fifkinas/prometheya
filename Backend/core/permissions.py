@@ -41,6 +41,19 @@ class Permission(str, Enum):
     # Changing warehouse stock and catalogues. Writing to the warehouse used to be
     # protected by a READ permission (VIEW_ALL_LOGS), so a shift supervisor could edit stock.
     MANAGE_WAREHOUSE = "manage_warehouse"
+    # The «Довідник посад»: adding a post, retiring one, its pay tier, and the
+    # drag-order every roster and report sorts by. Split off MANAGE_SYSTEM on
+    # 21.08.2026, when the owner put the HR manager in charge of posts —
+    # «когда бригадир добавит специальность hr». MANAGE_SYSTEM is the key to
+    # the audit log, the printer registry and resetting a day's attendance;
+    # handing all of that over so somebody may type «Фрезерувальник» is not a
+    # trade anybody would make.
+    #
+    # It does NOT carry the rights matrix with it. Which bundle a post grants
+    # is still a MANAGE_SYSTEM question — see the panel's `canEditBundles`,
+    # and _assert_usable_as_post_default, which already refuses a post whose
+    # default outranks its author.
+    MANAGE_POSTS = "manage_posts"
     MANAGE_SYSTEM = "manage_system"
     # Opens the Control Panel («Панель керування») route. Granted by role to
     # super_admin/director and per-person via workers.is_elite — the "elite
@@ -77,6 +90,7 @@ PERMISSION_LABELS = {
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
-    Permission.MANAGE_SYSTEM: "Керує системою: посади, налаштування, скидання явки за день",
+    Permission.MANAGE_POSTS: "Керує довідником посад",
+    Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
 }

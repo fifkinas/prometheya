@@ -128,7 +128,7 @@ async def list_specializations(
 @router.get("/specializations/manage")
 async def list_specializations_for_management(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     """The whole dictionary, retired entries included — the director's view."""
     rows = await admin_service.get_specializations(db, include_retired=True)
@@ -169,7 +169,7 @@ class SpecializationReorder(BaseModel):
 async def reorder_specializations(
     data: SpecializationReorder,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     """Persist the director's drag-order; it drives every roster and report."""
     await admin_service.reorder_specializations(db, data.ordered_ids, current_user)
@@ -399,7 +399,7 @@ async def assign_label_kind(
 async def create_specialization(
     data: SpecializationCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     spec = await admin_service.create_specialization(
         db, data.name, current_user, data.default_role_code
@@ -415,7 +415,7 @@ async def update_specialization(
     spec_id: int,
     data: SpecializationUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_POSTS)),
 ):
     await admin_service.update_specialization_flags(
         db, spec_id, data.is_retired, data.is_high_rate, current_user, data.default_role_code

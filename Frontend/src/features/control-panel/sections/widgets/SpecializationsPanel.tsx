@@ -49,6 +49,13 @@ const CREATE_BUNDLE = '__create__';
  *
  * The drag-order IS the sort order of every roster and report (backend
  * services/spec_order.py) — that is why the rows have handles.
+ *
+ * Since 21.08.2026 the dictionary is behind MANAGE_POSTS rather than
+ * MANAGE_SYSTEM, so the HR manager keeps it too. `canEditBundles` is what she
+ * does NOT get: the rights matrix is every permission in the system, and it
+ * has nothing to do with typing «Фрезерувальник» into a list of posts. With
+ * the flag off the panel does not even ASK for /admin/roles — a matrix
+ * fetched and then hidden is a matrix in somebody's browser.
  */
 
 function SortableSpecRow({
@@ -147,7 +154,11 @@ function SortableSpecRow({
     );
 }
 
-export default function SpecializationsPanel() {
+export default function SpecializationsPanel({
+    canEditBundles = true,
+}: {
+    canEditBundles?: boolean;
+}) {
     const toast = useToast();
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
@@ -169,6 +180,7 @@ export default function SpecializationsPanel() {
         queryKey: staffKeys.systemRoles(),
         queryFn: staffApi.getSystemRoles,
         staleTime: 1000 * 60,
+        enabled: canEditBundles,
     });
     // By the server's display_order, not by rank: «Директор» and «Керівник» are
     // level with each other (rank 6 both), so a rank sort is a tie the array's
@@ -317,14 +329,20 @@ export default function SpecializationsPanel() {
                         onChange={(e) => setNewName(e.target.value)}
                     />
                 </div>
-                <div className="min-w-0 sm:w-64">
-                    <Select
-                        aria-label="Набір прав для нової посади"
-                        value={newRoleCode}
-                        options={bundleOptions}
-                        onChange={(e) => pickBundle(e.target.value, setNewRoleCode)}
-                    />
-                </div>
+                {/* Without the matrix there is nothing to choose FROM, so
+                    the post is created on «Працівник» — the least privileged
+                    thing in the system, and what every post granted before
+                    posts carried rights at all. A director can re-point it. */}
+                {canEditBundles && (
+                    <div className="min-w-0 sm:w-64">
+                        <Select
+                            aria-label="Набір прав для нової посади"
+                            value={newRoleCode}
+                            options={bundleOptions}
+                            onChange={(e) => pickBundle(e.target.value, setNewRoleCode)}
+                        />
+                    </div>
+                )}
                 <Button type="submit" className="shrink-0" isLoading={createMut.isPending}>
                     Додати
                 </Button>
@@ -379,68 +397,75 @@ export default function SpecializationsPanel() {
                 meant a deploy and the plant could not describe a job the seven
                 hardcoded roles did not already describe. Who WEARS a bundle is
                 still decided in the dossier; what a bundle GRANTS is decided
-                here. */}
-            <div className="mt-8 border-t border-line pt-6">
-                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-2 text-base font-semibold text-ink">
-                        <ShieldCheck size={16} aria-hidden="true" />
-                        Системні ролі (набори прав)
-                    </h3>
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={!rolesPayload}
-                        onClick={() => setBundleEdit({ bundle: null })}
-                    >
-                        <Plus size={14} aria-hidden="true" />
-                        Додати набір прав
-                    </Button>
-                </div>
-                <p className="mb-4 text-xs text-ink-muted">
-                    Права доступу, не посади. Натисніть набір, щоб побачити і змінити його права.
-                    Кому саме дати набір — вирішується у досьє працівника.
-                </p>
-                <div className="flex flex-col gap-2">
-                    {rolesInOrder.map((role) => (
-                        <button
-                            key={role.role}
+                here.
+
+                Gone rather than hidden without the right: the query above is
+                disabled, so a `hidden` wrapper would be hiding an empty list
+                under «Набори прав не завантажилися». Nothing to hide is better
+                than something to hide. */}
+            {canEditBundles && (
+                <div className="mt-8 border-t border-line pt-6">
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <ShieldCheck size={16} aria-hidden="true" />
+                            Системні ролі (набори прав)
+                        </h3>
+                        <Button
                             type="button"
-                            className="flex w-full flex-col gap-1 rounded-md border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent/50"
-                            onClick={() => setBundleEdit({ bundle: role })}
+                            size="sm"
+                            variant="outline"
+                            disabled={!rolesPayload}
+                            onClick={() => setBundleEdit({ bundle: null })}
                         >
-                            <span className="flex flex-wrap items-center gap-2">
-                                <span className="font-semibold text-ink">{role.label}</span>
-                                {role.is_protected && (
-                                    <Badge tone="warning" size="sm">
-                                        Аварійний доступ
-                                    </Badge>
-                                )}
-                                {role.long_session && (
-                                    <Badge tone="info" size="sm">
-                                        Вхід із паролем
-                                    </Badge>
-                                )}
-                                {!role.is_builtin && (
-                                    <Badge tone="accent" size="sm">
-                                        Створений вручну
-                                    </Badge>
-                                )}
-                            </span>
-                            <span className="text-xs text-ink-muted">
-                                Прав: {role.permissions.length} · Носять: {role.holders} · Посад:{' '}
-                                {role.posts}
-                            </span>
-                        </button>
-                    ))}
-                    {rolesInOrder.length === 0 && (
-                        <EmptyState
-                            title="Набори прав не завантажилися"
-                            description="Оновіть сторінку — система працює на зашитій карті прав."
-                        />
-                    )}
+                            <Plus size={14} aria-hidden="true" />
+                            Додати набір прав
+                        </Button>
+                    </div>
+                    <p className="mb-4 text-xs text-ink-muted">
+                        Права доступу, не посади. Натисніть набір, щоб побачити і змінити його
+                        права. Кому саме дати набір — вирішується у досьє працівника.
+                    </p>
+                    <div className="flex flex-col gap-2">
+                        {rolesInOrder.map((role) => (
+                            <button
+                                key={role.role}
+                                type="button"
+                                className="flex w-full flex-col gap-1 rounded-md border border-line bg-canvas px-3 py-2.5 text-left transition-colors hover:border-accent/50"
+                                onClick={() => setBundleEdit({ bundle: role })}
+                            >
+                                <span className="flex flex-wrap items-center gap-2">
+                                    <span className="font-semibold text-ink">{role.label}</span>
+                                    {role.is_protected && (
+                                        <Badge tone="warning" size="sm">
+                                            Аварійний доступ
+                                        </Badge>
+                                    )}
+                                    {role.long_session && (
+                                        <Badge tone="info" size="sm">
+                                            Вхід із паролем
+                                        </Badge>
+                                    )}
+                                    {!role.is_builtin && (
+                                        <Badge tone="accent" size="sm">
+                                            Створений вручну
+                                        </Badge>
+                                    )}
+                                </span>
+                                <span className="text-xs text-ink-muted">
+                                    Прав: {role.permissions.length} · Носять: {role.holders} ·
+                                    Посад: {role.posts}
+                                </span>
+                            </button>
+                        ))}
+                        {rolesInOrder.length === 0 && (
+                            <EmptyState
+                                title="Набори прав не завантажилися"
+                                description="Оновіть сторінку — система працює на зашитій карті прав."
+                            />
+                        )}
+                    </div>
                 </div>
-            </div>
+            )}
 
             {/* INFO MODAL — one «посада» in detail. */}
             {infoSpec && (
@@ -471,19 +496,36 @@ export default function SpecializationsPanel() {
                             <span className="shrink-0 font-semibold">{infoSpec.holders ?? 0}</span>
                         </div>
                         <div className="border-t border-line pt-3">
-                            <Select
-                                label="Набір прав"
-                                selectSize="sm"
-                                value={infoSpec.default_role_code ?? DEFAULT_ROLE_CODE}
-                                disabled={defaultRoleMut.isPending}
-                                options={bundleOptions}
-                                onChange={(e) =>
-                                    pickBundle(e.target.value, (roleCode) =>
-                                        defaultRoleMut.mutate({ id: infoSpec.id, roleCode }),
-                                    )
-                                }
-                                hint="Права, які отримає той, кого зареєструють на цю посаду. Людей, які вже на ній, це не змінює — їхні права правляться в досьє."
-                            />
+                            {canEditBundles ? (
+                                <Select
+                                    label="Набір прав"
+                                    selectSize="sm"
+                                    value={infoSpec.default_role_code ?? DEFAULT_ROLE_CODE}
+                                    disabled={defaultRoleMut.isPending}
+                                    options={bundleOptions}
+                                    onChange={(e) =>
+                                        pickBundle(e.target.value, (roleCode) =>
+                                            defaultRoleMut.mutate({ id: infoSpec.id, roleCode }),
+                                        )
+                                    }
+                                    hint="Права, які отримає той, кого зареєструють на цю посаду. Людей, які вже на ній, це не змінює — їхні права правляться в досьє."
+                                />
+                            ) : (
+                                // Readable, not editable: the label already
+                                // travels with every row of /specializations/manage,
+                                // so saying which rights a post grants costs
+                                // nothing. Changing them is a director's call.
+                                <div className="flex flex-col gap-1">
+                                    <span className="overline">Набір прав</span>
+                                    <span className="font-semibold text-ink">
+                                        {infoSpec.default_role_label ?? 'Працівник'}
+                                    </span>
+                                    <span className="text-xs text-ink-muted">
+                                        Права, які отримає той, кого зареєструють на цю посаду.
+                                        Змінює їх директор.
+                                    </span>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </Modal>

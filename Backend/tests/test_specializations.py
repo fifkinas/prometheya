@@ -333,3 +333,52 @@ async def test_a_foreman_cannot_manage_the_dictionary(client, make_worker, auth_
 
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(foreman))
     assert manage.status_code == 403, manage.text
+
+
+async def test_the_hr_manager_keeps_the_dictionary_without_the_rights_matrix(
+    client, make_worker, auth_cookie
+):
+    """The owner, 21.08.2026: «когда бригадир добавит специальность hr».
+
+    She registers everybody, so she is the one who finds out a post is missing,
+    usually with the person standing in front of her. The dictionary used to sit
+    under MANAGE_SYSTEM, which is also the audit log, the printer registry and
+    «скинути явку за день» — not a trade anybody would make so that
+    somebody may type a job title. MANAGE_POSTS is that trade split in two.
+    """
+    hr = await make_worker("hr")
+
+    created = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Шліфувальник"},
+        headers=auth_cookie(hr),
+    )
+    assert created.status_code == 201, created.text
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(hr))
+    assert manage.status_code == 200, manage.text
+
+    # What did NOT come with it. Which bundle a post grants is still a
+    # MANAGE_SYSTEM question, and /admin/roles is every permission there is.
+    matrix = await client.get("/api/v1/admin/roles", headers=auth_cookie(hr))
+    assert matrix.status_code == 403, matrix.text
+
+
+async def test_the_hr_manager_cannot_arm_a_post_with_a_management_bundle(
+    client, make_worker, auth_cookie
+):
+    """The split hands out no new capability: she may name a post, not arm one.
+
+    Every shipped management bundle signs in with a password, so this one is
+    refused by the long-session rule; a bundle a director builds by hand would
+    hit the rank rule in the same guard, which compares with the AUTHOR.
+    """
+    hr = await make_worker("hr")
+
+    resp = await client.post(
+        "/api/v1/admin/specializations",
+        json={"name": "Начальник цеху", "default_role_code": "super_admin"},
+        headers=auth_cookie(hr),
+    )
+    assert resp.status_code == 422, resp.text
+    assert "парол" in resp.text, "відмова має пояснювати причину українською"

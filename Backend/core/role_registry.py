@@ -125,6 +125,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
+            Permission.MANAGE_POSTS,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
         ],
@@ -147,6 +148,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
+            Permission.MANAGE_POSTS,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
         ],
@@ -196,6 +198,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # instruction of 19.08.2026 is that an HR manager sees the attendance
     # calendar and nothing else — that, the Excel export, and adding people.
     # VIEW_ALL_LOGS stays, because the calendar itself is built on it.
+    #
+    # MANAGE_POSTS joined on 21.08.2026. She registers everybody, so she is the
+    # one who finds out a post is missing — and the alternative was handing her
+    # MANAGE_SYSTEM, which is the audit log and the printer registry too.
     "hr": RoleRecord(
         code="hr",
         label_uk="HR-Менеджер",
@@ -208,6 +214,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.VIEW_ALL_LOGS,
             Permission.DOWNLOAD_EXCEL,
             Permission.REGISTER_WORKERS,
+            Permission.MANAGE_POSTS,
         ],
     ),
     # A senior's rights are a worker's rights plus the trainee series — the

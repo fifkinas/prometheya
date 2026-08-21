@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,7 +23,7 @@ vi.mock('@/api/staff.api', () => ({
     },
 }));
 
-function renderPanel() {
+function renderPanel(props: { canEditBundles?: boolean } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -34,7 +34,7 @@ function renderPanel() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<SpecializationsPanel />, { wrapper });
+    return render(<SpecializationsPanel {...props} />, { wrapper });
 }
 
 type Bundle = SystemRolesPayload['data'][number];
@@ -375,5 +375,63 @@ describe('SpecializationsPanel rights matrix', () => {
         expect(
             screen.getByRole('button', { name: /Видалити \(спочатку звільніть\)/ }),
         ).toBeDisabled();
+    });
+});
+
+/**
+ * The same panel in the HR manager's hands, since 21.08.2026: the dictionary
+ * moved from MANAGE_SYSTEM to MANAGE_POSTS because handing over the audit log
+ * and the printer registry so somebody may type «Фрезерувальник» is not a
+ * trade anybody would make. The rights matrix did NOT move with it.
+ */
+describe('SpecializationsPanel without the rights matrix', () => {
+    it('never asks the server for the matrix it may not show', async () => {
+        renderPanel({ canEditBundles: false });
+
+        // The dictionary still loads; /admin/roles is every permission in the
+        // system, and a payload fetched and then hidden is a payload in
+        // somebody's browser.
+        expect(await screen.findByText('Паяльщик')).toBeInTheDocument();
+        expect(staffApi.getSystemRoles).not.toHaveBeenCalled();
+    });
+
+    it('drops the bundles section rather than hiding it', async () => {
+        renderPanel({ canEditBundles: false });
+
+        await screen.findByText('Паяльщик');
+        expect(screen.queryByText('Системні ролі (набори прав)')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Додати набір прав' })).not.toBeInTheDocument();
+        // With the query disabled the list would be empty, and an empty list
+        // announcing that the rights map failed to load is worse than no list.
+        expect(screen.queryByText('Набори прав не завантажилися')).not.toBeInTheDocument();
+    });
+
+    it('creates a post without offering a bundle to point it at', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({ status: 'success' });
+        renderPanel({ canEditBundles: false });
+
+        await screen.findByText('Паяльщик');
+        expect(screen.queryByLabelText('Набір прав для нової посади')).not.toBeInTheDocument();
+
+        await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');
+        await userEvent.click(screen.getByRole('button', { name: 'Додати' }));
+
+        // «Працівник» — the least privileged bundle, and what every post
+        // granted before posts carried rights at all. A director re-points it.
+        await waitFor(() => {
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith('Фрезерувальник', 'worker');
+        });
+    });
+
+    it('shows which bundle a post grants, without letting it be changed', async () => {
+        renderPanel({ canEditBundles: false });
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Про посаду: Паяльщик' }));
+
+        // The label travels with every row of /specializations/manage, so
+        // saying what a post grants costs nothing. Changing it is a director's.
+        const dialog = within(screen.getByRole('dialog'));
+        expect(dialog.getByText('Працівник')).toBeInTheDocument();
+        expect(dialog.queryByLabelText('Набір прав')).not.toBeInTheDocument();
     });
 });

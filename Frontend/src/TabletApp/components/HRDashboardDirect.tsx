@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CalendarDays, Users } from 'lucide-react';
+import { AlertTriangle, Briefcase, CalendarDays, Users } from 'lucide-react';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
+import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
@@ -24,7 +25,18 @@ const NAV: NavItem[] = [
     { id: 'staff', label: 'Штат', icon: Users },
 ];
 
-const TITLES: Record<string, string> = { hr: 'HR-календар', staff: 'Штат' };
+/**
+ * A third section since 21.08.2026 — the owner put the posts dictionary in HR's
+ * hands. Appended on the right rather than written into NAV, because the bundle
+ * a director builds decides who sees it, not the fact that somebody is HR.
+ */
+const POSTS_NAV: NavItem = { id: 'posts', label: 'Посади', icon: Briefcase };
+
+const TITLES: Record<string, string> = {
+    hr: 'HR-календар',
+    staff: 'Штат',
+    posts: 'Довідник посад',
+};
 
 export default function HRDashboardDirect() {
     // Gate on the permission the screen actually needs, not a role list —
@@ -89,9 +101,11 @@ export default function HRDashboardDirect() {
     // would be the screen telling her she has a right she does not have.
     const viewerRank = SYSTEM_ROLE_RANK[role ?? ''] ?? 0;
 
+    const nav = permissions.includes('manage_posts') ? [...NAV, POSTS_NAV] : NAV;
+
     return (
         <AppShell
-            nav={NAV}
+            nav={nav}
             active={active}
             onSelect={setActive}
             title={TITLES[active] ?? 'HR-календар'}
@@ -211,6 +225,15 @@ export default function HRDashboardDirect() {
                             Натисніть на людину, щоб змінити посаду, табельний номер або контакти.
                         </p>
                     </Card>
+                </div>
+            )}
+
+            {/* canEditBundles={false}: the rights matrix is every permission in
+                the system, and it is not what «додати посаду» is about. With
+                the flag off the panel never even asks for it. */}
+            {active === 'posts' && permissions.includes('manage_posts') && (
+                <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    <SpecializationsPanel canEditBundles={false} />
                 </div>
             )}
 
