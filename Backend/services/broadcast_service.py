@@ -22,6 +22,29 @@ def _run_audio(*cmd: str) -> int:
         return 127
 
 
+def _sink_inputs() -> list[str]:
+    """Ids of the streams already playing on the host — the radio, in practice.
+
+    `pactl list short sink-inputs` prints one row per stream, tab separated,
+    the id first. Anything unreadable answers an empty list: an announcement
+    over an unducked radio is worse than one over a muted radio, and far better
+    than no announcement at all.
+    """
+    try:
+        res = subprocess.run(
+            ("pactl", "list", "short", "sink-inputs"),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return []
+    if res.returncode != 0:
+        return []
+    heads = (line.split("\t", 1)[0].strip() for line in res.stdout.splitlines())
+    return [head for head in heads if head.isdigit()]
+
+
 def _play_mp3(mp3_path: Path) -> None:
     """
     Decode the mp3 to WAV with mpg123, then hand the WAV to paplay.
@@ -32,6 +55,10 @@ def _play_mp3(mp3_path: Path) -> None:
     session, not in the container. Playing through mpg123 directly would depend
     on its pulse output module being compiled in; decoding needs no audio
     backend at all.
+
+    `--volume=65536` is PA_VOLUME_NORM, the full scale for this stream alone.
+    It makes the announcement independent of whatever per-stream volume the
+    sink was last left at — the point is to be heard over a running line.
     """
     wav_path = mp3_path.with_suffix(".wav")
     try:
@@ -43,7 +70,7 @@ def _play_mp3(mp3_path: Path) -> None:
         if res != 0:
             raise RuntimeError("Не вдалося декодувати звуковий файл для відтворення.")
 
-        res = _run_audio("paplay", str(wav_path))
+        res = _run_audio("paplay", "--volume=65536", str(wav_path))
         if res == 127:
             raise RuntimeError(
                 "Утиліту paplay не встановлено в образі бекенда — потрібен деплой з оновленим образом."
@@ -150,6 +177,21 @@ def audio_selfcheck() -> list[dict]:
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
 def play_factory_announcement(text: str):
+    """Mute the radio, say the thing at full volume, put the radio back.
+
+    It used to duck `@DEFAULT_SINK@` to 20 % — the whole output. The
+    announcement leaves through that same output, so it was turned down to
+    20 % along with the radio, which is both halves of what the owner reported
+    on 21.08.2026 from one line:
+    «оно затихает, но ничего не говорит… или говорит, но очень тихо».
+
+    Muting the individual streams is what ducking should have been. The list is
+    taken BEFORE playback starts, so the announcement — which does not exist
+    yet — cannot end up muting itself, and the sink's own volume is never
+    touched: the old restore wrote a flat 100 % and overwrote whatever the
+    server had been set to, on every announcement.
+    """
+    muted: list[str] = []
     try:
         # Pre-flight: without the host PulseAudio socket nothing below can reach
         # the speakers — fail with the actionable message, not a playback error.
@@ -159,10 +201,12 @@ def play_factory_announcement(text: str):
                 "не змонтовано або недоступний. Кроки налаштування — docs/audio-runbook.md."
             )
 
-        # 1. Duck the background radio on the host's default sink. The return
-        # code is deliberately ignored: a failed duck must not cancel the
-        # announcement itself.
-        _run_audio("pactl", "set-sink-volume", "@DEFAULT_SINK@", "20%")
+        # 1. Silence whatever is already playing. Return codes are deliberately
+        # ignored: a stream that refuses to mute must not cancel the
+        # announcement, and one that ended on its own needs no muting.
+        muted = _sink_inputs()
+        for stream in muted:
+            _run_audio("pactl", "set-sink-input-mute", stream, "1")
 
         sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
 
@@ -181,6 +225,14 @@ def play_factory_announcement(text: str):
 
         # 4. Play the synthesised voice
         try:
+            # A truncated answer from the synthesiser used to «play» silently
+            # and report success — the radio went quiet, nothing was said, and
+            # the panel showed a green toast. Zero bytes is a failure.
+            if speech_path.stat().st_size == 0:
+                raise RuntimeError(
+                    "Сервіс синтезу мовлення повернув порожній файл — оголошення не озвучено. "
+                    "Перевірте вихідний інтернет на сервері."
+                )
             _play_mp3(speech_path)
         finally:
             speech_path.unlink(missing_ok=True)
@@ -189,8 +241,11 @@ def play_factory_announcement(text: str):
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
         raise Exception(str(e))  # 🔥 Re-raise the error!
     finally:
-        # Restore the radio volume even when the announcement failed mid-way.
-        _run_audio("pactl", "set-sink-volume", "@DEFAULT_SINK@", "100%")
+        # Exactly the streams that were playing before, and nothing else — even
+        # when the announcement died half way, because a radio left muted is a
+        # silent shop floor until somebody notices.
+        for stream in muted:
+            _run_audio("pactl", "set-sink-input-mute", stream, "0")
 
 
 # 🔥 TELEGRAM BROADCAST

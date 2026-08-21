@@ -8,9 +8,10 @@ cannot see them directly. The bridge is the host's PulseAudio/PipeWire socket,
 mounted into the `backend` and `bot` containers by `docker-compose.yml`.
 
 Inside the containers: `mpg123` decodes the mp3 to WAV (no audio backend
-needed), `paplay` sends the WAV over the socket, `pactl` ducks the radio to
-20% for the duration and restores 100% afterwards — the same ducking the
-scheduled break announcements do.
+needed), `paplay` sends the WAV over the socket at `--volume=65536` (full
+scale for that stream), and `pactl` mutes the **streams** that were already
+playing for the duration — the same bracket the scheduled break announcements
+use.
 
 ## One-time setup on the server (in order)
 
@@ -73,5 +74,15 @@ scheduled break announcements do.
 - The default sink is whatever the host considers default
   (`pactl get-default-sink`). If announcements come out of the wrong device,
   fix the host default, not the containers.
-- Radio ducking targets `@DEFAULT_SINK@` — the same sink the announcements
-  play to, so the volume dance never touches other devices.
+- **The sink's volume is never touched.** It used to be: the announcement
+  ducked `@DEFAULT_SINK@` to 20% and restored a flat 100%. The announcement
+  goes out of that same sink, so it was ducked to 20% too — the radio went
+  quiet and nothing audible was said — and the restore overwrote whatever
+  volume the server had been left at. What is muted now is each `sink-input`
+  that `pactl list short sink-inputs` reported **before** playback started;
+  the announcement's own stream is created after that snapshot and so is never
+  in it. Exactly those ids are unmuted afterwards, including when playback
+  failed half way.
+- **A stream that ends during an announcement** is unmuted by id that no longer
+  exists; `pactl` returns non-zero and it is ignored, which is correct — the
+  radio being back is what matters, not the bookkeeping.
