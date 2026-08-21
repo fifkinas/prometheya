@@ -40,16 +40,38 @@ JOB_TYPE_TO_LABEL_KIND = {
 }
 
 
+# Where the kernel publishes USB printer serials, and where it puts the nodes.
+# Constants rather than literals so a test can point the scan at a fake tree —
+# the alternative is a probe no test can exercise on any development machine.
+USB_SYS_ROOT = Path("/sys/class/usbmisc")
+USB_DEV_ROOT = Path("/dev/usb")
+
+
 def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
-    if default_mock == "MOCK":
-        return "MOCK"
+    """The device this machine's bytes would go to, found by USB serial first.
+
+    The serial scan used to be skipped whenever `default_mock` held `MOCK`,
+    and that one early return is why nothing printed anywhere (owner,
+    21.08.2026: «принтеры не работают, не подключены»). `MOCK` is not «not
+    configured» — it is the switch that makes printing an emulation, and the
+    seeding migration f5c1e8a3b0d7 writes it into `printers.device_fallback`
+    from the environment, so one `alembic upgrade` without PRINTER_DEVICE & co.
+    silently set all three machines to emulate at once. The panel then said
+    «Готово» for every job and nothing came off any roll.
+
+    A plugged-in Godex announces its serial to the kernel whatever the database
+    thinks, so the scan is the more reliable answer and now runs first. The
+    configured path is the fallback it always should have been — including
+    when that path is the word `MOCK`, which after this still means emulate,
+    but only when no matching printer is actually attached.
+    """
     for i in range(10):
-        sys_path = Path(f"/sys/class/usbmisc/lp{i}/device/serial")
-        lp_path = f"/dev/usb/lp{i}"
-        if sys_path.exists() and Path(lp_path).exists():
+        sys_path = USB_SYS_ROOT / f"lp{i}" / "device" / "serial"
+        lp_path = USB_DEV_ROOT / f"lp{i}"
+        if sys_path.exists() and lp_path.exists():
             try:
                 if sys_path.read_text().strip() == target_serial:
-                    return lp_path
+                    return str(lp_path)
             except Exception:  # noqa: S112 — an unreadable lp slot is normal; probe the next one
                 continue
     return default_mock
@@ -71,10 +93,11 @@ def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
     causes are invisible from the outside and look identical to the person
     pressing the button — the panel says «Готово» either way:
 
-    - `device_fallback` holding `MOCK`. Not «not configured yet»: it is the
-      switch that makes printing an emulation. The seeding migration reads it
-      from the environment (`f5c1e8a3b0d7`), so an `alembic upgrade` run
-      without PRINTER_DEVICE & co. sets all three machines to MOCK at once.
+    - `device_fallback` holding `MOCK` with nothing matching on the USB bus.
+      Not «not configured yet»: it is the switch that makes printing an
+      emulation. The seeding migration reads it from the environment
+      (`f5c1e8a3b0d7`), so an `alembic upgrade` run without PRINTER_DEVICE
+      & co. sets all three machines to MOCK at once.
     - The path being right and the device node absent, because the udev rule
       naming it was never written. `/dev/godex_spec` was exactly this.
 
@@ -82,11 +105,14 @@ def probe_printer(usb_serial: str, device_fallback: str) -> dict[str, str]:
     rather than a second opinion about it. Touches the filesystem — callers
     hand it to `asyncio.to_thread` (invariant 21).
     """
-    if device_fallback == "MOCK":
-        return {"state": PROBE_MOCK, "device": "MOCK"}
+    # The serial scan comes first here too, for the same reason: a machine on
+    # the bench with `MOCK` in its row is still a machine, and the panel has to
+    # say so rather than report emulation at something that is plugged in.
     port = get_printer_port_by_serial(usb_serial, device_fallback)
     if port != device_fallback:
         return {"state": PROBE_SERIAL, "device": port}
+    if device_fallback == "MOCK":
+        return {"state": PROBE_MOCK, "device": "MOCK"}
     if Path(device_fallback).exists():
         return {"state": PROBE_FALLBACK, "device": device_fallback}
     return {"state": PROBE_MISSING, "device": device_fallback}
@@ -154,27 +180,39 @@ def generate_battery_ezpl_command(
     printer = printer or printer_for_kind("battery_small")
     full_text = ezpl_text(name)
     weight_value = ezpl_text(weight or "")
-    # «Вага: --- кг» was what the label said for a type the if/elif did not
-    # know. A card with the field left empty is the same admission, and saying
-    # it out loud beats a label with a blank where a number belongs.
-    weight_text = f"Вага: {weight_value} кг" if weight_value else "Вага: --- кг"
+    date_bytes = "Дата виробництва: ".encode("cp1251") + date_str.encode("ascii")
+
+    # An empty weight drops the LINE, not just the number. «Вага: --- кг» was
+    # what the label said for a type the old if/elif did not know, and a card
+    # with the field left empty inherited it — three rows, one of them a row of
+    # dashes where a number belongs. The owner's answer (21.08.2026): print the
+    # name and the date, and lay those two out properly.
+    #
+    # 65 × 20 mm at 203 dpi is roughly 160 dots tall. Three rows sit at
+    # 20/60/100, the last glyphs ending near 130. Two rows go to 30/85 instead,
+    # so the space above, between and below them is even rather than the label
+    # looking top-heavy with a hole under it.
+    #
+    # cp1251 throughout rather than ascii: a model name is a card field now,
+    # and nothing stops the owner naming one «Тягова-48».
+    rows: list[tuple[int, bytes]] = []
+    if weight_value:
+        rows.append((20, full_text.encode("cp1251")))
+        rows.append((60, f"Вага: {weight_value} кг".encode("cp1251")))
+        rows.append((100, date_bytes))
+    else:
+        rows.append((30, full_text.encode("cp1251")))
+        rows.append((85, date_bytes))
 
     command_bytes = bytearray(ezpl_setup(printer, extra="^I8\r\n").encode("ascii"))
-    ua_bytes = "Дата виробництва: ".encode("cp1251")
-    weight_bytes = weight_text.encode("cp1251")
 
     for _ in range(amount):
         command_bytes.extend(b"^L\r\n")
-        # cp1251 rather than ascii: a model name is a card field now, and
-        # nothing stops the owner naming one «Тягова-48».
-        command_bytes.extend(f"AD,40,20,1,1,0,0,{full_text}\r\n".encode("cp1251"))
-        command_bytes.extend(b"AD,40,60,1,1,0,0,")
-        command_bytes.extend(weight_bytes)
-        command_bytes.extend(b"\r\n")
-        command_bytes.extend(b"AD,40,100,1,1,0,0,")
-        command_bytes.extend(ua_bytes)
-        command_bytes.extend(date_str.encode("ascii"))
-        command_bytes.extend(b"\r\nE\r\n")
+        for y, text_bytes in rows:
+            command_bytes.extend(f"AD,40,{y},1,1,0,0,".encode("ascii"))
+            command_bytes.extend(text_bytes)
+            command_bytes.extend(b"\r\n")
+        command_bytes.extend(b"E\r\n")
     command_bytes.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
     return bytes(command_bytes)
 

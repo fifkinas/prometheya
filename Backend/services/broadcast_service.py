@@ -1,5 +1,6 @@
 import html
 import subprocess
+import tempfile
 from pathlib import Path
 
 from gtts import gTTS
@@ -54,6 +55,97 @@ def _play_mp3(mp3_path: Path) -> None:
             )
     finally:
         wav_path.unlink(missing_ok=True)
+
+
+# What a self-check row is called, so a test asserts a code and the screen
+# renders the Ukrainian. Order is the order they are checked in, which is also
+# the order they fail in: nothing below matters while the socket is missing.
+CHECK_SINK = "sink"
+CHECK_DECODER = "decoder"
+CHECK_PLAYER = "player"
+CHECK_SPEECH = "speech"
+
+
+def audio_selfcheck() -> list[dict]:
+    """The four things an announcement needs, each answered separately.
+
+    The code path for announcements is fine; what breaks is the server around
+    it — the host PulseAudio socket is not mounted, or not readable from the
+    container (docs/audio-runbook.md). That failure reached the director as one
+    503 and a single sentence, so «рассылка не работает» was as much as anyone
+    could say about it (owner, 21.08.2026).
+
+    This is the diagnosis, on screen, in the panel: which of the four is
+    missing and what to do about it. Touches subprocesses and the network —
+    callers hand it to `asyncio.to_thread` (invariant 21).
+    """
+    results: list[dict] = []
+
+    if _run_audio("pactl", "info") == 0:
+        results.append(
+            {"name": CHECK_SINK, "ok": True, "detail": "Аудіосистема сервера відповідає."}
+        )
+    else:
+        results.append(
+            {
+                "name": CHECK_SINK,
+                "ok": False,
+                "detail": "PulseAudio-сокет не змонтовано або недоступний з контейнера. "
+                "Налаштування — docs/audio-runbook.md.",
+            }
+        )
+
+    for name, binary, label in (
+        (CHECK_DECODER, "mpg123", "Декодер mpg123"),
+        (CHECK_PLAYER, "paplay", "Програвач paplay"),
+    ):
+        if _run_audio(binary, "--version") == 127:
+            results.append(
+                {
+                    "name": name,
+                    "ok": False,
+                    "detail": f"{label} не встановлено в образі бекенда — потрібен деплой "
+                    "з оновленим образом.",
+                }
+            )
+        else:
+            results.append({"name": name, "ok": True, "detail": f"{label} на місці."})
+
+    # gTTS needs outbound internet, which the plant's server does not always
+    # have. Synthesised into a temporary file and thrown away: the question is
+    # whether Google answers, not what it said.
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+            probe_path = Path(handle.name)
+        try:
+            gTTS(text="Перевірка", lang="uk").save(str(probe_path))
+            ok = probe_path.stat().st_size > 0
+        finally:
+            probe_path.unlink(missing_ok=True)
+        if ok:
+            results.append(
+                {"name": CHECK_SPEECH, "ok": True, "detail": "Синтез мовлення доступний."}
+            )
+        else:
+            results.append(
+                {
+                    "name": CHECK_SPEECH,
+                    "ok": False,
+                    "detail": "Сервіс синтезу повернув порожній файл.",
+                }
+            )
+    except Exception as e:
+        logger.warning(f"[AUDIO] Самоперевірка синтезу не пройшла: {e}")
+        results.append(
+            {
+                "name": CHECK_SPEECH,
+                "ok": False,
+                "detail": "Немає доступу до сервісу синтезу мовлення — "
+                "перевірте вихідний інтернет на сервері.",
+            }
+        )
+
+    return results
 
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT

@@ -116,3 +116,55 @@ async def test_an_empty_field_still_auto_assigns(client, make_worker, auth_cooki
 
     assert res.status_code == 201, res.text
     assert res.json()["worker"]["unique_code"].isdigit()
+
+
+# --- a person may arrive without a post ------------------------------------
+
+
+async def test_somebody_can_be_added_on_a_name_alone(client, make_worker, auth_cookie):
+    # The owner, 21.08.2026: «можно без посады... человек просто ввёл имя и
+    # добавил до штата». The number is still assigned by the system.
+    foreman = await make_worker("sub_admin")
+
+    res = await client.post(
+        "/api/v1/admin/workers",
+        json={"full_name": f"Без Посади {uuid.uuid4().hex[:6]}"},
+        headers=auth_cookie(foreman),
+    )
+
+    assert res.status_code == 201, res.text
+    worker = res.json()["worker"]
+    assert worker["unique_code"].isdigit()
+    assert worker["specialization"] is None
+
+
+async def test_an_empty_post_is_stored_as_no_post_rather_than_an_empty_string(
+    client, make_worker, auth_cookie
+):
+    # Two shapes of «нічого» must not both end up in the column: every reader
+    # tests the value for truthiness, and only one of them survives a round
+    # trip through the exports.
+    foreman = await make_worker("sub_admin")
+
+    res = await client.post(
+        "/api/v1/admin/workers",
+        json=_payload(specialization="   "),
+        headers=auth_cookie(foreman),
+    )
+
+    assert res.status_code == 201, res.text
+    assert res.json()["worker"]["specialization"] is None
+
+
+async def test_a_post_that_is_given_is_still_checked(client, make_worker, auth_cookie):
+    # Optional is not unvalidated: a typo must still be refused rather than
+    # quietly stored as a post nobody can filter by.
+    foreman = await make_worker("sub_admin")
+
+    res = await client.post(
+        "/api/v1/admin/workers",
+        json=_payload(specialization="не-існує-така-посада"),
+        headers=auth_cookie(foreman),
+    )
+
+    assert res.status_code == 422, res.text

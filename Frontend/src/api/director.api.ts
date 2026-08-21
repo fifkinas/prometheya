@@ -48,6 +48,20 @@ export const BatteryConfigSchema = z.object({
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
 
+/**
+ * One line of the shop-floor sound self-check.
+ *
+ * `name` is a code, not a sentence: the Ukrainian lives on the server, where
+ * the runbook reference belongs with the check that failed, and a test on
+ * either side asserts the code.
+ */
+export const AudioCheckSchema = z.object({
+    name: z.enum(['sink', 'decoder', 'player', 'speech']),
+    ok: z.boolean(),
+    detail: z.string(),
+});
+export type AudioCheck = z.infer<typeof AudioCheckSchema>;
+
 export const ActionLogSchema = z.object({
     id: z.number(),
     admin: z.string(),
@@ -376,6 +390,22 @@ export const directorApi = {
 
     broadcast: (text: string, target: 'telegram' | 'audio') =>
         api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
+
+    getAudioStatus: async (): Promise<AudioCheck[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/audio-status',
+        );
+        return validateList(AudioCheckSchema, res.data ?? [], 'director/audio-status');
+    },
+
+    /**
+     * Say one phrase in the shop and report what actually happened.
+     *
+     * Answers 200 with `status: 'error'` on a failure rather than throwing:
+     * the message is the product here, and the caller is a diagnostics panel,
+     * not somebody trying to make an announcement.
+     */
+    testAudio: () => api.post<{ status: string; message: string }>('/api/v1/director/audio-test'),
 
     getActionLogs: async (): Promise<ActionLog[]> => {
         const res = await api.get<{ status: string; data: unknown }>(

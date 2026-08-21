@@ -52,9 +52,45 @@ def test_battery_labels_say_what_the_card_says():
     assert "08.2026" in text
 
 
-def test_battery_labels_admit_not_knowing_a_weight():
+def _label_rows(text: str) -> list[str]:
+    """The AD text commands of the first label, in printing order."""
+    crlf = chr(13) + chr(10)
+    body = text.split("^L" + crlf)[1]
+    return [line for line in body.split(crlf) if line.startswith("AD,")]
+
+
+def test_a_card_with_no_weight_prints_no_weight_line_at_all():
+    # It used to print «Вага: --- кг» — a row of dashes where a number belongs.
+    # The owner, 21.08.2026: «мы вес полностью убираем».
+    # What is left is «только артикул батареи. И дату».
     text = generate_battery_ezpl_command("PRO-9S9P", None, "01.2026", amount=1).decode("cp1251")
-    assert "Вага: --- кг" in text, "a card with no weight must not print a blank"
+
+    assert "Вага" not in text
+    rows = _label_rows(text)
+    assert len(rows) == 2, "лишаються тільки назва й дата"
+    assert "PRO-9S9P" in rows[0]
+    assert "01.2026" in rows[1]
+
+
+def test_the_two_remaining_rows_are_spread_over_the_label():
+    # 65 × 20 mm is about 160 dots tall. Leaving the name and the date at their
+    # three-row positions would bunch them into the top half with a hole under.
+    text = generate_battery_ezpl_command("PRO-9S9P", "", "01.2026", amount=1).decode("cp1251")
+
+    rows = _label_rows(text)
+    assert rows[0].startswith("AD,40,30,")
+    assert rows[1].startswith("AD,40,85,")
+
+
+def test_a_card_with_a_weight_keeps_all_three_rows_where_they_were():
+    text = generate_battery_ezpl_command("PRO-6S3P", "1,32", "01.2026", amount=1).decode("cp1251")
+
+    rows = _label_rows(text)
+    assert len(rows) == 3
+    assert rows[0].startswith("AD,40,20,")
+    assert rows[1].startswith("AD,40,60,")
+    assert rows[2].startswith("AD,40,100,")
+    assert "Вага: 1,32 кг" in rows[1]
 
 
 def test_a_cyrillic_model_name_reaches_the_roll_instead_of_raising():
@@ -85,8 +121,44 @@ def test_ezpl_output_is_strict_cp1251():
     generate_battery_ezpl_command("PRO-3S9P", "1,95", "12.2026", amount=1).decode("cp1251")
 
 
-def test_mock_port_short_circuits_before_touching_dev():
+def _fake_usb_bus(monkeypatch, tmp_path, slots: dict[int, str]):
+    """A stand-in /sys and /dev/usb holding the given lpN → serial pairs."""
+    import services.printer_service as ps
+
+    sys_root = tmp_path / "sys"
+    dev_root = tmp_path / "dev"
+    dev_root.mkdir()
+    for index, serial in slots.items():
+        device = sys_root / f"lp{index}" / "device"
+        device.mkdir(parents=True)
+        (device / "serial").write_text(serial + "\n")
+        (dev_root / f"lp{index}").write_bytes(b"")
+    monkeypatch.setattr(ps, "USB_SYS_ROOT", sys_root)
+    monkeypatch.setattr(ps, "USB_DEV_ROOT", dev_root)
+    return dev_root
+
+
+def test_a_printer_on_the_bus_is_found_even_when_the_row_says_mock(monkeypatch, tmp_path):
+    # The whole of «принтеры не работают» (owner, 21.08.2026). The scan used to
+    # be skipped whenever the configured fallback was the word MOCK, and the
+    # seeding migration writes MOCK whenever PRINTER_* is absent from the
+    # environment — so an attached Godex was emulated and the panel said
+    # «Готово» for every job.
+    dev_root = _fake_usb_bus(monkeypatch, tmp_path, {0: "OTHER", 1: "250207F4"})
+
+    assert get_printer_port_by_serial("250207F4", "MOCK") == str(dev_root / "lp1")
+
+
+def test_mock_still_means_emulate_when_nothing_matching_is_attached(monkeypatch, tmp_path):
+    _fake_usb_bus(monkeypatch, tmp_path, {0: "SOMEONE-ELSE"})
+
     assert get_printer_port_by_serial("250207F4", "MOCK") == "MOCK"
+
+
+def test_the_configured_path_is_the_fallback_when_the_serial_is_absent(monkeypatch, tmp_path):
+    _fake_usb_bus(monkeypatch, tmp_path, {})
+
+    assert get_printer_port_by_serial("250207F4", "/dev/godex") == "/dev/godex"
 
 
 def test_send_to_hardware_mock_never_opens_a_device(monkeypatch):
@@ -213,14 +285,26 @@ def test_an_empty_table_leaves_the_plant_printing():
 
 def test_a_card_left_on_mock_is_reported_as_emulation():
     # This is the state an `alembic upgrade` run without PRINTER_DEVICE & co.
-    # leaves ALL THREE machines in — the panel then says «Готово» for every
-    # label and the roll never moves.
+    # leaves ALL THREE machines in — the panel then said «Готово» for every
+    # label and the roll never moved. It is only emulation now when nothing
+    # answering that serial is actually plugged in.
     from services.printer_service import PROBE_MOCK, probe_printer
 
     probe = probe_printer("250207F4", "MOCK")
 
     assert probe["state"] == PROBE_MOCK
     assert probe["device"] == "MOCK"
+
+
+def test_a_machine_on_the_bus_outranks_mock_in_the_panel_too(monkeypatch, tmp_path):
+    from services.printer_service import PROBE_SERIAL, probe_printer
+
+    dev_root = _fake_usb_bus(monkeypatch, tmp_path, {2: "250207F4"})
+
+    probe = probe_printer("250207F4", "MOCK")
+
+    assert probe["state"] == PROBE_SERIAL
+    assert probe["device"] == str(dev_root / "lp2")
 
 
 def test_a_device_that_does_not_exist_is_named_as_missing():

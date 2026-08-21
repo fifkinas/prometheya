@@ -99,3 +99,57 @@ def test_the_radio_volume_is_restored_even_when_playback_fails(audio):
     assert audio.calls[-1] == ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "100%")
     # The failed announcement's temp files are still cleaned up.
     assert not (SOUNDS_DIR / "announcement.mp3").exists()
+
+
+# --- the self-check, which is the panel's only diagnosis --------------------
+
+
+def _by_name(rows: list[dict]) -> dict[str, dict]:
+    return {row["name"]: row for row in rows}
+
+
+def test_a_healthy_server_reports_all_four_green(audio):
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert len(rows) == 4
+    assert all(row["ok"] for row in rows.values())
+    assert rows[bs.CHECK_SPEECH]["detail"]
+
+
+def test_a_missing_socket_is_the_row_that_goes_red(audio):
+    # The actual state on the factory server: the code is fine, the host
+    # PulseAudio socket is not reachable from the container.
+    audio.rules = {"pactl info": 1}
+
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_SINK]["ok"] is False
+    assert "audio-runbook" in rows[bs.CHECK_SINK]["detail"]
+    # And the check does not stop there: the remaining three are still answered.
+    assert rows[bs.CHECK_DECODER]["ok"] is True
+    assert rows[bs.CHECK_PLAYER]["ok"] is True
+
+
+def test_a_binary_missing_from_the_image_says_so(audio):
+    audio.rules = {"paplay": 127}
+
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_PLAYER]["ok"] is False
+    assert "образі бекенда" in rows[bs.CHECK_PLAYER]["detail"]
+    assert rows[bs.CHECK_DECODER]["ok"] is True
+
+
+def test_no_internet_shows_up_as_the_speech_row(audio, monkeypatch):
+    class DeadTTS:
+        def __init__(self, text: str, lang: str):
+            raise RuntimeError("no route to host")
+
+    monkeypatch.setattr(bs, "gTTS", DeadTTS)
+
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_SPEECH]["ok"] is False
+    assert "інтернет" in rows[bs.CHECK_SPEECH]["detail"]
+    # A dead synthesiser must not hide a working sound system.
+    assert rows[bs.CHECK_SINK]["ok"] is True

@@ -11,12 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Shift, Worker
 from services import admin_service, defect_service, director_service, export_job
-from services.broadcast_service import play_factory_announcement, send_telegram_broadcast
+from services.broadcast_service import (
+    audio_selfcheck,
+    play_factory_announcement,
+    send_telegram_broadcast,
+)
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -509,6 +514,39 @@ async def broadcast(
         logger.error(f"[BROADCAST] Не вдалося озвучити оголошення: {e}")
         raise HTTPException(status_code=503, detail="Не вдалося озвучити оголошення в цеху")
     return {"status": "success", "message": "Оголошення відтворено в цеху"}
+
+
+@router.get("/audio-status")
+async def get_audio_status(
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Which of the four preconditions for an announcement is missing.
+
+    The one screen that answers «чому не працює голосова розсилка» without a
+    shell on the server. Subprocesses and an outbound request, so it runs off
+    the loop (invariant 21).
+    """
+    return {"status": "success", "data": await asyncio.to_thread(audio_selfcheck)}
+
+
+@router.post("/audio-test", dependencies=[Depends(RateLimit("audio_test", limit=10, window=600))])
+async def test_audio(
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Say one short phrase in the shop, and report exactly what went wrong.
+
+    Unlike /broadcast this returns the real failure text. That endpoint hides
+    it deliberately — it is reachable while somebody is trying to make an
+    announcement, and the message carries paths and socket details. Here the
+    message IS the product, the caller already holds MANAGE_SYSTEM, and the
+    alternative is reading container logs over SSH.
+    """
+    try:
+        await asyncio.to_thread(play_factory_announcement, "Перевірка звуку")
+    except Exception as e:
+        logger.error(f"[BROADCAST] Тест звуку не пройшов: {e}")
+        return {"status": "error", "message": str(e)}
+    return {"status": "success", "message": "Фразу відтворено в цеху"}
 
 
 # ==========================================

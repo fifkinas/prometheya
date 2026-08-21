@@ -130,7 +130,8 @@ const CreateWorkerResponseSchema = z.object({
 
 export interface WorkerCreatePayload {
     full_name: string;
-    specialization: string;
+    /** Empty means «без посади» — a legal state, not a missing field. */
+    specialization?: string | null;
     phone?: string | null;
     email?: string | null;
     /** Manual «табельний номер»; empty means "assign the next free number". */
@@ -327,7 +328,7 @@ export const staffApi = {
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {
             full_name: payload.full_name,
-            specialization: payload.specialization,
+            specialization: payload.specialization || null,
             phone: payload.phone || null,
             email: payload.email || null,
             unique_code: payload.unique_code || null,

@@ -25,9 +25,11 @@ export default function RegisterWorkerPanel() {
     const [showContacts, setShowContacts] = useState(false);
 
     // Errors are per-field so the message sits under the input it belongs to.
-    // A single shared string put "Оберіть посаду" under the name field.
+    // A single shared string put one field's problem under another's input.
+    //
+    // There is no post error any more: a person may be added on a name alone
+    // (owner, 21.08.2026), so «без посади» is an answer, not a mistake.
     const [nameError, setNameError] = useState<string | null>(null);
-    const [specError, setSpecError] = useState<string | null>(null);
     const [codeError, setCodeError] = useState<string | null>(null);
 
     // Everyone added in this sitting. A foreman onboarding a new crew needs to
@@ -50,7 +52,6 @@ export default function RegisterWorkerPanel() {
             setEmail('');
             setShowContacts(false);
             setNameError(null);
-            setSpecError(null);
             setCodeError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
             // A new hire shows up in three places: the foreman's crew list
@@ -81,14 +82,12 @@ export default function RegisterWorkerPanel() {
 
         const nameProblem =
             name.split(/\s+/).filter(Boolean).length < 2 ? 'Вкажіть прізвище та ім’я' : null;
-        const specProblem = specialization ? null : 'Оберіть посаду';
         const codeProblem =
             code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
 
         setNameError(nameProblem);
-        setSpecError(specProblem);
         setCodeError(codeProblem);
-        if (nameProblem || specProblem || codeProblem) return;
+        if (nameProblem || codeProblem) return;
 
         createMut.mutate({ full_name: name, specialization, phone, email, unique_code: code });
     };
@@ -119,16 +118,16 @@ export default function RegisterWorkerPanel() {
                         autoFocus
                     />
 
+                    {/* «Без посади» is a real choice, not the empty placeholder
+                        state: a person hired today may not have a post yet, and
+                        the exports price them as «Різноробочий» either way. */}
                     <Select
-                        label="Посада"
-                        placeholder={specsLoading ? 'Завантаження…' : 'Оберіть посаду'}
+                        label="Посада (необов’язково)"
+                        placeholder={specsLoading ? 'Завантаження…' : 'Без посади'}
                         value={specialization}
-                        onChange={(e) => {
-                            setSpecialization(e.target.value);
-                            setSpecError(null);
-                        }}
+                        onChange={(e) => setSpecialization(e.target.value)}
                         options={specs.map((s) => ({ value: s.value, label: s.label }))}
-                        error={specError || undefined}
+                        hint="Можна залишити порожнім — людина отримає номер і буде без посади"
                         disabled={specsLoading}
                     />
 

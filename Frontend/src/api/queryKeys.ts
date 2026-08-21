@@ -85,6 +85,8 @@ export const directorKeys = {
     dashboard: (attDate: string, showDrafts: boolean) =>
         ['director', 'dashboard', attDate, showDrafts] as const,
     actionLogs: () => ['director', 'action-logs'] as const,
+    /** The four preconditions for a spoken announcement, probed on the server. */
+    audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,
     materials: () => ['director', 'materials'] as const,
     /** The dossier's «Історія змін явки» for one worker. */

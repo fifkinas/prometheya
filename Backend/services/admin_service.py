@@ -423,7 +423,10 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     entirely and is gated by REGISTER_WORKERS instead.
 
     The worker gets no password and no contact details are required — those are
-    filled in later if the person ever signs in from their own phone.
+    filled in later if the person ever signs in from their own phone. Neither
+    is a post: «просто ввёл имя и добавил в штат» (owner, 21.08.2026). A
+    postless person still gets a payroll number, and `default_role_for_specialization`
+    already answers «Працівник» for no post at all.
     """
     # Collapse inner whitespace too: "Іван  Петренко" and "Іван Петренко" must not
     # the same person, and the duplicate check below compares exact strings.
@@ -431,7 +434,11 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     if len(full_name) < 3:
         raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
 
-    await _assert_assignable_specialization(db, data.specialization)
+    # Empty string and None are the same intention — «без посади» — and the
+    # column is nullable, so only one of the two shapes is ever stored.
+    specialization = (getattr(data, "specialization", None) or "").strip() or None
+    if specialization is not None:
+        await _assert_assignable_specialization(db, specialization)
 
     phone = (data.phone or "").strip() or None
     email = (data.email or "").strip().lower() or None
@@ -487,7 +494,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # own rank rather than trusted from the dictionary: REGISTER_WORKERS is held
     # by the shift supervisor and HR too, and a post whose default outranks them
     # would otherwise be a way to mint an account above themselves.
-    granted_role = await default_role_for_specialization(db, data.specialization)
+    granted_role = await default_role_for_specialization(db, specialization)
     _assert_usable_as_post_default(current_user, granted_role)
 
     worker = Worker(
@@ -495,7 +502,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         unique_code=new_code,
         phone=phone,
         email=email,
-        specialization=data.specialization,
+        specialization=specialization,
         system_role=granted_role,
         pin_code=None,
         password_hash=None,
@@ -507,7 +514,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             admin_name=current_user.full_name,
             action_type="Реєстрація",
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-            f"{ROLE_TRANSLATIONS.get(data.specialization, data.specialization)}, "
+            f"{ROLE_TRANSLATIONS.get(specialization, specialization) or 'Без посади'}, "
             f"права: «{role_label(granted_role)}»",
         )
     )
