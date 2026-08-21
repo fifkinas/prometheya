@@ -118,6 +118,7 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
             Worker.system_role.in_(["sub_admin", "shift_supervisor", "super_admin"]),
             Worker.tg_chat_id.isnot(None),
             Worker.is_hidden.isnot(True),  # Equally, do not spam anyone in stealth mode
+            Worker.archived_at.is_(None),  # And nobody who no longer works here
         )
     )
     foremen = res.scalars().all()

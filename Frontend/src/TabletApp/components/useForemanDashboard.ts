@@ -420,13 +420,25 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         }
     }, [attendance, foremanCode, setModalConfig, showStatus, syncShiftMut, queryClient]);
 
-    const deleteWorker = async (workerId: number, confirmed = false) => {
-        if (!confirmed) return;
+    /**
+     * Takes somebody off the crew, the way the person at the tablet chose.
+     *
+     * The old signature was `(workerId, confirmed)` — a boolean that only ever
+     * meant «the modal already asked». `mode` replaces it and carries the
+     * answer to the question the owner wanted asked (20.08.2026): the archive
+     * keeps the payroll number theirs, deletion hands it to the next hire.
+     */
+    const deleteWorker = async (workerId: number, mode: 'archive' | 'delete') => {
         try {
-            await deleteWorkerMut.mutateAsync(workerId);
+            await deleteWorkerMut.mutateAsync({ workerId, mode });
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);
-            showStatus('Співробітника видалено', 'success');
+            showStatus(
+                mode === 'archive'
+                    ? 'Співробітника переведено в архів. Табельний номер лишається за ним.'
+                    : 'Співробітника видалено. Табельний номер звільнено.',
+                'success',
+            );
         } catch (e) {
             setInfoModalWorker(null);
             setDeleteConfirmWorkerId(null);

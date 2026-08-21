@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     AlertTriangle,
+    Archive,
     ChevronDown,
     ChevronUp,
     Eraser,
@@ -518,11 +519,17 @@ export default function WorkerDossierModal({
         onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
     });
 
-    const deleteMutation = useMutation({
-        mutationFn: () => foremanApi.deleteWorker(worker.id),
-        onSuccess: () => {
+    const removeMutation = useMutation({
+        mutationFn: (mode: 'archive' | 'delete') => foremanApi.deleteWorker(worker.id, mode),
+        onSuccess: (res) => {
             onClose();
+            void queryClient.invalidateQueries({ queryKey: directorKeys.archivedWorkers() });
             loadData();
+            toast.success(
+                res.data.mode === 'archive'
+                    ? `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`
+                    : `${res.data.full_name} видалений. Номер ${res.data.unique_code} вільний.`,
+            );
         },
         onError: (e: Error) => setModalError(e.message || 'Помилка сервера'),
     });
@@ -553,19 +560,43 @@ export default function WorkerDossierModal({
         saveMutation.mutate();
     };
 
+    /**
+     * The archive: the person stops being on every roster, and keeps their
+     * number. Reversible from «Штат» → «Архів», which is why the confirmation
+     * is calm and says so.
+     */
+    const handleArchiveWorker = async () => {
+        setModalError(null);
+        if (isFounder) return setModalError('Неможливо видалити найпершого Творця.');
+        const ok = await confirm({
+            title: `Перевести ${worker.full_name} в архів?`,
+            message:
+                `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
+                `${worker.unique_code} лишається закріпленим за ним назавжди — ` +
+                'нікому іншому його видати не можна. Явка та виробіток за минулі ' +
+                'зміни залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
+            confirmLabel: 'Перевести в архів',
+        });
+        if (!ok) return;
+        removeMutation.mutate('archive');
+    };
+
+    /** The other half of the owner's choice, and the one that cannot be undone. */
     const handleDeleteWorker = async () => {
         setModalError(null);
         if (isFounder) return setModalError('Неможливо видалити найпершого Творця.');
         const ok = await confirm({
-            title: `Видалити ${worker.full_name}?`,
+            title: `Видалити ${worker.full_name} назавжди?`,
             message:
                 'Явка та виробіток залишаться у звітах як «Видалений працівник», ' +
-                'журнал друку зникне. Дію не можна скасувати.',
+                `журнал друку зникне. Табельний номер ${worker.unique_code} ` +
+                'звільниться і дістанеться наступному новачку. Дію не можна скасувати — ' +
+                'якщо людина може повернутися, оберіть «В архів».',
             confirmLabel: 'Видалити назавжди',
             danger: true,
         });
         if (!ok) return;
-        deleteMutation.mutate();
+        removeMutation.mutate('delete');
     };
 
     const handleOverrideSubmit = () => {
@@ -581,6 +612,10 @@ export default function WorkerDossierModal({
         queryFn: () => directorApi.getAttendanceHistory(worker.id),
     });
 
+    // Three buttons rather than two, because «прибрати людину» is two different
+    // acts and the owner asked for the choice at the moment of pressing
+    // (20.08.2026). The archive is the calm one and sits in the middle; the
+    // irreversible one keeps its red and its place at the edge.
     const footer = (
         <div className="flex w-full gap-3">
             <Button
@@ -588,16 +623,25 @@ export default function WorkerDossierModal({
                 className="flex-[2]"
                 onClick={handleSaveWorker}
                 isLoading={saveMutation.isPending}
-                disabled={deleteMutation.isPending}
+                disabled={removeMutation.isPending}
             >
                 <Save size={16} aria-hidden="true" />
                 Зберегти
             </Button>
             <Button
+                variant="secondary"
+                className="flex-1"
+                disabled={isFounder || saveMutation.isPending}
+                isLoading={removeMutation.isPending && removeMutation.variables === 'archive'}
+                onClick={handleArchiveWorker}
+            >
+                <Archive size={16} aria-hidden="true" />В архів
+            </Button>
+            <Button
                 variant="danger"
                 className="flex-1"
                 disabled={isFounder || saveMutation.isPending}
-                isLoading={deleteMutation.isPending}
+                isLoading={removeMutation.isPending && removeMutation.variables === 'delete'}
                 onClick={handleDeleteWorker}
             >
                 {isFounder ? (

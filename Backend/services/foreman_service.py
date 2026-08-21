@@ -103,7 +103,15 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # 2026-08): directors and department heads used to be hard-excluded here,
     # so nobody could mark their attendance at all. Per-person hiding is the
     # director's stealth switch (is_hidden), not a role list.
-    stmt = select(Worker).where(Worker.is_hidden.isnot(True), Worker.id != foreman.id)
+    #
+    # archived_at IS NULL: somebody who no longer works here cannot be marked
+    # present. Their past marks and output stay exactly where they are — this
+    # filters who can be picked today, not what happened before.
+    stmt = select(Worker).where(
+        Worker.is_hidden.isnot(True),
+        Worker.archived_at.is_(None),
+        Worker.id != foreman.id,
+    )
 
     trade = SENIOR_TRADES.get(foreman.specialization or "")
     if trade:
@@ -619,6 +627,7 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             # a hidden foreman's phone still buzzed every time somebody closed a
             # shift. Same NULL-safe idiom broadcast_service already uses.
             Worker.is_hidden.isnot(True),
+            Worker.archived_at.is_(None),
         )
     )
     other_admins = res_a.scalars().all()
@@ -1085,6 +1094,7 @@ async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, 
             Worker.id != foreman.id,
             Worker.tg_chat_id.isnot(None),
             Worker.is_hidden.isnot(True),
+            Worker.archived_at.is_(None),
         )
     )
     other_admins = res_a.scalars().all()

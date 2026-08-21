@@ -102,7 +102,11 @@ export const useSyncShiftMutation = () => {
 export const useDeleteWorkerMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: (workerId: number) => foremanApi.deleteWorker(workerId),
+        // `mode` rides along instead of a second mutation: the two removals
+        // differ in what they do to the payroll number, not in what the
+        // roster has to do afterwards.
+        mutationFn: ({ workerId, mode }: { workerId: number; mode: 'archive' | 'delete' }) =>
+            foremanApi.deleteWorker(workerId, mode),
         onSuccess: () => {
             // Refresh the worker list automatically
             void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });

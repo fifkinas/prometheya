@@ -110,6 +110,10 @@ async def get_live_shifts_status(db: AsyncSession):
             # Stealth level 1: hidden from this board only, still present in
             # rosters and reports. Same NULL-safe idiom as is_hidden.
             Worker.is_hidden_from_status.isnot(True),
+            # A foreman who no longer works here has no shift to be in the
+            # middle of. Unlike the stealth flags, there is no carve-out: the
+            # archive is a fact about employment, not a visibility setting.
+            Worker.archived_at.is_(None),
         )
     )
     admins = res_admins.scalars().all()

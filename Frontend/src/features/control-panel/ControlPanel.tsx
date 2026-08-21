@@ -40,6 +40,7 @@ import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 
 import { directorKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
@@ -328,7 +329,15 @@ export default function ControlPanel() {
                 <BatteriesTab />
             </TabPanel>
             <TabPanel id="staff" active={activeTab}>
-                <RegisterWorkerPanel />
+                <div className="flex flex-col gap-6">
+                    <RegisterWorkerPanel />
+                    {/* The archive sits under the form that fills it: a number
+                        refused as «закріплений за…» is answered here, and
+                        nowhere else. Only whoever may archive people sees it —
+                        the HR manager, who adds people but does not remove
+                        them, does not. */}
+                    {permissions.includes('delete_workers') && <ArchivedWorkersPanel />}
+                </div>
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}

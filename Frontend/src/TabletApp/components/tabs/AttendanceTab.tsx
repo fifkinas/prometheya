@@ -88,7 +88,7 @@ interface AttendanceTabProps {
     handleHoursChange: (workerId: number, value: string) => void;
     handleHoursBlur: (workerId: number) => void;
     handleMinutesChange: (workerId: number, value: number) => void;
-    deleteWorker: (workerId: number, confirmed?: boolean) => void;
+    deleteWorker: (workerId: number, mode: 'archive' | 'delete') => void;
     onRequireAbsenceReason?: (worker: WorkerInfo) => void;
     onSaveComment: (workerId: number, text: string) => void;
 }
@@ -197,8 +197,8 @@ export default function AttendanceTab({
             <WorkerInfoModal
                 worker={infoModalWorker}
                 onClose={() => setInfoModalWorker(null)}
-                onDelete={(id) => {
-                    deleteWorker(id, true);
+                onRemove={(id, mode) => {
+                    deleteWorker(id, mode);
                     setInfoModalWorker(null);
                 }}
             />

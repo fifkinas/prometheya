@@ -262,9 +262,19 @@ export const foremanApi = {
     syncShift: (payload: SyncShiftPayload) =>
         api.post<{ status: string; detail?: string }>('/api/v1/foreman/sync-shift', payload),
 
-    // ADDED: worker deletion (IDOR fixed)
-    deleteWorker: (workerId: number) =>
-        api.delete<{ status: string; detail?: string }>(`/api/v1/admin/worker/${workerId}`),
+    /**
+     * Takes a person off the roster, one of the two ways the owner asked for
+     * («или удалить человека полностью, или поместить его тоже в архив»,
+     * 20.08.2026). `mode` is explicit at every call site because the two are
+     * not variations of one action: an archived person keeps their payroll
+     * number for good, a deleted one hands it to the next new hire.
+     */
+    deleteWorker: (workerId: number, mode: 'archive' | 'delete') =>
+        api.delete<{
+            status: string;
+            detail?: string;
+            data: { mode: string; full_name: string; unique_code: string };
+        }>(`/api/v1/admin/worker/${workerId}`, { params: { mode } }),
 
     getActiveBatteries: async (): Promise<BatteryOption[]> => {
         const data = await api.get<unknown>('/api/v1/foreman/batteries/active');

@@ -6,10 +6,11 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import func, or_, text, update
+from sqlalchemy import desc, func, or_, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import aliased
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
@@ -27,7 +28,7 @@ from core.role_registry import (
 )
 from core.schemas import ROLE_TRANSLATIONS
 from core.timesheet import consolidate_attendance
-from core.timeutils import EPOCH, as_aware, now_kyiv, start_of_day_kyiv, today_kyiv
+from core.timeutils import EPOCH, as_aware, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -73,7 +74,12 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
         .outerjoin(
             PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
         )
-        .where(Worker.is_hidden.isnot(True), Worker.is_hidden_from_rating.isnot(True))
+        .where(
+            Worker.is_hidden.isnot(True),
+            Worker.is_hidden_from_rating.isnot(True),
+            # Somebody who no longer works here cannot be on today's board.
+            Worker.archived_at.is_(None),
+        )
         .group_by(Worker.id, Worker.full_name)
     )
     rows = [{"full_name": name, "today_total": int(total or 0)} for name, total in res.all()]
@@ -83,7 +89,11 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
 
 async def get_leaderboard_data(db: AsyncSession):
     try:
-        w_res = await db.execute(select(Worker))
+        # Archived people are gone from every roster this feeds: the director's
+        # panel, the HR calendar, the mobile admin panel. They are NOT gone
+        # from reports or payroll — those read work_logs with an outer join
+        # (invariant 3), which is what keeps a March leaver on March's payslip.
+        w_res = await db.execute(select(Worker).where(Worker.archived_at.is_(None)))
         workers = w_res.scalars().all()
         # Aware midnight in Kyiv: a naive value was compared against timestamptz as if it
         # were UTC, which shifted the leaderboard window by 2-3 hours.
@@ -447,9 +457,9 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # end): without it a concurrent QR registration could scan the table
         # before this insert lands and pick the very same number.
         await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY})
-        taken = await db.execute(select(Worker.id).where(Worker.unique_code == new_code))
-        if taken.scalar_one_or_none():
-            raise HTTPException(status_code=409, detail=f"Табельний номер {new_code} вже зайнятий")
+        conflict = await code_conflict_detail(db, new_code)
+        if conflict:
+            raise HTTPException(status_code=409, detail=conflict)
         # A high manual number simply becomes an occupied slot: the auto scan
         # fills the gaps below it first, then continues past it.
     else:
@@ -525,9 +535,9 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
 
     if _has_full_authority(current_user):
         if data.unique_code and data.unique_code != worker.unique_code:
-            c_res = await db.execute(select(Worker).where(Worker.unique_code == data.unique_code))
-            if c_res.scalar_one_or_none():
-                raise HTTPException(status_code=400, detail=f"ID {data.unique_code} вже зайнятий!")
+            conflict = await code_conflict_detail(db, data.unique_code)
+            if conflict:
+                raise HTTPException(status_code=409, detail=conflict)
             changes.append(f"ID-код з '{worker.unique_code}' на '{data.unique_code}'")
             worker.unique_code = data.unique_code
 
@@ -884,7 +894,49 @@ async def issue_temp_password(
     return code
 
 
-async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
+async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:
+    """Who holds a payroll number — or None if nobody does.
+
+    Both places that refuse a number used to stop at «вже зайнятий», which is
+    unanswerable: the number is not on any roster, because the person holding
+    it may well have left. The owner asked for the other half, 20.08.2026:
+    «выдает ошибку: у того-то этот номер зарезервирован» — and where they went.
+    """
+    res = await db.execute(select(Worker).where(Worker.unique_code == code))
+    holder = res.scalar_one_or_none()
+    if not holder:
+        return None
+    if holder.archived_at is not None:
+        when = to_kyiv(holder.archived_at)
+        stamp = when.strftime("%d.%m.%Y") if when else ""
+        return (
+            f"Табельний номер {code} закріплений за: {holder.full_name} — "
+            f"працівника переведено в архів {stamp}. Номер не звільняється."
+        )
+    return f"Табельний номер {code} вже зайнятий: {holder.full_name}"
+
+
+async def remove_worker(
+    db: AsyncSession, worker_id: int, current_user: Worker, mode: str = "delete"
+) -> dict:
+    """Take a person off the roster — into the archive, or out of the database.
+
+    The owner, 20.08.2026: «или удалить человека полностью, или в архив».
+    The two are genuinely different, and the difference is the payroll number.
+
+    `archive` keeps the row. Every roster stops showing them, reports and
+    payroll do not (invariant 3 — a person who left in March is still owed for
+    March), and `unique_code` stays theirs for good: the unique index on that
+    column reserves it, and `get_next_worker_code_async` reads the table
+    unfiltered, so the gap is never offered to a new hire.
+
+    `delete` is what this function always did. The number goes back into
+    circulation with the row — the code allocator fills gaps from below — so
+    the confirmation on the screen has to say so.
+    """
+    if mode not in ("archive", "delete"):
+        raise HTTPException(status_code=422, detail="Невідома дія над працівником")
+
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
@@ -911,15 +963,96 @@ async def remove_worker(db: AsyncSession, worker_id: int, current_user: Worker):
     # whole crew's data intact (D-4), print_logs cascade. An IntegrityError
     # reaches the central CONSTRAINT_MESSAGES handler; anything else reaches
     # the log as itself, with its traceback, and get_db rolls the session back.
+    name = str(worker.full_name)
+    code = str(worker.unique_code)
+
+    if mode == "archive":
+        if worker.archived_at is not None:
+            raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
+        worker.archived_at = now_kyiv()
+        worker.archived_by_id = current_user.id
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Архів",
+                description=f"Переведено в архів '{name}' (№{code}). "
+                f"Табельний номер {code} закріплено за ним назавжди.",
+            )
+        )
+        await db.commit()
+        return {"mode": "archive", "full_name": name, "unique_code": code}
+
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Видалення",
-            description=f"Видалено співробітника '{worker.full_name}' (№{worker.unique_code})",
+            description=f"Видалено співробітника '{name}' (№{code}). "
+            f"Табельний номер {code} звільнено.",
         )
     )
     await db.delete(worker)
     await db.commit()
+    return {"mode": "delete", "full_name": name, "unique_code": code}
+
+
+async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """Bring somebody back out of the archive.
+
+    Without this the archive is a trap: a seasonal hand who comes back in
+    spring could not be re-employed under their own number, because the number
+    is reserved by the very row that has to be revived to release it.
+
+    Only `archived_at` and its author are cleared. Stealth flags are a separate
+    decision and stay exactly as they were — that is the whole reason the
+    archive is not another stealth level.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    _assert_can_manage(current_user, worker)
+    if worker.archived_at is None:
+        raise HTTPException(status_code=409, detail=f"{worker.full_name} не в архіві")
+
+    worker.archived_at = None
+    worker.archived_by_id = None
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Архів",
+            description=f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})",
+        )
+    )
+    await db.commit()
+    return {"full_name": str(worker.full_name), "unique_code": str(worker.unique_code)}
+
+
+async def list_archived_workers(db: AsyncSession) -> list[dict]:
+    """Everyone the plant has parted with, newest first.
+
+    The author is resolved here rather than shipped as an id: unlike the
+    stealth card, this list is not rendered next to the roster it could look
+    the name up in — archived people are exactly the ones the roster omits.
+    """
+    author = aliased(Worker)
+    res = await db.execute(
+        select(Worker, author.full_name)
+        .outerjoin(author, Worker.archived_by_id == author.id)
+        .where(Worker.archived_at.isnot(None))
+        .order_by(desc(Worker.archived_at))
+    )
+    return [
+        {
+            "id": w.id,
+            "unique_code": w.unique_code,
+            "full_name": w.full_name,
+            "specialization": w.specialization or "",
+            "system_role": w.system_role,
+            "archived_at": w.archived_at.isoformat() if w.archived_at else None,
+            "archived_by": archived_by or "",
+        }
+        for w, archived_by in res.all()
+    ]
 
 
 async def set_worker_elite(

@@ -98,6 +98,8 @@ export const directorKeys = {
         ['director', 'quality', startDate, endDate] as const,
     /** The director's scrap-reason dictionary, retired entries included. */
     defectReasons: () => ['director', 'quality', 'reasons'] as const,
+    /** Everyone parted with, and the payroll number each still holds. */
+    archivedWorkers: () => ['director', 'archived-workers'] as const,
 };
 
 export const publicKeys = {

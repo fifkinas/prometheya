@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
@@ -540,11 +541,43 @@ async def issue_temp_password(
 @router.delete("/worker/{worker_id}")
 async def delete_worker(
     worker_id: int,
+    mode: Literal["archive", "delete"] = "delete",
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
 ):
-    await admin_service.remove_worker(db, worker_id, current_user)
-    return {"status": "success"}
+    """Take a person off the roster, one of the two ways the owner asked for.
+
+    «Или удалить человека полностью, или поместить его тоже в архив»
+    (20.08.2026). `mode` defaults to `delete` so a client that has not been
+    updated behaves exactly as it did; every screen sends it explicitly.
+    """
+    data = await admin_service.remove_worker(db, worker_id, current_user, mode)
+    return {"status": "success", "data": data}
+
+
+@router.post("/worker/{worker_id}/restore")
+async def restore_worker(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+):
+    """Bring somebody back out of the archive.
+
+    Same permission as archiving them: without a way back the archive is a
+    trap, since the payroll number is reserved by the row that has to be
+    revived to release it.
+    """
+    data = await admin_service.restore_worker(db, worker_id, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.get("/workers/archived")
+async def list_archived_workers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+):
+    """Everyone the plant has parted with, and the number still held by each."""
+    return {"status": "success", "data": await admin_service.list_archived_workers(db)}
 
 
 @router.get("/export/logs")

@@ -1,4 +1,4 @@
-import { User } from 'lucide-react';
+import { Archive, Trash2, User } from 'lucide-react';
 
 import { Button, Modal, useConfirm } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
@@ -7,10 +7,15 @@ import { getWorkerSpec } from '@/lib/roles';
 interface WorkerInfoModalProps {
     worker: WorkerInfo | null;
     onClose: () => void;
-    onDelete: (id: number) => void;
+    /**
+     * The owner, 20.08.2026: «или удалить человека полностью, или в архив».
+     * Both come out of this card, because this is where a foreman stands when
+     * somebody stops coming in.
+     */
+    onRemove: (id: number, mode: 'archive' | 'delete') => void;
 }
 
-export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInfoModalProps) {
+export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInfoModalProps) {
     const confirm = useConfirm();
     if (!worker) return null;
 
@@ -34,20 +39,43 @@ export default function WorkerInfoModal({ worker, onClose, onDelete }: WorkerInf
                         Закрити
                     </Button>
                     <Button
+                        variant="secondary"
+                        size="lg"
+                        onClick={async () => {
+                            const ok = await confirm({
+                                title: `Перевести ${worker.full_name} в архів?`,
+                                message:
+                                    `Зникне зі списку явки. Табельний номер ${worker.unique_code} ` +
+                                    'лишається закріпленим за ним назавжди — нікому іншому його не ' +
+                                    'видати. Явка та виробіток за минулі зміни залишаються у звітах. ' +
+                                    'Повернути може директор.',
+                                confirmLabel: 'Перевести в архів',
+                            });
+                            if (ok) onRemove(worker.id, 'archive');
+                        }}
+                        className="w-full"
+                    >
+                        <Archive size={18} aria-hidden="true" />В архів
+                    </Button>
+                    <Button
                         variant="danger"
                         size="lg"
                         onClick={async () => {
                             const ok = await confirm({
-                                title: `Видалити ${worker.full_name}?`,
+                                title: `Видалити ${worker.full_name} назавжди?`,
                                 message:
-                                    'Разом із працівником зникнуть його явка, виробіток і журнал друку. Дію не можна скасувати.',
-                                confirmLabel: 'Видалити',
+                                    'Разом із працівником зникне його журнал друку, а табельний ' +
+                                    `номер ${worker.unique_code} звільниться і дістанеться ` +
+                                    'наступному новачку. Дію не можна скасувати — якщо людина може ' +
+                                    'повернутися, оберіть «В архів».',
+                                confirmLabel: 'Видалити назавжди',
                                 danger: true,
                             });
-                            if (ok) onDelete(worker.id);
+                            if (ok) onRemove(worker.id, 'delete');
                         }}
                         className="w-full"
                     >
+                        <Trash2 size={18} aria-hidden="true" />
                         Видалити працівника
                     </Button>
                 </div>

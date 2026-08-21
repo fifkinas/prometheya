@@ -51,6 +51,25 @@ export const StaffMemberSchema = z.object({
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
+/**
+ * A person the plant has parted with, whose payroll number is still theirs.
+ *
+ * Deliberately not a `StaffMember`: none of the pay rates, today's output or
+ * the stealth flags mean anything for somebody who no longer works here, and
+ * the one field the roster cannot supply — who archived them, and when — is
+ * resolved by the server, because this list is precisely what the roster omits.
+ */
+export const ArchivedWorkerSchema = z.object({
+    id: z.number(),
+    unique_code: z.string(),
+    full_name: z.string(),
+    specialization: z.string(),
+    system_role: z.string(),
+    archived_at: z.string().nullable(),
+    archived_by: z.string(),
+});
+export type ArchivedWorker = z.infer<typeof ArchivedWorkerSchema>;
+
 /** Roles that may be handed material from the warehouse. */
 const FOREMAN_ROLES = new Set(['sub_admin', 'shift_supervisor']);
 
@@ -126,6 +145,25 @@ export const adminApi = {
     issueTempPassword: (workerId: number) =>
         api.post<{ status: string; temp_password: string }>(
             `/api/v1/admin/worker/${workerId}/temp-password`,
+            {},
+        ),
+
+    /**
+     * Everyone in the archive, newest first. Their numbers are still reserved,
+     * which is why the list has to exist: the refusal a director meets when
+     * reusing a number names a person no roster shows.
+     */
+    getArchivedWorkers: async (): Promise<ArchivedWorker[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/workers/archived',
+        );
+        return validateList(ArchivedWorkerSchema, res.data ?? [], 'admin/workers/archived');
+    },
+
+    /** Puts somebody back on the roster under the number that stayed theirs. */
+    restoreWorker: (workerId: number) =>
+        api.post<{ status: string; data: { full_name: string; unique_code: string } }>(
+            `/api/v1/admin/worker/${workerId}/restore`,
             {},
         ),
 

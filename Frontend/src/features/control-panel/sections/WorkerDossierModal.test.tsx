@@ -8,6 +8,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerDossierModal from './WorkerDossierModal';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
+import { foremanApi } from '@/api/foreman.api';
 import { staffApi, type SystemRolesPayload } from '@/api/staff.api';
 
 vi.mock('@/api/director.api', () => ({
@@ -727,5 +728,76 @@ describe('WorkerDossierModal temporary password', () => {
         expect(
             screen.queryByRole('button', { name: /Видати тимчасовий пароль/ }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The owner, 20.08.2026: «или удалить человека полностью, или в архив».
+ *
+ * The two are not severities of one action. What separates them is the payroll
+ * number — reserved forever, or handed to the next new hire — so each
+ * confirmation says which, and the test asserts on that sentence rather than
+ * on the button alone.
+ */
+describe('WorkerDossierModal taking somebody off the roster', () => {
+    const founder = { ...worker, id: 1, system_role: 'super_admin' };
+
+    beforeEach(() => {
+        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+            status: 'success',
+            data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: 'W-007' },
+        });
+    });
+
+    it('archives with the number kept, and says so before it happens', async () => {
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /В архів/ }));
+
+        expect(
+            await screen.findByText(/лишається закріпленим за ним назавжди/),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Перевести в архів' }));
+
+        await waitFor(() => {
+            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'archive');
+        });
+    });
+
+    it('deletes with the number freed, and says that instead', async () => {
+        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+            status: 'success',
+            data: { mode: 'delete', full_name: 'Тестовий Працівник', unique_code: 'W-007' },
+        });
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Видалити' }));
+
+        // The number and its fate, both in the sentence the director reads.
+        expect(await screen.findByText(/W-007 звільниться/)).toBeInTheDocument();
+        expect(screen.getByText(/оберіть «В архів»/)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
+
+        await waitFor(() => {
+            expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'delete');
+        });
+    });
+
+    it('sends nothing when the confirmation is dismissed', async () => {
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.click(await screen.findByRole('button', { name: /В архів/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+    });
+
+    it('offers neither for the very first account', async () => {
+        renderDossier({ worker: founder, canGrantElite: true });
+
+        // The delete button turns into «Творець»; the archive one is disabled
+        // beside it, because the founder must not vanish by the softer door.
+        expect(await screen.findByRole('button', { name: 'Творець' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: /В архів/ })).toBeDisabled();
     });
 });

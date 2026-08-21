@@ -294,6 +294,19 @@ This is a **reversal of the original strictly-below-everywhere design**, which l
 
 The power is mutual and has no undo short of database access. `tests/test_role_changes.py`, `tests/test_worker_removal.py`, `tests/test_specializations.py`.
 
+## Leaving the plant: archive or delete
+
+`DELETE /admin/worker/{id}` takes a `mode`, because taking somebody off the roster is two different acts and the owner asked for the choice at the moment of pressing (20.08.2026). The difference is the payroll number.
+
+- **`archive`** stamps `workers.archived_at` (and `archived_by_id`). The row stays, so the unique index on `unique_code` keeps the number out of circulation and `get_next_worker_code_async` — which reads the table unfiltered — never offers it to a new hire. `POST /admin/worker/{id}/restore` is the way back, and `GET /admin/workers/archived` is the list; both sit behind `DELETE_WORKERS`.
+- **`delete`** is the original hard delete. The number goes back into circulation with the row, and the confirmation on screen says so.
+
+**`archived_at` is deliberately not another stealth level.** Stealth is a director's decision about visibility with a 03:00 job that lifts it; the archive is a fact about employment. Sharing a column would mean restoring somebody could reveal a person who was hidden on purpose.
+
+Every surface where a person can be picked, marked or counted filters `Worker.archived_at.is_(None)` next to the existing `is_hidden.isnot(True)` (invariant 4): `get_allowed_workers`, `get_leaderboard_data`, `get_public_leaderboard`, `get_live_shifts_status`, the broadcast audience and both Telegram notices. **Reports and payroll do not filter** — invariant 3's `outerjoin(Worker)` is what keeps a March leaver on March's payslip.
+
+Both refusals over a taken number name the holder, because the number is on no roster anybody can open: «Табельний номер 101 вже зайнятий: Іван Петренко», or, for an archived one, «закріплений за: … — працівника переведено в архів 20.08.2026. Номер не звільняється.» `code_conflict_detail` writes both. `tests/test_worker_archive.py`.
+
 `set_worker_elite` goes through `_assert_can_manage` too. It changes nothing today — `MANAGE_SYSTEM` is held only by director and super_admin, who are level anyway — but the moment a role carrying it can exist lower down, handing a peer the control panel is exactly the sideways promotion the ladder refuses.
 
 **The order roles are LISTED in is `display_order`, not rank.** Since director and super_admin share a rank, sorting by rank left the tie to whatever order the role map happened to be written in, which put «Керівник» above «Директор» in three separate places. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above the director.

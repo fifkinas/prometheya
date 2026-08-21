@@ -176,6 +176,24 @@ class Worker(Base):
     role_notice_from = Column(String, nullable=True)
     role_notice_at = Column(DateTime(timezone=True), nullable=True)
 
+    # «Этот номер 101 по-прежнему закрепляется за этим человеком» (owner,
+    # 20.08.2026). NULL means the person works here; a timestamp means they do
+    # not, and the row stays so `unique_code` stays theirs — the unique index
+    # on that column is what reserves the number, at no extra cost.
+    #
+    # Deliberately NOT is_hidden. Stealth is a director's decision about
+    # visibility with a 03:00 job that lifts it; this is a fact about
+    # employment. Sharing a column would mean restoring somebody from the
+    # archive could reveal a person who was hidden on purpose.
+    #
+    # Rosters filter on it. Reports and payroll do NOT: a person who left in
+    # March is still owed for the shifts they worked in March (invariant 3).
+    archived_at = Column(DateTime(timezone=True), nullable=True)
+    # Self-reference, SET NULL: deleting the director who archived somebody
+    # must not take the archived worker with them, and must not block the
+    # deletion either. Same shape as stealth_set_by_id above.
+    archived_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
         # (get_allowed_workers, the director's panel, management broadcasts).
@@ -183,6 +201,9 @@ class Worker(Base):
         Index("ix_workers_spec_hidden", "specialization", "is_hidden"),
         # Finding Telegram notification recipients.
         Index("ix_workers_tg_chat_id", "tg_chat_id"),
+        # Every roster reads `archived_at IS NULL`, which is most of the table.
+        # The archive list reads the other side, and that one is small.
+        Index("ix_workers_archived_at", "archived_at"),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is
         # now fk_workers_system_role (declared on the column above). It is
