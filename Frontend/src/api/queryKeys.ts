@@ -64,6 +64,14 @@ export const staffKeys = {
     printableBatteries: () => ['staff', 'printable-batteries'] as const,
     /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
     printers: () => ['staff', 'printers'] as const,
+    /**
+     * One person's phone and mail (GET /admin/worker/:id/contacts).
+     *
+     * Per worker, because that is how the server hands them out: the roster is
+     * refetched every two minutes on every management screen, and personal
+     * contacts have no business sitting in a browser that never draws them.
+     */
+    workerContacts: (workerId: number) => ['staff', 'worker-contacts', workerId] as const,
 };
 
 export const directorKeys = {

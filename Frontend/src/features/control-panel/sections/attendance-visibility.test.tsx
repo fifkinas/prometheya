@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ToastProvider } from '@/components/ui';
@@ -28,14 +28,18 @@ vi.mock('@/api/director.api', () => ({
     directorApi: { downloadAttendanceMerge: vi.fn().mockResolvedValue(undefined) },
 }));
 
-// Changing a post from the calendar is the second call this screen can make.
-vi.mock('@/api/admin.api', () => ({ adminApi: { updateWorkerProfile: vi.fn() } }));
+// The worker card is the rest of what this screen can call: it loads the post
+// list and the person's contacts, then saves the lot through one endpoint.
+vi.mock('@/api/admin.api', () => ({
+    adminApi: { updateWorkerProfile: vi.fn(), getWorkerContacts: vi.fn() },
+}));
 vi.mock('@/api/staff.api', () => ({ staffApi: { getSpecializations: vi.fn() } }));
 
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+    vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([
         { value: 'trainee', label: 'Стажер' },
         { value: 'solderer', label: 'Пайщик' },
@@ -573,17 +577,25 @@ describe('two people sharing a name', () => {
  * Trainees become solderers on the day it happens, and the person who has to
  * record it is standing in the shop with this screen open.
  *
- * The ladder is the backend's: an HR manager (rank 2) may re-post a worker or
+ * Since 21.08.2026 the click opens the whole card rather than one dropdown --
+ * «hr мог смотреть изменять номера почту, уник код» -- so what is asserted
+ * here is that the calendar opens it on the right person and hands it the
+ * roster row. The card's own behaviour lives in WorkerCardModal.test.tsx.
+ *
+ * The ladder is the backend's: an HR manager (rank 2) may edit a worker or
  * a senior and nobody else. A card that offered the button and then answered
  * 403 would be the screen telling her she has a right she does not have.
  */
-describe('changing a post from the calendar', () => {
-    it('opens the editor for a worker and sends only the post', async () => {
+describe('opening a worker card from the calendar', () => {
+    it('opens the card for a worker and sends the new post', async () => {
         const user = userEvent.setup();
         renderHR();
 
-        await user.click(screen.getByRole('button', { name: /Змінити посаду: Присутній Петро/ }));
-        await user.selectOptions(await screen.findByLabelText('Нова посада'), 'welder');
+        await user.click(
+            screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
+        );
+        const card = within(await screen.findByRole('dialog'));
+        await user.selectOptions(card.getByLabelText('Посада'), 'welder');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
@@ -596,7 +608,7 @@ describe('changing a post from the calendar', () => {
     it('carries the pay rates back untouched rather than omitting them', async () => {
         // The endpoint writes rates for a director and above. Omitted fields
         // default to 0.0 on the backend model, so a director opening this same
-        // modal would zero out the person's pay by saving a post.
+        // card would zero out the person's pay by saving a post.
         const user = userEvent.setup();
         const paid = worker(21, 'Оплачений Остап', {
             hourly_rate: 90,
@@ -606,8 +618,11 @@ describe('changing a post from the calendar', () => {
         });
         renderHR({ data: { ...HR_DATA, workers: [paid], liveAttendance: [] } });
 
-        await user.click(screen.getByRole('button', { name: /Змінити посаду: Оплачений Остап/ }));
-        await user.selectOptions(await screen.findByLabelText('Нова посада'), 'trainee');
+        await user.click(
+            screen.getByRole('button', { name: /Картка працівника: Оплачений Остап/ }),
+        );
+        const card = within(await screen.findByRole('dialog'));
+        await user.selectOptions(card.getByLabelText('Посада'), 'trainee');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
@@ -621,17 +636,17 @@ describe('changing a post from the calendar', () => {
     });
 
     it('offers nothing on a card the backend would refuse', () => {
-        // A foreman outranks the HR manager, so his post is not hers to change.
+        // A foreman outranks the HR manager, so his card is not hers to open.
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
         renderHR({ data: { ...HR_DATA, workers: [foreman], liveAttendance: [] } });
 
         expect(screen.getByText('Бригадир Богдан')).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: /Змінити посаду: Бригадир Богдан/ }),
+            screen.queryByRole('button', { name: /Картка працівника: Бригадир Богдан/ }),
         ).not.toBeInTheDocument();
     });
 
-    it('lets a director change the post of a foreman', () => {
+    it('lets a director open the card of a foreman', () => {
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
         renderHR({
             data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },
@@ -639,15 +654,17 @@ describe('changing a post from the calendar', () => {
         });
 
         expect(
-            screen.getByRole('button', { name: /Змінити посаду: Бригадир Богдан/ }),
+            screen.getByRole('button', { name: /Картка працівника: Бригадир Богдан/ }),
         ).toBeInTheDocument();
     });
 
-    it('will not save a post nobody changed', async () => {
+    it('will not save a card nobody changed', async () => {
         const user = userEvent.setup();
         renderHR();
 
-        await user.click(screen.getByRole('button', { name: /Змінити посаду: Присутній Петро/ }));
+        await user.click(
+            screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
+        );
 
         expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeDisabled();
     });

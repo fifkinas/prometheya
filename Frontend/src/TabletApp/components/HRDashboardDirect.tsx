@@ -5,11 +5,12 @@ import { useDirectorData } from '@/features/control-panel/sections/useDirectorDa
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { todayLocalISO } from '@/lib/date';
-import { getRoleLabel, systemRoleLabel } from '@/lib/roles';
+import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, systemRoleLabel } from '@/lib/roles';
 
 /**
  * Two sections, not one — «доступ не только к HR-календарь, но и к штату»
@@ -39,6 +40,11 @@ export default function HRDashboardDirect() {
     const logout = useLogout();
 
     const [active, setActive] = useState('hr');
+
+    // Whose card is open. The list used to be inert, with a line at the bottom
+    // telling the reader to go and open the calendar instead — a screen
+    // pointing at another screen for the one thing it is about.
+    const [editingId, setEditingId] = useState<number | null>(null);
 
     // Was read-only, so this screen was permanently nailed to today. The
     // calendar owns the control now; the state stays here because the
@@ -76,6 +82,12 @@ export default function HRDashboardDirect() {
 
     const userName =
         dashboardData?.workers.find((w) => w.unique_code === workerCode)?.full_name ?? '';
+
+    const editing = staff.find((w) => w.id === editingId) ?? null;
+    // The same ladder the backend enforces: an HR manager may edit a worker or
+    // a senior and nobody above her. A card that opened and then answered 403
+    // would be the screen telling her she has a right she does not have.
+    const viewerRank = SYSTEM_ROLE_RANK[role ?? ''] ?? 0;
 
     return (
         <AppShell
@@ -129,38 +141,67 @@ export default function HRDashboardDirect() {
                             />
                         ) : (
                             <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
-                                {staff.map((person) => (
+                                {staff.map((person) => {
+                                    const card = (
+                                        <Card
+                                            surface="raised"
+                                            padding="sm"
+                                            className="flex h-full min-h-[100px] min-w-0 flex-col overflow-hidden"
+                                        >
+                                            <span className="w-full truncate text-base font-semibold leading-tight text-ink">
+                                                {person.full_name}
+                                            </span>
+                                            <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
+                                                <span className="w-full truncate overline">
+                                                    {getRoleLabel(person.specialization)}
+                                                </span>
+                                                <Badge tone="neutral" size="sm">
+                                                    № {person.unique_code}
+                                                </Badge>
+                                            </span>
+                                        </Card>
+                                    );
+
+                                    // A real <button>, not a <div onClick>: the
+                                    // card opens the worker card, so it has to
+                                    // be reachable with Tab and fired with
+                                    // Enter. Cards the ladder puts out of reach
+                                    // stay inert rather than offering a button
+                                    // the backend would answer with a 403.
+                                    //
                                     // Keyed by id: two people share a name often
                                     // enough that ix_workers_full_name_lower is
                                     // deliberately not unique.
-                                    <Card
-                                        key={person.id}
-                                        surface="raised"
-                                        padding="sm"
-                                        className="flex min-h-[100px] min-w-0 flex-col overflow-hidden"
-                                    >
-                                        <span className="w-full truncate text-base font-semibold leading-tight text-ink">
-                                            {person.full_name}
-                                        </span>
-                                        <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
-                                            <span className="w-full truncate overline">
-                                                {getRoleLabel(person.specialization)}
-                                            </span>
-                                            <Badge tone="neutral" size="sm">
-                                                № {person.unique_code}
-                                            </Badge>
-                                        </span>
-                                    </Card>
-                                ))}
+                                    return canManageRank(
+                                        viewerRank,
+                                        SYSTEM_ROLE_RANK[person.system_role] ?? 0,
+                                    ) ? (
+                                        <button
+                                            key={person.id}
+                                            type="button"
+                                            onClick={() => setEditingId(person.id)}
+                                            aria-label={`Картка працівника: ${person.full_name}`}
+                                            className="min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                        >
+                                            {card}
+                                        </button>
+                                    ) : (
+                                        <div key={person.id} className="min-w-0">
+                                            {card}
+                                        </div>
+                                    );
+                                })}
                             </div>
                         )}
 
                         <p className="mt-4 mb-0 text-xs text-ink-subtle">
-                            Щоб змінити посаду — відкрийте «HR-календар» і натисніть на людину.
+                            Натисніть на людину, щоб змінити посаду, табельний номер або контакти.
                         </p>
                     </Card>
                 </div>
             )}
+
+            {editing && <WorkerCardModal worker={editing} onClose={() => setEditingId(null)} />}
         </AppShell>
     );
 }

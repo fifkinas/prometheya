@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -78,6 +78,18 @@ vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
     default: () => <div>Форма реєстрації</div>,
 }));
 
+// The worker card is real here, not stubbed: what this file is about is
+// whether the roster opens it on the right person and leaves the rest alone.
+vi.mock('@/api/admin.api', () => ({
+    adminApi: {
+        getWorkerContacts: vi.fn().mockResolvedValue({ phone: null, email: null }),
+        updateWorkerProfile: vi.fn().mockResolvedValue({ status: 'success' }),
+    },
+}));
+vi.mock('@/api/staff.api', () => ({
+    staffApi: { getSpecializations: vi.fn().mockResolvedValue([]) },
+}));
+
 function renderDashboard() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
@@ -120,5 +132,35 @@ describe('HRDashboardDirect', () => {
 
         expect(screen.queryByText(/250/)).not.toBeInTheDocument();
         expect(screen.queryByText(/120/)).not.toBeInTheDocument();
+    });
+
+    it('opens the worker card from the roster', async () => {
+        // The list used to be inert, with a line under it telling the reader to
+        // go and open the calendar instead -- a screen pointing at another
+        // screen for the one thing it is about.
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
+
+        const card = within(await screen.findByRole('dialog'));
+        expect(card.getByLabelText('Табельний номер')).toHaveValue('102');
+    });
+
+    it('leaves a card the backend would refuse without a button', async () => {
+        // The HR manager herself: equal rank, and _assert_can_manage answers
+        // 403 to an equal. A button here would be the screen promising a right
+        // she does not have.
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        // Twice on the screen: her own name in the top bar, and her card.
+        expect(screen.getAllByText('Кадровик Катерина')).toHaveLength(2);
+        expect(
+            screen.queryByRole('button', { name: /Картка працівника: Кадровик Катерина/ }),
+        ).not.toBeInTheDocument();
     });
 });

@@ -32,6 +32,12 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 class SpecUpdate(BaseModel):
     unique_code: str | None = None
     specialization: str | None = None
+    # Contacts break the "None means unchanged" rule the flags below follow,
+    # because null is a real value here: it is how the worker card asks for
+    # «стерти контакт». The service reads model_fields_set to tell the two
+    # apart, the same way it does for the stealth pair.
+    phone: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, max_length=120)
     hourly_rate: float = 0.0
     rate_solder: float = 0.0
     rate_weld: float = 0.0
@@ -460,6 +466,22 @@ async def update_worker_specialization(
 ):
     await admin_service.update_worker_profile(db, worker_id, data, current_user)
     return {"status": "success"}
+
+
+@router.get("/worker/{worker_id}/contacts")
+async def get_worker_contacts(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Phone and email for one person, read by the card that is about to edit them.
+
+    Not part of /admin/leaderboard on purpose: that payload is refetched every
+    two minutes on every management screen, and personal contacts have no
+    business sitting in a browser that never draws them.
+    """
+    data = await admin_service.get_worker_contacts(db, worker_id, current_user)
+    return {"status": "success", "data": data}
 
 
 @router.put("/worker/{worker_id}/elite")

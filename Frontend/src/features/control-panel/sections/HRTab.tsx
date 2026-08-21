@@ -1,23 +1,11 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { CalendarDays, FileSpreadsheet, Pencil } from 'lucide-react';
 
-import {
-    Badge,
-    Button,
-    Card,
-    EmptyState,
-    Input,
-    Modal,
-    Select,
-    StatCard,
-    useToast,
-} from '@/components/ui';
+import { Badge, Button, Card, EmptyState, Input, StatCard, useToast } from '@/components/ui';
 import type { BadgeTone } from '@/components/ui';
-import { adminApi } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
-import { staffApi } from '@/api/staff.api';
-import { directorKeys, staffKeys } from '@/api/queryKeys';
+import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -101,7 +89,6 @@ export default function HRTab({
 }: HRTabProps) {
     const { liveAttendance, workers } = data;
     const toast = useToast();
-    const queryClient = useQueryClient();
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState('');
     // «Всі» — the whole roster — is the default the owner asked for. It used to
@@ -112,48 +99,13 @@ export default function HRTab({
     // The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
     // Trainees become solderers on the day it happens, and the person who has
     // to record it is standing in the shop with this screen open.
+    //
+    // Since 21.08.2026 that click opens the whole card rather than one
+    // dropdown — post, payroll number, phone and mail — because HR is now
+    // where a person is managed end to end. The form itself lives in
+    // WorkerCardModal, shared with the «Штат» list on /hr-dashboard.
     const [editingId, setEditingId] = useState<number | null>(null);
-    const [draftSpec, setDraftSpec] = useState('');
     const editing = workers.find((w) => w.id === editingId) ?? null;
-
-    const { data: specs = [] } = useQuery({
-        queryKey: staffKeys.specializations(),
-        queryFn: staffApi.getSpecializations,
-        staleTime: 1000 * 60 * 60,
-        enabled: editingId !== null,
-    });
-
-    const saveSpec = useMutation({
-        mutationFn: (worker: (typeof workers)[number]) =>
-            adminApi.updateWorkerProfile(worker.id, {
-                specialization: draftSpec,
-                // Carried back unchanged rather than omitted. The endpoint
-                // writes rates only for a director and above, so from an HR
-                // manager these are ignored — but a DIRECTOR opening this same
-                // modal would have the omitted fields default to 0.0 and zero
-                // out the person's pay.
-                // `?? 0` because the roster no longer carries rates for
-                // anyone below full authority — and from them the endpoint
-                // ignores these four anyway. A director's roster still has
-                // the real values, which is the case that matters here.
-                hourly_rate: worker.hourly_rate ?? 0,
-                rate_solder: worker.rate_solder ?? 0,
-                rate_weld: worker.rate_weld ?? 0,
-                rate_assemble: worker.rate_assemble ?? 0,
-            }),
-        onSuccess: () => {
-            setEditingId(null);
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
-            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            toast.success('Посаду змінено');
-        },
-        onError: (error: Error) => toast.error(error.message || 'Не вдалося змінити посаду', 6000),
-    });
-
-    const openSpecEditor = (person: Person) => {
-        setEditingId(person.workerId);
-        setDraftSpec(person.role);
-    };
 
     const download = useMutation({
         mutationFn: () =>
@@ -550,7 +502,7 @@ export default function HRTab({
                             );
 
                             // A real <button>, not a <div onClick>: the card
-                            // opens the post editor, so it has to be reachable
+                            // opens the worker card, so it has to be reachable
                             // with Tab and fired with Enter. Management cards
                             // stay inert rather than offering a button the
                             // backend would answer with a 403.
@@ -558,8 +510,8 @@ export default function HRTab({
                                 <button
                                     key={person.workerId}
                                     type="button"
-                                    onClick={() => openSpecEditor(person)}
-                                    aria-label={`Змінити посаду: ${person.name}`}
+                                    onClick={() => setEditingId(person.workerId)}
+                                    aria-label={`Картка працівника: ${person.name}`}
                                     className="min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                 >
                                     {card}
@@ -574,49 +526,7 @@ export default function HRTab({
                 </div>
             </Card>
 
-            <Modal
-                isOpen={editing !== null}
-                onClose={() => setEditingId(null)}
-                title="Змінити посаду"
-                size="sm"
-                footer={
-                    <Button
-                        variant="success"
-                        size="lg"
-                        className="flex-1"
-                        onClick={() => editing && saveSpec.mutate(editing)}
-                        isLoading={saveSpec.isPending}
-                        disabled={!draftSpec || draftSpec === editing?.specialization}
-                    >
-                        Зберегти
-                    </Button>
-                }
-            >
-                {editing && (
-                    <div className="flex flex-col gap-4">
-                        <p className="m-0 text-sm text-ink-muted">
-                            <b className="text-ink">{editing.full_name}</b> · табельний №{' '}
-                            {editing.unique_code} · зараз:{' '}
-                            <b className="text-ink">{getRoleLabel(editing.specialization)}</b>
-                        </p>
-                        {/* No empty option on purpose. The endpoint writes the
-                            post unconditionally, so an empty value CLEARS it —
-                            «Без посади» is a state to reach deliberately from
-                            the full dossier, not by mis-picking a dropdown. */}
-                        <Select
-                            label="Нова посада"
-                            placeholder="Оберіть посаду"
-                            value={draftSpec}
-                            onChange={(e) => setDraftSpec(e.target.value)}
-                            options={specs.map((s) => ({ value: s.value, label: s.label }))}
-                        />
-                        <p className="m-0 text-xs text-ink-subtle">
-                            Змінюється лише посада. Ставки, доступи й табельний номер лишаються як
-                            були.
-                        </p>
-                    </div>
-                )}
-            </Modal>
+            {editing && <WorkerCardModal worker={editing} onClose={() => setEditingId(null)} />}
         </div>
     );
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
-import { validateList } from '@/api/validate';
+import { validate, validateList } from '@/api/validate';
 
 /**
  * Staff roster and admin-side reports.
@@ -102,7 +102,21 @@ export interface WorkerProfileUpdate {
     stealth_until?: string | null;
     stealth_reason?: string | null;
     unique_code?: string;
+    /**
+     * Contacts follow the stealth pair's rule, not the flags': the key must be
+     * ABSENT to leave the stored value alone, and `null` CLEARS it. A worker
+     * card that always sent them would wipe a phone on a post-only save.
+     */
+    phone?: string | null;
+    email?: string | null;
 }
+
+/** What the worker card reads before it can offer the two fields for editing. */
+export const WorkerContactsSchema = z.object({
+    phone: z.string().nullable(),
+    email: z.string().nullable(),
+});
+export type WorkerContacts = z.infer<typeof WorkerContactsSchema>;
 
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
@@ -112,6 +126,14 @@ export const adminApi = {
 
     updateWorkerProfile: (workerId: number, payload: WorkerProfileUpdate) =>
         api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/specialization`, payload),
+
+    /** Phone and mail for one person — deliberately not part of the roster. */
+    getWorkerContacts: async (workerId: number): Promise<WorkerContacts> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/contacts`,
+        );
+        return validate(WorkerContactsSchema, res.data, 'admin/worker/contacts');
+    },
 
     /** Grants or revokes the per-person Control Panel access («елітний бригадир»). */
     setWorkerElite: (workerId: number, isElite: boolean) =>

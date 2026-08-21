@@ -412,6 +412,72 @@ async def _assert_assignable_specialization(db: AsyncSession, code: str) -> None
         raise ValidationError(f"Посаду «{spec.code}» виведено з ужитку — призначати її не можна")
 
 
+def normalized_worker_code(raw: str) -> str:
+    """A typed payroll number as the database stores it.
+
+    `unique_code` is the JWT `sub` as well as the number on somebody's locker,
+    so it is digits only and zero-padded to three. Both writers share this:
+    registration used to normalize and the dossier did not, so «7» typed into
+    a card that already held «007» produced a second row the unique index was
+    happy with and no person in the plant could tell apart.
+    """
+    code = (raw or "").strip()
+    if not code.isdigit():
+        raise ValidationError("Табельний номер має складатися лише з цифр")
+    if int(code) == 0:
+        raise ValidationError("Табельний номер має бути більшим за нуль")
+    return f"{int(code):03d}"
+
+
+# What a taken contact reads as. Two sentences rather than one with a shared
+# tail: «номер» and «пошта» take different endings in Ukrainian, and a message
+# built by concatenation gets one of the two wrong.
+_CONTACT_TAKEN = {
+    "phone": "Цей номер телефону вже використовує: {name}",
+    "email": "Цю пошту вже використовує: {name}",
+}
+_CONTACT_ARCHIVED = {
+    "phone": "Цей номер телефону закріплений за працівником з архіву: {name}",
+    "email": "Цю пошту закріплено за працівником з архіву: {name}",
+}
+
+
+async def contact_conflict_detail(
+    db: AsyncSession, field: str, value: str, exclude_id: int
+) -> str | None:
+    """Who already signs in with this phone or email -- or None if nobody does.
+
+    Both columns are UNIQUE, so a clash is refused either way and
+    CONSTRAINT_MESSAGES holds the fallback sentence. This one names the person,
+    which is the half that makes the refusal actionable: a contact is almost
+    always typed onto the wrong card rather than invented.
+    """
+    column = Worker.phone if field == "phone" else Worker.email
+    res = await db.execute(select(Worker).where(column == value, Worker.id != exclude_id))
+    holder = res.scalar_one_or_none()
+    if not holder:
+        return None
+    template = _CONTACT_ARCHIVED if holder.archived_at is not None else _CONTACT_TAKEN
+    return template[field].format(name=holder.full_name)
+
+
+async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """The two fields the roster deliberately does not carry.
+
+    /admin/leaderboard is refetched every two minutes on every management
+    screen, and it already once shipped four pay rates to people whose screens
+    never drew them. Contacts are read one card at a time instead, by whoever
+    is about to edit that card -- and the same rank ladder decides who that is.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise NotFoundError("Співробітника не знайдено")
+
+    _assert_can_manage(current_user, worker)
+    return {"phone": worker.phone, "email": worker.email}
+
+
 async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
     """
     Register a person straight from the foreman/director dashboard.
@@ -466,16 +532,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
 
     manual_code = (getattr(data, "unique_code", None) or "").strip()
     if manual_code:
-        # unique_code is the JWT `sub` and the payroll number — digits only,
-        # normalized exactly like the auto path ("7" becomes "007") so a
-        # manual number can never coexist with its zero-padded twin.
-        if not manual_code.isdigit():
-            raise HTTPException(
-                status_code=422, detail="Табельний номер має складатися лише з цифр"
-            )
-        if int(manual_code) == 0:
-            raise HTTPException(status_code=422, detail="Табельний номер має бути більшим за нуль")
-        new_code = f"{int(manual_code):03d}"
+        new_code = normalized_worker_code(manual_code)
         # The SAME advisory lock the auto scan takes (held to transaction
         # end): without it a concurrent QR registration could scan the table
         # before this insert lands and pick the very same number.
@@ -556,14 +613,48 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 
-    if _has_full_authority(current_user):
-        if data.unique_code and data.unique_code != worker.unique_code:
-            conflict = await code_conflict_detail(db, data.unique_code)
+    # The payroll number is a REGISTER_WORKERS edit, not a director-only one.
+    # It used to sit in the full-authority branch below, beside the pay rates,
+    # which left the HR manager unable to correct a number she had typed
+    # herself a minute earlier -- and she is the person who now enters
+    # everybody: «теперь у нас HR всех регистрирует» (owner, 21.08.2026).
+    # What keeps her off a foreman's card is _assert_can_manage above: the
+    # rank ladder, not the list of fields.
+    if data.unique_code:
+        new_code = normalized_worker_code(data.unique_code)
+        if new_code != worker.unique_code:
+            # The same advisory lock create_worker_manually takes, for the same
+            # reason: the unique index would catch a concurrent registration
+            # landing on this number, but only as a 409 nobody can explain.
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY}
+            )
+            conflict = await code_conflict_detail(db, new_code)
             if conflict:
                 raise HTTPException(status_code=409, detail=conflict)
-            changes.append(f"ID-код з '{worker.unique_code}' на '{data.unique_code}'")
-            worker.unique_code = data.unique_code
+            changes.append(f"ID-код з '{worker.unique_code}' на '{new_code}'")
+            worker.unique_code = new_code
 
+    # Contacts, on the same authority as the number. Omitted means "leave
+    # alone" and null means "clear it" -- the model_fields_set contract the
+    # stealth pair below uses, and for the same reason: an empty phone is a
+    # state to reach deliberately when a number turns out to be somebody
+    # else's, not something a posts-only save should do by omission.
+    for field, label in (("phone", "телефон"), ("email", "пошту")):
+        if field not in data.model_fields_set:
+            continue
+        raw = (getattr(data, field) or "").strip()
+        value = (raw.lower() if field == "email" else raw) or None
+        if value == getattr(worker, field):
+            continue
+        if value is not None:
+            conflict = await contact_conflict_detail(db, field, value, worker.id)
+            if conflict:
+                raise HTTPException(status_code=409, detail=conflict)
+        changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        setattr(worker, field, value)
+
+    if _has_full_authority(current_user):
         if worker.hourly_rate != data.hourly_rate or worker.rate_solder != data.rate_solder:
             changes.append("фінансові ставки")
         worker.hourly_rate = data.hourly_rate

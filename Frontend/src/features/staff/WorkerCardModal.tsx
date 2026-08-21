@@ -1,0 +1,202 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { Button, Input, Modal, Select, useToast } from '@/components/ui';
+import { adminApi, type StaffMember, type WorkerProfileUpdate } from '@/api/admin.api';
+import { staffApi } from '@/api/staff.api';
+import { directorKeys, staffKeys } from '@/api/queryKeys';
+import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+
+/**
+ * «Картка працівника» — what the HR manager opens on a person.
+ *
+ * It grew out of the one-field «Змінити посаду» dialog in the HR calendar. The
+ * owner, 21.08.2026: «hr мог смотреть изменять номера почту, уник код». The
+ * post was the only thing she could reach, so a payroll number mistyped a
+ * minute earlier had to go to the director to be corrected — and she is the
+ * person who now enters everybody.
+ *
+ * Deliberately NOT the director's `WorkerDossierModal`. That one carries pay
+ * rates, stealth, permission bundles and the delete button: a different screen
+ * for a different job. This is the personnel file — who the person is and how
+ * to reach them.
+ *
+ * Rendered conditionally by its callers, so opening a card mounts a fresh one.
+ * The subject is snapshotted for the same reason the dossier snapshots it: the
+ * roster behind this prop refetches every 120 s and on every mark any foreman
+ * makes, and a half-typed number must not vanish under a background refetch.
+ */
+export default function WorkerCardModal({
+    worker: liveWorker,
+    onClose,
+}: {
+    worker: StaffMember;
+    onClose: () => void;
+}) {
+    const toast = useToast();
+    const queryClient = useQueryClient();
+
+    const [worker] = useState(liveWorker);
+    const [specialization, setSpecialization] = useState(() =>
+        normalizeRoleKey(worker.specialization),
+    );
+    const [uniqueCode, setUniqueCode] = useState(worker.unique_code);
+    // `null` means «ще не чіпали»: the field shows whatever the contacts query
+    // last answered. Seeding these from an effect instead would be a setState
+    // inside an effect — a cascading render, and a half-typed number thrown
+    // away the moment a refetch landed.
+    const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+    const [emailDraft, setEmailDraft] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    const { data: specs = [] } = useQuery({
+        queryKey: staffKeys.specializations(),
+        queryFn: staffApi.getSpecializations,
+        staleTime: 1000 * 60 * 60,
+    });
+
+    // The contacts are fetched when the card opens rather than read from the
+    // roster: `/admin/leaderboard` is refetched every two minutes on every
+    // management screen, and the server keeps personal contacts out of it.
+    const { data: contacts, isLoading: contactsLoading } = useQuery({
+        queryKey: staffKeys.workerContacts(worker.id),
+        queryFn: () => adminApi.getWorkerContacts(worker.id),
+        staleTime: 0,
+        gcTime: 0,
+    });
+
+    const storedPhone = contacts?.phone ?? null;
+    const storedEmail = contacts?.email ?? null;
+    const phone = phoneDraft ?? storedPhone ?? '';
+    const email = emailDraft ?? storedEmail ?? '';
+    const nextPhone = phone.trim() || null;
+    const nextEmail = email.trim().toLowerCase() || null;
+    const nextCode = uniqueCode.trim();
+
+    // An emptied number field is not «прибрати номер» — there is no such state,
+    // every person has one — so it simply means "unchanged".
+    const codeChanged = nextCode !== '' && nextCode !== worker.unique_code;
+    const contactsChanged =
+        !contactsLoading && (nextPhone !== storedPhone || nextEmail !== storedEmail);
+    const changed =
+        specialization !== normalizeRoleKey(worker.specialization) ||
+        codeChanged ||
+        contactsChanged;
+
+    const save = useMutation({
+        mutationFn: () => {
+            const payload: WorkerProfileUpdate = {
+                specialization,
+                // Carried back unchanged rather than omitted. The endpoint
+                // writes rates only for full authority, so from an HR manager
+                // these four are ignored — but a DIRECTOR opening this same
+                // card would have the omitted fields default to 0 and zero out
+                // the person's pay.
+                hourly_rate: worker.hourly_rate ?? 0,
+                rate_solder: worker.rate_solder ?? 0,
+                rate_weld: worker.rate_weld ?? 0,
+                rate_assemble: worker.rate_assemble ?? 0,
+                // Spread, not `field: undefined` — the tsconfig sets
+                // exactOptionalPropertyTypes, and the server tells an absent
+                // key («не чіпати») from one sent as null («стерти контакт») by
+                // reading pydantic's model_fields_set.
+                ...(codeChanged && { unique_code: nextCode }),
+                ...(nextPhone !== storedPhone && { phone: nextPhone }),
+                ...(nextEmail !== storedEmail && { email: nextEmail }),
+            };
+            return adminApi.updateWorkerProfile(worker.id, payload);
+        },
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
+            toast.success('Картку збережено');
+            onClose();
+        },
+        onError: (e: Error) => setError(e.message || "Помилка з'єднання з сервером"),
+    });
+
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            title="Картка працівника"
+            size="sm"
+            footer={
+                <Button
+                    variant="success"
+                    size="lg"
+                    className="flex-1"
+                    onClick={() => save.mutate()}
+                    isLoading={save.isPending}
+                    disabled={!changed}
+                >
+                    Зберегти
+                </Button>
+            }
+        >
+            <div className="flex flex-col gap-4">
+                <p className="m-0 text-sm text-ink-muted">
+                    <b className="text-ink">{worker.full_name}</b> · зараз:{' '}
+                    <b className="text-ink">{getRoleLabel(worker.specialization)}</b>
+                </p>
+
+                {error && (
+                    <div
+                        role="alert"
+                        className="rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
+                    >
+                        {error}
+                    </div>
+                )}
+
+                {/* No empty option on purpose. The endpoint writes the post
+                    unconditionally, so an empty value CLEARS it — «без посади»
+                    is a state to reach deliberately from the full dossier, not
+                    by mis-picking a dropdown. */}
+                <Select
+                    label="Посада"
+                    placeholder="Оберіть посаду"
+                    value={specialization}
+                    onChange={(e) => setSpecialization(e.target.value)}
+                    options={specs.map((s) => ({ value: s.value, label: s.label }))}
+                />
+
+                <Input
+                    label="Табельний номер"
+                    inputMode="numeric"
+                    value={uniqueCode}
+                    onChange={(e) => setUniqueCode(e.target.value)}
+                    hint="Лише цифри. Номер лишається закріпленим за людиною назавжди"
+                    autoComplete="off"
+                />
+
+                <Input
+                    label="Телефон"
+                    type="tel"
+                    inputMode="tel"
+                    placeholder={contactsLoading ? 'Завантаження…' : '+380…'}
+                    value={phone}
+                    onChange={(e) => setPhoneDraft(e.target.value)}
+                    disabled={contactsLoading}
+                    autoComplete="off"
+                />
+
+                <Input
+                    label="Пошта"
+                    type="email"
+                    placeholder={contactsLoading ? 'Завантаження…' : 'ivan@example.com'}
+                    value={email}
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    disabled={contactsLoading}
+                    autoComplete="off"
+                />
+
+                <p className="m-0 text-xs text-ink-subtle">
+                    Порожні телефон і пошта — теж відповідь: контакти потрібні лише для входу з
+                    власного телефона. Ставки й доступи лишаються як були.
+                </p>
+            </div>
+        </Modal>
+    );
+}
