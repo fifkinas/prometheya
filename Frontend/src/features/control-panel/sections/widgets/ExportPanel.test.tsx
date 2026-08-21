@@ -1,11 +1,15 @@
 /**
- * The correction path through «Зведення та вивантаження».
+ * «Зведення та вивантаження»: the download line, and the correction path.
  *
  * An exported day used to be a dead end: the panel said nothing about what had
  * already gone to Drive, and the only way out of the freeze was an UPDATE typed
- * into the database. These tests pin what the panel now offers instead — the
+ * into the database. These tests pin what the panel offers instead — the
  * unlock, the history, and the button changing its mind once a correction is
  * pending.
+ *
+ * Since 21.08.2026 all of that lives behind «Закриття дня», because the thing
+ * a director actually does here — pull today's merge — was four buttons under
+ * three blocks of month-closing machinery.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -57,6 +61,16 @@ const CLEAN: DayExportState = {
     exports: [],
 };
 
+const todayISO = () => {
+    const today = new Date();
+    return `${String(today.getFullYear())}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+};
+
+/** Everything irreversible is one click in. */
+async function openClosing(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: /Закриття дня/ }));
+}
+
 function renderPanel(canRunFinalMerge = true) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -78,15 +92,90 @@ beforeEach(() => {
         status: 'success',
         message: 'Табель розблоковано',
     });
+    vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
+    vi.mocked(directorApi.downloadOutputMerge).mockResolvedValue(undefined);
 });
 
-describe('ExportPanel', () => {
+describe('ExportPanel download line', () => {
+    it('pulls the attendance merge without drafts by default', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(screen.getByRole('button', { name: 'Завантажити' }));
+
+        await waitFor(() => {
+            expect(directorApi.downloadAttendanceMerge).toHaveBeenCalledWith(todayISO(), 'final');
+        });
+        expect(directorApi.downloadOutputMerge).not.toHaveBeenCalled();
+    });
+
+    it('pulls the output preview once both switches are moved', async () => {
+        // The four buttons this replaced spelled the combination out; the two
+        // controls carry the same two decisions between them.
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(screen.getByRole('button', { name: 'Виробіток' }));
+        await user.click(screen.getByRole('switch', { name: /З чернетками/ }));
+        await user.click(screen.getByRole('button', { name: 'Завантажити' }));
+
+        await waitFor(() => {
+            expect(directorApi.downloadOutputMerge).toHaveBeenCalledWith(todayISO(), 'preview');
+        });
+        expect(directorApi.downloadAttendanceMerge).not.toHaveBeenCalled();
+    });
+
+    it('says which of the two kinds is selected', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        expect(screen.getByRole('button', { name: 'Явка' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+
+        await user.click(screen.getByRole('button', { name: 'Виробіток' }));
+
+        expect(screen.getByRole('button', { name: 'Явка' })).toHaveAttribute(
+            'aria-pressed',
+            'false',
+        );
+        expect(screen.getByRole('button', { name: 'Виробіток' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+    });
+});
+
+describe('ExportPanel closing block', () => {
+    it('keeps the irreversible half folded away until it is asked for', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        expect(
+            screen.queryByRole('button', { name: /Фінальне зведення дня/ }),
+        ).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Скинути явку всім за день/ }),
+        ).not.toBeInTheDocument();
+
+        await openClosing(user);
+
+        expect(screen.getByRole('button', { name: /Фінальне зведення дня/ })).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', { name: /Скинути явку всім за день/ }),
+        ).toBeInTheDocument();
+    });
+
     it('offers the unlock only once the day is actually exported', async () => {
+        const user = userEvent.setup();
         renderPanel();
 
         await waitFor(() => {
             expect(directorApi.getDayExportState).toHaveBeenCalled();
         });
+        await openClosing(user);
+
         expect(
             screen.queryByRole('button', { name: /Розблокувати табель/ }),
         ).not.toBeInTheDocument();
@@ -94,11 +183,11 @@ describe('ExportPanel', () => {
 
     it('shows the unlock and the uploaded files for a frozen day', async () => {
         vi.mocked(directorApi.getDayExportState).mockResolvedValue(FROZEN);
+        const user = userEvent.setup();
         renderPanel();
+        await openClosing(user);
 
-        expect(
-            await screen.findByRole('button', { name: /Розблокувати табель/ }),
-        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Розблокувати табель/ })).toBeInTheDocument();
         // Before this the only record of a day's files was a Telegram message.
         expect(screen.getByText('Основний звіт')).toBeInTheDocument();
         expect(
@@ -110,12 +199,11 @@ describe('ExportPanel', () => {
         vi.mocked(directorApi.getDayExportState).mockResolvedValue(FROZEN);
         renderPanel(false);
 
+        // The download line stays: pulling a merge is not closing a day.
         await waitFor(() => {
-            expect(screen.getByText(/Звести Явку/)).toBeInTheDocument();
+            expect(screen.getByRole('button', { name: 'Завантажити' })).toBeInTheDocument();
         });
-        expect(
-            screen.queryByRole('button', { name: /Розблокувати табель/ }),
-        ).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Закриття дня/ })).not.toBeInTheDocument();
         // The state is never even fetched: the query is gated with the button.
         expect(directorApi.getDayExportState).not.toHaveBeenCalled();
     });
@@ -124,8 +212,9 @@ describe('ExportPanel', () => {
         vi.mocked(directorApi.getDayExportState).mockResolvedValue(FROZEN);
         const user = userEvent.setup();
         renderPanel();
+        await openClosing(user);
 
-        await user.click(await screen.findByRole('button', { name: /Розблокувати табель/ }));
+        await user.click(screen.getByRole('button', { name: /Розблокувати табель/ }));
 
         const proceed = screen.getByRole('button', { name: 'Продовжити' });
         expect(proceed).toBeDisabled();
@@ -135,8 +224,7 @@ describe('ExportPanel', () => {
         await user.type(screen.getByLabelText(/Причина розблокування/), 'помилка в годинах');
         expect(proceed).toBeDisabled();
 
-        const today = new Date();
-        const iso = `${String(today.getFullYear())}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+        const iso = todayISO();
         await user.type(screen.getByLabelText(new RegExp('введіть дату')), iso);
         expect(proceed).toBeEnabled();
 
@@ -155,14 +243,18 @@ describe('ExportPanel', () => {
             is_reopened: true,
             closed_shifts: 2,
         });
+        const user = userEvent.setup();
         renderPanel();
+
+        // The warning stays outside the fold: a reopened day moves on its own
+        // for nobody, so folding it away would be how it gets forgotten.
+        expect(await screen.findByText(/Табель розблоковано для виправлення/)).toBeInTheDocument();
+
+        await openClosing(user);
 
         // This is the «предлагать создать новый файл» the owner asked for: the
         // existing merge button renames itself rather than a new one appearing.
-        expect(
-            await screen.findByRole('button', { name: /Сформувати корекцію №2/ }),
-        ).toBeInTheDocument();
-        expect(screen.getByText(/Табель розблоковано для виправлення/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Сформувати корекцію №2/ })).toBeInTheDocument();
     });
 
     it('says what is missing when the correction has nothing to merge yet', async () => {

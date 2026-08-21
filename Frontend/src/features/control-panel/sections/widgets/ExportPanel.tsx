@@ -1,8 +1,25 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CloudUpload, Download, FileSpreadsheet, Eraser, LockOpen } from 'lucide-react';
+import {
+    ChevronDown,
+    ChevronUp,
+    CloudUpload,
+    Download,
+    FileSpreadsheet,
+    Eraser,
+    LockOpen,
+} from 'lucide-react';
 
-import { Button, Card, CardHeader, Input, Modal, useConfirm, useToast } from '@/components/ui';
+import {
+    Button,
+    Card,
+    CardHeader,
+    Input,
+    Modal,
+    Switch,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import type { ShiftLiveStatus } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -15,14 +32,32 @@ interface ExportPanelProps {
     canRunFinalMerge: boolean;
 }
 
+type ExportKind = 'attendance' | 'output';
+
+const EXPORT_KINDS: readonly { id: ExportKind; label: string }[] = [
+    { id: 'attendance', label: 'Явка' },
+    { id: 'output', label: 'Виробіток' },
+];
+
 /**
  * «Зведення та вивантаження»: on-demand day merges.
  *
- * The four download buttons change nothing on the server — the same merge the
- * evening export runs, streamed straight to the PC. The final-merge button IS
- * the evening export, hours early: closed shifts flip to exported and the
- * files go to Google Drive, so it hides behind a typed-date confirmation plus
- * an explicit dialog (owner requirement: «все по подтверждать»).
+ * The download changes nothing on the server — the same merge the evening
+ * export runs, streamed straight to the PC. The final-merge button IS the
+ * evening export, hours early: closed shifts flip to exported and the files go
+ * to Google Drive, so it hides behind a typed-date confirmation plus an
+ * explicit dialog (owner requirement: «все по подтверждать»).
+ *
+ * The download used to be four buttons in a grid, one per combination of two
+ * decisions — «Звести Явку» and «Звести Виробіток» beside their two
+ * «з чернетками» twins — which is one question asked twice, and under them
+ * three bordered blocks of day-closing machinery a director opens once a day.
+ * The owner, 21.08.2026: «сделай его компактным». So: one line for the
+ * download, and everything irreversible behind a header you have to open.
+ *
+ * The kind switch is not the Tabs primitive: a tab advertises `aria-controls`
+ * at a panel, and there is no panel here — the choice feeds the one button
+ * beside it. Two buttons carrying `aria-pressed` say exactly that instead.
  */
 export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPanelProps) {
     const toast = useToast();
@@ -30,6 +65,9 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const queryClient = useQueryClient();
 
     const [exportDate, setExportDate] = useState<string>(todayLocalISO());
+    const [kind, setKind] = useState<ExportKind>('attendance');
+    const [withDrafts, setWithDrafts] = useState(false);
+    const [closingOpen, setClosingOpen] = useState(false);
     const [finalModalOpen, setFinalModalOpen] = useState(false);
     const [typedDate, setTypedDate] = useState('');
     const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -58,14 +96,8 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const isCorrection = nextRevision > 1;
 
     const downloadMutation = useMutation({
-        mutationFn: ({
-            kind,
-            mode,
-        }: {
-            kind: 'attendance' | 'output';
-            mode: 'final' | 'preview';
-        }) =>
-            kind === 'attendance'
+        mutationFn: ({ kind: which, mode }: { kind: ExportKind; mode: 'final' | 'preview' }) =>
+            which === 'attendance'
                 ? directorApi.downloadAttendanceMerge(exportDate, mode)
                 : directorApi.downloadOutputMerge(exportDate, mode),
         onError: (error: Error) => toast.error(error.message || 'Помилка вивантаження', 6000),
@@ -189,108 +221,72 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
             />
 
             <div className="flex flex-col gap-5">
-                <div className="max-w-[220px]">
-                    <Input
-                        label="Дата зведення"
-                        type="date"
-                        value={exportDate}
-                        onChange={(e) => setExportDate(e.target.value)}
-                    />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Button
-                        variant="outline"
-                        disabled={isBusy}
-                        onClick={() =>
-                            downloadMutation.mutate({ kind: 'attendance', mode: 'final' })
-                        }
-                    >
-                        <Download size={16} aria-hidden="true" />
-                        Звести Явку (Excel)
-                    </Button>
-                    <Button
-                        variant="outline"
-                        disabled={isBusy}
-                        onClick={() => downloadMutation.mutate({ kind: 'output', mode: 'final' })}
-                    >
-                        <Download size={16} aria-hidden="true" />
-                        Звести Виробіток (Excel)
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() =>
-                            downloadMutation.mutate({ kind: 'attendance', mode: 'preview' })
-                        }
-                    >
-                        <Download size={16} aria-hidden="true" />
-                        Проміжна Явка (з чернетками)
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        disabled={isBusy}
-                        onClick={() => downloadMutation.mutate({ kind: 'output', mode: 'preview' })}
-                    >
-                        <Download size={16} aria-hidden="true" />
-                        Проміжний Виробіток (з чернетками)
-                    </Button>
-                </div>
-
-                {canRunFinalMerge && exportState && exportState.exports.length > 0 && (
-                    <div className="border-t border-line pt-4">
-                        <p className="text-xs font-semibold text-ink-muted mb-2">
-                            Вивантажено на Google Drive
-                        </p>
-                        <ul className="flex flex-col gap-1.5">
-                            {exportState.exports.map((item) => (
-                                <li
-                                    key={item.revision}
-                                    className="flex flex-wrap items-baseline gap-x-2 text-sm"
-                                >
-                                    <span className="font-semibold text-ink">
-                                        {item.revision === 1
-                                            ? 'Основний звіт'
-                                            : `Корекція №${String(item.revision)}`}
-                                    </span>
-                                    {item.drive_link ? (
-                                        <a
-                                            href={item.drive_link}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-accent-text underline"
-                                        >
-                                            {item.file_name ?? 'Файл'}
-                                        </a>
-                                    ) : (
-                                        <span className="text-ink-subtle">
-                                            {item.file_name ?? 'Посилання не збережено'}
-                                        </span>
-                                    )}
-                                    {item.worklog_link && (
-                                        <a
-                                            href={item.worklog_link}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            className="text-accent-text underline"
-                                        >
-                                            Виробіток
-                                        </a>
-                                    )}
-                                    {item.created_at && (
-                                        <span className="text-xs text-ink-subtle">
-                                            {item.created_at.slice(0, 16).replace('T', ' ')}
-                                        </span>
-                                    )}
-                                </li>
-                            ))}
-                        </ul>
+                <div className="flex flex-wrap items-end gap-3">
+                    <div className="w-full max-w-[170px]">
+                        <Input
+                            label="Дата"
+                            type="date"
+                            value={exportDate}
+                            onChange={(e) => setExportDate(e.target.value)}
+                        />
                     </div>
-                )}
 
+                    <div
+                        role="group"
+                        aria-label="Що звести"
+                        className="flex shrink-0 gap-1 rounded-md border border-line bg-surface p-1"
+                    >
+                        {EXPORT_KINDS.map((option) => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                aria-pressed={kind === option.id}
+                                onClick={() => setKind(option.id)}
+                                className={`min-h-11 rounded-sm px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                                    kind === option.id
+                                        ? 'bg-surface-raised text-ink shadow-1'
+                                        : 'text-ink-muted hover:text-ink'
+                                }`}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    <Switch
+                        checked={withDrafts}
+                        onChange={setWithDrafts}
+                        label="З чернетками"
+                        className="min-h-11 shrink-0"
+                    />
+
+                    <Button
+                        disabled={isBusy}
+                        isLoading={isBusy}
+                        onClick={() =>
+                            downloadMutation.mutate({
+                                kind,
+                                mode: withDrafts ? 'preview' : 'final',
+                            })
+                        }
+                    >
+                        <Download size={16} aria-hidden="true" />
+                        Завантажити
+                    </Button>
+                </div>
+
+                <p className="text-xs text-ink-muted">
+                    {withDrafts
+                        ? 'Проміжний файл: у нього потраплять і незакриті зміни бригадирів.'
+                        : 'У зведення потраплять лише здані зміни — незакриті ні.'}
+                </p>
+
+                {/* A status, not an action, so it stays outside the fold: a day
+                    reopened for a correction moves on its own for nobody, and
+                    the hourly catch-up skips the date until somebody merges. */}
                 {canRunFinalMerge && awaitingCorrection && (
-                    <div className="border-t border-line pt-4">
-                        <p className="text-sm text-warning font-semibold">
+                    <div className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
+                        <p className="text-sm font-semibold text-warning">
                             Табель розблоковано для виправлення.
                         </p>
                         <p className="mt-1 text-xs text-ink-muted">
@@ -306,56 +302,146 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
 
                 {canRunFinalMerge && (
                     <div className="border-t border-line pt-4">
-                        <Button
-                            variant="danger"
-                            onClick={() => setFinalModalOpen(true)}
-                            isLoading={finalMergeMutation.isPending}
+                        <button
+                            type="button"
+                            onClick={() => setClosingOpen((prev) => !prev)}
+                            aria-expanded={closingOpen}
+                            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                         >
-                            <CloudUpload size={16} aria-hidden="true" />
-                            {isCorrection
-                                ? `Сформувати корекцію №${String(nextRevision)} (Google Drive)`
-                                : 'Фінальне зведення дня (Google Drive)'}
-                        </Button>
-                        <p className="mt-2 text-xs text-ink-muted">
-                            {isCorrection
-                                ? 'Новий файл поряд зі старим: попередній буде перейменовано на ' +
-                                  '«(застаріло)», паперову копію буде надруковано.'
-                                : 'Закриті зміни буде позначено як вивантажені; вечірній автоекспорт о 17:40 цю дату пропустить.'}
-                        </p>
-                    </div>
-                )}
+                            <span className="flex min-w-0 items-center gap-2">
+                                <CloudUpload
+                                    size={18}
+                                    aria-hidden="true"
+                                    className="shrink-0 text-ink-muted"
+                                />
+                                <span className="truncate text-base font-semibold tracking-tight text-ink">
+                                    Закриття дня
+                                </span>
+                            </span>
+                            {closingOpen ? (
+                                <ChevronUp
+                                    size={18}
+                                    aria-hidden="true"
+                                    className="shrink-0 text-ink-muted"
+                                />
+                            ) : (
+                                <ChevronDown
+                                    size={18}
+                                    aria-hidden="true"
+                                    className="shrink-0 text-ink-muted"
+                                />
+                            )}
+                        </button>
 
-                {canRunFinalMerge && exportState?.is_exported && (
-                    <div className="border-t border-line pt-4">
-                        <Button
-                            variant="outline"
-                            onClick={() => setUnlockModalOpen(true)}
-                            isLoading={unlockMutation.isPending}
-                        >
-                            <LockOpen size={16} aria-hidden="true" />
-                            Розблокувати табель для виправлення
-                        </Button>
-                        <p className="mt-2 text-xs text-ink-muted">
-                            Табель за цю дату вивантажено, і правки заблоковано. Розблокування
-                            повертає зміни у стан «здано» — файл на Диску залишається до корекції.
-                        </p>
-                    </div>
-                )}
+                        {closingOpen && (
+                            <div className="mt-4 flex flex-col gap-5">
+                                {exportState && exportState.exports.length > 0 && (
+                                    <div>
+                                        <p className="text-xs font-semibold text-ink-muted mb-2">
+                                            Вивантажено на Google Drive
+                                        </p>
+                                        <ul className="flex flex-col gap-1.5">
+                                            {exportState.exports.map((item) => (
+                                                <li
+                                                    key={item.revision}
+                                                    className="flex flex-wrap items-baseline gap-x-2 text-sm"
+                                                >
+                                                    <span className="font-semibold text-ink">
+                                                        {item.revision === 1
+                                                            ? 'Основний звіт'
+                                                            : `Корекція №${String(item.revision)}`}
+                                                    </span>
+                                                    {item.drive_link ? (
+                                                        <a
+                                                            href={item.drive_link}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="text-accent-text underline"
+                                                        >
+                                                            {item.file_name ?? 'Файл'}
+                                                        </a>
+                                                    ) : (
+                                                        <span className="text-ink-subtle">
+                                                            {item.file_name ??
+                                                                'Посилання не збережено'}
+                                                        </span>
+                                                    )}
+                                                    {item.worklog_link && (
+                                                        <a
+                                                            href={item.worklog_link}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            className="text-accent-text underline"
+                                                        >
+                                                            Виробіток
+                                                        </a>
+                                                    )}
+                                                    {item.created_at && (
+                                                        <span className="text-xs text-ink-subtle">
+                                                            {item.created_at
+                                                                .slice(0, 16)
+                                                                .replace('T', ' ')}
+                                                        </span>
+                                                    )}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
 
-                {canRunFinalMerge && (
-                    <div className="border-t border-line pt-4">
-                        <Button
-                            variant="danger"
-                            onClick={() => setResetModalOpen(true)}
-                            isLoading={dayResetMutation.isPending}
-                        >
-                            <Eraser size={16} aria-hidden="true" />
-                            Скинути явку всім за день
-                        </Button>
-                        <p className="mt-2 text-xs text-ink-muted">
-                            Усі відмітки за обрану дату буде видалено; кожного працівника доведеться
-                            відмітити заново вручну.
-                        </p>
+                                <div>
+                                    <Button
+                                        variant="danger"
+                                        onClick={() => setFinalModalOpen(true)}
+                                        isLoading={finalMergeMutation.isPending}
+                                    >
+                                        <CloudUpload size={16} aria-hidden="true" />
+                                        {isCorrection
+                                            ? `Сформувати корекцію №${String(nextRevision)} (Google Drive)`
+                                            : 'Фінальне зведення дня (Google Drive)'}
+                                    </Button>
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        {isCorrection
+                                            ? 'Новий файл поряд зі старим: попередній буде перейменовано на ' +
+                                              '«(застаріло)», паперову копію буде надруковано.'
+                                            : 'Закриті зміни буде позначено як вивантажені; вечірній автоекспорт о 17:40 цю дату пропустить.'}
+                                    </p>
+                                </div>
+
+                                {exportState?.is_exported && (
+                                    <div>
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => setUnlockModalOpen(true)}
+                                            isLoading={unlockMutation.isPending}
+                                        >
+                                            <LockOpen size={16} aria-hidden="true" />
+                                            Розблокувати табель для виправлення
+                                        </Button>
+                                        <p className="mt-2 text-xs text-ink-muted">
+                                            Табель за цю дату вивантажено, і правки заблоковано.
+                                            Розблокування повертає зміни у стан «здано» — файл на
+                                            Диску залишається до корекції.
+                                        </p>
+                                    </div>
+                                )}
+
+                                <div>
+                                    <Button
+                                        variant="danger"
+                                        onClick={() => setResetModalOpen(true)}
+                                        isLoading={dayResetMutation.isPending}
+                                    >
+                                        <Eraser size={16} aria-hidden="true" />
+                                        Скинути явку всім за день
+                                    </Button>
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        Усі відмітки за обрану дату буде видалено; кожного
+                                        працівника доведеться відмітити заново вручну.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>
