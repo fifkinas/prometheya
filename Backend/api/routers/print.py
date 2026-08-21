@@ -34,7 +34,7 @@ class BatteryPrintRequest(BaseModel):
     # The model used to be a free string, `6s3p`, pattern-restricted because it
     # was interpolated straight into the EZPL command stream. It is a battery
     # card now: the name and the weight are read from the row, and the card
-    # editor's own schema forbids a newline in either. `printer_service.ezpl_text`
+    # editor's own schema forbids a newline in either. `label_render.ezpl_field`
     # still strips one, for cards saved before that schema existed.
     battery_id: int = Field(gt=0)
     # This one is still typed by hand, and EZPL is a line protocol: a newline

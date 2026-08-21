@@ -18,10 +18,13 @@ from database.models import BatteryConfig, BatteryLabelLine, Worker
 from services.label_render import (
     LabelOverflowError,
     LabelRow,
+    ezpl_field,
     ezpl_graphic,
+    ezpl_text_label,
     label_png,
     render_label,
     rows_from_pairs,
+    to_cp1251,
 )
 
 # The one entry point every caller still uses. Behind it the worker fans jobs
@@ -154,18 +157,6 @@ def generate_ezpl_command(
     return (setup_commands + labels_commands).encode("cp1251"), final_text
 
 
-def ezpl_text(value: str) -> str:
-    """Strip what would end an EZPL command early.
-
-    The two big labels are drawn, so nothing typed ever reaches the protocol.
-    This one is still EZPL text, and its wording now comes from a battery card
-    somebody edits rather than from a pattern-guarded request field. A card
-    saved before that schema existed can still carry a newline, and one newline
-    in the middle of an AD command is a free hand over the printer.
-    """
-    return value.replace("\r", " ").replace("\n", " ").strip()
-
-
 def generate_battery_ezpl_command(
     name: str,
     weight: str | None,
@@ -178,9 +169,9 @@ def generate_battery_ezpl_command(
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
     # afterwards.
     printer = printer or printer_for_kind("battery_small")
-    full_text = ezpl_text(name)
-    weight_value = ezpl_text(weight or "")
-    date_bytes = "Дата виробництва: ".encode("cp1251") + date_str.encode("ascii")
+    full_text = ezpl_field(name)
+    weight_value = ezpl_field(weight or "")
+    date_bytes = to_cp1251("Дата виробництва: ") + date_str.encode("ascii")
 
     # An empty weight drops the LINE, not just the number. «Вага: --- кг» was
     # what the label said for a type the old if/elif did not know, and a card
@@ -194,14 +185,17 @@ def generate_battery_ezpl_command(
     # looking top-heavy with a hole under it.
     #
     # cp1251 throughout rather than ascii: a model name is a card field now,
-    # and nothing stops the owner naming one «Тягова-48».
+    # and nothing stops the owner naming one «Тягова-48». Through `to_cp1251`
+    # rather than the codec directly, because nothing stops them naming one
+    # «Тягова™» either, and an encoder that raises here takes the whole run
+    # down inside the print worker.
     rows: list[tuple[int, bytes]] = []
     if weight_value:
-        rows.append((20, full_text.encode("cp1251")))
-        rows.append((60, f"Вага: {weight_value} кг".encode("cp1251")))
+        rows.append((20, to_cp1251(full_text)))
+        rows.append((60, to_cp1251(f"Вага: {weight_value} кг")))
         rows.append((100, date_bytes))
     else:
-        rows.append((30, full_text.encode("cp1251")))
+        rows.append((30, to_cp1251(full_text)))
         rows.append((85, date_bytes))
 
     command_bytes = bytearray(ezpl_setup(printer, extra="^I8\r\n").encode("ascii"))
@@ -703,16 +697,25 @@ def default_production_month() -> str:
     return f"{today.month:02d}.{today.year}"
 
 
-def _build_graphic(title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int) -> bytes:
-    """Draw one label and wrap it in a print job. Runs in a worker thread."""
-    return ezpl_graphic(render_label(title, rows, printer), printer, copies)
+def _build_label_job(
+    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
+) -> bytes:
+    """Spell one label as printer commands and repeat it. Runs in a thread.
+
+    This used to draw the label and send it as a `GW` bitmap. On 21.08.2026 the
+    plant printed the first real run of box labels and every one came out
+    blank, while the two machines fed by `AD` commands printed correctly the
+    same afternoon — see the `label_render` docstring for why blank rules out
+    a polarity mistake and points at the command itself.
+    """
+    return ezpl_text_label(title, rows, printer, copies)
 
 
 async def _render_job(
     title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
 ) -> bytes:
     try:
-        return await asyncio.to_thread(_build_graphic, title, rows, printer, copies)
+        return await asyncio.to_thread(_build_label_job, title, rows, printer, copies)
     except LabelOverflowError as exc:
         # The message is already Ukrainian and already addressed to the person
         # at the print form, who is the only one who can act on it.
@@ -824,6 +827,28 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
 # started, short enough that the director does not think the page has hung.
 TEST_PRINT_TIMEOUT = 30.0
 
+# What each diagnostic label calls itself, in the row above the device. Short
+# enough to fit at any size the layout picks, and different enough to be read
+# off two labels lying on a desk.
+TEST_TEXT_MARK = "ТЕКСТ"
+TEST_GRAPHIC_MARK = "РАСТР"
+
+
+def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
+    """Both diagnostic labels as one job. Runs in a worker thread.
+
+    Concatenated rather than queued twice: two queue entries can be separated
+    by somebody else's run, and two test labels are only an answer while they
+    come off the roll next to each other.
+    """
+    spelled = ezpl_text_label(
+        printer.label_uk, [LabelRow("Спосіб", TEST_TEXT_MARK), device_row], printer
+    )
+    drawn = render_label(
+        printer.label_uk, [LabelRow("Спосіб", TEST_GRAPHIC_MARK), device_row], printer
+    )
+    return spelled + ezpl_graphic(drawn, printer)
+
 
 async def queue_test_print(printer_code: str) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
@@ -858,14 +883,23 @@ async def queue_test_print(printer_code: str) -> dict:
             f"Перевірте правило udev для серійного номера {printer.usb_serial}.",
         )
 
-    # The label says where it came from, so a stack of three test labels off
-    # three machines can still be told apart after the fact.
-    rows = [LabelRow("Пристрій", probe["device"])]
+    # Two labels, not one, and this is the whole point of the button today.
+    #
+    # The first is built the way every real job is now built — `AD` commands,
+    # the same envelope the two working machines have taken for years. The
+    # second is the bitmap that came out blank on 21.08.2026, in that same
+    # envelope. One press, two labels: whichever of them carries readable text
+    # says what this machine understands, and that answer decides whether the
+    # drawn label ever comes back or whether `ezpl_graphic` and
+    # `printers.graphic_invert` go in the next batch.
+    #
+    # The label says where it came from too, so a stack off three machines can
+    # still be told apart after the fact.
+    device_row = LabelRow("Пристрій", probe["device"])
     try:
-        image = await asyncio.to_thread(render_label, printer.label_uk, rows, printer)
+        ezpl_bytes = await asyncio.to_thread(_build_test_print, printer, device_row)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    ezpl_bytes = await asyncio.to_thread(ezpl_graphic, image, printer, 1)
 
     result: asyncio.Future = asyncio.get_running_loop().create_future()
     await print_queue.put(

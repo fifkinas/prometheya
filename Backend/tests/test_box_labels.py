@@ -152,9 +152,13 @@ async def test_a_hundred_batteries_queue_two_runs_not_twelve_bitmaps(db, make_wo
     assert result["runs"] == [{"units": 9, "labels": 11}, {"units": 1, "labels": 1}]
 
     jobs = drain_queue()
-    assert len(jobs) == 2, "identical labels ride one bitmap and a copy count"
-    assert b"^P11\r\n" in jobs[0]["ezpl"]
-    assert b"^P1\r\n" in jobs[1]["ezpl"]
+    assert len(jobs) == 2, "identical labels ride one run, not one job each"
+    # One `^L…E` block per label plus the trailing flush the two working
+    # generators end with -- the shape that prints, rather than `^P11` and one
+    # block, which is the shape that came off the roll blank on 21.08.2026.
+    assert jobs[0]["ezpl"].count(b"^L\r\n") == 11 + 1
+    assert jobs[1]["ezpl"].count(b"^L\r\n") == 1 + 1
+    assert all(b"^P1\r\n" in job["ezpl"] for job in jobs)
     assert all(job["label_kind"] == "box" for job in jobs)
 
 
@@ -204,7 +208,7 @@ async def test_the_spec_label_prints_every_line_the_card_has_filled_in(
     assert name == "PRO-6S3P"
     jobs = drain_queue()
     assert len(jobs) == 1
-    assert b"^P3\r\n" in jobs[0]["ezpl"]
+    assert jobs[0]["ezpl"].count(b"^L\r\n") == 3 + 1
     assert jobs[0]["label_kind"] == "battery_spec"
 
 

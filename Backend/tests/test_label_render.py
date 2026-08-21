@@ -1,15 +1,16 @@
-"""The big labels, drawn rather than spelled.
+"""The big labels, spelled as commands and drawn for the screen.
 
 Everything here is a pure function of a printer card and some text, so none of
-it needs a database. That is the point of drawing them: the picture that goes to
-the head is producible, inspectable and comparable, which the old approach --
-interpolating strings into a command stream and hoping -- never was.
+it needs a database.
 
-What is deliberately NOT asserted: that a Godex reads a set bit as black, and
-that `^P12` yields twelve labels. Neither can be established without the
-machine. The first is a column on the printer card and the tests below only
-prove the flag flips the wire; the second is one visible, cheap failure on a
-first test print.
+The file used to say the opposite: that these labels are drawn rather than
+spelled, and that whether a Godex renders a `GW` bitmap could not be
+established without the machine. It has been established. On 21.08.2026 the
+plant ran the first real batch of box labels and every one came out blank while
+the two `AD`-driven machines printed correctly the same afternoon. So the
+assertions below hold the shape that has worked for years — `^P1`, one `^L…E`
+per label, the trailing near-empty label both old generators end with — and the
+bitmap is asserted only where it still lives, in the diagnostic test print.
 """
 
 import re
@@ -19,14 +20,18 @@ from PIL import Image
 
 from core.printer_registry import PrinterRecord
 from services.label_render import (
+    CELL_W,
     DOTS_PER_MM,
     MARGIN_MM,
     LabelOverflowError,
     LabelRow,
     ezpl_graphic,
+    ezpl_text_label,
     label_png,
+    plan_label,
     render_label,
     rows_from_pairs,
+    to_cp1251,
 )
 
 SPEC = PrinterRecord("spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4)
@@ -43,38 +48,151 @@ FIVE = [
     LabelRow("Елементи", "EVE 50E"),
 ]
 
+ONE = [LabelRow("Кількість", "9")]
+
+# The trailing label both `generate_ezpl_command` and
+# `generate_battery_ezpl_command` end with. Copied, not invented.
+FLUSH = b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
+
 
 def ink_box(image: Image.Image) -> tuple[int, int, int, int] | None:
     """Where the black actually is. Mode «1» stores white as 1, so invert first."""
     return image.point(lambda value: 255 - value * 255).getbbox()
 
 
-def test_a_label_is_exactly_the_roll_it_will_be_printed_on():
-    image = render_label("PRO-6S3P", FIVE, SPEC)
-
-    # 58 x 40 mm at 203 dpi, the roll the owner measured. Not «about right»:
-    # a bitmap one dot wider than the head silently loses its last column.
-    assert image.size == (58 * DOTS_PER_MM, 40 * DOTS_PER_MM)
+# ---------------------------------------------------------------------------
+# What goes down the wire
+# ---------------------------------------------------------------------------
 
 
-def test_adding_a_line_shrinks_every_line_instead_of_running_off_the_roll():
+def test_the_job_has_the_shape_the_working_machines_have_always_taken():
+    job = ezpl_text_label("PRO-6S3P", FIVE, SPEC)
+
+    # `^P1` with the block repeated per label, never `^P{n}` with one block:
+    # the run that asked the printer to repeat a label for itself is the run
+    # that printed nothing.
+    assert b"^P1\r\n" in job
+    assert job.endswith(FLUSH)
+    assert job.count(b"^L\r\n") == 2  # the label, and the flush behind it
+
+
+@pytest.mark.parametrize("copies", [1, 2, 12])
+def test_every_copy_is_its_own_block(copies):
+    job = ezpl_text_label("PRO-6S3P", ONE, SPEC, copies=copies)
+
+    # One `^L…E` per label plus the flush. Eleven boxes of nine and one of one
+    # is the owner's example of a hundred units at nine to a box.
+    assert job.count(b"^L\r\n") == copies + 1
+    assert job.count(b"^P") == 1
+
+
+def test_the_setup_block_still_comes_from_the_printer_card():
+    job = ezpl_text_label("PRO-6S3P", FIVE, SPEC)
+
+    assert b"^W58\r\n" in job
+    assert b"^Q40,3,0\r\n" in job
+    assert b"^H12\r\n" in job and b"^S4\r\n" in job
+
+
+def test_the_words_go_out_in_the_code_page_the_setup_block_selects():
+    job = ezpl_text_label("PRO-6S3P", [LabelRow("Ємність", "15 Ah")], SPEC)
+
+    # `^XSET,CODEPAGE,16` is cp1251, so «Ємність» has to be there as cp1251
+    # bytes and not as UTF-8 — which is what the two working generators send.
+    assert b"^XSET,CODEPAGE,16\r\n" in job
+    assert "Ємність".encode("cp1251") in job
+    assert "Ємність".encode() not in job
+
+
+def test_a_character_the_code_page_lacks_does_not_take_the_run_down():
+    # A battery name is a card field somebody types. cp1251 covers Ukrainian
+    # and most of the punctuation a phone keyboard produces, but not the
+    # non-breaking hyphen it offers instead of a plain one — and an encoder
+    # that raises here kills a hundred box labels inside the print worker.
+    assert to_cp1251("Тягова\u201148") == "Тягова-48".encode("cp1251")
+
+    # Whatever has no plain equivalent becomes a question mark, which is a
+    # smaller failure than a run that dies.
+    assert to_cp1251("Тягова\U0001f50b") == "Тягова?".encode("cp1251")
+    assert to_cp1251("Тягова\U0001f50b-48") in ezpl_text_label("Тягова\U0001f50b-48", ONE, SPEC)
+
+
+def test_a_newline_in_a_card_field_cannot_start_a_command():
+    job = ezpl_text_label("PRO\r\n^Q40,9,0", [LabelRow("Ємність", "15\nAh")], SPEC)
+
+    # EZPL is a line protocol: a newline inside a value would end the `AD`
+    # command and start whatever came after it. The card's own CHECK forbids
+    # one; this is the guard where the bytes are actually built.
+    assert b"PRO\r\n" not in job
+    assert to_cp1251("PRO  ^Q40,9,0") in job
+    assert b"^L\r\n" + to_cp1251("^Q40,9,0") not in job
+
+
+def test_asking_for_no_labels_at_all_is_a_mistake_worth_raising():
+    with pytest.raises(ValueError):
+        ezpl_text_label("PRO-6S3P", FIVE, SPEC, copies=0)
+
+
+# ---------------------------------------------------------------------------
+# The layout, which the wire and the preview share
+# ---------------------------------------------------------------------------
+
+
+def test_adding_lines_shrinks_every_line_to_one_size():
     # «Чтобы при добавлении пункта весь текст уменьшался до одного размера.»
-    three = render_label("PRO-6S3P", FIVE[:3], SPEC)
-    five = render_label("PRO-6S3P", FIVE, SPEC)
+    one = plan_label("PRO-6S3P", ONE, SPEC)
+    five = plan_label("PRO-6S3P", FIVE, SPEC)
 
-    assert five.info["font_size"] < three.info["font_size"]
+    assert five.body_mult < one.body_mult
+    assert five.title_mult < one.title_mult
+
+    # One size for the body, whatever the longest row costs everybody else:
+    # every row command after the title carries the same multiplier.
+    job = ezpl_text_label("PRO-6S3P", FIVE, SPEC)
+    marks = re.findall(rb"AD,\d+,\d+,(\d+),\d+,0,0,", job)
+    assert set(marks[1:-1]) == {str(five.body_mult).encode()}
+
+
+def test_the_title_is_the_thing_read_from_across_the_room():
+    plan = plan_label("PRO-6S3P", FIVE, SPEC)
+
+    assert plan.title_mult > plan.body_mult
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
-def test_the_ink_never_reaches_the_edge_of_the_roll(count):
-    image = render_label("PRO-6S3P", FIVE[:count], SPEC)
-    box = ink_box(image)
+def test_nothing_is_placed_where_the_head_cannot_burn_it(count):
+    plan = plan_label("PRO-6S3P", FIVE[:count], SPEC)
+    margin = MARGIN_MM * DOTS_PER_MM
+    width = SPEC.width_mm * DOTS_PER_MM
+    height = SPEC.height_mm * DOTS_PER_MM
+
+    assert plan.title_x >= margin and plan.title_y >= margin
+    assert plan.title_x + len(plan.title) * CELL_W * plan.title_mult <= width - margin
+    longest = max(len(line) for line in plan.lines)
+    assert plan.body_x + longest * CELL_W * plan.body_mult <= width - margin
+    last = plan.body_y + (len(plan.lines) - 1) * plan.line_pitch
+    assert last + plan.line_pitch <= height - margin
+
+
+def test_the_ink_on_the_preview_stays_off_the_edge_too():
+    box = ink_box(render_label("PRO-6S3P", FIVE, SPEC))
     assert box is not None, "a label with nothing on it is a bug, not an empty page"
 
     margin = MARGIN_MM * DOTS_PER_MM
     left, top, right, bottom = box
     assert left >= margin and top >= margin
-    assert right <= image.width - margin and bottom <= image.height - margin
+    assert right <= SPEC.width_mm * DOTS_PER_MM - margin
+    assert bottom <= SPEC.height_mm * DOTS_PER_MM - margin
+
+
+def test_the_values_all_start_in_the_same_column():
+    # Free in a fixed-width font, and the reason a row is one command rather
+    # than two: pad the captions and every value lines up by itself.
+    plan = plan_label("PRO-6S3P", FIVE, SPEC)
+
+    separators = [re.match(r"^.*?:\s+", line) for line in plan.lines]
+    assert all(separators)
+    assert len({match.end() for match in separators if match}) == 1
 
 
 def test_an_empty_value_takes_its_whole_line_off_the_label():
@@ -83,28 +201,53 @@ def test_an_empty_value_takes_its_whole_line_off_the_label():
     with_blank = rows_from_pairs([("Конфігурація", "6S3P"), ("Елементи", ""), ("Ємність", "15 Ah")])
     assert [row.label for row in with_blank] == ["Конфігурація", "Ємність"]
 
-    drawn = render_label("PRO-6S3P", with_blank, SPEC)
-    without = render_label(
+    drawn = ezpl_text_label("PRO-6S3P", with_blank, SPEC)
+    without = ezpl_text_label(
         "PRO-6S3P", [LabelRow("Конфігурація", "6S3P"), LabelRow("Ємність", "15 Ah")], SPEC
     )
-    assert drawn.tobytes() == without.tobytes(), "a blank line must not reserve space either"
+    assert drawn == without, "a blank line must not reserve space either"
 
 
 def test_a_value_nobody_could_fit_is_refused_rather_than_printed_illegibly():
     huge = [LabelRow("Ємність", "15 Ah " * 400)]
     with pytest.raises(LabelOverflowError) as excinfo:
-        render_label("PRO-6S3P", huge, SPEC)
+        ezpl_text_label("PRO-6S3P", huge, SPEC)
 
     # The message goes to whoever pressed print, who can shorten the value.
     assert "наклейку" in str(excinfo.value)
 
 
-def test_the_setup_block_still_comes_from_the_printer_card():
+# ---------------------------------------------------------------------------
+# The preview, and the bitmap that is now only a diagnostic
+# ---------------------------------------------------------------------------
+
+
+def test_a_preview_is_exactly_the_roll_it_will_be_printed_on():
+    image = render_label("PRO-6S3P", FIVE, SPEC)
+
+    # 58 x 40 mm at 203 dpi, the roll the owner measured.
+    assert image.size == (58 * DOTS_PER_MM, 40 * DOTS_PER_MM)
+
+
+def test_the_preview_shows_the_same_dots_the_head_will_burn():
+    image = render_label("PRO-6S3P", FIVE, SPEC)
+    png = label_png(image, scale=3)
+
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    from io import BytesIO
+
+    shown = Image.open(BytesIO(png))
+    assert shown.size == (image.width * 3, image.height * 3)
+
+
+def test_the_diagnostic_bitmap_goes_out_in_the_proven_envelope():
     job = ezpl_graphic(render_label("PRO-6S3P", FIVE, SPEC), SPEC)
 
-    assert b"^W58\r\n" in job
-    assert b"^Q40,3,0\r\n" in job
-    assert b"^H12\r\n" in job and b"^S4\r\n" in job
+    # Whatever else was wrong with the blank run, the envelope will not be:
+    # one label, `^P1`, and the flush both working generators end with.
+    assert b"^P1\r\n" in job
+    assert job.endswith(FLUSH)
+    assert job.count(b"GW0,0,") == 1
 
 
 def test_the_graphic_command_carries_one_byte_per_eight_dots():
@@ -118,17 +261,6 @@ def test_the_graphic_command_carries_one_byte_per_eight_dots():
     assert bytes_per_row == 58, "58 mm at 8 dots/mm packs to exactly 58 bytes a row"
     assert rows == image.height
     payload = job[header.end() : header.end() + bytes_per_row * rows]
-    assert len(payload) == bytes_per_row * rows
-    assert job[header.end() + len(payload) :] == b"\r\nE\r\n"
-
-
-def test_the_bitmap_that_goes_out_is_the_label_that_was_drawn():
-    image = render_label("PRO-6S3P", FIVE, SPEC)
-    job = ezpl_graphic(image, SPEC)
-
-    header = re.search(rb"GW0,0,(\d+),(\d+),", job)
-    assert header is not None
-    payload = job[header.end() : header.end() + int(header.group(1)) * int(header.group(2))]
 
     # The card says a set bit is black, so the wire carries the complement of
     # Pillow's packing. Undo that and the original label must come back.
@@ -146,30 +278,3 @@ def test_the_printer_card_decides_which_bit_is_black():
     assert header is not None
     span = slice(header.end(), header.end() + int(header.group(1)) * int(header.group(2)))
     assert normal[span] == bytes(byte ^ 0xFF for byte in flipped[span])
-
-
-def test_twelve_box_labels_are_one_bitmap_and_a_count():
-    # Eleven boxes of nine and one of one, from the owner's example of 100 at 9
-    # to a box. Sending the bitmap twelve times is a quarter of a megabyte down
-    # a USB line for a job the printer can repeat itself.
-    image = render_label("PRO-6S3P", [LabelRow("Кількість", "9")], SPEC)
-    job = ezpl_graphic(image, SPEC, copies=12)
-
-    assert b"^P12\r\n" in job
-    assert job.count(b"GW0,0,") == 1
-
-
-def test_asking_for_no_labels_at_all_is_a_mistake_worth_raising():
-    with pytest.raises(ValueError):
-        ezpl_graphic(render_label("PRO-6S3P", FIVE, SPEC), SPEC, copies=0)
-
-
-def test_the_preview_shows_the_same_dots_the_head_will_burn():
-    image = render_label("PRO-6S3P", FIVE, SPEC)
-    png = label_png(image, scale=3)
-
-    assert png[:8] == b"\x89PNG\r\n\x1a\n"
-    from io import BytesIO
-
-    shown = Image.open(BytesIO(png))
-    assert shown.size == (image.width * 3, image.height * 3)
