@@ -85,8 +85,17 @@ beforeEach(() => {
     });
 });
 
+/**
+ * The five stickers are five tabs since 21.08.2026, and TabPanel unmounts the
+ * ones nobody is looking at -- so a form has to be opened before it exists.
+ */
+async function openTab(name: string) {
+    await userEvent.click(await screen.findByRole('tab', { name }));
+}
+
 /** The three battery forms all label their dropdown «Батарея». */
 async function smallLabelCard() {
+    await openTab('Батареї');
     const heading = await screen.findByRole('heading', { name: 'Маленькі етикетки батарей' });
     return within(heading.parentElement!);
 }
@@ -124,7 +133,12 @@ describe('the battery list the print forms offer', () => {
         vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
         renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
 
-        expect(await screen.findByText(/Жодної батареї не заведено/)).toBeInTheDocument();
+        // In every battery tab, not once in the middle of the column: all
+        // three forms are equally unusable without a card to print from.
+        for (const name of ['Батареї', 'Великі наклейки', 'Коробки']) {
+            await openTab(name);
+            expect(await screen.findByText(/Жодної батареї не заведено/)).toBeInTheDocument();
+        }
     });
 });
 

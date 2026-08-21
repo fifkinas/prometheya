@@ -111,16 +111,24 @@ describe('trainee label printing', () => {
     });
 });
 
+/**
+ * The card is a tab of its own since 21.08.2026, so the right decides whether
+ * the tab is in the strip at all -- a tab that opens onto a 403 is worse than
+ * no tab.
+ */
 describe('who sees the trainee card in the print panel', () => {
     it('is hidden without the right, so the panel never offers a 403', () => {
         renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
-        expect(screen.queryByText('Етикетки для стажерів')).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Стажери' })).not.toBeInTheDocument();
     });
 
-    it('is shown to whoever holds print_trainee_labels', () => {
+    it('is shown to whoever holds print_trainee_labels', async () => {
+        const user = userEvent.setup();
         renderWithProviders(
             <PrintPanel foremanCode="001" permissions={['print_labels', 'print_trainee_labels']} />,
         );
+
+        await user.click(screen.getByRole('tab', { name: 'Стажери' }));
         expect(screen.getByText('Етикетки для стажерів')).toBeInTheDocument();
     });
 
@@ -128,6 +136,6 @@ describe('who sees the trainee card in the print panel', () => {
         // The prop is optional so older call sites keep compiling; the default
         // has to be "no rights", never "all rights".
         renderWithProviders(<PrintPanel foremanCode="001" />);
-        expect(screen.queryByText('Етикетки для стажерів')).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Стажери' })).not.toBeInTheDocument();
     });
 });

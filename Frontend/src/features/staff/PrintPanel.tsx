@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
-import { Button, Card, Input, Select, useToast } from '@/components/ui';
+import { Button, Card, Input, Select, TabPanel, Tabs, useToast } from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import BatterySpecPrintForm from '@/features/staff/BatterySpecPrintForm';
@@ -23,6 +23,11 @@ import type { WorkerInfo } from '@/types';
  * The battery list is the plant's own catalogue, not `['6s3p', '3s9p']` as it
  * was until the third printer arrived; every battery added after that literal
  * was written simply could not be printed.
+ *
+ * Five stickers, one tab each. They used to be five cards stacked in a 560px
+ * column -- fine on the tablet it was drawn for, and about a metre of scrolling
+ * on the desktop where the director actually prints, the owner on 21.08.2026:
+ * «на компе вниз листать не удобно».
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
@@ -36,6 +41,9 @@ const clampAmount = (raw: string): number => {
     return Math.min(1000, Math.max(1, parseInt(digits, 10)));
 };
 
+/** The label kinds, in the order the tab strip shows them. */
+type PrintTab = 'worker' | 'trainee' | 'battery' | 'spec' | 'box';
+
 export default function PrintPanel({
     foremanCode,
     permissions = [],
@@ -47,6 +55,10 @@ export default function PrintPanel({
 }) {
     const toast = useToast();
     const { data: workers = [] } = useWorkersQuery(foremanCode);
+
+    // Nothing is remembered between visits on purpose: whoever opens «Друк»
+    // is holding a roll of worker labels far more often than anything else.
+    const [tab, setTab] = useState<PrintTab>('worker');
 
     // --- Worker labels ---
     const [targetCode, setTargetCode] = useState('');
@@ -129,64 +141,91 @@ export default function PrintPanel({
 
     const batteryOptions = batteries.map((b) => ({ value: String(b.id), label: b.name }));
 
+    // Built here rather than as a module constant: «Стажери» is a permission
+    // away, and a tab strip that draws a tab nobody may open is a strip with a
+    // hole in it.
+    const tabs = [
+        { id: 'worker', label: 'Працівники' },
+        ...(permissions.includes('print_trainee_labels')
+            ? [{ id: 'trainee', label: 'Стажери' }]
+            : []),
+        { id: 'battery', label: 'Батареї' },
+        { id: 'spec', label: 'Великі наклейки' },
+        { id: 'box', label: 'Коробки' },
+    ];
+
+    // The three battery tabs all need the catalogue, so all three say the same
+    // thing when it is empty -- and it says where the batteries come from,
+    // because the person reading it is not the person who enters them.
+    const noBatteries = (
+        <p className="m-0 text-sm text-ink-muted">
+            Жодної батареї не заведено. Картки батарей створює директор у розділі «Батареї» — там же
+            вказують вагу, кількість у коробці та рядки наклейки.
+        </p>
+    );
+
     return (
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
-            <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Етикетки працівника
-                </h2>
-                <p className="mb-5 text-sm text-ink-muted">
-                    Друк за працівника — без сканування QR-коду на планшеті.
-                </p>
+            <Tabs tabs={tabs} active={tab} onChange={(id) => setTab(id as PrintTab)} />
 
-                <form onSubmit={submitWorker} className="flex flex-col gap-4">
-                    <Select
-                        label="Працівник"
-                        placeholder="Оберіть працівника"
-                        value={targetCode}
-                        onChange={(e) => {
-                            setTargetCode(e.target.value);
-                            setTargetError(null);
-                        }}
-                        options={workerOptions}
-                        error={targetError || undefined}
-                    />
+            <TabPanel id="worker" active={tab}>
+                <Card padding="lg">
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Етикетки працівника
+                    </h2>
+                    <p className="mb-5 text-sm text-ink-muted">
+                        Друк за працівника — без сканування QR-коду на планшеті.
+                    </p>
 
-                    <Select
-                        label="Роль"
-                        value={role}
-                        onChange={(e) => setRole(e.target.value as PrintRole)}
-                        options={ROLES}
-                    />
-
-                    <div className="flex gap-3">
-                        <Input
-                            label="Кількість"
-                            type="tel"
-                            inputMode="numeric"
-                            value={amount}
-                            onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
-                            onBlur={() => setAmount(String(clampAmount(amount)))}
-                            hint="1–1000"
+                    <form onSubmit={submitWorker} className="flex flex-col gap-4">
+                        <Select
+                            label="Працівник"
+                            placeholder="Оберіть працівника"
+                            value={targetCode}
+                            onChange={(e) => {
+                                setTargetCode(e.target.value);
+                                setTargetError(null);
+                            }}
+                            options={workerOptions}
+                            error={targetError || undefined}
                         />
-                        <Input
-                            label="Почати з №"
-                            type="tel"
-                            inputMode="numeric"
-                            value={startFrom}
-                            onChange={(e) => setStartFrom(e.target.value.replace(/\D/g, ''))}
-                            onBlur={() => setStartFrom(String(clampAmount(startFrom)))}
-                            hint="Наскрізна нумерація"
+
+                        <Select
+                            label="Роль"
+                            value={role}
+                            onChange={(e) => setRole(e.target.value as PrintRole)}
+                            options={ROLES}
                         />
-                    </div>
 
-                    <Button type="submit" size="lg" isLoading={workerPrintMut.isPending}>
-                        Друкувати етикетки
-                    </Button>
-                </form>
-            </Card>
+                        <div className="flex gap-3">
+                            <Input
+                                label="Кількість"
+                                type="tel"
+                                inputMode="numeric"
+                                value={amount}
+                                onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))}
+                                onBlur={() => setAmount(String(clampAmount(amount)))}
+                                hint="1–1000"
+                            />
+                            <Input
+                                label="Почати з №"
+                                type="tel"
+                                inputMode="numeric"
+                                value={startFrom}
+                                onChange={(e) => setStartFrom(e.target.value.replace(/\D/g, ''))}
+                                onBlur={() => setStartFrom(String(clampAmount(startFrom)))}
+                                hint="Наскрізна нумерація"
+                            />
+                        </div>
 
-            {permissions.includes('print_trainee_labels') && (
+                        <Button type="submit" size="lg" isLoading={workerPrintMut.isPending}>
+                            Друкувати етикетки
+                        </Button>
+                    </form>
+                </Card>
+            </TabPanel>
+
+            <TabPanel id="trainee" active={tab}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Етикетки для стажерів
@@ -196,98 +235,102 @@ export default function PrintPanel({
                     </p>
                     <TraineePrintForm />
                 </Card>
-            )}
+            </TabPanel>
 
-            {batteries.length === 0 && (
+            <TabPanel id="battery" active={tab}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                        Наклейки на батареї
+                        Маленькі етикетки батарей
                     </h2>
-                    <p className="text-sm text-ink-muted">
-                        Жодної батареї не заведено. Картки батарей створює директор у розділі
-                        «Батареї» — там же вказують вагу, кількість у коробці та рядки наклейки.
+                    <p className="mb-5 text-sm text-ink-muted">
+                        Назва і вага — з картки батареї. Окремий принтер, окрема черга.
                     </p>
+
+                    {batteries.length === 0 ? (
+                        noBatteries
+                    ) : (
+                        <form onSubmit={submitBattery} className="flex flex-col gap-4">
+                            <Select
+                                label="Батарея"
+                                placeholder="Оберіть батарею"
+                                value={batteryId}
+                                onChange={(e) => setBatteryId(e.target.value)}
+                                options={batteryOptions}
+                            />
+
+                            <div className="flex gap-3">
+                                <Select
+                                    label="Місяць"
+                                    value={month}
+                                    onChange={(e) => setMonth(e.target.value)}
+                                    options={Array.from({ length: 12 }, (_, i) => {
+                                        const m = String(i + 1).padStart(2, '0');
+                                        return { value: m, label: m };
+                                    })}
+                                />
+                                <Select
+                                    label="Рік"
+                                    value={year}
+                                    onChange={(e) => setYear(e.target.value)}
+                                    options={Array.from({ length: 6 }, (_, i) => {
+                                        const y = String(now.getFullYear() - 1 + i);
+                                        return { value: y, label: y };
+                                    })}
+                                />
+                            </div>
+
+                            <Input
+                                label="Кількість"
+                                type="tel"
+                                inputMode="numeric"
+                                value={batteryAmount}
+                                onChange={(e) =>
+                                    setBatteryAmount(e.target.value.replace(/\D/g, ''))
+                                }
+                                onBlur={() => setBatteryAmount(String(clampAmount(batteryAmount)))}
+                                hint="1–1000"
+                            />
+
+                            <Button
+                                type="submit"
+                                size="lg"
+                                variant="secondary"
+                                isLoading={batteryPrintMut.isPending}
+                            >
+                                Друкувати батареї
+                            </Button>
+                        </form>
+                    )}
                 </Card>
-            )}
+            </TabPanel>
 
-            <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Маленькі етикетки батарей
-                </h2>
-                <p className="mb-5 text-sm text-ink-muted">
-                    Назва і вага — з картки батареї. Окремий принтер, окрема черга.
-                </p>
+            <TabPanel id="spec" active={tab}>
+                <Card padding="lg">
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Великі наклейки на батарею
+                    </h2>
+                    <p className="mb-5 text-sm text-ink-muted">
+                        Усе, що заповнено в картці батареї. Порожній рядок не друкується.
+                    </p>
+                    {batteries.length === 0 ? (
+                        noBatteries
+                    ) : (
+                        <BatterySpecPrintForm batteries={batteries} />
+                    )}
+                </Card>
+            </TabPanel>
 
-                <form onSubmit={submitBattery} className="flex flex-col gap-4">
-                    <Select
-                        label="Батарея"
-                        placeholder="Оберіть батарею"
-                        value={batteryId}
-                        onChange={(e) => setBatteryId(e.target.value)}
-                        options={batteryOptions}
-                    />
-
-                    <div className="flex gap-3">
-                        <Select
-                            label="Місяць"
-                            value={month}
-                            onChange={(e) => setMonth(e.target.value)}
-                            options={Array.from({ length: 12 }, (_, i) => {
-                                const m = String(i + 1).padStart(2, '0');
-                                return { value: m, label: m };
-                            })}
-                        />
-                        <Select
-                            label="Рік"
-                            value={year}
-                            onChange={(e) => setYear(e.target.value)}
-                            options={Array.from({ length: 6 }, (_, i) => {
-                                const y = String(now.getFullYear() - 1 + i);
-                                return { value: y, label: y };
-                            })}
-                        />
-                    </div>
-
-                    <Input
-                        label="Кількість"
-                        type="tel"
-                        inputMode="numeric"
-                        value={batteryAmount}
-                        onChange={(e) => setBatteryAmount(e.target.value.replace(/\D/g, ''))}
-                        onBlur={() => setBatteryAmount(String(clampAmount(batteryAmount)))}
-                        hint="1–1000"
-                    />
-
-                    <Button
-                        type="submit"
-                        size="lg"
-                        variant="secondary"
-                        isLoading={batteryPrintMut.isPending}
-                    >
-                        Друкувати батареї
-                    </Button>
-                </form>
-            </Card>
-
-            <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Великі наклейки на батарею
-                </h2>
-                <p className="mb-5 text-sm text-ink-muted">
-                    Усе, що заповнено в картці батареї. Порожній рядок не друкується.
-                </p>
-                <BatterySpecPrintForm batteries={batteries} />
-            </Card>
-
-            <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Наклейки на коробки
-                </h2>
-                <p className="mb-5 text-sm text-ink-muted">
-                    Назва, кількість у коробці та дата виробництва.
-                </p>
-                <BoxPrintForm batteries={batteries} />
-            </Card>
+            <TabPanel id="box" active={tab}>
+                <Card padding="lg">
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Наклейки на коробки
+                    </h2>
+                    <p className="mb-5 text-sm text-ink-muted">
+                        Назва, кількість у коробці та дата виробництва.
+                    </p>
+                    {batteries.length === 0 ? noBatteries : <BoxPrintForm batteries={batteries} />}
+                </Card>
+            </TabPanel>
         </div>
     );
 }
