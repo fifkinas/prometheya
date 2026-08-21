@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { Badge } from './Badge';
+
 export interface TabItem {
     id: string;
     label: ReactNode;
@@ -87,7 +89,16 @@ export function Tabs({ tabs, active, onChange, className = '' }: TabsProps) {
                         }`}
                     >
                         {tab.label}
-                        {tab.badge}
+                        {/* In its own element, and that is the whole reason it
+                            exists here. Two bare children of a flex row are
+                            merged into ONE anonymous box, so `gap-2` applied
+                            to nothing and the count sat welded to the label:
+                            «Усі139» (owner, 21.08.2026). */}
+                        {tab.badge !== undefined && tab.badge !== null && (
+                            <Badge tone="neutral" size="sm">
+                                {tab.badge}
+                            </Badge>
+                        )}
                     </button>
                 );
             })}

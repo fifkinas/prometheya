@@ -17,6 +17,7 @@ export {
 export { Input, type InputProps } from './Input';
 export { LabelPreview } from './LabelPreview';
 export { Modal, type ModalProps } from './Modal';
+export { Pagination, type PaginationProps } from './Pagination';
 export { Select, type SelectOption, type SelectProps } from './Select';
 export { StatCard, type StatCardProps } from './StatCard';
 export { Switch, type SwitchProps } from './Switch';

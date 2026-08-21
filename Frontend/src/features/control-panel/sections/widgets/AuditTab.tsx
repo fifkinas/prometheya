@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { directorApi, type ActionLog } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Card, EmptyState, Input, TabPanel, Tabs } from '@/components/ui';
+import { Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
 
 /**
  * «Журнал дій» — who did what, and when.
@@ -17,6 +17,11 @@ import { Card, EmptyState, Input, TabPanel, Tabs } from '@/components/ui';
  * «21.08 14:31». Everything below — the tabs and the search — is client-side
  * on purpose: five hundred rows filter faster in a browser than a round trip
  * takes, and a query per keystroke would hit a table that only ever grows.
+ *
+ * Paging is client-side for the same reason, and it is paging rather than a
+ * longer scroll because a hundred and thirty-nine cards in one column is a
+ * column nobody reaches the bottom of. The owner, 21.08.2026:
+ * «сделать, чтобы это всё помещалось на одну страницу, а снизу вкладки 1, 2, 3 и стрелочки».
  */
 
 type TabId = 'all' | 'people' | 'attendance' | 'production';
@@ -55,9 +60,13 @@ const inTab = (log: ActionLog, tab: TabId) =>
 const haystack = (log: ActionLog) =>
     [log.admin, log.desc, log.action, log.time, log.at ?? ''].join(' ').toLowerCase();
 
+/** Cards per page. Twenty fills a laptop screen without a second scroll. */
+const PAGE_SIZE = 20;
+
 export default function AuditTab() {
     const [tab, setTab] = useState<TabId>('all');
     const [query, setQuery] = useState('');
+    const [page, setPage] = useState(1);
 
     const { data: logs = [] } = useQuery({
         queryKey: directorKeys.actionLogs(),
@@ -90,13 +99,25 @@ export default function AuditTab() {
 
     const visible = useMemo(() => found.filter((log) => inTab(log, tab)), [found, tab]);
 
+    const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+    // Clamped rather than reset: the two things that shrink the list under your
+    // feet — a tab and a search — already send you back to the first page. This
+    // is for the third one, a refetch that lands while you are on page seven of
+    // seven, and it must not fight the state it is reading.
+    const current = Math.min(page, pageCount);
+    const from = (current - 1) * PAGE_SIZE;
+    const rows = visible.slice(from, from + PAGE_SIZE);
+
     return (
         <Card padding="md" className="mx-auto max-w-[800px]">
             <h2 className="mb-4 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-info">
                 <ShieldCheck size={20} aria-hidden="true" className="shrink-0" />
                 <span className="min-w-0">Журнал дій</span>
                 <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
-                    {logs.length}
+                    {/* While a search is running the bare total is a lie about
+                        what is on the screen, and the total alone is the thing
+                        you want back when you clear the box. */}
+                    {query.trim() ? `${found.length} з ${logs.length}` : logs.length}
                 </span>
             </h2>
 
@@ -105,7 +126,10 @@ export default function AuditTab() {
                     label="Пошук"
                     placeholder="Ім’я, дія, дата або час"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                        setQuery(e.target.value);
+                        setPage(1);
+                    }}
                     type="search"
                     autoComplete="off"
                 />
@@ -116,7 +140,10 @@ export default function AuditTab() {
                         badge: counts[id],
                     }))}
                     active={tab}
-                    onChange={(id) => setTab(id as TabId)}
+                    onChange={(id) => {
+                        setTab(id as TabId);
+                        setPage(1);
+                    }}
                 />
             </div>
 
@@ -130,27 +157,44 @@ export default function AuditTab() {
                         }
                     />
                 ) : (
-                    <div className="flex flex-col gap-2">
-                        {visible.map((log) => (
-                            <div
-                                key={log.id}
-                                className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
-                            >
-                                <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                                    <span className="text-ink inline-flex min-w-0 items-center gap-1.5 font-semibold">
-                                        <User size={14} aria-hidden="true" className="shrink-0" />
-                                        <span className="truncate">{log.admin}</span>
-                                    </span>
-                                    <span className="shrink-0 text-ink-muted text-xs">
-                                        {log.action} · {log.time}
-                                    </span>
+                    <>
+                        {visible.length > PAGE_SIZE && (
+                            <p className="mb-2 text-xs font-semibold text-ink-muted">
+                                Показано {from + 1}–{from + rows.length} з {visible.length}
+                            </p>
+                        )}
+                        <div className="flex flex-col gap-2">
+                            {rows.map((log) => (
+                                <div
+                                    key={log.id}
+                                    className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
+                                >
+                                    <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                        <span className="text-ink inline-flex min-w-0 items-center gap-1.5 font-semibold">
+                                            <User
+                                                size={14}
+                                                aria-hidden="true"
+                                                className="shrink-0"
+                                            />
+                                            <span className="truncate">{log.admin}</span>
+                                        </span>
+                                        <span className="shrink-0 text-ink-muted text-xs">
+                                            {log.action} · {log.time}
+                                        </span>
+                                    </div>
+                                    <div className="text-ink-muted text-sm leading-relaxed">
+                                        {log.desc}
+                                    </div>
                                 </div>
-                                <div className="text-ink-muted text-sm leading-relaxed">
-                                    {log.desc}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
+                            ))}
+                        </div>
+                        <Pagination
+                            page={current}
+                            pageCount={pageCount}
+                            onChange={setPage}
+                            className="mt-4"
+                        />
+                    </>
                 )}
             </TabPanel>
         </Card>

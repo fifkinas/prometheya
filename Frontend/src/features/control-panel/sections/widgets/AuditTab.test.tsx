@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,10 @@ const log = (over: Partial<ActionLog> = {}): ActionLog => ({
     at: '2026-08-21T14:31:00+03:00',
     ...over,
 });
+
+/** `count` lines, described «Дія 1» … «Дія n», in the order the server sends. */
+const manyLogs = (count: number, over: Partial<ActionLog> = {}) =>
+    Array.from({ length: count }, (_, i) => log({ desc: `Дія ${i + 1}`, ...over }));
 
 function renderTab() {
     const queryClient = new QueryClient({
@@ -140,5 +144,121 @@ describe('AuditTab', () => {
         await user.type(screen.getByLabelText('Пошук'), 'не-існує');
 
         expect(screen.getByText('Нічого не знайдено')).toBeInTheDocument();
+    });
+
+    it('draws the tab count as an element of its own, not welded to the label', async () => {
+        // `getByText` matches an element whose own text is exactly «3». As two
+        // bare children of one flex button the count had no element to be in,
+        // the button read «Усі3», and `gap-2` had nothing to sit between —
+        // which is how the shop floor got «Усі139» (owner, 21.08.2026).
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(manyLogs(3));
+
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+
+        expect(within(screen.getByRole('tab', { name: /Усі/ })).getByText('3')).toBeInTheDocument();
+    });
+
+    it('puts the second twenty on page two', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(manyLogs(45));
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+        expect(screen.queryByText('Дія 21')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Сторінка 2' }));
+
+        expect(screen.getByText('Дія 21')).toBeInTheDocument();
+        expect(screen.getByText('Дія 40')).toBeInTheDocument();
+        expect(screen.queryByText('Дія 20')).not.toBeInTheDocument();
+        expect(screen.queryByText('Дія 41')).not.toBeInTheDocument();
+        expect(screen.getByText('Показано 21–40 з 45')).toBeInTheDocument();
+    });
+
+    it('offers no way back from the first page, and no way on from the last', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(manyLogs(45));
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+
+        expect(screen.getByRole('button', { name: 'Попередня сторінка' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Наступна сторінка' })).toBeEnabled();
+
+        await user.click(screen.getByRole('button', { name: 'Сторінка 3' }));
+
+        expect(screen.getByRole('button', { name: 'Попередня сторінка' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Наступна сторінка' })).toBeDisabled();
+    });
+
+    it('hides the pages entirely when there is only one of them', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(manyLogs(5));
+
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+
+        expect(screen.queryByRole('navigation', { name: 'Сторінки' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/Показано/)).not.toBeInTheDocument();
+    });
+
+    it('goes back to the first page when the tab changes', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            ...manyLogs(30, { action: 'Явка' }),
+            ...manyLogs(30, { action: 'Реєстрація' }),
+        ]);
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+
+        await user.click(screen.getByRole('button', { name: 'Сторінка 3' }));
+        expect(screen.getByRole('button', { name: 'Сторінка 3' })).toHaveAttribute(
+            'aria-current',
+            'page',
+        );
+
+        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+
+        // Page three of «Усі» is nowhere near page three of a tab holding half
+        // as much, and landing on an empty page reads as an empty journal.
+        expect(screen.getByRole('button', { name: 'Сторінка 1' })).toHaveAttribute(
+            'aria-current',
+            'page',
+        );
+    });
+
+    it('goes back to the first page when the search changes', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(manyLogs(45));
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
+
+        await user.click(screen.getByRole('button', { name: 'Сторінка 2' }));
+        await user.type(screen.getByLabelText('Пошук'), 'Директор');
+
+        expect(screen.getByRole('button', { name: 'Сторінка 1' })).toHaveAttribute(
+            'aria-current',
+            'page',
+        );
+        expect(screen.getByText('Дія 1')).toBeInTheDocument();
+    });
+
+    it('counts what the search found beside what the journal holds', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            log({ admin: 'Петренко Іван', desc: 'Перша дія' }),
+            log({ admin: 'Коваленко Марія', desc: 'Друга дія' }),
+            log({ admin: 'Коваленко Марія', desc: 'Третя дія' }),
+        ]);
+
+        const user = userEvent.setup();
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Перша дія')).toBeInTheDocument());
+        expect(screen.getByRole('heading', { name: /Журнал дій/ })).toHaveTextContent('3');
+
+        await user.type(screen.getByLabelText('Пошук'), 'Коваленко');
+
+        expect(screen.getByRole('heading', { name: /Журнал дій/ })).toHaveTextContent('2 з 3');
     });
 });
