@@ -518,6 +518,25 @@ async def get_worker_output(db: AsyncSession, target_date: date) -> list[dict]:
     return data
 
 
+async def worker_output_totals(db: AsyncSession, target_date: date) -> dict[int, dict[str, int]]:
+    """`{worker_id: {"good", "defect"}}` for one day — recorded work, not labels.
+
+    Built on get_worker_output rather than beside it, so the figure the roster
+    shows and the figure the export writes cannot drift apart. That is not
+    caution for its own sake: the whole reason this function exists is that the
+    plant reads two different counts of one person's day as if they were one
+    number, and a third way of summing them would make it worse.
+
+    Deleted workers pool into a "deleted" key upstream and are dropped here —
+    a roster row belongs to somebody who still has an id.
+    """
+    return {
+        row["worker_id"]: {"good": row["good"], "defect": row["defect"]}
+        for row in await get_worker_output(db, target_date)
+        if row["worker_id"] is not None
+    }
+
+
 # ==========================================
 # TIMESHEET OVERRIDE BY THE DIRECTOR (audited)
 # ==========================================

@@ -68,6 +68,7 @@ const worker = (id: number, name: string, over: Partial<StaffMember> = {}): Staf
     rate_weld: 0,
     rate_assemble: 0,
     today_total: 0,
+    today_output: 0,
     spec_order: id,
     ...over,
 });

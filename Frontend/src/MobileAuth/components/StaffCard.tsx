@@ -54,8 +54,16 @@ export default function StaffCard({
                 <div className="text-ink-muted text-sm font-semibold flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span>ID: {w.unique_code}</span>
                     <span className="text-ink-subtle">|</span>
+                    {/* Printed and recorded, both named. A label is printed
+                        before the work and the work is written up after it, so
+                        one number alone was always answering a question the
+                        person reading it had not asked. */}
                     <span>
                         Друк: <span className="text-accent-text">{w.today_total} шт.</span>
+                    </span>
+                    <span className="text-ink-subtle">|</span>
+                    <span>
+                        Записано: <span className="text-ink">{w.today_output} шт.</span>
                     </span>
                 </div>
             </div>

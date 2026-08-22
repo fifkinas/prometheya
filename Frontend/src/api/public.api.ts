@@ -14,7 +14,13 @@ import { validate, validateList } from '@/api/validate';
 
 export const PublicLeaderboardRowSchema = z.object({
     full_name: z.string(),
+    // Two counts of one day, and they are MEANT to differ: `today_total` is
+    // labels printed (before the work), `today_output` is work the foreman
+    // recorded (after it). The board draws both with their names on them —
+    // owner decision, 22.08.2026. Neither is derivable from the other, so a
+    // screen that shows one is always answering a question nobody asked.
     today_total: z.number(),
+    today_output: z.number(),
 });
 export type PublicLeaderboardRow = z.infer<typeof PublicLeaderboardRowSchema>;
 

@@ -53,7 +53,15 @@ export const StaffMemberSchema = z.object({
     rate_solder: z.number().optional(),
     rate_weld: z.number().optional(),
     rate_assemble: z.number().optional(),
+    // Labels PRINTED today. The live figure: a label is printed before the
+    // battery is built, so this is what moves during a shift.
     today_total: z.number(),
+    // Work RECORDED today, net of scrap — the figure payroll is computed from,
+    // merged by the same core/output.py the export uses. It stays at zero for
+    // most of the day and that is the truth, not a gap: nothing is recorded
+    // until a foreman writes the shift up. Every roster shows both, each
+    // named (owner decision, 22.08.2026).
+    today_output: z.number(),
     // Roster sort rank from the director's drag-order of «Довідник посад» —
     // replaces the retired frontend ROLE_PRIORITY copy. Missing → sort last.
     spec_order: z.number().optional(),

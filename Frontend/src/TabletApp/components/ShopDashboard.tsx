@@ -133,7 +133,27 @@ function ShiftCountdown() {
  * size by construction rather than by a measured magic number. That is what lets
  * the list swap from loading to loaded without moving anything.
  */
-function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?: number }) {
+/**
+ * One line of the board: a name and the day's two counts.
+ *
+ * They are two different questions about one person and they disagree all day
+ * on purpose — the label is printed before the battery is built, the work is
+ * written up after it. The shop read the printed figure as «скільки зробив»
+ * for years because it was the only number on the wall. Both are here now,
+ * each under its own word (owner decision, 22.08.2026), and «Друк» keeps the
+ * large type because it is the one that moves while a batch is running.
+ */
+function LeaderRow({
+    rank,
+    name,
+    printed,
+    made,
+}: {
+    rank: number;
+    name?: string;
+    printed?: number;
+    made?: number;
+}) {
     const pending = name === undefined;
 
     return (
@@ -151,10 +171,25 @@ function LeaderRow({ rank, name, total }: { rank: number; name?: string; total?:
                 )}
             </div>
             {pending ? (
-                <div className="h-12 w-28 shrink-0 animate-pulse rounded-lg bg-line-strong" />
+                <div className="h-12 w-40 shrink-0 animate-pulse rounded-lg bg-line-strong" />
             ) : (
-                <div className="shrink-0 text-6xl font-semibold text-accent-text tnum">
-                    {total} <span className="text-2xl text-ink-subtle">шт</span>
+                <div className="flex shrink-0 items-end gap-8">
+                    <div className="text-right">
+                        <div className="text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
+                            Друк
+                        </div>
+                        <div className="text-6xl font-semibold text-accent-text tnum">
+                            {printed} <span className="text-2xl text-ink-subtle">шт</span>
+                        </div>
+                    </div>
+                    <div className="text-right">
+                        <div className="text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
+                            Записано
+                        </div>
+                        <div className="text-4xl font-semibold text-ink-muted tnum">
+                            {made} <span className="text-xl text-ink-subtle">шт</span>
+                        </div>
+                    </div>
                 </div>
             )}
         </div>
@@ -249,15 +284,24 @@ export default function ShopDashboard() {
                 <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-surface bg-canvas p-8 shadow-2xl">
                     {/* .overline is 11 px — unreadable from across the shop, so the
                         overline treatment is written out at TV scale literally. */}
-                    <h2 className="mb-6 flex shrink-0 items-center gap-4 text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
+                    <h2 className="mb-2 flex shrink-0 items-center gap-4 text-base tracking-[0.08em] uppercase font-semibold text-ink-subtle">
                         <Trophy size={28} aria-hidden="true" />
-                        Лідери дня (друк)
+                        Лідери дня
                     </h2>
+                    {/* The board is ordered by what was printed, and it says so:
+                        the recorded column is honestly empty for most of the
+                        shift, and ranking by it would leave the wall looking
+                        broken until the evening. */}
+                    <p className="mb-6 shrink-0 text-xl text-ink-subtle">
+                        Порядок — за друком. «Записано» з&apos;являється, коли бригадир здає зміну.
+                    </p>
 
                     {/* The key crossfades the list when a poll changes any total —
                         overlay-level fade, the page painted long ago. */}
                     <div
-                        key={topWorkers.map((l) => `${l.full_name}${l.today_total}`).join('|')}
+                        key={topWorkers
+                            .map((l) => `${l.full_name}${l.today_total}/${l.today_output}`)
+                            .join('|')}
                         className="animate-fade-in-up flex min-h-0 flex-1 flex-col gap-6 overflow-hidden"
                     >
                         {leaderboardPending
@@ -276,7 +320,8 @@ export default function ShopDashboard() {
                                       key={worker.full_name}
                                       rank={index + 1}
                                       name={worker.full_name}
-                                      total={worker.today_total}
+                                      printed={worker.today_total}
+                                      made={worker.today_output}
                                   />
                               ))}
                         {!leaderboardPending && topWorkers.length === 0 && (

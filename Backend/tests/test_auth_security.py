@@ -95,12 +95,17 @@ async def test_ordinary_worker_cannot_read_management_data(client, make_worker, 
     assert resp.status_code == 403
 
 
-async def test_public_leaderboard_leaks_nothing_but_a_name_and_a_count(client, make_worker):
+async def test_public_leaderboard_leaks_nothing_but_a_name_and_two_counts(client, make_worker):
     """
     `/admin/leaderboard` once returned, anonymously, payroll numbers, every hourly
     rate and the is_hidden flag for the entire staff. That is where the number for
     the admin-code header came from. All that stays public is the leaderboard for
     the shop-floor screen.
+
+    Two counts since 22.08.2026, not one: labels printed and work recorded, side
+    by side and each named. Neither says anything about a person that the shop
+    cannot already see, which is why the pair is still allowed out here — the
+    id used to look the second one up is dropped before the row leaves.
     """
     await make_worker(role="worker", full_name="Публічний Тест", hourly_rate=999)
 
@@ -109,7 +114,11 @@ async def test_public_leaderboard_leaks_nothing_but_a_name_and_a_count(client, m
 
     rows = resp.json().get("data", [])
     for row in rows:
-        assert set(row) <= {"full_name", "today_total"}, f"публічний рейтинг віддав зайве: {row}"
+        assert set(row) <= {
+            "full_name",
+            "today_total",
+            "today_output",
+        }, f"публічний рейтинг віддав зайве: {row}"
 
 
 async def test_public_quality_carries_figures_and_no_names(client):

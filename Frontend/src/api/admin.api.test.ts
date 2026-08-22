@@ -26,6 +26,7 @@ function staffMember(overrides: Partial<StaffMember> = {}): StaffMember {
         rate_weld: 6,
         rate_assemble: 7,
         today_total: 0,
+        today_output: 0,
         ...overrides,
     };
 }

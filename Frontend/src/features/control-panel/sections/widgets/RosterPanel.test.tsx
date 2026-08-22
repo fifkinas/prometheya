@@ -29,6 +29,7 @@ function makeWorker(n: number, overrides: Partial<StaffMember> = {}): StaffMembe
         rate_weld: 0,
         rate_assemble: 0,
         today_total: 0,
+        today_output: 0,
         ...overrides,
     };
 }
@@ -117,5 +118,36 @@ describe('RosterPanel says when a filter is holding people back', () => {
 
         expect(cards()).toHaveLength(4);
         expect(screen.getByText('Показано 4 з 4')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Оба числа рядом» — owner decision, 22.08.2026.
+ *
+ * The card carried no output figure at all, and the one number the plant DID
+ * see elsewhere («Друк») is labels printed, not work done. They disagree all
+ * day by design: the label goes on before the battery is built, the work is
+ * written up after it. Showing either one alone is what taught the shop to
+ * read the wrong one as production.
+ */
+describe('RosterPanel shows the day as two counts, each named', () => {
+    it('draws the printed and the recorded figure side by side', () => {
+        renderRoster([makeWorker(1, { today_total: 40, today_output: 25 })]);
+
+        const card = cards()[0];
+
+        expect(card).toHaveTextContent('Друк: 40');
+        expect(card).toHaveTextContent('Записано: 25');
+    });
+
+    it('shows a zero for work nobody has written up yet, not the printed figure', () => {
+        // The ordinary state for most of a shift, and the case where one
+        // number would have been silently wrong rather than merely incomplete.
+        renderRoster([makeWorker(2, { today_total: 30, today_output: 0 })]);
+
+        const card = cards()[0];
+
+        expect(card).toHaveTextContent('Друк: 30');
+        expect(card).toHaveTextContent('Записано: 0');
     });
 });

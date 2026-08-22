@@ -53,6 +53,7 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
                     rate_weld: 4,
                     rate_assemble: 5,
                     today_total: 0,
+                    today_output: 0,
                     spec_order: 1,
                 },
                 {
@@ -67,6 +68,7 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
                     rate_weld: 2,
                     rate_assemble: 2,
                     today_total: 0,
+                    today_output: 0,
                     spec_order: 2,
                 },
                 {
@@ -83,6 +85,7 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
                     rate_weld: 0,
                     rate_assemble: 0,
                     today_total: 0,
+                    today_output: 0,
                     spec_order: 3,
                 },
             ],

@@ -231,6 +231,17 @@ const WorkerCard = memo(function WorkerCard({
             </span>
             <span className="mt-auto flex w-full flex-col gap-1.5">
                 <span className="truncate overline">{getRoleLabel(worker.specialization)}</span>
+                {/* Two counts of the day, each under its own word. They differ
+                    all day by design — the label is printed before the battery
+                    is built, the work is written up after it — and the roster
+                    used to show neither, which sent the director to a second
+                    screen to answer «а скільки він зробив». Owner decision,
+                    22.08.2026: both, side by side. */}
+                <span className="truncate text-xs text-ink-subtle">
+                    Друк: <span className="text-ink tnum">{worker.today_total}</span>
+                    {' · '}
+                    Записано: <span className="text-ink tnum">{worker.today_output}</span>
+                </span>
                 <span
                     className={`truncate text-xs text-ink-subtle ${marker ? 'visible' : 'invisible'}`}
                 >

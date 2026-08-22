@@ -159,6 +159,32 @@ up by id since batch 12.
 `attendance-visibility.test.tsx` pins all of it, including the empty board — a
 day with no marks is a roster waiting to be marked, not «сьогодні всі присутні».
 
+## Two counts of one day, and neither of them is «скільки зробив»
+
+`today_total` is labels **printed** (`print_logs`). `today_output` is work
+**recorded** (`work_logs`, net of scrap, merged by the same `core/output.py`
+the evening export uses). They are two answers to two different questions and
+they disagree all day by design: the label goes on before the battery is built,
+the work is written up after it. For years the shop board and every roster
+showed only the first one, under a heading the plant read as the second.
+
+Owner decision, 22.08.2026: **«оба числа рядом»** — both, side by side, each
+under its own word. It applies to the TV board (`ShopDashboard`), the
+director's roster (`RosterPanel`), the mobile staff card (`StaffCard`) and the
+«Виробіток» tab of «Люди» (`PersonOutput`).
+
+- **Never show one without naming it.** «Друк» and «Записано», not «шт».
+  A bare number on a wall is what created the confusion in the first place.
+- **«Записано: 0» is the truth, not a gap.** Nothing is recorded until a
+  foreman writes the shift up, so the column is honestly empty for most of the
+  day. Do not fall back to the printed figure to make it look populated.
+- **The board is still ordered by what was printed**, and says so under the
+  heading. Ranking by the recorded column would leave the wall looking broken
+  until the evening.
+- **Neither figure is computed on the client.** Both arrive on the payload;
+  every screen that summed rows its own way is how a doubled total stayed
+  invisible for months. `RosterPanel.test.tsx` pins the pair.
+
 ## Dialogs, and what an open one costs
 
 «Модалки страдают, лагают» (19.08.2026) was three separate things, and none of

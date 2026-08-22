@@ -44,6 +44,7 @@ from database.models import (
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
 from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
+from services.director_service import worker_output_totals
 from services.role_service import (
     default_role_for_specialization,
     is_management_worker,
@@ -71,11 +72,27 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     point of the column: «поза рейтингом» is not a fourth stealth level but a
     separate axis. The person stays in every roster, timesheet and export --
     they are merely not on the board the entire shop can see from the floor.
+
+    Two counts of the same day leave here, and they are meant to disagree
+    (owner decision, 22.08.2026: «оба числа рядом»). `today_total` is labels
+    PRINTED — the live figure, because the label is printed before the work.
+    `today_output` is work RECORDED, which is what payroll is computed from and
+    what arrives only when a foreman writes the shift up. The board draws both
+    with their names on them; one number that quietly meant the first while
+    everybody read it as the second is what this replaces.
+
+    The order is still the printed figure. The shop watches this all day, and
+    for most of the day the recorded column is honestly empty — ranking by it
+    would leave the board looking broken until the evening.
     """
     today_start = start_of_day_kyiv()
 
     res = await db.execute(
-        select(Worker.full_name, func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"))
+        select(
+            Worker.id,
+            Worker.full_name,
+            func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"),
+        )
         .outerjoin(
             PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
         )
@@ -87,7 +104,18 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
         )
         .group_by(Worker.id, Worker.full_name)
     )
-    rows = [{"full_name": name, "today_total": int(total or 0)} for name, total in res.all()]
+    # The id is used to look the output up and then dropped: the row that leaves
+    # this function carries a name and two counts and nothing else, which is the
+    # rule for the one payload a screen in a public place can read.
+    made = await worker_output_totals(db, today_kyiv())
+    rows = [
+        {
+            "full_name": name,
+            "today_total": int(total or 0),
+            "today_output": made.get(wid, {}).get("good", 0),
+        }
+        for wid, name, total in res.all()
+    ]
     rows.sort(key=lambda x: (-x["today_total"], x["full_name"]))
     return rows
 
@@ -118,6 +146,11 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
         )
         today_logs = logs_res.all()
         logs_dict = {row.worker_id: row.total for row in today_logs}
+
+        # The other count of the same day. One extra query per roster refresh,
+        # deliberately reusing the reports' merge rather than adding a third
+        # way to sum work_logs (see worker_output_totals).
+        made = await worker_output_totals(db, today_kyiv())
 
         # Roster sort rank shipped with each worker: the frontend used to keep
         # its own ROLE_PRIORITY copy, which drifted from the report order.
@@ -151,7 +184,15 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 "stealth_set_by_id": w.stealth_set_by_id,
                 "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
                 "is_elite": getattr(w, "is_elite", False),
+                # Labels PRINTED today. Kept under its old name because every
+                # roster in the panel reads it, and renamed nowhere on purpose:
+                # what it needed was not a better name but a companion.
                 "today_total": logs_dict.get(w.id, 0),
+                # Work RECORDED today — the figure payroll is computed from,
+                # merged by core/output.py exactly as the export merges it.
+                # The two disagree during a shift by design (owner decision,
+                # 22.08.2026), and every screen that shows one now shows both.
+                "today_output": made.get(w.id, {}).get("good", 0),
                 "spec_order": spec_rank(spec_priority, w),
                 # Not a display preference: it decides whether a missing
                 # attendance row reads as a warning or as the normal state

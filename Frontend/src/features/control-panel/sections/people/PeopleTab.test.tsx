@@ -53,6 +53,7 @@ const person = (over: Partial<StaffMember>): StaffMember => ({
     is_elite: false,
     is_hidden: false,
     today_total: 0,
+    today_output: 0,
     spec_order: 50,
     ...over,
 });
