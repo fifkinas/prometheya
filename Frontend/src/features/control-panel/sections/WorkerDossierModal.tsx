@@ -1,21 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-    AlertTriangle,
-    Archive,
-    ChevronDown,
-    ChevronUp,
-    Eraser,
-    EyeOff,
-    FileText,
-    KeyRound,
-    RefreshCw,
-    Save,
-    ShieldCheck,
-    Trash2,
-    UserCog,
-    Wallet,
-} from 'lucide-react';
+import { Archive, FileText, Save, Trash2 } from 'lucide-react';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow, type ShiftLiveStatus } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
@@ -27,17 +12,21 @@ import {
     Input,
     Modal,
     Select,
-    Switch,
     useConfirm,
     useToast,
     type SelectOption,
 } from '@/components/ui';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
 import {
-    REASON_LABELS,
-    formatTime,
-    shortenName,
-} from '@/features/control-panel/sections/director.utils';
-import { todayLocalISO } from '@/lib/date';
+    draftFromRecord,
+    type OverrideDraft,
+} from '@/features/control-panel/sections/dossier/attendance.utils';
+import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
+import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
+import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
+import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
+import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
+import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import {
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
@@ -76,50 +65,6 @@ interface WorkerDossierModalProps {
     attDate: string;
 }
 
-/** The absence-reason options, from the de-emoji'd REASON_LABELS. */
-const REASON_OPTIONS = (['sick', 'vacation', 'personal', 'truancy'] as const).map((value) => ({
-    value,
-    label: REASON_LABELS[value] ?? value,
-}));
-
-/** The attendance mark being rewritten by the director — for every foreman. */
-interface OverrideDraft {
-    is_present: boolean;
-    hours: number;
-    minutes: number;
-    absence_reason: string;
-}
-
-/**
- * The most recent mark, in editable form.
- *
- * `marks[0]` is deliberate: the board is ordered newest-first, so a correction
- * starts from what the last foreman entered, not the first.
- */
-function draftFromRecord(record: LiveAttendanceRow | undefined): OverrideDraft | null {
-    const mark = record?.marks[0];
-    if (!mark) return null;
-    return {
-        is_present: mark.is_present,
-        hours: mark.hours,
-        minutes: mark.minutes,
-        absence_reason: mark.absence_reason || '',
-    };
-}
-
-/** «05.08 14:30» from the entry's ISO timestamp — compact, dossier-style. */
-function formatHistoryStamp(iso: string | null): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleString('uk-UA', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
-}
-
 export default function WorkerDossierModal({
     worker: liveWorker,
     canGrantElite,
@@ -152,11 +97,10 @@ export default function WorkerDossierModal({
     // modal a newly built object, and a thousand-line dossier re-rendered
     // whole, over a full-screen blur. «Оновити» pulls the current copy.
     const [worker, setWorker] = useState(liveWorker);
-    const [editData, setEditData] = useState({
+    const [editData, setEditData] = useState<StaffMember>({
         ...worker,
         specialization: normalizeRoleKey(worker.specialization),
     });
-    const [showPersonalRates, setShowPersonalRates] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
     // Collapsed by default, and that is the whole point of the section: the
     // post decides the rights, and the full ladder is only unfolded for the one
@@ -690,58 +634,13 @@ export default function WorkerDossierModal({
     // work: the person holds a role that signs in with a password and has none.
     if (needsPassword || tempPassword) {
         return (
-            <Modal
-                isOpen
+            <DossierPasswordStep
+                fullName={worker.full_name}
+                tempPassword={tempPassword}
+                onIssue={() => void handleIssuePassword()}
+                isIssuing={passwordMutation.isPending}
                 onClose={closePasswordStep}
-                size="sm"
-                title={
-                    <span className="inline-flex items-center gap-2">
-                        <KeyRound size={16} aria-hidden="true" />
-                        Пароль для входу
-                    </span>
-                }
-            >
-                {tempPassword ? (
-                    <div className="flex flex-col gap-5">
-                        <p className="text-sm leading-relaxed text-ink-muted">
-                            Тимчасовий пароль для{' '}
-                            <span className="font-semibold text-ink">{worker.full_name}</span>.
-                            Продиктуйте його особисто — на екрані він більше не з’явиться.
-                        </p>
-                        <code className="block rounded-md border border-line bg-canvas px-4 py-4 text-center font-mono text-3xl tracking-[0.3em] text-accent-text select-all">
-                            {tempPassword}
-                        </code>
-                        <div className="rounded-lg border border-line bg-surface-raised p-4 text-sm leading-relaxed text-ink-muted">
-                            <p className="mb-2 font-semibold text-ink">Що робить людина далі</p>
-                            <ol className="list-decimal space-y-1 pl-5">
-                                <li>Відкриває сайт і вводить свій номер телефону.</li>
-                                <li>Система сама запитає пароль — вводить цей.</li>
-                                <li>Прив’язує Telegram-бота — без нього вхід не завершиться.</li>
-                                <li>Придумує власний пароль: цей діє лише до першого входу.</li>
-                            </ol>
-                        </div>
-                        <Button onClick={closePasswordStep}>Готово</Button>
-                    </div>
-                ) : (
-                    <div className="flex flex-col gap-5">
-                        <p className="text-sm leading-relaxed text-ink-muted">
-                            <span className="font-semibold text-ink">{worker.full_name}</span> тепер
-                            входить за паролем, але пароля ще не має. Без нього людина не зайде в
-                            акаунт і не прив’яже Telegram — бот теж питає пароль.
-                        </p>
-                        <Button
-                            onClick={() => void handleIssuePassword()}
-                            isLoading={passwordMutation.isPending}
-                        >
-                            <KeyRound size={16} aria-hidden="true" />
-                            Видати тимчасовий пароль
-                        </Button>
-                        <Button variant="ghost" onClick={closePasswordStep}>
-                            Пізніше
-                        </Button>
-                    </div>
-                )}
-            </Modal>
+            />
         );
     }
 
@@ -795,586 +694,68 @@ export default function WorkerDossierModal({
                 />
             </div>
 
-            {/* ATTENDANCE HISTORY */}
-            <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                    <span className="overline">Історія відміток (Сьогодні)</span>
-                    {/* The dossier shows a snapshot from when it opened; this
-                        pulls the marks the dashboard holds right now. */}
-                    <Button variant="ghost" size="sm" onClick={refreshMarks}>
-                        <RefreshCw size={14} aria-hidden="true" />
-                        Оновити
-                    </Button>
-                </div>
-                {/* The merge no longer picks whoever submitted last — it takes
-                    the smallest figure on the table (owner decision, 18.08.2026).
-                    That is right far more often than not, but it is silent, so
-                    the disagreement itself has to be loud: the day to fix it is
-                    today, not when the report is already out. */}
-                {activeAttRecord?.has_conflict && (
-                    <div className="mb-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
-                        <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
-                        <span>
-                            Бригадири не згодні. У звіт піде найменший результат — якщо це не те, що
-                            потрібно, перезапишіть явку нижче.
-                        </span>
-                    </div>
-                )}
-                {activeAttRecord && activeAttRecord.marks.length > 0 ? (
-                    <div className="flex flex-col gap-2">
-                        {activeAttRecord.marks.map((m) => {
-                            const reasonKey = m.absence_reason || 'truancy';
-                            let absColor = 'border-danger text-danger';
-                            if (reasonKey === 'sick') absColor = 'border-info text-info';
-                            else if (reasonKey === 'vacation')
-                                absColor = 'border-success text-success';
-                            else if (reasonKey === 'personal')
-                                absColor = 'border-accent text-accent-text';
+            <DossierAttendance
+                record={activeAttRecord}
+                history={attHistory}
+                attDate={attDate}
+                canOverride={canOverrideAttendance}
+                onRefresh={refreshMarks}
+                onReset={() => void handleResetAttendance()}
+                isResetting={resetMutation.isPending}
+                draft={overrideData}
+                setDraft={setOverrideData}
+                onSubmitOverride={handleOverrideSubmit}
+                isSubmitting={overrideMutation.isPending}
+            />
 
-                            const b = m.is_present
-                                ? {
-                                      classes: 'border-success text-success',
-                                      text: `Є (${formatTime(m.hours, m.minutes)})`,
-                                  }
-                                : { classes: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
-
-                            return (
-                                // One attendance row per foreman, so att_id is the stable key.
-                                <div
-                                    key={m.att_id}
-                                    className={`bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
-                                >
-                                    <div className="flex justify-between items-center gap-2">
-                                        <span className="min-w-0 truncate text-ink-muted text-sm font-semibold">
-                                            {shortenName(m.foreman)}
-                                        </span>
-                                        <span className="shrink-0 whitespace-nowrap font-semibold text-sm">
-                                            {b.text}
-                                        </span>
-                                    </div>
-                                    {m.comment && (
-                                        <div className="mt-1 text-xs text-ink-muted">
-                                            💬 {m.comment}
-                                        </div>
-                                    )}
-                                    {/* «Перезаписати явку» used to look like it
-                                        did nothing: the tablet's next autosave
-                                        overwrote the mark within seconds and
-                                        the screen said nothing about it. The
-                                        mark is now immune, and this is where
-                                        that is visible. */}
-                                    {m.locked_at && (
-                                        <div className="mt-1 text-xs font-semibold text-accent-text">
-                                            🔒 Закріплено керівництвом{' '}
-                                            {formatHistoryStamp(m.locked_at)} — бригадири більше не
-                                            перезапишуть
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                ) : (
-                    <div className="text-ink-subtle text-sm font-semibold italic text-center py-2">
-                        Ніхто з бригадирів ще не відмітив працівника.
-                    </div>
-                )}
-                {/* Offered whether there are marks or none — even an unmarked
-                    day gets a tombstone, so the «авто-явка» cannot re-add the
-                    person — but only to whoever may actually erase a day. */}
-                {canOverrideAttendance && (
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-3 w-full"
-                        onClick={() => void handleResetAttendance()}
-                        isLoading={resetMutation.isPending}
-                    >
-                        <Eraser size={14} aria-hidden="true" />
-                        Скинути явку за {attDate}
-                    </Button>
-                )}
-            </div>
-
-            {/* CHANGE LOG — the worker-keyed history that survives the marks
-                being deleted: every reset and override names its actor, so
-                the director on duty is always findable. */}
-            {attHistory.length > 0 && (
-                <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
-                    <span className="overline mb-3 block">Історія змін явки</span>
-                    <div className="flex flex-col gap-2">
-                        {attHistory.map((entry) => (
-                            <div
-                                key={entry.id}
-                                className="bg-canvas px-4 py-2.5 rounded-md border-l-4 border-accent/60"
-                            >
-                                <div className="flex justify-between items-center gap-2">
-                                    <span className="min-w-0 truncate text-sm font-semibold">
-                                        {shortenName(entry.actor_name)}
-                                    </span>
-                                    <span className="text-xs text-ink-muted font-semibold shrink-0">
-                                        {formatHistoryStamp(entry.created_at)}
-                                    </span>
-                                </div>
-                                <div className="text-sm text-ink-muted mt-0.5">{entry.details}</div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
-
-            {/* ATTENDANCE CORRECTION — writes into EVERY foreman's shift */}
-            {canOverrideAttendance && overrideData && (
-                <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
-                    <span className="overline mb-4 block">Корекція явки (всі бригадири)</span>
-
-                    <div className="flex gap-3 mb-4">
-                        <Button
-                            variant={overrideData.is_present ? 'success' : 'secondary'}
-                            size="sm"
-                            className="flex-1"
-                            aria-pressed={overrideData.is_present}
-                            onClick={() =>
-                                setOverrideData({
-                                    ...overrideData,
-                                    is_present: true,
-                                    absence_reason: '',
-                                })
-                            }
-                        >
-                            Присутній
-                        </Button>
-                        <Button
-                            variant={!overrideData.is_present ? 'danger' : 'secondary'}
-                            size="sm"
-                            className="flex-1"
-                            aria-pressed={!overrideData.is_present}
-                            onClick={() =>
-                                setOverrideData({
-                                    ...overrideData,
-                                    is_present: false,
-                                    hours: 0,
-                                    minutes: 0,
-                                })
-                            }
-                        >
-                            Відсутній
-                        </Button>
-                    </div>
-
-                    {overrideData.is_present ? (
-                        <div className="flex gap-3">
-                            <Input
-                                label="Годин:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={overrideData.hours === 0 ? '' : overrideData.hours}
-                                onChange={(e) =>
-                                    setOverrideData({
-                                        ...overrideData,
-                                        hours: Number(e.target.value),
-                                    })
-                                }
-                            />
-                            <Input
-                                label="Хвилин:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={overrideData.minutes === 0 ? '' : overrideData.minutes}
-                                onChange={(e) =>
-                                    setOverrideData({
-                                        ...overrideData,
-                                        minutes: Number(e.target.value),
-                                    })
-                                }
-                            />
-                        </div>
-                    ) : (
-                        <div className="mt-2">
-                            <Select
-                                label="Причина відсутності:"
-                                selectSize="sm"
-                                className="font-semibold"
-                                options={REASON_OPTIONS}
-                                value={overrideData.absence_reason || 'sick'}
-                                onChange={(e) =>
-                                    setOverrideData({
-                                        ...overrideData,
-                                        absence_reason: e.target.value,
-                                    })
-                                }
-                            />
-                        </div>
-                    )}
-
-                    <Button
-                        variant="outline"
-                        className="mt-5 w-full"
-                        onClick={handleOverrideSubmit}
-                        isLoading={overrideMutation.isPending}
-                    >
-                        Перезаписати явку в усіх бригадирів
-                    </Button>
-                </div>
-            )}
-
-            {/* FINANCES */}
             {canSeeRates && (
-                <div className="bg-canvas p-4 rounded-lg border border-surface-hover mb-6">
-                    {/* A real button, not a <div onClick>: this is a disclosure block,
-                        and without aria-expanded a screen reader does not say whether it
-                        is open, while the keyboard cannot reach it at all. */}
-                    <button
-                        type="button"
-                        aria-expanded={showPersonalRates}
-                        onClick={() => setShowPersonalRates(!showPersonalRates)}
-                        className="flex w-full select-none items-center justify-between gap-2 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                    >
-                        <span className="overline inline-flex min-w-0 items-center gap-2">
-                            <Wallet size={16} aria-hidden="true" className="shrink-0" />
-                            Персональні фінанси (грн)
-                        </span>
-                        {showPersonalRates ? (
-                            <ChevronUp
-                                size={16}
-                                aria-hidden="true"
-                                className="shrink-0 text-ink-muted"
-                            />
-                        ) : (
-                            <ChevronDown
-                                size={16}
-                                aria-hidden="true"
-                                className="shrink-0 text-ink-muted"
-                            />
-                        )}
-                    </button>
-                    {showPersonalRates && (
-                        <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-surface-hover">
-                            <Input
-                                label="Годинна ставка:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={editData.hourly_rate ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        hourly_rate: Number(e.target.value),
-                                    })
-                                }
-                            />
-                            <Input
-                                label="За 1 паяння:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={editData.rate_solder ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        rate_solder: Number(e.target.value),
-                                    })
-                                }
-                            />
-                            <Input
-                                label="За 1 зварювання:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={editData.rate_weld ?? 0}
-                                onChange={(e) =>
-                                    setEditData({ ...editData, rate_weld: Number(e.target.value) })
-                                }
-                            />
-                            <Input
-                                label="За 1 Збірку:"
-                                type="number"
-                                inputSize="sm"
-                                className="font-semibold"
-                                value={editData.rate_assemble ?? 0}
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        rate_assemble: Number(e.target.value),
-                                    })
-                                }
-                            />
-                        </div>
-                    )}
-                </div>
+                <DossierFinances
+                    form={editData}
+                    onChange={(patch) => setEditData((prev) => ({ ...prev, ...patch }))}
+                />
             )}
 
-            {/* STEALTH MODE — three levels (owner decision, 2026-08). Rendered
-                only for viewers who can actually persist it: the backend
-                accepts the flags from super_admin and director alone, and an
-                elite foreman saving the dossier must not trip a 403. */}
             {canGrantElite && (
-                <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
-                    <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
-                        <EyeOff size={16} aria-hidden="true" />
-                        Видимість (стелс-режим)
-                    </span>
-                    <Select
-                        value={
-                            editData.is_hidden
-                                ? editData.show_in_status_when_hidden
-                                    ? 'status_only'
-                                    : 'full'
-                                : editData.is_hidden_from_status
-                                  ? 'status'
-                                  : ''
-                        }
-                        onChange={(e) =>
-                            setEditData({
-                                ...editData,
-                                // Level 2 is level 3 plus the carve-out flag, so
-                                // both stealth-2 and stealth-3 set is_hidden.
-                                is_hidden:
-                                    e.target.value === 'full' || e.target.value === 'status_only',
-                                is_hidden_from_status: e.target.value === 'status',
-                                show_in_status_when_hidden: e.target.value === 'status_only',
-                            })
-                        }
-                        // Ordered and numbered by how much they hide — the owner
-                        // read the old list as a ladder and it did not climb:
-                        // «Стелс 2» hid more than «Стелс 3». The values behind
-                        // them are unchanged; only the numbers and the order are.
-                        options={[
-                            { value: '', label: 'Видимий усім' },
-                            {
-                                value: 'status',
-                                label: 'Стелс 1 — прихований зі «Статусів бригадирів»',
-                            },
-                            {
-                                value: 'status_only',
-                                label: 'Стелс 2 — прихований скрізь, крім «Статусів бригадирів»',
-                            },
-                            {
-                                value: 'full',
-                                label: 'Стелс 3 — повний стелс (табелі, рейтинг, розсилки, ТВ)',
-                            },
-                        ]}
-                    />
-                    <p className="mt-2 text-xs text-ink-muted">
-                        Кожен наступний рівень ховає більше. Стелс 1: людина лишається у табелях і
-                        звітах, але зникає з панелі «Статуси бригадирів». Стелс 2: зникає всюди,
-                        крім «Статусів бригадирів»; явка її зміни потрапляє у звіти, її власне
-                        прізвище — ні. Стелс 3: зникає всюди — її неможливо відмітити.
-                    </p>
-
-                    {/* The paperwork appears only when there is something to
-                        explain. The reason stopped being mandatory in batch 13
-                        («причина в стелсе НЕ ДОЛЖНА БЫТЬ ОБЯЗАТЕЛЬНОЙ»): the
-                        author and the moment are recorded either way. */}
-                    {isStealthed && (
-                        <div className="mt-4 flex flex-col gap-3 border-t border-line-strong pt-4">
-                            <Input
-                                label="Причина (необов'язково):"
-                                inputSize="sm"
-                                maxLength={300}
-                                placeholder="Напр.: перевірка служби безпеки"
-                                value={editData.stealth_reason ?? ''}
-                                onChange={(e) =>
-                                    setEditData({ ...editData, stealth_reason: e.target.value })
-                                }
-                            />
-                            <Input
-                                label="Стелс до дати (порожньо — безстроково):"
-                                type="date"
-                                inputSize="sm"
-                                min={todayLocalISO()}
-                                value={editData.stealth_until ?? ''}
-                                // '' is how a date input says "cleared", and the
-                                // server needs that as null, not as an empty
-                                // string it would try to parse.
-                                onChange={(e) =>
-                                    setEditData({
-                                        ...editData,
-                                        stealth_until: e.target.value || null,
-                                    })
-                                }
-                            />
-                            <p className="text-xs text-ink-muted">
-                                Наступного дня після вказаної дати стелс знімається сам, а вам
-                                прийде повідомлення в Telegram.
-                            </p>
-                        </div>
-                    )}
-
-                    {/* A separate axis, not a fourth level: the person stays in
-                        every roster, timesheet and export — only the TV board
-                        in the shop loses the name. */}
-                    <Switch
-                        checked={Boolean(editData.is_hidden_from_rating)}
-                        onChange={(next) =>
-                            setEditData({ ...editData, is_hidden_from_rating: next })
-                        }
-                        label="Поза рейтингом"
-                        description="Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається"
-                        className="mt-4 border-t border-line-strong pt-4"
-                    />
-
-                    {/* Also not a stealth level, and the only switch here whose
-                        subject is the person themselves: it decides whether
-                        they are in their OWN attendance list. Off by default,
-                        which is what the plant already ran on — a foreman's
-                        presence is written when he submits the shift, and
-                        above him nobody is ticked in at all. The owner,
-                        22.08.2026: «нужно добавить опцию в досье, может ли он себя отмечать». */}
-                    <Switch
-                        checked={Boolean(editData.can_mark_self)}
-                        onChange={(next) => setEditData({ ...editData, can_mark_self: next })}
-                        label="Може відмічати себе"
-                        description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
-                        className="mt-4 border-t border-line-strong pt-4"
-                    />
-                </div>
+                <DossierVisibility
+                    form={editData}
+                    onChange={(patch) => setEditData((prev) => ({ ...prev, ...patch }))}
+                />
             )}
 
-            {/* SYSTEM ROLE — access rights, not the trade, and normally not a
-                decision at all: the post carries a «набір прав» and the person
-                wears it. The full ladder is one click away for the one solderer
-                who is also a foreman. The Select offers only roles the viewer
-                may hand out (the server enforces the same ladder); below the
-                top tier the section turns read-only for a peer or superior.
-                Promoting somebody with no Telegram is allowed and always was
-                the point — what they lack is a password, and the step below
-                issues one. Telegram is then demanded at their first login,
-                which is where refusing it actually keeps anybody out. */}
             {canGrantElite && (
-                <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
-                    <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
-                        <UserCog size={16} aria-hidden="true" />
-                        Права доступу
-                    </span>
-                    {canChangeRole ? (
-                        <>
-                            <p className="text-sm font-semibold text-ink">
-                                {rightsMatchPost
-                                    ? `Права: за посадою — ${roleLabelOf(worker.system_role)}`
-                                    : `Права: ${roleLabelOf(worker.system_role)}`}
-                            </p>
-                            {!rightsMatchPost && postBundleCode && (
-                                <p className="mt-1 text-xs text-ink-muted">
-                                    {/* One template string, not three JSX children:
-                                        a sentence split across text nodes is a
-                                        sentence a screen reader reads in pieces. */}
-                                    {`Посада «${getRoleLabel(editData.specialization)}» за замовчуванням дає «${roleLabelOf(postBundleCode)}».`}
-                                </p>
-                            )}
-                            <div className="mt-2 flex flex-wrap gap-2">
-                                {!rightsMatchPost &&
-                                    postBundleCode &&
-                                    canAssignRank(viewerRank, roleRankOf(postBundleCode)) && (
-                                        <Button
-                                            type="button"
-                                            size="sm"
-                                            variant="outline"
-                                            disabled={roleMutation.isPending}
-                                            onClick={() => void handleRoleChange(postBundleCode)}
-                                        >
-                                            Застосувати права посади
-                                        </Button>
-                                    )}
-                                <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => setShowOtherRights((open) => !open)}
-                                >
-                                    {showOtherRights ? 'Згорнути' : 'Інші права…'}
-                                </Button>
-                            </div>
-                            {showOtherRights && (
-                                <>
-                                    <Select
-                                        selectSize="sm"
-                                        className="mt-3 font-semibold"
-                                        value={worker.system_role}
-                                        disabled={roleMutation.isPending}
-                                        options={roleOptions}
-                                        onChange={(e) => void handleRoleChange(e.target.value)}
-                                    />
-                                    <p className="mt-2 text-xs text-ink-muted">
-                                        {isSelf
-                                            ? 'Це ваш профіль: собі можна призначити лише роль того самого рівня — знизити або підвищити її може лише інший керівник. Після зміни вашу сесію буде завершено.'
-                                            : 'Права окремо від посади — для людини, яка виконує ще й іншу роботу. Посада вгорі лишається професією у звітах. Після зміни активну сесію людини буде завершено.'}
-                                    </p>
-                                </>
-                            )}
-
-                            {/* A forgotten temporary password has no recovery —
-                                it is shown once and stored as bcrypt — so the
-                                only repair is a new one. Not offered on your own
-                                dossier: the server refuses it there, and the
-                                place to change your own is your own cabinet. */}
-                            {!isSelf && signsInWithPassword(worker.system_role) && (
-                                <div className="mt-3 border-t border-line pt-3">
-                                    <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        isLoading={passwordMutation.isPending}
-                                        onClick={() => void handleIssuePassword()}
-                                    >
-                                        <KeyRound size={16} aria-hidden="true" />
-                                        Видати тимчасовий пароль
-                                    </Button>
-                                    <p className="mt-2 text-xs text-ink-muted">
-                                        Якщо людина забула пароль або ще не отримала його. Старий
-                                        перестане діяти, активну сесію буде завершено.
-                                    </p>
-                                </div>
-                            )}
-                        </>
-                    ) : (
-                        <p className="text-sm text-ink-muted">
-                            {roleLabelOf(worker.system_role)} — роль, рівну вашій або вищу, може
-                            змінити лише вищий керівник.
-                        </p>
-                    )}
-                </div>
+                <DossierRights
+                    roleCode={worker.system_role}
+                    formSpecialization={editData.specialization}
+                    isSelf={isSelf}
+                    canChangeRole={canChangeRole}
+                    postBundleCode={postBundleCode}
+                    rightsMatchPost={rightsMatchPost}
+                    canApplyPostBundle={
+                        postBundleCode !== null &&
+                        canAssignRank(viewerRank, roleRankOf(postBundleCode))
+                    }
+                    roleLabelOf={roleLabelOf}
+                    roleOptions={roleOptions}
+                    showOtherRights={showOtherRights}
+                    onToggleOtherRights={() => setShowOtherRights((open) => !open)}
+                    onRoleChange={(code) => void handleRoleChange(code)}
+                    isRoleChanging={roleMutation.isPending}
+                    signsInWithPassword={signsInWithPassword(worker.system_role)}
+                    onIssuePassword={() => void handleIssuePassword()}
+                    isIssuingPassword={passwordMutation.isPending}
+                />
             )}
 
-            {/* PANEL ACCESS — an OVERRIDE, and only ever that.
-                core/security.py adds ACCESS_CONTROL_PANEL from `is_elite` only
-                when the person's role has not already granted it. So on a
-                «Керівник» the switch showed «вимкнено» while its owner was
-                standing inside the panel, and flipping it changed nothing at
-                all: «что это за магия такая… кнопка просто не рабочая»
-                (owner, 19.08.2026). Whether the role grants it is data the
-                dossier already has — `permissions` on each bundle from
-                «Системні ролі» — so it is read, not guessed from a role list. */}
-            {canGrantElite &&
-                ['sub_admin', 'shift_supervisor', 'hr', 'director', 'super_admin'].includes(
-                    worker.system_role,
-                ) &&
-                (panelAccessFromRole ? (
-                    <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4">
-                        <span className="inline-flex items-center gap-2 text-sm font-semibold text-ink">
-                            <ShieldCheck size={16} aria-hidden="true" />
-                            Доступ до Панелі керування — за роллю «{roleLabelOf(worker.system_role)}
-                            »
-                        </span>
-                        <p className="mt-1 text-xs text-ink-muted">
-                            Окремий дозвіл не потрібен. Щоб забрати доступ, змініть роль вище або
-                            приберіть право «Доступ до панелі» з цього набору у «Системних ролях».
-                        </p>
-                    </div>
-                ) : (
-                    <Switch
-                        checked={Boolean(worker.is_elite)}
-                        // In flight the switch cannot be trusted to show the
-                        // truth yet, and a second tap would race the first.
-                        disabled={eliteMutation.isPending}
-                        onChange={(next) => eliteMutation.mutate(next)}
-                        label="Доступ до Панелі керування"
-                        description="Елітний бригадир бачить панель, але не журнал дій і не системні налаштування"
-                        className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50"
-                    />
-                ))}
+            {canGrantElite && (
+                <DossierPanelAccess
+                    roleCode={worker.system_role}
+                    roleLabel={roleLabelOf(worker.system_role)}
+                    isElite={Boolean(worker.is_elite)}
+                    panelAccessFromRole={panelAccessFromRole}
+                    onChange={(next) => eliteMutation.mutate(next)}
+                    isPending={eliteMutation.isPending}
+                />
+            )}
         </Modal>
     );
 }

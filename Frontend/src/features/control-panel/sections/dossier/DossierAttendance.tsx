@@ -1,0 +1,266 @@
+import { AlertTriangle, Eraser, RefreshCw } from 'lucide-react';
+
+import type { AttendanceHistoryEntry, LiveAttendanceRow } from '@/api/director.api';
+import { Button, Input, Select } from '@/components/ui';
+import {
+    REASON_LABELS,
+    formatTime,
+    shortenName,
+} from '@/features/control-panel/sections/director.utils';
+import {
+    REASON_OPTIONS,
+    formatHistoryStamp,
+    type OverrideDraft,
+} from '@/features/control-panel/sections/dossier/attendance.utils';
+
+interface DossierAttendanceProps {
+    /** The marks as they were when the dossier opened — a snapshot, on purpose. */
+    record: LiveAttendanceRow | undefined;
+    /** The durable log: who reset or overrode this person's days, and when. */
+    history: AttendanceHistoryEntry[];
+    /** The day the whole panel is showing — «Скинути явку» acts on it. */
+    attDate: string;
+    /** Whether the viewer holds `override_attendance` (batch 19). */
+    canOverride: boolean;
+    onRefresh: () => void;
+    onReset: () => void;
+    isResetting: boolean;
+    /** The correction form, or null when there is no mark to start from. */
+    draft: OverrideDraft | null;
+    setDraft: (draft: OverrideDraft) => void;
+    onSubmitOverride: () => void;
+    isSubmitting: boolean;
+}
+
+/**
+ * Everything the dossier says about one person's day: what each foreman
+ * marked, who has corrected it since, and the form that corrects it again.
+ *
+ * Presentational — every piece of state and every mutation stays in
+ * WorkerDossierModal, which owns the snapshot semantics these three blocks
+ * depend on.
+ */
+export default function DossierAttendance({
+    record,
+    history,
+    attDate,
+    canOverride,
+    onRefresh,
+    onReset,
+    isResetting,
+    draft,
+    setDraft,
+    onSubmitOverride,
+    isSubmitting,
+}: DossierAttendanceProps) {
+    return (
+        <>
+            {/* ATTENDANCE HISTORY */}
+            <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                    <span className="overline">Історія відміток (Сьогодні)</span>
+                    {/* The dossier shows a snapshot from when it opened; this
+                        pulls the marks the dashboard holds right now. */}
+                    <Button variant="ghost" size="sm" onClick={onRefresh}>
+                        <RefreshCw size={14} aria-hidden="true" />
+                        Оновити
+                    </Button>
+                </div>
+                {/* The merge no longer picks whoever submitted last — it takes
+                    the smallest figure on the table (owner decision, 18.08.2026).
+                    That is right far more often than not, but it is silent, so
+                    the disagreement itself has to be loud: the day to fix it is
+                    today, not when the report is already out. */}
+                {record?.has_conflict && (
+                    <div className="mb-3 flex items-start gap-2 rounded-md border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
+                        <AlertTriangle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
+                        <span>
+                            Бригадири не згодні. У звіт піде найменший результат — якщо це не те, що
+                            потрібно, перезапишіть явку нижче.
+                        </span>
+                    </div>
+                )}
+                {record && record.marks.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                        {record.marks.map((m) => {
+                            const reasonKey = m.absence_reason || 'truancy';
+                            let absColor = 'border-danger text-danger';
+                            if (reasonKey === 'sick') absColor = 'border-info text-info';
+                            else if (reasonKey === 'vacation')
+                                absColor = 'border-success text-success';
+                            else if (reasonKey === 'personal')
+                                absColor = 'border-accent text-accent-text';
+
+                            const b = m.is_present
+                                ? {
+                                      classes: 'border-success text-success',
+                                      text: `Є (${formatTime(m.hours, m.minutes)})`,
+                                  }
+                                : { classes: absColor, text: REASON_LABELS[reasonKey] || 'Прогул' };
+
+                            return (
+                                // One attendance row per foreman, so att_id is the stable key.
+                                <div
+                                    key={m.att_id}
+                                    className={`bg-canvas px-4 py-2.5 rounded-md border-l-4 ${b.classes}`}
+                                >
+                                    <div className="flex justify-between items-center gap-2">
+                                        <span className="min-w-0 truncate text-ink-muted text-sm font-semibold">
+                                            {shortenName(m.foreman)}
+                                        </span>
+                                        <span className="shrink-0 whitespace-nowrap font-semibold text-sm">
+                                            {b.text}
+                                        </span>
+                                    </div>
+                                    {m.comment && (
+                                        <div className="mt-1 text-xs text-ink-muted">
+                                            💬 {m.comment}
+                                        </div>
+                                    )}
+                                    {/* «Перезаписати явку» used to look like it
+                                        did nothing: the tablet's next autosave
+                                        overwrote the mark within seconds and
+                                        the screen said nothing about it. The
+                                        mark is now immune, and this is where
+                                        that is visible. */}
+                                    {m.locked_at && (
+                                        <div className="mt-1 text-xs font-semibold text-accent-text">
+                                            🔒 Закріплено керівництвом{' '}
+                                            {formatHistoryStamp(m.locked_at)} — бригадири більше не
+                                            перезапишуть
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                ) : (
+                    <div className="text-ink-subtle text-sm font-semibold italic text-center py-2">
+                        Ніхто з бригадирів ще не відмітив працівника.
+                    </div>
+                )}
+                {/* Offered whether there are marks or none — even an unmarked
+                    day gets a tombstone, so the «авто-явка» cannot re-add the
+                    person — but only to whoever may actually erase a day. */}
+                {canOverride && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-3 w-full"
+                        onClick={onReset}
+                        isLoading={isResetting}
+                    >
+                        <Eraser size={14} aria-hidden="true" />
+                        Скинути явку за {attDate}
+                    </Button>
+                )}
+            </div>
+
+            {/* CHANGE LOG — the worker-keyed history that survives the marks
+                being deleted: every reset and override names its actor, so
+                the director on duty is always findable. */}
+            {history.length > 0 && (
+                <div className="bg-surface p-4 rounded-lg border border-surface-hover mb-6 shadow-inner">
+                    <span className="overline mb-3 block">Історія змін явки</span>
+                    <div className="flex flex-col gap-2">
+                        {history.map((entry) => (
+                            <div
+                                key={entry.id}
+                                className="bg-canvas px-4 py-2.5 rounded-md border-l-4 border-accent/60"
+                            >
+                                <div className="flex justify-between items-center gap-2">
+                                    <span className="min-w-0 truncate text-sm font-semibold">
+                                        {shortenName(entry.actor_name)}
+                                    </span>
+                                    <span className="text-xs text-ink-muted font-semibold shrink-0">
+                                        {formatHistoryStamp(entry.created_at)}
+                                    </span>
+                                </div>
+                                <div className="text-sm text-ink-muted mt-0.5">{entry.details}</div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            {/* ATTENDANCE CORRECTION — writes into EVERY foreman's shift */}
+            {canOverride && draft && (
+                <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
+                    <span className="overline mb-4 block">Корекція явки (всі бригадири)</span>
+
+                    <div className="flex gap-3 mb-4">
+                        <Button
+                            variant={draft.is_present ? 'success' : 'secondary'}
+                            size="sm"
+                            className="flex-1"
+                            aria-pressed={draft.is_present}
+                            onClick={() =>
+                                setDraft({ ...draft, is_present: true, absence_reason: '' })
+                            }
+                        >
+                            Присутній
+                        </Button>
+                        <Button
+                            variant={!draft.is_present ? 'danger' : 'secondary'}
+                            size="sm"
+                            className="flex-1"
+                            aria-pressed={!draft.is_present}
+                            onClick={() =>
+                                setDraft({ ...draft, is_present: false, hours: 0, minutes: 0 })
+                            }
+                        >
+                            Відсутній
+                        </Button>
+                    </div>
+
+                    {draft.is_present ? (
+                        <div className="flex gap-3">
+                            <Input
+                                label="Годин:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={draft.hours === 0 ? '' : draft.hours}
+                                onChange={(e) =>
+                                    setDraft({ ...draft, hours: Number(e.target.value) })
+                                }
+                            />
+                            <Input
+                                label="Хвилин:"
+                                type="number"
+                                inputSize="sm"
+                                className="font-semibold"
+                                value={draft.minutes === 0 ? '' : draft.minutes}
+                                onChange={(e) =>
+                                    setDraft({ ...draft, minutes: Number(e.target.value) })
+                                }
+                            />
+                        </div>
+                    ) : (
+                        <div className="mt-2">
+                            <Select
+                                label="Причина відсутності:"
+                                selectSize="sm"
+                                className="font-semibold"
+                                options={REASON_OPTIONS}
+                                value={draft.absence_reason || 'sick'}
+                                onChange={(e) =>
+                                    setDraft({ ...draft, absence_reason: e.target.value })
+                                }
+                            />
+                        </div>
+                    )}
+
+                    <Button
+                        variant="outline"
+                        className="mt-5 w-full"
+                        onClick={onSubmitOverride}
+                        isLoading={isSubmitting}
+                    >
+                        Перезаписати явку в усіх бригадирів
+                    </Button>
+                </div>
+            )}
+        </>
+    );
+}

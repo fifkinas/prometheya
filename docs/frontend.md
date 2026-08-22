@@ -195,6 +195,15 @@ them was the dialog's own content.
   re-rendering a thousand-line modal. «Оновити» is the way to fresh data; the
   one control that must not wait for it, the panel-access switch, settles on the
   value the server confirmed (`MainTab.test.tsx`).
+- **The dossier is a folder, not a file.** `WorkerDossierModal` keeps every
+  query, mutation and rule — who may hand out which bundle, what a save
+  actually sends, which snapshot is being shown — and renders the sections
+  from `sections/dossier/`: `DossierAttendance`, `DossierFinances`,
+  `DossierVisibility`, `DossierRights`, `DossierPanelAccess` and the
+  `DossierPasswordStep` screen. They are presentational and take answers,
+  not the data to work them out from, so a second opinion about the ladder
+  cannot grow in one of them. It was one 1380-line file where a change to
+  the pay rates sat forty lines from a change to somebody's rights.
 
 ## Window-virtualized lists
 
