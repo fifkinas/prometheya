@@ -37,9 +37,8 @@ import HRTab from '@/features/control-panel/sections/HRTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
+import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PrintPanel from '@/features/staff/PrintPanel';
-import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
-import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 
 import { todayLocalISO } from '@/lib/date';
@@ -60,7 +59,7 @@ const NAV = [
     { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
     { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
-    { id: 'staff', label: 'Штат', icon: Users, permission: 'register_workers' },
+    { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
     { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
@@ -296,16 +295,23 @@ export default function ControlPanel() {
             <TabPanel id="batteries" active={activeTab}>
                 <BatteriesTab />
             </TabPanel>
-            <TabPanel id="staff" active={activeTab}>
-                <div className="flex flex-col gap-6">
-                    <RegisterWorkerPanel />
-                    {/* The archive sits under the form that fills it: a number
-                        refused as «закріплений за…» is answered here, and
-                        nowhere else. Only whoever may archive people sees it —
-                        the HR manager, who adds people but does not remove
-                        them, does not. */}
-                    {permissions.includes('delete_workers') && <ArchivedWorkersPanel />}
-                </div>
+            <TabPanel id="people" active={activeTab}>
+                {dashboardData && (
+                    <PeopleTab
+                        workers={dashboardData.workers}
+                        liveAttendance={dashboardData.liveAttendance}
+                        canGrantElite={permissions.includes('manage_system')}
+                        canOverrideAttendance={permissions.includes('override_attendance')}
+                        canRegister={permissions.includes('register_workers')}
+                        // The HR manager adds people but does not remove them,
+                        // so the archive is not there to be opened.
+                        canArchive={permissions.includes('delete_workers')}
+                        viewerCode={adminCode ?? null}
+                        viewerRole={role || ''}
+                        attDate={attDate}
+                        loadData={loadData}
+                    />
+                )}
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}

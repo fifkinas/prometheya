@@ -195,6 +195,15 @@ them was the dialog's own content.
   re-rendering a thousand-line modal. «Оновити» is the way to fresh data; the
   one control that must not wait for it, the panel-access switch, settles on the
   value the server confirmed (`MainTab.test.tsx`).
+- **One person is one place: «Люди».** Dealing with somebody used to mean
+  knowing which of three sections they lived in — «Штат» registered them,
+  «HR-календар» marked them, «Журнал» recorded what was done to them — and
+  their rights were behind a full-screen blur opened from a roster in a
+  fourth. `sections/people/` is a searchable list (surname **or** payroll
+  number: «хто такий 014» is asked as often as «де Петренко») beside a card
+  with five tabs. «HR-календар» stays where it is — it answers a different
+  question, a whole day rather than a whole person. `PersonCard` gets a
+  `key` of the worker id, because the hook below snapshots on mount.
 - **The dossier is a folder, not a file.** `WorkerDossierModal` keeps every
   query, mutation and rule — who may hand out which bundle, what a save
   actually sends, which snapshot is being shown — and renders the sections
@@ -203,7 +212,10 @@ them was the dialog's own content.
   `DossierPasswordStep` screen. They are presentational and take answers,
   not the data to work them out from, so a second opinion about the ladder
   cannot grow in one of them. It was one 1380-line file where a change to
-  the pay rates sat forty lines from a change to somebody's rights.
+  the pay rates sat forty lines from a change to somebody's rights. The
+  rules themselves live in `useWorkerDossier`, which is what lets the modal
+  and the «Люди» card be two frames around one subject rather than two
+  implementations of it.
 
 ## Window-virtualized lists
 
