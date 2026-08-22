@@ -273,6 +273,36 @@ happened until the server says it did.**
 
 Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
 
+## A refusal the person can act on
+
+Some refusals are correct, useful and impossible to do anything about. The
+registration form had one: two Петренки on the floor is ordinary, the index on
+the name is deliberately not unique, and the service refused the second one
+anyway with ««Петренко Іван» вже є в системі — табельний номер 014». The message
+named the person, and the screen ended there.
+
+- **Ask, do not just refuse.** The 409 stays — a name typed twice by accident is
+  the commoner mistake — but it is now a question through `useConfirm()`, and
+  «Так, це інша людина» resends the same payload with `allow_duplicate_name`.
+  The flag lifts the NAME check alone: the payroll number, the phone and the
+  email are still refused, because a namesake is a second person, not a second
+  card for one phone.
+- **Branch on a tag, never on the sentence.** `ApiError.code` carries the
+  backend's `DomainError.code` — `duplicate_name` and its like — beside the
+  Ukrainian `detail`, never instead of it. The form used to search the message
+  for a substring, so rewording it changed which field the error landed under.
+- **Name the other person.** «Такий телефон або пошта вже зайняті» sends
+  somebody hunting through the staff list; `contact_conflict_detail` was already
+  in the same module naming the holder, and registration was the one caller not
+  reaching for it.
+- **Say what the form is about to do.** A post hands out a «набір прав», and no
+  screen mentioned it: picking a supervisor-like post from a dropdown gave the
+  new hire that post's rights silently. `default_role_label` now rides with
+  every option and the form says it out loud under the Select. Nothing is
+  forbidden — it is said.
+
+Pinned by `RegisterWorkerPanel.test.tsx` and `test_registration_namesake.py`.
+
 ## Offline support
 
 The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api/`). `useTabletCore.ts` keeps a `pending_shifts` queue in IndexedDB via `idb-keyval` and retries it every 30 s and on the `online` event. Kiosk UI state uses `usePersistentState` so a reload mid-shift loses nothing.

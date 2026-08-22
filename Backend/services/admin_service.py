@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import desc, func, or_, text, update
+from sqlalchemy import desc, func, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -524,6 +524,25 @@ async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Wo
     return {"phone": worker.phone, "email": worker.email}
 
 
+def normalized_full_name(raw: str | None) -> str:
+    """A typed name as the plant stores it, or a refusal saying what is missing.
+
+    One rule in one place. The form asked for two words and this service asked
+    for three characters, so «Іван» was refused on the screen and accepted
+    through the API — and the row it created has no surname on any timesheet
+    the plant prints. The panel still checks before sending, because a message
+    that appears while you type is better than one that arrives after a round
+    trip; it repeats this rule rather than standing in for it.
+
+    Inner whitespace is collapsed too: «Іван  Петренко» and «Іван Петренко»
+    must not be two people, and the duplicate check below compares strings.
+    """
+    full_name = " ".join((raw or "").split())
+    if len(full_name) < 3 or len(full_name.split(" ")) < 2:
+        raise ValidationError("Вкажіть прізвище та ім'я працівника")
+    return full_name
+
+
 async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
     """
     Register a person straight from the foreman/director dashboard.
@@ -540,11 +559,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     postless person still gets a payroll number, and `default_role_for_specialization`
     already answers «Працівник» for no post at all.
     """
-    # Collapse inner whitespace too: "Іван  Петренко" and "Іван Петренко" must not
-    # the same person, and the duplicate check below compares exact strings.
-    full_name = " ".join((data.full_name or "").split())
-    if len(full_name) < 3:
-        raise HTTPException(status_code=422, detail="Вкажіть повне ім'я працівника")
+    full_name = normalized_full_name(data.full_name)
 
     # Empty string and None are the same intention — «без посади» — and the
     # column is nullable, so only one of the two shapes is ever stored.
@@ -555,26 +570,35 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     phone = (data.phone or "").strip() or None
     email = (data.email or "").strip().lower() or None
 
-    # Duplicate name is not an error the user can do anything about unless we
-    # say WHICH person it clashes with — the whole point of the panel is that
-    # the foreman can then just use the existing number.
-    dup = await db.execute(select(Worker).where(func.lower(Worker.full_name) == full_name.lower()))
-    existing = dup.scalar_one_or_none()
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail=f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
+    # Two people called «Петренко» on one floor is ordinary, and
+    # ix_workers_full_name_lower is deliberately not unique. So the clash is a
+    # question, not a verdict: it names the person and their payroll number so
+    # the foreman can simply use the existing card.
+    #
+    # `allow_duplicate_name` is the answer «це інша людина», and it is sent
+    # only by a panel that asked out loud. Without it the screen was a dead
+    # end — the message appeared and there was no way past it.
+    if not getattr(data, "allow_duplicate_name", False):
+        dup = await db.execute(
+            select(Worker).where(func.lower(Worker.full_name) == full_name.lower())
         )
+        existing = dup.scalar_one_or_none()
+        if existing:
+            raise ConflictError(
+                f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
+                code="duplicate_name",
+            )
 
-    contact_filters = []
-    if phone:
-        contact_filters.append(Worker.phone == phone)
-    if email:
-        contact_filters.append(Worker.email == email)
-    if contact_filters:
-        conflict_res = await db.execute(select(Worker).where(or_(*contact_filters)))
-        if conflict_res.scalar_one_or_none():
-            raise HTTPException(status_code=409, detail="Такий телефон або пошта вже зайняті")
+    # The number and the contacts stay unique whatever the answer was: a
+    # namesake is a second person, not a second card for the same phone.
+    for field, value in (("phone", phone), ("email", email)):
+        if not value:
+            continue
+        # exclude_id=0 because nobody is being edited — there is no row yet to
+        # exclude, and no worker has id 0.
+        conflict = await contact_conflict_detail(db, field, value, 0)
+        if conflict:
+            raise ConflictError(conflict)
 
     manual_code = (getattr(data, "unique_code", None) or "").strip()
     if manual_code:

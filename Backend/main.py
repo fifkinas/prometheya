@@ -156,7 +156,14 @@ CONSTRAINT_MESSAGES = {
 async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
     # Services state what went wrong in domain terms (core/errors.py); this is
     # the one place that decides how that reads over HTTP.
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    #
+    # `code` travels beside `detail`, never instead of it: every client that
+    # only knows how to show a sentence keeps working, and the one that wants
+    # to offer a way out of the refusal has something stable to branch on.
+    body: dict[str, str] = {"detail": exc.detail}
+    if exc.code:
+        body["code"] = exc.code
+    return JSONResponse(status_code=exc.status_code, content=body)
 
 
 @app.exception_handler(IntegrityError)

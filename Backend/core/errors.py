@@ -13,12 +13,22 @@ which covers the rules the schema itself enforces (invariant 9).
 
 
 class DomainError(Exception):
-    """Base for every error a user can be told about in one sentence."""
+    """Base for every error a user can be told about in one sentence.
+
+    `code` is the same refusal said again for the panel rather than the person:
+    a short ASCII tag the frontend can branch on. It exists because the
+    alternative is what the registration form used to do — read the Ukrainian
+    sentence and look for a substring in it, which turns every wording fix into
+    a silent behaviour change. Optional, and it stays optional: most refusals
+    are read only by a human, and inventing a tag for each of them would be
+    vocabulary nobody uses.
+    """
 
     status_code = 400
 
-    def __init__(self, detail: str):
+    def __init__(self, detail: str, code: str | None = None):
         self.detail = detail
+        self.code = code
         super().__init__(detail)
 
 

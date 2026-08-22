@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Badge, Button, Card, Input, Select, useToast } from '@/components/ui';
-import { staffApi, type CreatedWorker } from '@/api/staff.api';
+import { Badge, Button, Card, Input, Select, useConfirm, useToast } from '@/components/ui';
+import { ApiError } from '@/api/client';
+import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
 
@@ -16,6 +17,7 @@ import { todayLocalISO } from '@/lib/date';
  */
 export default function RegisterWorkerPanel() {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const [fullName, setFullName] = useState('');
@@ -47,6 +49,15 @@ export default function RegisterWorkerPanel() {
         staleTime: 1000 * 60 * 60,
     });
 
+    // A post hands out a «набір прав», and until now no screen said so: HR
+    // picked «Керівник зміни»-like post from a dropdown and the new hire came
+    // out holding that post's rights, mentioned nowhere on the form. Nothing
+    // is forbidden here — it is said out loud.
+    const chosenSpec = specs.find((s) => s.value === specialization);
+    const grantedRights = chosenSpec?.default_role_label
+        ? `Ця посада дає права: «${chosenSpec.default_role_label}»`
+        : 'Можна залишити порожнім — людина отримає номер і буде без посади';
+
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
         onSuccess: (worker) => {
@@ -67,7 +78,21 @@ export default function RegisterWorkerPanel() {
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
         },
-        onError: (err: Error) => {
+        onError: (err: Error, sent) => {
+            // A namesake is a question, not a verdict: the plant genuinely
+            // has two people called «Петренко», and the index on the name is
+            // deliberately not unique. The server names the existing person
+            // and their payroll number, and this asks whether that is who is
+            // standing here. Guarded by `sent.allow_duplicate_name` so a
+            // second refusal cannot loop.
+            if (
+                err instanceof ApiError &&
+                err.code === 'duplicate_name' &&
+                !sent.allow_duplicate_name
+            ) {
+                void askAboutNamesake(err.message, sent);
+                return;
+            }
             // The server carries the useful half of the message — which
             // existing person the name clashes with, and their number. A
             // number conflict lands under the number field, not the name.
@@ -80,14 +105,45 @@ export default function RegisterWorkerPanel() {
         },
     });
 
+    /**
+     * The way out of the duplicate-name dead end.
+     *
+     * Until now the 409 landed under the name field and that was the end of
+     * the screen: the message was correct, useful and impossible to act on.
+     * Answering «це інша людина» resends the same payload with the flag that
+     * lifts the name check — and only the name check, so the payroll number,
+     * the phone and the email are still refused if they clash.
+     */
+    const askAboutNamesake = async (detail: string, sent: WorkerCreatePayload) => {
+        const agreed = await confirm({
+            title: 'Такий працівник уже є',
+            message: `${detail}. Це інша людина з таким самим іменем?`,
+            confirmLabel: 'Так, це інша людина',
+            cancelLabel: 'Скасувати',
+        });
+        if (!agreed) {
+            // Declined means the foreman recognised the namesake, so the
+            // message stays under the field with the number they need.
+            setNameError(detail);
+            return;
+        }
+        createMut.mutate({ ...sent, allow_duplicate_name: true });
+    };
+
     const submit = (e: React.SyntheticEvent) => {
         e.preventDefault();
         const name = fullName.trim();
 
         const code = uniqueCode.trim();
 
+        // The same rule the server applies (admin_service.normalized_full_name),
+        // repeated here so the message appears while you type rather than
+        // after a round trip. Repeated, not replacing it: the API is reachable
+        // without this form.
         const nameProblem =
-            name.split(/\s+/).filter(Boolean).length < 2 ? 'Вкажіть прізвище та ім’я' : null;
+            name.length < 3 || name.split(/\s+/).filter(Boolean).length < 2
+                ? 'Вкажіть прізвище та ім’я працівника'
+                : null;
         const codeProblem =
             code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
 
@@ -106,7 +162,11 @@ export default function RegisterWorkerPanel() {
     };
 
     return (
-        <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
+        // Two columns from `md`: on an HR screen the single centred column left
+        // two empty thirds of the display beside a form, and «Додані щойно» —
+        // the numbers being written down — sat below the fold. Under `md` it
+        // stacks, which is the tablet.
+        <div className="mx-auto grid w-full max-w-[1040px] items-start gap-4 md:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
             <Card padding="lg">
                 <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                     Новий працівник
@@ -140,7 +200,7 @@ export default function RegisterWorkerPanel() {
                         value={specialization}
                         onChange={(e) => setSpecialization(e.target.value)}
                         options={specs.map((s) => ({ value: s.value, label: s.label }))}
-                        hint="Можна залишити порожнім — людина отримає номер і буде без посади"
+                        hint={grantedRights}
                         disabled={specsLoading}
                     />
 
@@ -209,7 +269,7 @@ export default function RegisterWorkerPanel() {
             </Card>
 
             {justAdded.length > 0 && (
-                <Card padding="md" surface="raised">
+                <Card padding="md" surface="raised" className="md:sticky md:top-4">
                     <h3 className="mb-3 overline">Додані щойно</h3>
                     <ul className="flex flex-col gap-2">
                         {justAdded.map((w) => (

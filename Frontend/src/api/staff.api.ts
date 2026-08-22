@@ -14,6 +14,15 @@ import { validate, validateList } from '@/api/validate';
 export const SpecializationSchema = z.object({
     value: z.string(),
     label: z.string(),
+    /**
+     * The «набір прав» anybody registered onto this post receives.
+     *
+     * Optional so an older backend does not blank the dropdown, and the form
+     * simply says nothing when it is missing. It is here rather than read from
+     * /specializations/manage because that route asks for MANAGE_POSTS, which
+     * the shift supervisor doing the registering does not hold.
+     */
+    default_role_label: z.string().optional(),
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
 
@@ -147,6 +156,12 @@ export interface WorkerCreatePayload {
      * registration had before the field existed, and still the usual one.
      */
     starts_on?: string | null;
+    /**
+     * «Це інша людина» — sent only on the second attempt, after the server
+     * named the namesake and the person confirmed. It lifts the name check
+     * alone: the payroll number, the phone and the email stay unique.
+     */
+    allow_duplicate_name?: boolean;
 }
 
 export type PrintRole = 'welder' | 'solderer';
@@ -353,6 +368,7 @@ export const staffApi = {
             email: payload.email || null,
             unique_code: payload.unique_code || null,
             starts_on: payload.starts_on || null,
+            allow_duplicate_name: payload.allow_duplicate_name ?? false,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
     },

@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import PERMISSION_LABELS, Permission
 from core.ratelimit import RateLimit
-from core.role_registry import FULL_AUTHORITY_RANK, password_2fa_roles, role_label, role_rank
+from core.role_registry import (
+    DEFAULT_ROLE_CODE,
+    FULL_AUTHORITY_RANK,
+    password_2fa_roles,
+    role_label,
+    role_rank,
+)
 from core.schemas import ROLE_TRANSLATIONS
 from core.security import (
     COOKIE_PARAMS,
@@ -81,6 +87,13 @@ class WorkerCreate(BaseModel):
     # field existed, and still the common one: a foreman adding somebody to
     # today's crew is adding somebody who is standing in front of him.
     starts_on: date | None = None
+    # «Це інша людина» — sent only after the panel showed who the namesake is
+    # and the person answered. Default false so the question is always asked
+    # once: a name typed twice by accident is the commoner mistake, and the
+    # plant genuinely does have two people of one name. It lifts the name check
+    # and nothing else — the payroll number, the phone and the email stay
+    # unique.
+    allow_duplicate_name: bool = False
 
 
 class SpecializationCreate(BaseModel):
@@ -120,11 +133,30 @@ async def list_specializations(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
-    """Posts that may be assigned from the dashboard, already translated."""
+    """Posts that may be assigned from the dashboard, already translated.
+
+    Each carries the «набір прав» it hands out. The registration form has no
+    business asking /specializations/manage for it — that route is the posts
+    dictionary and wants MANAGE_POSTS, which the shift supervisor registering
+    people does not hold. The label is what the form says out loud under the
+    dropdown, because until now a post granted rights and no screen mentioned
+    it.
+    """
     rows = await admin_service.get_specializations(db)
     return {
         "status": "success",
-        "data": [{"value": row.code, "label": _spec_label(row.code)} for row in rows],
+        "data": [
+            {
+                "value": row.code,
+                "label": _spec_label(row.code),
+                # `or DEFAULT_ROLE_CODE` because an empty default_role_code
+                # means «Працівник» — that is what default_role_for_specialization
+                # actually hands out — and role_label(None) would say nothing at
+                # all, which reads as «ця посада не дає нічого».
+                "default_role_label": role_label(row.default_role_code or DEFAULT_ROLE_CODE),
+            }
+            for row in rows
+        ],
     }
 
 

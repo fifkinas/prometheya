@@ -14,10 +14,21 @@ export type FetchOptions = Omit<RequestInit, 'headers'> & {
 export class ApiError extends Error {
     status: number;
     data: unknown;
+    /**
+     * The same refusal in a form a screen can branch on — `duplicate_name` and
+     * the like, sent beside `detail` by the backend's DomainError handler.
+     *
+     * Null for everything that does not carry one, which is most answers. The
+     * point is that a panel offering a way out of a refusal no longer has to
+     * search the Ukrainian sentence for a substring: the registration form did
+     * exactly that, so rewording a message quietly changed which field the
+     * error landed under.
+     */
+    code: string | null;
 
     constructor(status: number, data: unknown) {
         // Extract FastAPI's error message intelligently
-        const body = (data ?? {}) as { detail?: unknown; message?: unknown };
+        const body = (data ?? {}) as { detail?: unknown; message?: unknown; code?: unknown };
         const detail = body.detail;
 
         // If detail is an array (a Pydantic validation error), take the first message
@@ -36,6 +47,7 @@ export class ApiError extends Error {
         this.name = 'ApiError';
         this.status = status;
         this.data = data;
+        this.code = typeof body.code === 'string' ? body.code : null;
     }
 }
 
