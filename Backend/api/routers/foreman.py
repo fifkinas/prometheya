@@ -27,7 +27,8 @@ from database.models import (
     Worker,
 )
 from services import auth_service, defect_service, foreman_service
-from services.spec_order import UNKNOWN_ORDER, spec_priority_map
+from services.role_service import is_management_worker
+from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
 
 router = APIRouter(prefix="/api/v1/foreman", tags=["foreman"])
@@ -69,6 +70,10 @@ class WorkerResponse(BaseModel):
     # (services/spec_order.py) — the tablet sorts by it instead of keeping
     # its own priority dictionary. 9999 = unknown post, sinks to the end.
     spec_order: int = 9999
+    # Whether an empty attendance row is a warning or the normal state. Nobody
+    # ticks the director in, so the tablet must not paint him as a problem —
+    # and it must not decide that from a list of its own (services/role_service).
+    is_management: bool = False
     model_config = {"from_attributes": True}
 
 
@@ -215,7 +220,8 @@ async def get_foreman_workers(
     out = []
     for w in workers:
         item = WorkerResponse.model_validate(w)
-        item.spec_order = spec_priority.get(w.specialization or "", UNKNOWN_ORDER)
+        item.spec_order = spec_rank(spec_priority, w)
+        item.is_management = is_management_worker(w)
         out.append(item)
     return out
 

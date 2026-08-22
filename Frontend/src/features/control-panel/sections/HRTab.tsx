@@ -18,7 +18,14 @@ import {
     type AttendanceStatusKind,
     type RosterStatusFilter,
 } from './director.utils';
-import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import {
+    SYSTEM_ROLE_RANK,
+    UNORDERED_SPEC,
+    canManageRank,
+    compareWorkers,
+    getRoleLabel,
+    normalizeRoleKey,
+} from '@/lib/roles';
 import { hasStarted } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -46,6 +53,12 @@ interface HRTabProps {
      * telling her she has a right she does not have.
      */
     viewerRole: string;
+    /**
+     * The payroll number of whoever is looking. The calendar leaves them out
+     * of their own day for the same reason the roster does — see the loop in
+     * `roster` below. `null` hides nobody.
+     */
+    viewerCode: string | null;
 }
 
 /**
@@ -87,6 +100,7 @@ export default function HRTab({
     setAttDate,
     canDownload,
     viewerRole,
+    viewerCode,
 }: HRTabProps) {
     const { liveAttendance, workers } = data;
     const toast = useToast();
@@ -138,6 +152,11 @@ export default function HRTab({
             // `attDate` rather than today: on 05.09, looking back at 28.08,
             // somebody who started on 01.09 was not in that day's crew.
             if (!hasStarted(worker.starts_on, attDate)) continue;
+            // The same rule as the tablet roster and the director's board: a
+            // person is not in their own attendance list unless the dossier
+            // switch says so. Read from the switch, never from the attendance,
+            // so no mark can ever add or remove a row.
+            if (!worker.can_mark_self && worker.unique_code === viewerCode) continue;
 
             const status = resolveAttendanceStatus(attendanceById.get(worker.id));
             const absent = status.kind === 'absent';
@@ -148,12 +167,18 @@ export default function HRTab({
                 workerId: worker.id,
                 name: worker.full_name,
                 role: worker.specialization,
-                specOrder: worker.spec_order ?? 9999,
+                specOrder: worker.spec_order ?? UNORDERED_SPEC,
                 statusLabel: absent
                     ? (status.reason?.label ?? 'Прогул')
                     : present
                       ? formatTime(status.hours, status.minutes)
-                      : 'Без відмітки',
+                      : // «Без відмітки» reads as an omission. For management
+                        // it is the normal state of every single day, and
+                        // labelling it as a gap put six permanent question
+                        // marks at the top of the calendar.
+                        worker.is_management
+                        ? 'Не потребує відмітки'
+                        : 'Без відмітки',
                 // «neutral», not a colour: an unmarked person is not a state
                 // anyone has to react to yet, and painting them would put a
                 // fourth colour on a card that means «nobody has said».
@@ -170,16 +195,17 @@ export default function HRTab({
             });
         }
 
-        // Unmarked first — they are the only rows anyone still has to act on —
-        // then the director's own drag-order of «Довідник посад», then the name.
-        return result.sort((a, b) => {
-            const decidedA = a.kind === 'unmarked' ? 0 : 1;
-            const decidedB = b.kind === 'unmarked' ? 0 : 1;
-            if (decidedA !== decidedB) return decidedA - decidedB;
-            if (a.specOrder !== b.specOrder) return a.specOrder - b.specOrder;
-            return a.name.localeCompare(b.name);
-        });
-    }, [workers, attendanceById, viewerRole, attDate]);
+        // «Посада → прізвище → id», and nothing about the day. Sorting the
+        // unmarked to the top made a row jump the instant the HR manager
+        // decided about it, on the very screen where she decides about
+        // everybody in turn. `statusFilter` above is how she isolates them.
+        return result.sort((a, b) =>
+            compareWorkers(
+                { spec_order: a.specOrder, full_name: a.name, id: a.workerId },
+                { spec_order: b.specOrder, full_name: b.name, id: b.workerId },
+            ),
+        );
+    }, [workers, attendanceById, viewerRole, attDate, viewerCode]);
 
     const visible = useMemo(() => {
         let result = roster;

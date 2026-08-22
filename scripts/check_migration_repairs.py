@@ -250,6 +250,28 @@ INSERT INTO attendances (id, shift_id, worker_id, is_present, hours, minutes) VA
 
 
 # --------------------------------------------------------------------------
+# Also at ROLES_ARE_DATA: the two shapes batch 17's migrations have to survive.
+#
+# `can_mark_self` hand-added and left nullable, with NULLs in it — the drift
+# c1f7b4e3d902 documents, and the one shape this flag must never keep: every
+# reader asks `.is_(True)`, a NULL is neither, and the person would be missing
+# from their own attendance list with nothing on screen to explain it.
+#
+# «Програміст» already in the dictionary AND retired. b4e9a1f2c703 seeds the
+# post with INSERT … ON CONFLICT DO NOTHING, so on a plant where a director
+# typed it in himself and then retired it the seed is a no-op — and the post
+# the owner asked to pin at the very top would be un-assignable. The repair
+# is what puts it back into service.
+# --------------------------------------------------------------------------
+BATCH_17_DRIFT = """
+ALTER TABLE workers ADD COLUMN can_mark_self BOOLEAN;
+UPDATE workers SET can_mark_self = NULL;
+INSERT INTO specializations (code, is_high_rate, display_order, is_retired, default_role_code)
+VALUES ('programmer', true, 77, true, 'worker');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -299,6 +321,7 @@ def main() -> int:
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(DIRECTOR_MADE_BUNDLE)
             conn.execute(DRAFT_STILL_OPEN)
+            conn.execute(BATCH_17_DRIFT)
 
         print("[6/8] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -676,6 +699,26 @@ def verify(conn: psycopg.Connection) -> None:
           "the two notice columns are empty — the stamp is written by whoever changes a "
           "role, so a backfilled one would greet somebody with news of a change that "
           "never happened")
+
+    print("\n the post that is pinned to the top of every list")
+    check(one("SELECT count(*) FROM specializations WHERE code = 'programmer'") == 1,
+          "«Програміст» is there exactly once — the seed is ON CONFLICT DO NOTHING, so "
+          "a post the director had already typed in is not duplicated")
+    check(one("SELECT is_retired FROM specializations WHERE code = 'programmer'") is False,
+          "and it is back in service: a retired post cannot be assigned to anybody, so "
+          "the one the owner asked to pin first would have been pinned and unusable")
+    check(one("SELECT is_high_rate FROM specializations WHERE code = 'programmer'") is True,
+          "while the director's own settings on it are left alone — un-retiring a post "
+          "is a repair, resetting its pay tier would be an opinion")
+
+    print("\n whether a person is in their own attendance list")
+    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+              "AND column_name = 'can_mark_self'") == "NO",
+          "can_mark_self is NOT NULL even though the column was already there, nullable "
+          "— every reader asks `.is_(True)`, and a NULL is neither")
+    check(one("SELECT count(*) FROM workers WHERE can_mark_self IS NOT FALSE") == 0,
+          "and every row reads false: the rule the plant already runs on is that nobody "
+          "marks themselves, so deploy day must change nothing")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

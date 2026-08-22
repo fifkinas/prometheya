@@ -125,6 +125,19 @@ class Worker(Base):
         Boolean, default=False, server_default="false", nullable=False
     )
 
+    # «Може відмічати себе». Off for everybody by default, which is the rule
+    # the plant already runs on: a foreman is kept out of his own roster
+    # because his presence is written when he submits the shift, and anybody
+    # else's deliberate mark outranks that (core/timesheet.py).
+    #
+    # The owner, 22.08.2026: «самого себя показывать нет смысла».
+    # And the exception, same message: «может ли он себя отмечать или нет».
+    #
+    # NOT NULL with a server default, like every boolean above it: a NULL here
+    # would read as neither true nor false in `.is_(True)` and quietly decide
+    # somebody's visibility with nothing on screen to explain it.
+    can_mark_self = Column(Boolean, default=False, server_default="false", nullable=False)
+
     # «Поза рейтингом» — an independent axis, NOT a fourth stealth level. A
     # person can stay visible in every roster, timesheet and export and still be
     # kept off the shop-floor TV board, which is the one thing the whole plant

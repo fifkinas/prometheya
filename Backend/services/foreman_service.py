@@ -38,6 +38,7 @@ from database.models import (
 # direct import would keep a private reference to the real sender.
 from services import telegram_service
 from services.role_service import workers_with_permission
+from services.spec_order import sort_workers
 from services.telegram_service import (
     notify_admins_about_shift,
     notify_chats,
@@ -101,6 +102,13 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
     # presence -- it is written automatically when he submits the shift, and
     # anyone else's deliberate mark outranks it (core/timesheet.py).
     #
+    # `can_mark_self` is the per-person exception to that, set in the dossier
+    # (owner, 22.08.2026). Off for everybody by default, so the rule above is
+    # what the plant still runs on; on, and the person is in their own list
+    # like anybody else. This is the whole guard, not just the button:
+    # assert_worker_on_roster is built on this function, so a forged worker_id
+    # is refused by the same condition.
+    #
     # Everyone else IS in the roster, management included (owner decision,
     # 2026-08): directors and department heads used to be hard-excluded here,
     # so nobody could mark their attendance at all. Per-person hiding is the
@@ -120,7 +128,7 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         Worker.is_hidden.isnot(True),
         Worker.archived_at.is_(None),
         or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
-        Worker.id != foreman.id,
+        or_(Worker.id != foreman.id, Worker.can_mark_self.is_(True)),
     )
 
     trade = SENIOR_TRADES.get(foreman.specialization or "")
@@ -146,7 +154,11 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         )
 
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    # Ordered here rather than with an ORDER BY: the rank of a post is computed
+    # from «Довідник посад», not stored on the worker row. The query used to
+    # have no ordering at all, so the roster arrived in whatever order Postgres
+    # produced that second and rearranged itself between refetches.
+    return await sort_workers(db, result.scalars().all())
 
 
 async def assert_worker_on_roster(db: AsyncSession, foreman: Worker, worker_id: int) -> None:

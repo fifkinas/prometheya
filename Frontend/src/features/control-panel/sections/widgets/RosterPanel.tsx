@@ -10,7 +10,7 @@ import {
     shortenName,
     type RosterStatusFilter,
 } from '@/features/control-panel/sections/director.utils';
-import { normalizeRoleKey, getRoleLabel } from '@/lib/roles';
+import { compareWorkers, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { hasStarted } from '@/lib/date';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
@@ -31,6 +31,13 @@ interface RosterPanelProps {
      */
     statusFilter: RosterStatusFilter;
     setStatusFilter: (filter: RosterStatusFilter) => void;
+    /**
+     * The payroll number of whoever is looking, so this board can leave them
+     * out of it — see `activeWorkers`. `null` when the viewer is unknown, and
+     * then nobody is hidden: a board short of one name is worse than a board
+     * with one name too many.
+     */
+    viewerCode: string | null;
 }
 
 /* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
@@ -42,6 +49,16 @@ const noMarkChip = (
     <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
         <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
         Не починав
+    </span>
+);
+
+/* «Не починав» is a statement about a shift, and management does not work one
+   in the sense this board means: nobody marks them, and that is not news. Same
+   neutral tone, accurate wording. */
+const noMarkNeededChip = (
+    <span className="flex items-center gap-1.5 text-xs font-semibold text-ink-subtle">
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-line-strong" />
+        Не потребує відмітки
     </span>
 );
 
@@ -67,12 +84,12 @@ function formatIsoDay(iso: string): string {
  * a helper rebuilt on every render of the parent would be a new prop every time
  * — which is exactly the memo defeat this refactor exists to avoid.
  */
-function renderAttendanceStatus(record: LiveAttendanceRow | undefined) {
+function renderAttendanceStatus(record: LiveAttendanceRow | undefined, isManagement = false) {
     const status = resolveAttendanceStatus(record);
     const { commentTip } = status;
 
     if (status.kind === 'unmarked') {
-        return { badge: noMarkChip, marker: null, commentTip };
+        return { badge: isManagement ? noMarkNeededChip : noMarkChip, marker: null, commentTip };
     }
 
     if (status.kind === 'absent') {
@@ -150,7 +167,7 @@ const WorkerCard = memo(function WorkerCard({
     onSelect,
     staggerDelayMs,
 }: WorkerCardProps) {
-    const { badge, marker, commentTip } = renderAttendanceStatus(record);
+    const { badge, marker, commentTip } = renderAttendanceStatus(record, worker.is_management);
     const hasConflict = record?.has_conflict || false;
     // The director has settled this day by hand; the merge stops looking for
     // the smallest figure here, and no tablet may overwrite it.
@@ -240,6 +257,7 @@ export default function RosterPanel({
     attDate,
     statusFilter,
     setStatusFilter,
+    viewerCode,
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
@@ -306,41 +324,37 @@ export default function RosterPanel({
         [searchQuery, selectedSpec, statusFilter, attendanceById],
     );
 
-    const sortWorkers = useCallback(
-        (a: StaffMember, b: StaffMember) => {
-            const recordA = attendanceById.get(a.id);
-            const recordB = attendanceById.get(b.id);
-
-            const conflictA = recordA?.has_conflict ? 1 : 0;
-            const conflictB = recordB?.has_conflict ? 1 : 0;
-            if (conflictA !== conflictB) return conflictB - conflictA;
-
-            // Unmarked BEFORE marked (owner requirement): a person nobody has
-            // decided about yet — e.g. after «Скинути явку» — must sit at the
-            // top of the list, not sink below the settled rows.
-            const markedA = recordA && recordA.marks.length > 0 ? 1 : 0;
-            const markedB = recordB && recordB.marks.length > 0 ? 1 : 0;
-            if (markedA !== markedB) return markedA - markedB;
-
-            // spec_order ships from the backend: the director's drag-order of
-            // «Довідник посад», the same rank every report sorts by.
-            return (a.spec_order ?? 9999) - (b.spec_order ?? 9999);
-        },
-        [attendanceById],
-    );
-
     // A hire entered before their first day is nobody's to mark yet — the
     // backend keeps them out of get_allowed_workers, so a card here would be a
     // card that answers 403. They are visible in HR's «Штат», which is where
     // somebody entered them.
     const activeWorkers = useMemo(
-        () => workers.filter((w) => !w.is_hidden && hasStarted(w.starts_on, attDate)),
-        [workers, attDate],
+        () =>
+            workers.filter(
+                (w) =>
+                    !w.is_hidden &&
+                    hasStarted(w.starts_on, attDate) &&
+                    // Nobody ticks themselves in. A foreman's presence is
+                    // written when he submits the shift, and nobody marks
+                    // management at all — so a card for the viewer is a card
+                    // with nothing to do on it. The dossier switch is the
+                    // exception, and the rule reads THE SWITCH, never the
+                    // attendance: a row that appeared or vanished when
+                    // somebody was marked would be the very fault this batch
+                    // is about.
+                    (Boolean(w.can_mark_self) || w.unique_code !== viewerCode),
+            ),
+        [workers, attDate, viewerCode],
     );
 
+    // compareWorkers, not a local rule: this panel used to lead with conflicts
+    // and then with the undecided, so a card moved twice while the director was
+    // still reading it. A conflict keeps its red border and its «Конфлікт»
+    // marker, and the counters above still filter to it — what it lost is the
+    // power to reorder the grid under somebody's hand.
     const filteredActiveWorkers = useMemo(
-        () => filterWorkerList(activeWorkers).sort(sortWorkers),
-        [activeWorkers, filterWorkerList, sortWorkers],
+        () => filterWorkerList(activeWorkers).sort(compareWorkers),
+        [activeWorkers, filterWorkerList],
     );
 
     /**
@@ -363,10 +377,7 @@ export default function RosterPanel({
         setStatusFilter('all');
     }, [setStatusFilter]);
     const filteredStealthWorkers = useMemo(
-        () =>
-            filterWorkerList(stealthWorkers).sort((a, b) =>
-                (a.full_name || '').localeCompare(b.full_name || ''),
-            ),
+        () => filterWorkerList(stealthWorkers).sort(compareWorkers),
         [stealthWorkers, filterWorkerList],
     );
 
@@ -528,7 +539,7 @@ export default function RosterPanel({
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 opacity-90 hover:opacity-100 transition-opacity">
                         {filteredStealthWorkers.map((w) => {
                             const record = attendanceById.get(w.id);
-                            const { badge } = renderAttendanceStatus(record);
+                            const { badge } = renderAttendanceStatus(record, w.is_management);
                             const hasConflict = record?.has_conflict || false;
 
                             return (

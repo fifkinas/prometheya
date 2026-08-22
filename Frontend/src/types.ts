@@ -40,8 +40,16 @@ export interface WorkerInfo {
     specialization?: string | null;
     is_hidden?: boolean;
     // Roster sort rank from the director's drag-order of «Довідник посад»
-    // (backend spec_order). Missing → sort last (9999).
+    // (backend spec_order). Missing → sort last (UNORDERED_SPEC).
     spec_order?: number;
+    /**
+     * Does this person's presence get ticked by somebody, or is it simply
+     * known? Computed on the backend from `management_roles()` — both the
+     * bundle and the post, because the two drift — never from a list kept
+     * here: a management post a director invents this morning has to count
+     * too, and a hardcoded array can only ever know the ones that shipped.
+     */
+    is_management?: boolean;
 }
 
 export interface OrderInfo {

@@ -627,6 +627,28 @@ describe('WorkerDossierModal stealth paperwork', () => {
         expect(payload).not.toHaveProperty('stealth_reason');
         expect(payload).not.toHaveProperty('stealth_until');
     });
+
+    it('«Може відмічати себе» is a switch, and an untouched one is not sent', async () => {
+        // The flags' rule: an absent key means «не чіпати». A save that always
+        // carried this one would re-assert it on every rates-only edit.
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canGrantElite: true });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
+            'can_mark_self',
+        );
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[1]?.[1]).toMatchObject({
+                can_mark_self: true,
+            });
+        });
+    });
 });
 
 describe('WorkerDossierModal override-all correction', () => {

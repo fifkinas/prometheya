@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
@@ -12,7 +12,7 @@ import {
     useReopenShiftMutation,
 } from '@/features/foreman/api/foremanMutations';
 import { useConfirm } from '@/components/ui';
-import { normalizeRoleKey } from '@/lib/roles';
+import { UNORDERED_SPEC, compareWorkers, normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 
@@ -28,6 +28,16 @@ export const isPostVisible = (
     activeFilters: Record<string, boolean>,
     specialization?: string | null,
 ): boolean => activeFilters[normalizeRoleKey(specialization)] !== false;
+
+/**
+ * How long a just-marked row stays on the tab it was marked from.
+ *
+ * The owner kept both tabs («Вкладки оставить», 22.08.2026) and the tabs mean
+ * a marked row belongs on the other one — so the instant a switch was flipped
+ * the row vanished from under the finger that flipped it. 1.2 s is long enough
+ * to see WHICH row answered and short enough that nobody waits for it.
+ */
+export const LINGER_MS = 1200;
 
 export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const queryClient = useQueryClient();
@@ -249,6 +259,56 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         [confirm, queryClient, reopenShiftMut, shiftStatus, showStatus, updateAttMut],
     );
 
+    /**
+     * Rows that have just been marked, each remembered with the tab it was on
+     * when the mark was made — `true` for «Присутні», `false` for «Відсутні».
+     *
+     * The value is the OLD one deliberately: the roster below judges tab
+     * membership by it, so the row holds its place while it is highlighted and
+     * only then moves. Attendance still decides where it belongs — this is a
+     * delay, not a second rule, and it expires on its own.
+     */
+    const [lingering, setLingering] = useState<Record<number, boolean>>({});
+    const lingerTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+
+    const linger = useCallback((workerId: number, wasPresent: boolean) => {
+        const timers = lingerTimers.current;
+        const running = timers.get(workerId);
+        // A second tap inside the window restarts the clock but keeps the tab
+        // the row STARTED on: two taps in a second are one decision being made,
+        // and the row must not hop tabs in the middle of it.
+        if (running) clearTimeout(running);
+        else setLingering((prev) => ({ ...prev, [workerId]: wasPresent }));
+
+        timers.set(
+            workerId,
+            setTimeout(() => {
+                timers.delete(workerId);
+                setLingering((prev) => {
+                    if (!(workerId in prev)) return prev;
+                    // Rebuilt rather than `delete`d: the key is computed, and
+                    // a dynamic delete is the one shape the lint rule refuses.
+                    const next: Record<number, boolean> = {};
+                    for (const [id, wasPresent] of Object.entries(prev)) {
+                        if (Number(id) !== workerId) next[Number(id)] = wasPresent;
+                    }
+                    return next;
+                });
+            }, LINGER_MS),
+        );
+    }, []);
+
+    // Every pending timer is cleared on unmount: a foreman who taps a switch
+    // and immediately leaves the tab would otherwise get a setState on a gone
+    // component, and on a tablet that stays open all shift they accumulate.
+    useEffect(() => {
+        const timers = lingerTimers.current;
+        return () => {
+            for (const timer of timers.values()) clearTimeout(timer);
+            timers.clear();
+        };
+    }, []);
+
     const toggleAttendance = useCallback(
         (workerId: number) => {
             // Management gets no auto-created row anymore, so a roster entry can
@@ -258,6 +318,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             // unmarked worker therefore records presence; only a real record flips.
             if (refuseIfLocked(workerId)) return;
             const isUnmarked = !attendance[workerId];
+            // Before the cache changes under it: an unmarked row sits on
+            // «Присутні» (see the roster memo), which is where it has to stay
+            // for the moment the highlight lasts.
+            linger(workerId, attendance[workerId]?.isPresent ?? true);
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
                 const newIsPresent = isUnmarked ? true : !current.isPresent;
@@ -277,6 +341,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         [
             attendance,
             currentShiftId,
+            linger,
             refuseIfLocked,
             sendMark,
             toMarkPayload,
@@ -317,6 +382,10 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const setAbsenceReasonLocally = useCallback(
         (workerId: number, reason: string) => {
             if (refuseIfLocked(workerId)) return;
+            // The other door into «Відсутні»: the reason modal. Same rule, or
+            // the row would hold still for the tap that opened the modal and
+            // then jump when the reason came back.
+            linger(workerId, attendance[workerId]?.isPresent ?? true);
             let newData: AttendanceRecord | undefined;
             updateCacheOptimistically(workerId, (current) => {
                 newData = {
@@ -332,7 +401,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 sendMark(toMarkPayload(currentShiftId, workerId, newData));
             }
         },
-        [currentShiftId, refuseIfLocked, sendMark, toMarkPayload, updateCacheOptimistically],
+        [
+            attendance,
+            currentShiftId,
+            linger,
+            refuseIfLocked,
+            sendMark,
+            toMarkPayload,
+            updateCacheOptimistically,
+        ],
     );
 
     const handleHoursChange = useCallback(
@@ -461,11 +538,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         safeWorkers.forEach((w) => {
             if (!w) return;
             const spec = normalizeRoleKey(w.specialization);
-            const order = w.spec_order ?? 9999;
-            specRank.set(spec, Math.min(specRank.get(spec) ?? 9999, order));
+            // UNORDERED_SPEC, not a local 9999: dictionary ranks are
+            // DICT_ORDER_BASE + display_order and display_order itself defaults
+            // to 9999, so the old literal sorted an unranked post ABOVE a real
+            // one at the end of the dictionary. One constant, one meaning.
+            const order = w.spec_order ?? UNORDERED_SPEC;
+            specRank.set(spec, Math.min(specRank.get(spec) ?? UNORDERED_SPEC, order));
         });
         return Array.from(specRank.keys()).sort(
-            (a, b) => (specRank.get(a) ?? 9999) - (specRank.get(b) ?? 9999),
+            (a, b) => (specRank.get(a) ?? UNORDERED_SPEC) - (specRank.get(b) ?? UNORDERED_SPEC),
         );
     }, [safeWorkers]);
 
@@ -485,8 +566,11 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         const inTab = safeWorkers.filter((w: WorkerInfo) => {
             if (!w || w.is_hidden) return false;
             const att = attendance[w.id] || { isPresent: true };
-            if (!att.isPresent && !showAbsent) return false;
-            if (att.isPresent && !showPresent) return false;
+            // The tab a row belongs to, with the linger window applied: for
+            // ~1.2 s after a mark that is still the tab it was marked FROM.
+            const onPresentTab = lingering[w.id] ?? att.isPresent;
+            if (!onPresentTab && !showAbsent) return false;
+            if (onPresentTab && !showPresent) return false;
             return true;
         });
 
@@ -496,21 +580,36 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             return isPostVisible(activeFilters, w.specialization);
         });
 
-        const visible = res.sort((a, b) => {
-            // Unmarked first (owner requirement): someone nobody has decided
-            // about — after «Скинути явку», or fresh management — must sit at
-            // the top of every foreman's list, not hide among the marked.
-            const markedA = attendance[a.id] ? 1 : 0;
-            const markedB = attendance[b.id] ? 1 : 0;
-            if (markedA !== markedB) return markedA - markedB;
-            const pA = a.spec_order ?? 9999;
-            const pB = b.spec_order ?? 9999;
-            if (pA !== pB) return pA - pB;
-            return (a.full_name || '').localeCompare(b.full_name || '');
-        });
+        // Never by attendance. This list used to put unmarked people first,
+        // which meant every mark moved the row that had just been touched
+        // (owner, 22.08.2026). Whoever still needs deciding is shown by the
+        // counter above and by the row's own border, not by its position.
+        const visible = res.sort(compareWorkers);
 
         return { visible, inTab: inTab.length };
-    }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent]);
+    }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent, lingering]);
+
+    /**
+     * How many people each tab holds — counted from the attendance itself, so
+     * the figures are right the instant a switch is flipped even while the row
+     * is still sitting on the old tab. The number tells the truth immediately
+     * and the row catches up: that is the whole trade this design makes.
+     */
+    const tabCounts = useMemo(() => {
+        let present = 0;
+        let absent = 0;
+        for (const w of safeWorkers) {
+            if (!w || w.is_hidden) continue;
+            if (attendance[w.id]?.isPresent ?? true) present += 1;
+            else absent += 1;
+        }
+        return { present, absent };
+    }, [safeWorkers, attendance]);
+
+    // Plain ids rather than the map: the list only asks «is this row the one
+    // that just answered», and a Set rebuilt per render buys nothing on a
+    // roster this size.
+    const justMarked = useMemo(() => Object.keys(lingering).map(Number), [lingering]);
 
     return {
         state: { shiftStatus, statusMsg: visibleStatus, attendance, currentShiftId },
@@ -530,6 +629,8 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             rosterInTab: roster.inTab,
             availableSpecs,
             othersComments,
+            tabCounts,
+            justMarked,
         },
     };
 }

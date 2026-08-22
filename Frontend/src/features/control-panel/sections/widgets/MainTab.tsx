@@ -212,6 +212,7 @@ export default function MainTab({
                     attDate={attDate}
                     statusFilter={statusFilter}
                     setStatusFilter={setStatusFilter}
+                    viewerCode={viewerCode}
                 />
             </div>
 

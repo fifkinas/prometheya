@@ -29,14 +29,21 @@ function renderTab(overrides: {
     onSaveComment?: (workerId: number, text: string) => void;
     /** What the presence tab holds before the post filter and the search. */
     rosterInTab?: number;
+    workers?: WorkerInfo[];
+    /** Ids the roster is holding in place for a moment after a mark. */
+    justMarked?: number[];
+    /** What each presence tab says it holds. */
+    tabCounts?: { present: number; absent: number };
 }) {
     return render(
         // WorkerInfoModal inside the tab pulls useConfirm, so the provider wraps it.
         <ConfirmProvider>
             <AttendanceTab
                 attendance={overrides.attendance ?? {}}
-                filteredWorkers={[worker]}
+                filteredWorkers={overrides.workers ?? [worker]}
                 rosterInTab={overrides.rosterInTab ?? 1}
+                tabCounts={overrides.tabCounts ?? { present: 1, absent: 0 }}
+                justMarked={overrides.justMarked ?? []}
                 availableSpecs={['solderer']}
                 othersComments={overrides.othersComments ?? []}
                 toggleAttendance={vi.fn()}
@@ -134,5 +141,130 @@ describe('AttendanceTab says how much of the roster it is showing', () => {
 
         expect(screen.getByText(/Показано 1 з 1/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Показати всіх' })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The owner, 22.08.2026: «нужно оставить наверху но не красным».
+ *
+ * Management has no attendance row on an ordinary morning — nobody ticks the
+ * director in — so the warning treatment fired on the same rows every day and
+ * stopped meaning anything. They are still markable; they are just quiet.
+ */
+describe('AttendanceTab and management', () => {
+    const director: WorkerInfo = {
+        id: 9,
+        unique_code: 'W-9',
+        full_name: 'Петро Керівник',
+        system_role: 'director',
+        specialization: 'director',
+        is_management: true,
+    };
+
+    it('says a manager needs no mark instead of warning about one', () => {
+        renderTab({ workers: [director], rosterInTab: 1 });
+
+        expect(screen.getByText('Не потребує відмітки')).toBeInTheDocument();
+        expect(screen.queryByText('Не відмічено')).not.toBeInTheDocument();
+    });
+
+    it('still warns about an ordinary worker nobody has decided about', () => {
+        renderTab({ workers: [worker], rosterInTab: 1 });
+
+        expect(screen.getByText('Не відмічено')).toBeInTheDocument();
+        expect(screen.queryByText('Не потребує відмітки')).not.toBeInTheDocument();
+    });
+
+    it('leaves a manager markable — the switch is the same switch', async () => {
+        const toggle = vi.fn();
+        render(
+            <ConfirmProvider>
+                <AttendanceTab
+                    attendance={{}}
+                    filteredWorkers={[director]}
+                    rosterInTab={1}
+                    tabCounts={{ present: 0, absent: 0 }}
+                    justMarked={[]}
+                    availableSpecs={['director']}
+                    othersComments={[]}
+                    toggleAttendance={toggle}
+                    handleHoursChange={vi.fn()}
+                    handleHoursBlur={vi.fn()}
+                    handleMinutesChange={vi.fn()}
+                    deleteWorker={vi.fn()}
+                    onSaveComment={vi.fn()}
+                />
+            </ConfirmProvider>,
+        );
+
+        await userEvent.click(screen.getByRole('switch', { name: /Петро Керівник/ }));
+        expect(toggle).toHaveBeenCalledWith(9);
+    });
+});
+
+/**
+ * The confirmation the tabs used to swallow.
+ *
+ * «Вкладки оставить» (the owner, 22.08.2026) means a marked row belongs on the
+ * other tab — so it vanished the instant the switch was flipped. The row now
+ * holds its place, lit up, for a moment first; `justMarked` is how the hook
+ * says which row that is, and the counters on the tabs move immediately.
+ *
+ * The border is asserted by class, unusually for this suite, because here the
+ * class IS the rule: there is nothing else on the row to read, and «не красным»
+ * was a complaint about exactly this.
+ */
+describe('AttendanceTab confirms the row that was just marked', () => {
+    const mate: WorkerInfo = {
+        id: 7,
+        unique_code: 'W-7',
+        full_name: 'Сусід Петро',
+        system_role: 'worker',
+        specialization: 'solderer',
+    };
+
+    const rowsOf = (container: HTMLElement) =>
+        Array.from(container.querySelectorAll<HTMLElement>('div.pb-12 > div'));
+
+    it('lights up the one row and leaves its neighbour alone', () => {
+        const { container } = renderTab({
+            workers: [worker, mate],
+            attendance: { 5: markedRecord },
+            rosterInTab: 2,
+            justMarked: [5],
+        });
+
+        const rows = rowsOf(container);
+        expect(rows).toHaveLength(2);
+        expect(rows[0]?.className).toContain('border-accent');
+        expect(rows[1]?.className).not.toContain('border-accent');
+    });
+
+    it('nothing is lit when nothing has just been marked', () => {
+        const { container } = renderTab({
+            workers: [worker],
+            attendance: { 5: markedRecord },
+            rosterInTab: 1,
+        });
+
+        expect(rowsOf(container)[0]?.className).not.toContain('border-accent');
+    });
+
+    it('the highlight outranks the «не відмічено» warning', () => {
+        // The row was unmarked a moment ago and has just been decided about:
+        // for that moment its own news matters more than the warning it is
+        // about to stop deserving anyway.
+        const { container } = renderTab({ workers: [worker], rosterInTab: 1, justMarked: [5] });
+
+        const row = rowsOf(container)[0];
+        expect(row?.className).toContain('border-accent');
+        expect(row?.className).not.toContain('border-warning');
+    });
+
+    it('each tab carries its own count', () => {
+        renderTab({ workers: [worker], rosterInTab: 1, tabCounts: { present: 12, absent: 3 } });
+
+        expect(screen.getByRole('tab', { name: /Присутні/ })).toHaveTextContent('12');
+        expect(screen.getByRole('tab', { name: /Відсутні/ })).toHaveTextContent('3');
     });
 });

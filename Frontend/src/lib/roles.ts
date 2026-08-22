@@ -10,12 +10,64 @@
 
 // The ROLE_PRIORITY sort map that lived here is retired: roster order now
 // ships from the backend as `spec_order` on each worker (the director's
-// drag-order of «Довідник посад», services/spec_order.py). Call sites sort by
-// `spec_order ?? 9999` — a frontend copy could only drift from the reports.
+// drag-order of «Довідник посад», services/spec_order.py). A frontend copy
+// could only drift from the reports; `compareWorkers` below is how call sites
+// consume it, and it is the ONLY way any list of people may be ordered.
+
+/**
+ * A person the backend sent no `spec_order` for sorts last, never first.
+ *
+ * Larger than any rank the backend can produce: dictionary ranks are
+ * DICT_ORDER_BASE + display_order, and display_order defaults to 9999, so
+ * 10099 is reachable. The three call sites that each wrote `?? 9999` were
+ * therefore ordering an unranked person ABOVE a post at the end of the
+ * dictionary — quietly, and differently on each screen.
+ */
+export const UNORDERED_SPEC = Number.MAX_SAFE_INTEGER;
+
+/** The shape any screen's row must expose to be sorted. */
+export interface SortableWorker {
+    // `| undefined` spelled out because the project runs with
+    // exactOptionalPropertyTypes: without it a caller whose field is
+    // `number | undefined` cannot pass its rows in at all.
+    spec_order?: number | null | undefined;
+    full_name?: string | null | undefined;
+    id: number;
+}
+
+/**
+ * **The canonical order of people, everywhere: «посада → прізвище → id».**
+ *
+ * The owner, 22.08.2026: «ЛЮДИ НЕ ДОЛЖНЫ ПЕРЕМЕЩАТЬСЯ В СПИСКЕ».
+ *
+ * That is not a preference about aesthetics, it is a constraint on what may
+ * enter a sort key: **nothing that changes during the day.** Three screens
+ * used to sort by attendance first, so marking somebody present tore their row
+ * out of the list and dropped it somewhere else, while the foreman's finger
+ * was still moving toward the next name.
+ *
+ * Conflicts, unmarked people and preliminary marks did not stop mattering —
+ * they stopped being an ORDER and became a MARK: a border, a badge, a counter
+ * on the tab. Attention is drawn by colour; a person is found by name.
+ *
+ * `id` is the final tiebreak so two people sharing a post AND a name (which
+ * happens — ix_workers_full_name_lower is deliberately not unique) still have
+ * one fixed order rather than whatever the last refetch happened to produce.
+ *
+ * The 'uk' locale is load-bearing: without it «і», «ї» and «є» compare by
+ * UTF-16 code unit and «Іваненко» sorts after «Яременко».
+ */
+export const compareWorkers = (a: SortableWorker, b: SortableWorker): number =>
+    (a.spec_order ?? UNORDERED_SPEC) - (b.spec_order ?? UNORDERED_SPEC) ||
+    (a.full_name || '').localeCompare(b.full_name || '', 'uk') ||
+    a.id - b.id;
 
 /** Every role the system knows, with its full Ukrainian label. */
 export const SPECIALIZATIONS = [
     { value: '', label: 'Без посади' },
+    // First in every list by owner instruction (22.08.2026) — the rank is
+    // pinned in services/spec_order.py, not taken from the drag-order.
+    { value: 'programmer', label: 'Програміст' },
     { value: 'director', label: 'Директор' },
     { value: 'super_admin', label: 'Керівник' },
     { value: 'shift_supervisor', label: 'Керівник зміни' },
@@ -64,6 +116,7 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     senior_solderer: 'Ст. паяльник',
     senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
+    programmer: 'Програміст',
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',
 };

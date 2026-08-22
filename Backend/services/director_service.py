@@ -39,7 +39,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
-from services.spec_order import UNKNOWN_ORDER, spec_priority_map
+from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 from services.telegram_service import notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -291,7 +291,11 @@ async def get_live_attendance_board(
         # off this one flag, so it is computed where the marks are.
         w_info["is_locked"] = locked_record(manual_records(w_info["marks"])) is not None
 
-    sorted_data = sorted(worker_data.values(), key=lambda x: (x["_priority"], x["worker_name"]))
+    # name_sort_key, not the bare name: Python compares strings by code point,
+    # so «Іваненко» sorted below «Яременко» on the board the whole plant reads.
+    sorted_data = sorted(
+        worker_data.values(), key=lambda x: (x["_priority"], name_sort_key(x["worker_name"]))
+    )
     for item in sorted_data:
         del item["_priority"]
 
@@ -1511,7 +1515,11 @@ async def generate_salary_report(
     df = pd.DataFrame(data)
     spec_priority = await spec_priority_map(db)
     df["Пріоритет"] = df["Спеціалізація"].map(lambda x: spec_priority.get(x, UNKNOWN_ORDER))
-    df = df.sort_values(by=["Пріоритет", "Працівник"]).drop(columns=["Пріоритет"])
+    # The sheet is read next to the screen, so it has to agree with it: same
+    # rank, same Ukrainian collation. Sorting by the raw name put every «І» and
+    # «Ї» surname below «Я».
+    df["_Прізвище"] = df["Працівник"].map(name_sort_key)
+    df = df.sort_values(by=["Пріоритет", "_Прізвище"]).drop(columns=["Пріоритет", "_Прізвище"])
 
     output = await asyncio.to_thread(
         _generate_salary_excel,

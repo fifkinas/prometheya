@@ -510,6 +510,9 @@ export default function WorkerDossierModal({
                     Boolean(worker.is_hidden_from_rating) && {
                     is_hidden_from_rating: editData.is_hidden_from_rating || false,
                 }),
+                ...(Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self) && {
+                    can_mark_self: editData.can_mark_self || false,
+                }),
                 // Sent whenever the person is (or is becoming) hidden, changed
                 // or not: the server needs the reason in the payload to accept
                 // a stealth it did not already have one for. Once nothing hides
@@ -1197,6 +1200,21 @@ export default function WorkerDossierModal({
                         }
                         label="Поза рейтингом"
                         description="Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається"
+                        className="mt-4 border-t border-line-strong pt-4"
+                    />
+
+                    {/* Also not a stealth level, and the only switch here whose
+                        subject is the person themselves: it decides whether
+                        they are in their OWN attendance list. Off by default,
+                        which is what the plant already ran on — a foreman's
+                        presence is written when he submits the shift, and
+                        above him nobody is ticked in at all. The owner,
+                        22.08.2026: «нужно добавить опцию в досье, может ли он себя отмечать». */}
+                    <Switch
+                        checked={Boolean(editData.can_mark_self)}
+                        onChange={(next) => setEditData({ ...editData, can_mark_self: next })}
+                        label="Може відмічати себе"
+                        description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
                         className="mt-4 border-t border-line-strong pt-4"
                     />
                 </div>

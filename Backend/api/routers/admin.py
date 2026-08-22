@@ -50,6 +50,9 @@ class SpecUpdate(BaseModel):
     show_in_status_when_hidden: bool | None = None
     # Not a stealth level: keeps the person off the shop-floor TV board only.
     is_hidden_from_rating: bool | None = None
+    # Whether this person appears in their OWN attendance list. None means
+    # «leave unchanged», like the flags around it.
+    can_mark_self: bool | None = None
     # These two cannot use None for "leave unchanged" — null is a meaningful
     # value here («безстроково», «без причини»). The service reads
     # model_fields_set to tell an omitted field from one sent as null.

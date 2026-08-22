@@ -81,6 +81,19 @@ interface AttendanceTabProps {
     filteredWorkers: WorkerInfo[];
     /** How many the presence tab holds before the post filter and the search. */
     rosterInTab: number;
+    /**
+     * How many people each tab holds according to the attendance itself.
+     *
+     * Counted without the linger window on purpose: a row that has just been
+     * marked is still drawn here for a moment, and the figures must not wait
+     * for it. The number is right immediately, the row catches up.
+     */
+    tabCounts: { present: number; absent: number };
+    /**
+     * Rows marked within the last instant — highlighted where they stand,
+     * before they move to the other tab (owner: «Вкладки оставить»).
+     */
+    justMarked: number[];
     availableSpecs: string[];
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
@@ -97,6 +110,8 @@ export default function AttendanceTab({
     attendance,
     filteredWorkers,
     rosterInTab,
+    tabCounts,
+    justMarked,
     availableSpecs,
     othersComments,
     toggleAttendance,
@@ -185,6 +200,18 @@ export default function AttendanceTab({
     // following the reference landed nowhere.
     const presenceFilter = showPresent ? 'present' : 'absent';
 
+    // The counters live on the tabs rather than beside them: «Присутні 12»
+    // answers the question the tab is asking, and the line below the search box
+    // is already spoken for by the filter warning.
+    const presenceTabs = useMemo(
+        () =>
+            PRESENCE_TABS.map((tab) => ({
+                ...tab,
+                badge: tab.id === 'present' ? tabCounts.present : tabCounts.absent,
+            })),
+        [tabCounts],
+    );
+
     return (
         <div className="w-full flex flex-col lg:flex-row gap-6 items-start animate-fade-in">
             <AdvancedFiltersModal
@@ -272,7 +299,7 @@ export default function AttendanceTab({
                 <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Статус</span>
                     <Tabs
-                        tabs={PRESENCE_TABS}
+                        tabs={presenceTabs}
                         active={presenceFilter}
                         onChange={(id) => {
                             setShowPresent(id === 'present');
@@ -363,6 +390,21 @@ export default function AttendanceTab({
                             // switch tap creates the record as present.
                             const record = attendance[w.id];
                             const isUnmarked = !record;
+                            // ...but for management that is the NORMAL state,
+                            // every single morning: nobody ticks the director
+                            // in. Painting it as a warning meant the same rows
+                            // shouted from the top of the list every day, and a
+                            // warning that is always on is a warning nobody
+                            // reads. The owner, 22.08.2026: «не красным».
+                            // They stay markable — the switch works exactly
+                            // as before — they just stop alarming.
+                            const isPending = isUnmarked && !w.is_management;
+                            // Just answered: held on this tab and lit up for a
+                            // moment so the foreman sees WHICH row took the
+                            // tap. It outranks every other border state below
+                            // — for that moment the row's own news is the most
+                            // important thing about it.
+                            const isJustMarked = justMarked.includes(w.id);
                             const att = record || {
                                 isPresent: true,
                                 hours: 9,
@@ -381,9 +423,10 @@ export default function AttendanceTab({
                             return (
                                 <div
                                     key={w.id}
-                                    // An unmarked row is highlighted so it cannot be
-                                    // scrolled past: it is the one row still waiting
-                                    // for a person's decision.
+                                    // A row still waiting for somebody's decision is
+                                    // highlighted so it cannot be scrolled past.
+                                    // Management is not one of those — see
+                                    // `isPending` above.
                                     //
                                     // Two storeys below `sm`, one line from `sm` up.
                                     // As a single line on a phone the five zones
@@ -391,12 +434,14 @@ export default function AttendanceTab({
                                     // ~330px of the ~366px available, so the name —
                                     // the only reason this screen exists — was left
                                     // with 36px and rendered as «Кв…».
-                                    className={`flex flex-col gap-2 rounded-md border px-3 py-2 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
-                                        isUnmarked
-                                            ? 'border-warning/50 bg-warning/5'
-                                            : isLocked
-                                              ? 'border-accent/40 bg-accent/5'
-                                              : 'border-line bg-surface'
+                                    className={`flex flex-col gap-2 rounded-md border px-3 py-2 transition-colors duration-200 sm:min-h-[56px] sm:flex-row sm:items-center sm:gap-3 sm:py-0 ${
+                                        isJustMarked
+                                            ? 'border-accent bg-accent/10 shadow-1'
+                                            : isPending
+                                              ? 'border-warning/50 bg-warning/5'
+                                              : isLocked
+                                                ? 'border-accent/40 bg-accent/5'
+                                                : 'border-line bg-surface'
                                     }`}
                                 >
                                     {/* Upper storey: who this row is about. */}
@@ -461,8 +506,16 @@ export default function AttendanceTab({
                                         from `sm` up: what was decided about them. */}
                                     <div className="flex shrink-0 items-center justify-end gap-2 pl-11 sm:gap-3 sm:pl-0">
                                         {isUnmarked ? (
-                                            <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning">
-                                                Не відмічено
+                                            <span
+                                                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${
+                                                    isPending
+                                                        ? 'bg-warning/15 text-warning'
+                                                        : 'bg-surface-raised text-ink-muted'
+                                                }`}
+                                            >
+                                                {isPending
+                                                    ? 'Не відмічено'
+                                                    : 'Не потребує відмітки'}
                                             </span>
                                         ) : att.isPresent ? (
                                             <div className="flex shrink-0 items-center gap-1">

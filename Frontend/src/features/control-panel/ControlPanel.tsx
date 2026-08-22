@@ -281,6 +281,7 @@ export default function ControlPanel() {
                         setAttDate={setAttDate}
                         canDownload={permissions.includes('download_excel')}
                         viewerRole={role || ''}
+                        viewerCode={adminCode ?? null}
                     />
                 )}
             </TabPanel>

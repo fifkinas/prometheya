@@ -11,7 +11,13 @@ import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { formatStartDate, todayLocalISO } from '@/lib/date';
-import { SYSTEM_ROLE_RANK, canManageRank, getRoleLabel, systemRoleLabel } from '@/lib/roles';
+import {
+    SYSTEM_ROLE_RANK,
+    canManageRank,
+    compareWorkers,
+    getRoleLabel,
+    systemRoleLabel,
+} from '@/lib/roles';
 
 /**
  * Two sections, not one — «доступ не только к HR-календарь, но и к штату»
@@ -79,12 +85,7 @@ export default function HRDashboardDirect() {
      */
     const staff = useMemo(() => {
         const rows = (dashboardData?.workers ?? []).filter((w) => !w.is_hidden);
-        return [...rows].sort((a, b) => {
-            const orderA = a.spec_order ?? 9999;
-            const orderB = b.spec_order ?? 9999;
-            if (orderA !== orderB) return orderA - orderB;
-            return a.full_name.localeCompare(b.full_name);
-        });
+        return [...rows].sort(compareWorkers);
     }, [dashboardData]);
 
     // While authorisation is being checked or data is loading, show the loader
@@ -132,6 +133,7 @@ export default function HRDashboardDirect() {
                     setAttDate={setAttDate}
                     canDownload={permissions.includes('download_excel')}
                     viewerRole={role || ''}
+                    viewerCode={workerCode ?? null}
                 />
             )}
 

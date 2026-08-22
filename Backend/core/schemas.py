@@ -24,6 +24,7 @@ ROLE_TRANSLATIONS = {
     "group_leader": "Груп лідер",
     "industrial_engineer": "Індастріал інженер",
     "product_engineer": "Продукт інженер",
+    "programmer": "Програміст",
     "shift_supervisor": "Керівник зміни",
     "director": "Директор",
     "worker": "Різноробочий",

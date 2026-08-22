@@ -43,6 +43,7 @@ from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
+    management_roles,
     refresh_roles,
     role_rank,
     roles_snapshot,
@@ -560,3 +561,22 @@ async def default_role_for_specialization(db: AsyncSession, spec_code: str | Non
         )
     ).scalar_one_or_none()
     return code or DEFAULT_ROLE_CODE
+
+
+def is_management_worker(worker: Worker) -> bool:
+    """Is this person management — by bundle, or by post?
+
+    Both columns, because the two drift: `specialization == 'shift_supervisor'`
+    is read as management in director_service, and get_allowed_workers already
+    checks both for exactly this reason.
+
+    Shipped to the client so no screen has to keep its own list. The tablet
+    used to carry one, which meant a management post a director invented from
+    «Системні ролі» this morning was not management to it — and being management
+    is what decides whether an empty attendance row is «Не відмічено» in
+    warning colours or simply «Не потребує відмітки». It is the normal state
+    for these people, every day, and a warning that is always on is one nobody
+    reads any more.
+    """
+    mgmt = management_roles()
+    return str(worker.system_role or "") in mgmt or str(worker.specialization or "") in mgmt

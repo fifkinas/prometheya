@@ -190,6 +190,8 @@ export default function ForemanDashboard({
                         attendance={state.attendance}
                         filteredWorkers={computed.filteredWorkers}
                         rosterInTab={computed.rosterInTab}
+                        tabCounts={computed.tabCounts}
+                        justMarked={computed.justMarked}
                         availableSpecs={computed.availableSpecs}
                         othersComments={computed.othersComments}
                         toggleAttendance={actions.toggleAttendance}

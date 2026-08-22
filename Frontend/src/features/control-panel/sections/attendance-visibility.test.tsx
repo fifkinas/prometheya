@@ -203,6 +203,7 @@ function RosterHarness() {
             liveAttendance={ATTENDANCE}
             onSelectWorker={() => undefined}
             attDate="2026-08-21"
+            viewerCode={null}
             statusFilter={statusFilter}
             setStatusFilter={setStatusFilter}
         />
@@ -294,6 +295,7 @@ describe('RosterPanel renders the whole roster', () => {
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
                 attDate="2026-08-21"
+                viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -322,6 +324,7 @@ describe('RosterPanel stealth cards', () => {
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
                 attDate="2026-08-21"
+                viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -356,6 +359,7 @@ function renderHR(
         showDrafts: boolean;
         canDownload: boolean;
         viewerRole: string;
+        viewerCode: string | null;
     }> = {},
 ) {
     const setAttDate = vi.fn();
@@ -369,6 +373,7 @@ function renderHR(
                     data={over.data ?? HR_DATA}
                     showDrafts={over.showDrafts ?? false}
                     attDate="2026-08-20"
+                    viewerCode={over.viewerCode ?? null}
                     setAttDate={setAttDate}
                     canDownload={over.canDownload ?? true}
                     viewerRole={over.viewerRole ?? 'hr'}
@@ -691,6 +696,7 @@ describe('a hire who has not started yet', () => {
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
                 attDate="2026-08-21"
+                viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -707,6 +713,7 @@ describe('a hire who has not started yet', () => {
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
                 attDate="2026-09-01"
+                viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -732,6 +739,7 @@ describe('a hire who has not started yet', () => {
                 liveAttendance={[]}
                 onSelectWorker={() => undefined}
                 attDate="2026-08-21"
+                viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
             />,
@@ -767,5 +775,93 @@ describe('StatsRow counters', () => {
             <StatsRow data={HR_DATA} live onFocusRoster={() => undefined} />,
         );
         await expectNoA11yViolations(container);
+    });
+});
+
+/**
+ * The owner, 22.08.2026: «человеку керівнику или бригадиру самого себя показывать нет смысла».
+ *
+ * A foreman's presence is written when he submits the shift, and nobody ticks
+ * management in at all — so his own card is a card with nothing to do on it.
+ * The dossier switch «Може відмічати себе» is the one exception.
+ *
+ * The rule reads THE SWITCH and never the attendance. That is the point of the
+ * last test here: a row that appeared or vanished when somebody was marked is
+ * exactly the fault this batch is about.
+ */
+describe('nobody is in their own attendance list', () => {
+    const VIEWER = worker(7, 'Дивиться Сам', { unique_code: 'V-007' });
+
+    const renderRoster = (viewerCode: string | null, over: Partial<StaffMember> = {}) =>
+        render(
+            <RosterPanel
+                workers={[...WORKERS, { ...VIEWER, ...over }]}
+                liveAttendance={ATTENDANCE}
+                onSelectWorker={() => undefined}
+                attDate="2026-08-21"
+                viewerCode={viewerCode}
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+            />,
+        );
+
+    it('the roster leaves out whoever is looking at it', () => {
+        renderRoster(VIEWER.unique_code);
+
+        expect(screen.queryByText(VIEWER.full_name)).not.toBeInTheDocument();
+        for (const w of WORKERS) expect(screen.getByText(w.full_name)).toBeInTheDocument();
+    });
+
+    it('«Може відмічати себе» puts him back', () => {
+        renderRoster(VIEWER.unique_code, { can_mark_self: true });
+        expect(screen.getByText(VIEWER.full_name)).toBeInTheDocument();
+    });
+
+    it('an unknown viewer hides nobody', () => {
+        // A missing payroll number must not quietly cost the board a name.
+        renderRoster(null);
+        expect(screen.getByText(VIEWER.full_name)).toBeInTheDocument();
+    });
+
+    it('the calendar follows the same rule', () => {
+        renderHR({
+            data: { ...HR_DATA, workers: [...WORKERS, VIEWER] },
+            viewerCode: VIEWER.unique_code,
+        });
+
+        expect(screen.queryByText(VIEWER.full_name)).not.toBeInTheDocument();
+        expect(screen.getByText(PRESENT.full_name)).toBeInTheDocument();
+    });
+
+    it('the calendar honours the switch too', () => {
+        renderHR({
+            data: { ...HR_DATA, workers: [...WORKERS, { ...VIEWER, can_mark_self: true }] },
+            viewerCode: VIEWER.unique_code,
+        });
+
+        expect(screen.getByText(VIEWER.full_name)).toBeInTheDocument();
+    });
+
+    it('who is on screen does not depend on who has been marked', () => {
+        // An empty board and a full one produce the same list of cards. If
+        // attendance ever crept into this rule, a card would appear or vanish
+        // under the director's hand as he worked down the day.
+        for (const board of [[], ATTENDANCE]) {
+            const view = render(
+                <RosterPanel
+                    workers={[...WORKERS, VIEWER]}
+                    liveAttendance={board}
+                    onSelectWorker={() => undefined}
+                    attDate="2026-08-21"
+                    viewerCode={VIEWER.unique_code}
+                    statusFilter="all"
+                    setStatusFilter={() => undefined}
+                />,
+            );
+
+            expect(view.queryByText(VIEWER.full_name)).not.toBeInTheDocument();
+            for (const w of WORKERS) expect(view.getByText(w.full_name)).toBeInTheDocument();
+            view.unmount();
+        }
     });
 });

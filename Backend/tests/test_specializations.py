@@ -158,6 +158,12 @@ async def test_management_codes_never_enter_the_dictionary(client, make_worker, 
     assert res.status_code == 422, res.text
 
 
+# Dictionary rows whose rank is pinned in services/spec_order.py rather than
+# taken from display_order. They still occupy a slot in the drag-order, so a
+# test that computes an expected DICT_ORDER_BASE offset has to count them.
+PINNED_POSTS = ("programmer",)
+
+
 async def _manage_ids(client, headers) -> list[int]:
     res = await client.get("/api/v1/admin/specializations/manage", headers=headers)
     assert res.status_code == 200, res.text
@@ -186,11 +192,20 @@ async def test_reorder_persists_and_drives_the_priority_map(client, db, make_wor
     )
 
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
-    first_code = manage.json()["data"][0]["value"]
+    codes = [row["value"] for row in manage.json()["data"]]
     priorities = await spec_priority_map(db)
-    assert priorities[first_code] == DICT_ORDER_BASE + 1, (
+
+    # Position N in the drag-order means rank DICT_ORDER_BASE + N. Read off the
+    # payload rather than assuming position 1: «Програміст» occupies a slot in
+    # the dictionary like any other post, but takes its rank from
+    # _MANAGEMENT_HEAD, so it is not the row this assertion is about.
+    dragged = [(i + 1, c) for i, c in enumerate(codes) if c not in PINNED_POSTS]
+    position, first_code = dragged[0]
+    assert priorities[first_code] == DICT_ORDER_BASE + position, (
         "the report sort does not follow the dragged order"
     )
+    # Every dragged post keeps the order the panel shows.
+    assert [c for _, c in dragged] == sorted((c for _, c in dragged), key=priorities.__getitem__)
     # Management heads outrank every dictionary post no matter the drag.
     assert priorities["Директор"] < priorities[first_code]
 
@@ -382,3 +397,62 @@ async def test_the_hr_manager_cannot_arm_a_post_with_a_management_bundle(
     )
     assert resp.status_code == 422, resp.text
     assert "парол" in resp.text, "відмова має пояснювати причину українською"
+
+
+async def test_the_programmer_post_reads_first_and_hr_stops_sinking(db):
+    """Owner instruction, 22.08.2026: «програміст» above the lot, then the rest.
+
+    Both halves of the same defect. «Програміст» had to become a post that no
+    drag can push down; HR had to stop falling through UNKNOWN_ORDER, which
+    put the HR manager below every worker in the plant in every report.
+    """
+    from services.spec_order import DICT_ORDER_BASE, UNKNOWN_ORDER, spec_priority_map
+
+    ranks = await spec_priority_map(db)
+
+    assert ranks["programmer"] == 1, "«Програміст» має бути найпершим"
+    assert ranks["Програміст"] == 1, "мітка й код мають ранжуватися однаково"
+
+    for below in ("director", "super_admin", "shift_supervisor", "sub_admin", "hr"):
+        assert ranks["programmer"] < ranks[below], f"{below} не може бути вище програміста"
+
+    assert ranks["hr"] < DICT_ORDER_BASE, "HR-менеджер має стояти над посадами довідника"
+    assert ranks["hr"] != UNKNOWN_ORDER, "HR-менеджер більше не падає в кінець списку"
+    assert ranks["sub_admin"] < ranks["hr"], "бригадир лишається вище HR"
+
+
+async def test_no_drag_can_move_the_programmer_post(client, db, make_worker, auth_cookie):
+    """The pin is the whole point: the row is draggable, its rank is not."""
+    from services.spec_order import spec_priority_map
+
+    director = await make_worker("super_admin")
+    ids = await _manage_ids(client, auth_cookie(director))
+
+    res = await client.put(
+        "/api/v1/admin/specializations/reorder",
+        json={"ordered_ids": list(reversed(ids))},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 200, res.text
+
+    ranks = await spec_priority_map(db)
+    assert ranks["programmer"] == 1
+    assert all(ranks["programmer"] <= rank for rank in ranks.values())
+
+
+async def test_the_programmer_post_can_be_assigned_like_any_other(
+    client, db, make_worker, auth_cookie
+):
+    """A pinned rank must not turn it into a management role by accident: it is
+    an ordinary dictionary post and the profile route has to accept it."""
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        json={"specialization": "programmer", **PROFILE},
+        headers=auth_cookie(director),
+    )
+    assert res.status_code == 200, res.text
+    row = (await db.execute(select(Worker).where(Worker.id == worker.id))).scalar_one()
+    assert row.specialization == "programmer"

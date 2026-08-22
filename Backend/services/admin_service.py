@@ -44,8 +44,12 @@ from database.models import (
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
 from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
-from services.role_service import default_role_for_specialization, workers_with_permission
-from services.spec_order import UNKNOWN_ORDER, spec_priority_map
+from services.role_service import (
+    default_role_for_specialization,
+    is_management_worker,
+    workers_with_permission,
+)
+from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 
 # Imported as a module, not by name: the autouse test fixture stubs
 # `telegram_service.send_message`, and a `from … import send_message` here would
@@ -119,6 +123,12 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
         # its own ROLE_PRIORITY copy, which drifted from the report order.
         spec_priority = await spec_priority_map(db)
 
+        # «Посада → прізвище → id», before the dicts are built. This list was
+        # ordered by full_name alone, with Python's code-point comparison — so
+        # posts were ignored entirely and every «Іваненко» sorted below every
+        # «Яременко». worker_sort_key reuses the map already fetched above.
+        workers = sorted(workers, key=lambda w: worker_sort_key(spec_priority, w))
+
         leaderboard = [
             {
                 "id": w.id,
@@ -130,6 +140,7 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
                 "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
+                "can_mark_self": getattr(w, "can_mark_self", False),
                 # Dates as ISO strings, not objects: this dict is serialised by
                 # FastAPI's plain JSON encoder and read by a zod schema.
                 "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
@@ -141,7 +152,11 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
                 "is_elite": getattr(w, "is_elite", False),
                 "today_total": logs_dict.get(w.id, 0),
-                "spec_order": spec_priority.get(w.specialization or "", UNKNOWN_ORDER),
+                "spec_order": spec_rank(spec_priority, w),
+                # Not a display preference: it decides whether a missing
+                # attendance row reads as a warning or as the normal state
+                # («Не потребує відмітки»), and every screen must agree.
+                "is_management": is_management_worker(w),
                 # Omitted entirely rather than zeroed: a zero rate is a lie the
                 # frontend would draw as a rate, and the zod schema now reads
                 # these four as optional for exactly this case.
@@ -158,7 +173,6 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
             }
             for w in workers
         ]
-        leaderboard.sort(key=lambda x: x["full_name"])
         return leaderboard
     except Exception as e:
         # detail=str(e) handed the client raw SQLAlchemy/driver messages (table names,
@@ -715,6 +729,15 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         worker.rate_solder = data.rate_solder
         worker.rate_weld = data.rate_weld
         worker.rate_assemble = data.rate_assemble
+
+    # «Може відмічати себе» is a workflow switch, not a stealth level, so it is
+    # deliberately NOT behind the director-only gate below: whoever may edit
+    # this profile at all may decide it, and that ladder was already applied by
+    # _assert_can_manage at the top of this function.
+    if data.can_mark_self is not None:
+        if bool(worker.can_mark_self) != data.can_mark_self:
+            changes.append(f"може відмічати себе: {'Так' if data.can_mark_self else 'Ні'}")
+        worker.can_mark_self = data.can_mark_self
 
     # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
     # branch, so a director toggling it in the dossier had the change silently

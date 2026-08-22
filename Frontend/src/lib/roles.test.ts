@@ -15,7 +15,9 @@ import {
     SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
     UNORDERED_ROLE,
+    UNORDERED_SPEC,
     canAssignRank,
+    compareWorkers,
     canManageRank,
     getRoleLabel,
     getWorkerSpec,
@@ -164,5 +166,58 @@ describe('getWorkerSpec', () => {
     it('defaults to «Різноробочий» when there is nothing to show', () => {
         expect(getWorkerSpec(null)).toBe('Різноробочий');
         expect(getWorkerSpec({ specialization: null })).toBe('Різноробочий');
+    });
+});
+
+/**
+ * The owner, 22.08.2026: «ЛЮДИ НЕ ДОЛЖНЫ ПЕРЕМЕЩАТЬСЯ В СПИСКЕ».
+ *
+ * Three screens used to lead their sort with attendance, so the row a foreman
+ * had just touched jumped out from under his finger. These tests pin the two
+ * halves of the fix: the key contains nothing that changes during the day, and
+ * the name comparison follows the Ukrainian alphabet rather than UTF-16.
+ */
+describe('compareWorkers', () => {
+    const crew = [
+        { id: 4, full_name: 'Яременко Іван', spec_order: 300 },
+        { id: 1, full_name: 'Іваненко Петро', spec_order: 300 },
+        { id: 7, full_name: 'Абрамчук Ольга', spec_order: 101 },
+        { id: 2, full_name: 'Іваненко Петро', spec_order: 300 },
+        { id: 9, full_name: 'Ґудзь Тарас', spec_order: 1 },
+    ];
+
+    it('orders by post, then surname, then id', () => {
+        expect([...crew].sort(compareWorkers).map((w) => w.id)).toEqual([9, 7, 1, 2, 4]);
+    });
+
+    it('follows the Ukrainian alphabet, not the code points', () => {
+        const same = (full_name: string, id: number) => ({ id, full_name, spec_order: 100 });
+        const sorted = [same('Яременко', 1), same('Іваненко', 2), same('Євтух', 3)]
+            .sort(compareWorkers)
+            .map((w) => w.full_name);
+
+        expect(sorted).toEqual(['Євтух', 'Іваненко', 'Яременко']);
+    });
+
+    it('sorts a worker with no rank last, never first', () => {
+        const ranked = { id: 1, full_name: 'Яременко', spec_order: 10099 };
+        const unranked = { id: 2, full_name: 'Абрамчук', spec_order: null };
+
+        expect([unranked, ranked].sort(compareWorkers).map((w) => w.id)).toEqual([1, 2]);
+        expect(UNORDERED_SPEC).toBeGreaterThan(10099);
+    });
+
+    it('never moves anybody when attendance changes', () => {
+        // The complaint itself, reproduced: mark people one at a time in an
+        // order that has nothing to do with the list, and re-sort after each.
+        const marked = new Set<number>();
+        const order = () => [...crew].sort(compareWorkers).map((w) => w.id);
+        const before = order();
+
+        for (const id of [7, 2, 9, 4, 1]) {
+            marked.add(id);
+            expect(order()).toEqual(before);
+        }
+        expect(marked.size).toBe(crew.length);
     });
 });

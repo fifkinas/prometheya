@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { Button, Input } from '@/components/ui';
+import { compareWorkers } from '@/lib/roles';
 
 // Label and filter are separate fields on purpose: the label used to BE the
 // key, so shouting it in caps was load-bearing and the caps could not be
@@ -42,7 +43,11 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
         const needle = query.trim().toLowerCase();
         const specNeedle = WORKER_TAGS.find((t) => t.label === activeTag)?.spec;
 
-        return workers.filter((w) => {
+        // Sorted, which it never was: this grid took whatever order the
+        // dashboard query happened to return, so the same worker sat in a
+        // different place after every refetch — on the screen where output is
+        // typed in, one wrong card at a time.
+        const matched = workers.filter((w) => {
             if (activeTag === RECORDED_TAG) {
                 const figures = totals?.get(w.id);
                 if (!figures || (figures.good === 0 && figures.defect === 0)) return false;
@@ -57,6 +62,8 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                 (w.unique_code || '').toLowerCase().includes(needle)
             );
         });
+
+        return matched.sort(compareWorkers);
     }, [workers, activeTag, query, totals]);
 
     return (

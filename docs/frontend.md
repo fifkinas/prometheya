@@ -73,6 +73,58 @@ rendering. Two rules came out of the fourth look (19.08.2026):
   «Показати всіх», which clears the post filter and the search box together
   (`useForemanStore.clearRosterFilters`). `AttendanceTab.test.tsx`.
 
+## Порядок людей
+
+> «ЛЮДИ НЕ ДОЛЖНЫ ПЕРЕМЕЩАТЬСЯ В СПИСКЕ НИ ПРИ КАКИХ ОБСТОЯТЕЛЬСТВАХ»
+> — the owner, 22.08.2026
+
+A foreman works down a list of fifty people with his finger. If a row moves
+because he touched it, he loses his place — and four separate mechanisms were
+moving rows. The rule that replaced all four is one sentence: **the comparison
+of two people may not depend on anything that changes during the day.**
+
+- **One comparator, everywhere: «посада → прізвище → id».** `compareWorkers` in
+  `lib/roles.ts` is the ONLY way a list of people may be ordered on the
+  frontend; `services/spec_order.py` (`worker_sort_key`, `sort_workers`) is its
+  backend half, so a roster arrives already in that order and the client only
+  confirms it. `useForemanDashboard`, `HRTab`, `RosterPanel`, `WorkerPicker` and
+  `HRDashboardDirect` each used to sort their own way — three of them keyed on
+  attendance first, which is «людина телепортується» stated as code.
+- **Attendance, conflicts and output are never sort keys.** They are
+  *properties*: a border, a chip, a counter on the tab. Whoever still needs
+  deciding is found by colour, not by position.
+- **Ukrainian collation is not cosmetic.** Python and JS both compare Cyrillic
+  by code point, and «і», «ї», «є», «ґ» sit ABOVE «я» in that block — so every
+  surname carrying one sank below every other name, in every roster, the live
+  board and the salary sheet. The frontend uses `localeCompare(_, 'uk')`; the
+  backend uses `name_sort_key`, which returns a string so pandas can sort a
+  DataFrame column by it.
+- **`spec_order` is the post's rank and comes from the server** — the director's
+  drag-order of «Довідник посад», with the management head pinned above it
+  («Програміст» first). A missing rank means `UNORDERED_SPEC`, one exported
+  constant: the three call sites that each wrote `?? 9999` were sorting an
+  unranked person ABOVE a post at the end of the dictionary.
+- **«Не потребує відмітки» is decided on the server.** `is_management` ships on
+  the roster from `role_service.is_management_worker`, which reads both the
+  bundle and the post. A hardcoded list on the tablet can only ever know the
+  posts that shipped with the build, and the director invents new ones at
+  runtime. Management is drawn neutrally when unmarked — the warning treatment
+  fired on the same six rows every morning and stopped being read.
+- **Nobody is in their own attendance list** unless `workers.can_mark_self` says
+  so (the dossier switch). A foreman's presence is written when he submits the
+  shift; `get_allowed_workers` is the whole guard, so a forged `worker_id` meets
+  the same rule. Read the SWITCH, never the attendance — a row that appeared or
+  vanished when somebody was marked would be this bug again.
+- **The one place a row is allowed to move: the presence tabs, late.** Keeping
+  «Присутні / Відсутні» means a marked row belongs on the other tab, so it used
+  to vanish from under the finger that marked it. `LINGER_MS` (1.2 s) holds it
+  where it stands, highlighted, and only then lets it move; the tab counters do
+  not wait. This is a delay, not a second ordering rule.
+
+Pinned by `roles.test.ts`, `useForemanLinger.test.tsx`,
+`AttendanceTab.test.tsx`, `attendance-visibility.test.tsx` and, on the backend,
+`test_worker_order.py` and `test_marking_rules.py`.
+
 ## Two screens that answer the same question answer it with the same code
 
 The HR calendar and the roster both say who was here today, and they used to

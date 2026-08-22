@@ -57,6 +57,16 @@ export const StaffMemberSchema = z.object({
     // Roster sort rank from the director's drag-order of «Довідник посад» —
     // replaces the retired frontend ROLE_PRIORITY copy. Missing → sort last.
     spec_order: z.number().optional(),
+    // Management by bundle or by post, decided on the server
+    // (services/role_service.is_management_worker). Nobody ticks the director
+    // in, so an empty attendance row for one of these is the normal state
+    // rather than something to warn about.
+    is_management: z.boolean().optional(),
+    // «Може відмічати себе» — does this person appear in their OWN attendance
+    // list? False for everybody by default, which is the rule the plant already
+    // runs on: the mark is written when the shift is submitted, so a row for
+    // yourself is a row nobody ever taps.
+    can_mark_self: z.boolean().optional(),
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
@@ -100,6 +110,8 @@ export interface WorkerProfileUpdate {
     is_hidden_from_status?: boolean;
     show_in_status_when_hidden?: boolean;
     is_hidden_from_rating?: boolean;
+    /** Follows the flags' rule: an absent key means «не чіпати». */
+    can_mark_self?: boolean;
     // These two break the "omitted means unchanged" rule the flags follow,
     // because null is a real value here («безстроково», «без причини»). The
     // backend reads pydantic's model_fields_set to tell the two apart, so the
