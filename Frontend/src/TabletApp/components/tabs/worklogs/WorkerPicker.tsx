@@ -88,22 +88,19 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
             {/* Five columns straight from two put «Зварювання» in a ~130px box on
                 a 768 tablet; the intermediate step keeps every tag readable. */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                {[
-                    ALL_TAG,
-                    ...TRADE_GROUPS.map((g) => g.processLabel),
-                    OTHER_TAG,
-                    RECORDED_TAG,
-                ].map((label) => (
-                    <Button
-                        key={label}
-                        size="sm"
-                        aria-pressed={activeTag === label}
-                        variant={activeTag === label ? 'primary' : 'secondary'}
-                        onClick={() => setActiveTag(label)}
-                    >
-                        {label}
-                    </Button>
-                ))}
+                {[ALL_TAG, ...TRADE_GROUPS.map((g) => g.processLabel), OTHER_TAG, RECORDED_TAG].map(
+                    (label) => (
+                        <Button
+                            key={label}
+                            size="sm"
+                            aria-pressed={activeTag === label}
+                            variant={activeTag === label ? 'primary' : 'secondary'}
+                            onClick={() => setActiveTag(label)}
+                        >
+                            {label}
+                        </Button>
+                    ),
+                )}
             </div>
 
             {filteredWorkers.length === 0 ? (
