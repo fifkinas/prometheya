@@ -9,7 +9,7 @@ interface TopBarProps {
     title: string;
     actions?: ReactNode;
     /** Phone fallback nav (<768): rendered as a scrollable tab strip. */
-    nav?: NavItem[];
+    nav?: readonly NavItem[];
     active?: string;
     onSelect?: (id: string) => void;
     permissions?: string[];

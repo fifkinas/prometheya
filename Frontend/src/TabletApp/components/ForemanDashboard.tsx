@@ -193,6 +193,7 @@ export default function ForemanDashboard({
                         tabCounts={computed.tabCounts}
                         justMarked={computed.justMarked}
                         availableSpecs={computed.availableSpecs}
+                        managementSpecs={computed.managementSpecs}
                         othersComments={computed.othersComments}
                         toggleAttendance={actions.toggleAttendance}
                         handleHoursChange={actions.handleHoursChange}

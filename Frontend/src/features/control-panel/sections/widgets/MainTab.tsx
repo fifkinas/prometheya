@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 
-import { Card, CardHeader, Switch } from '@/components/ui';
+import { Card, CardHeader, Collapsible, Switch } from '@/components/ui';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
@@ -158,53 +158,11 @@ export default function MainTab({
 
             <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
 
-            <Card padding="lg">
-                <CardHeader
-                    title={
-                        <span className="flex items-center gap-2">
-                            <TrendingUp size={16} aria-hidden="true" />
-                            Динаміка по фазах (сьогодні)
-                        </span>
-                    }
-                    action={
-                        // The old top-level trend cards, demoted to two quiet
-                        // figures — still visible, no longer competing for space.
-                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm text-ink-muted">
-                            <span>
-                                Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0} шт.
-                            </span>
-                            <span>
-                                За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.
-                            </span>
-                        </div>
-                    }
-                />
-                {/* Fixed height, so the lazily-loaded chart lands in a box that
-                    already exists and nothing below it moves. */}
-                <div className="w-full h-[280px]">
-                    <Suspense
-                        fallback={
-                            <div className="h-full w-full animate-pulse rounded-lg bg-surface-hover" />
-                        }
-                    >
-                        <PhasesChart data={phasesData} />
-                    </Suspense>
-                </div>
-            </Card>
-
-            {/* Right under the chart, because it answers the question the chart
-                raises: the bars say the shop built 240 today, and the only way
-                to learn who built them used to be waiting for the export. */}
-            <OutputPanel attDate={attDate} />
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
-                <PrintMatrixPanel analytics={analytics} />
-            </div>
-
-            {/* canGrantElite doubles as "holds manage_system" — the same
-                permission that gates the final merge on the backend. */}
-            <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
+            {/* The two things that answer «що зараз на заводі»: who is on
+                shift, and who is on the floor. Everything else on this screen
+                is a question somebody comes here to ask, not a thing they need
+                in front of them, so it folds below. */}
+            <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
 
             {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
                 parks the card's title underneath it. */}
@@ -220,16 +178,81 @@ export default function MainTab({
                 />
             </div>
 
-            <SpecializationsPanel />
+            {/* Open by default, because it is the one fold that answers a
+                question about TODAY rather than about how the plant is set
+                up — and it is where the shop's output for the day is read. */}
+            <Collapsible title="Виробіток за день" storageKey="director_fold_output" defaultOpen>
+                <div className="flex flex-col gap-8">
+                    <div>
+                        <CardHeader
+                            title={
+                                <span className="flex items-center gap-2">
+                                    <TrendingUp size={16} aria-hidden="true" />
+                                    Динаміка по фазах (сьогодні)
+                                </span>
+                            }
+                            action={
+                                // The old top-level trend cards, demoted to two
+                                // quiet figures — still visible, no longer
+                                // competing for space.
+                                <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm text-ink-muted">
+                                    <span>
+                                        Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0}{' '}
+                                        шт.
+                                    </span>
+                                    <span>
+                                        За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.
+                                    </span>
+                                </div>
+                            }
+                        />
+                        {/* Fixed height, so the lazily-loaded chart lands in a
+                            box that already exists and nothing below it moves. */}
+                        <div className="w-full h-[280px]">
+                            <Suspense
+                                fallback={
+                                    <div className="h-full w-full animate-pulse rounded-lg bg-surface-hover" />
+                                }
+                            >
+                                <PhasesChart data={phasesData} />
+                            </Suspense>
+                        </div>
+                    </div>
 
-            <SalaryRatesPanel
-                rateHigh={rateHigh}
-                setRateHigh={setRateHigh}
-                rateLow={rateLow}
-                setRateLow={setRateLow}
-            />
+                    {/* Right under the chart, because it answers the question
+                        the chart raises: the bars say the shop built 240 today,
+                        and the only way to learn who built them used to be
+                        waiting for the export. */}
+                    <OutputPanel attDate={attDate} />
+                </div>
+            </Collapsible>
 
-            <BroadcastPanel />
+            <Collapsible title="Друк наклейок по типах" storageKey="director_fold_print">
+                <PrintMatrixPanel analytics={analytics} />
+            </Collapsible>
+
+            {/* canGrantElite doubles as "holds manage_system" — the same
+                permission that gates the final merge on the backend. */}
+            <Collapsible title="Вивантаження та табель" storageKey="director_fold_export">
+                <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
+            </Collapsible>
+
+            <Collapsible title="Довідник посад" storageKey="director_fold_specs">
+                <SpecializationsPanel />
+            </Collapsible>
+
+            <Collapsible title="Ставки для розрахунку ЗП" storageKey="director_fold_rates">
+                <SalaryRatesPanel
+                    rateHigh={rateHigh}
+                    setRateHigh={setRateHigh}
+                    rateLow={rateLow}
+                    setRateLow={setRateLow}
+                />
+            </Collapsible>
+
+            <Collapsible title="Оголошення для бригадирів" storageKey="director_fold_broadcast">
+                <BroadcastPanel />
+            </Collapsible>
         </div>
     );
 }

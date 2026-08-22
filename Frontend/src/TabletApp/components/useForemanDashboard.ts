@@ -594,6 +594,24 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     }, [safeWorkers]);
 
     /**
+     * Which of those posts are management — read off the people wearing them.
+     *
+     * `is_management` comes from the backend's `management_roles()`, which
+     * looks at both the bundle and the post because the two drift. The
+     * attendance chips used to decide this from an array of six spec keys kept
+     * in the tab, so «Керівництво» could never contain a management post a
+     * director invented this morning: it fell into «Інші», next to the
+     * packers, on the screen where the plant's day is ticked off.
+     */
+    const managementSpecs = useMemo(() => {
+        const specs = new Set<string>();
+        safeWorkers.forEach((w) => {
+            if (w?.is_management) specs.add(normalizeRoleKey(w.specialization));
+        });
+        return specs;
+    }, [safeWorkers]);
+
+    /**
      * The roster this foreman is looking at, and how big it would be without
      * the two filters that leave no mark on screen.
      *
@@ -671,6 +689,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             filteredWorkers: roster.visible,
             rosterInTab: roster.inTab,
             availableSpecs,
+            managementSpecs,
             othersComments,
             tabCounts,
             justMarked,

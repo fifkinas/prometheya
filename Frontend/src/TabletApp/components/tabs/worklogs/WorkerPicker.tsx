@@ -1,21 +1,20 @@
 import { useState, useMemo } from 'react';
 import type { WorkerInfo } from '@/types';
 import { Button, Input } from '@/components/ui';
-import { compareWorkers } from '@/lib/roles';
-
-// Label and filter are separate fields on purpose: the label used to BE the
-// key, so shouting it in caps was load-bearing and the caps could not be
-// dropped without breaking the filter.
-const WORKER_TAGS: { label: string; spec: string | null }[] = [
-    { label: 'Усі', spec: null },
-    { label: 'Паяння', spec: 'solderer' },
-    { label: 'Зварювання', spec: 'welder' },
-    { label: 'Збірка', spec: 'assembler' },
-    { label: 'Інші', spec: 'handyman' },
-];
+import { compareWorkers, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 
 /** The «show everything» tag, and the initial selection. */
 const ALL_TAG = 'Усі';
+
+/**
+ * «Everybody the three trade tags do not claim.»
+ *
+ * It used to mean `handyman` and nothing else, so a preparator, a packer and
+ * every post a director invented answered to no tag at all: three of the five
+ * buttons hid them and the fourth did not admit them. Now it is the
+ * complement, which is what the word on the button says.
+ */
+const OTHER_TAG = 'Інші';
 
 /** «Show only the people I have already recorded something for today.» */
 const RECORDED_TAG = 'З виробітком';
@@ -41,7 +40,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
 
     const filteredWorkers = useMemo(() => {
         const needle = query.trim().toLowerCase();
-        const specNeedle = WORKER_TAGS.find((t) => t.label === activeTag)?.spec;
+        const activeGroup = TRADE_GROUPS.find((g) => g.processLabel === activeTag);
 
         // Sorted, which it never was: this grid took whatever order the
         // dashboard query happened to return, so the same worker sat in a
@@ -51,7 +50,12 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
             if (activeTag === RECORDED_TAG) {
                 const figures = totals?.get(w.id);
                 if (!figures || (figures.good === 0 && figures.defect === 0)) return false;
-            } else if (specNeedle && !(w.specialization || '').includes(specNeedle)) {
+            } else if (activeGroup) {
+                // Membership, not a substring: `'senior_solderer'.includes('solderer')`
+                // put every senior on the «Паяння» tag by accident while
+                // «Стажер зварник» matched nothing at all.
+                if (tradeGroupOf(w.specialization)?.key !== activeGroup.key) return false;
+            } else if (activeTag === OTHER_TAG && tradeGroupOf(w.specialization)) {
                 return false;
             }
             if (!needle) return true;
@@ -84,7 +88,12 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
             {/* Five columns straight from two put «Зварювання» in a ~130px box on
                 a 768 tablet; the intermediate step keeps every tag readable. */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                {[...WORKER_TAGS.map((t) => t.label), RECORDED_TAG].map((label) => (
+                {[
+                    ALL_TAG,
+                    ...TRADE_GROUPS.map((g) => g.processLabel),
+                    OTHER_TAG,
+                    RECORDED_TAG,
+                ].map((label) => (
                     <Button
                         key={label}
                         size="sm"

@@ -88,6 +88,87 @@ describe('WorkerPicker search', () => {
     });
 });
 
+describe('WorkerPicker trade tags', () => {
+    /**
+     * The tag used to be a substring test on the raw post, so it answered two
+     * different questions by accident: «Паяння» matched a senior solderer
+     * because one key contains the other, and matched no trainee at all
+     * because that post is stored in Ukrainian. «Інші» meant `handyman` alone,
+     * which left a preparator, a packer and every post a director invented
+     * with no tag that would show them.
+     */
+    const trades: WorkerInfo[] = [
+        {
+            id: 1,
+            unique_code: '1',
+            full_name: 'Аваков Іван',
+            system_role: 'worker',
+            specialization: 'solderer',
+        },
+        {
+            id: 2,
+            unique_code: '2',
+            full_name: 'Бондар Петро',
+            system_role: 'worker',
+            specialization: 'senior_welder',
+        },
+        {
+            id: 3,
+            unique_code: '3',
+            full_name: 'Вовк Марія',
+            system_role: 'worker',
+            specialization: 'Стажер зварник',
+        },
+        {
+            id: 4,
+            unique_code: '4',
+            full_name: 'Гнатюк Олег',
+            system_role: 'worker',
+            specialization: 'packer',
+        },
+        {
+            id: 5,
+            unique_code: '5',
+            full_name: 'Дідух Ольга',
+            system_role: 'worker',
+            specialization: 'Начальник дільниці',
+        },
+    ];
+
+    const renderTrades = () =>
+        render(<WorkerPicker workers={trades} selectedId="" onSelect={vi.fn()} />);
+
+    it('«Зварювання» holds every welding post and nothing else', async () => {
+        renderTrades();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зварювання' }));
+
+        expect(screen.getByText('Бондар Петро')).toBeInTheDocument();
+        expect(screen.getByText('Вовк Марія')).toBeInTheDocument();
+        expect(screen.queryByText('Аваков Іван')).not.toBeInTheDocument();
+    });
+
+    it('a senior welder is not a solderer because one key contains the other', async () => {
+        renderTrades();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Паяння' }));
+
+        expect(screen.getByText('Аваков Іван')).toBeInTheDocument();
+        expect(screen.queryByText('Бондар Петро')).not.toBeInTheDocument();
+    });
+
+    it('«Інші» means everybody the trades do not claim, invented posts included', async () => {
+        renderTrades();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Інші' }));
+
+        expect(screen.getByText('Гнатюк Олег')).toBeInTheDocument();
+        expect(screen.getByText('Дідух Ольга')).toBeInTheDocument();
+        expect(screen.queryByText('Аваков Іван')).not.toBeInTheDocument();
+        expect(screen.queryByText('Вовк Марія')).not.toBeInTheDocument();
+    });
+});
+
 describe('WorkerPicker day totals', () => {
     it("shows today's output and scrap on the card", () => {
         renderPicker(new Map([[1, { good: 40, defect: 3 }]]));

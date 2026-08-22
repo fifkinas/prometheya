@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Info, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
-import { getWorkerSpec } from '@/lib/roles';
+import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
 import { Button, Input, Modal, Select, Switch, TabPanel, Tabs } from '@/components/ui';
 
@@ -37,23 +37,20 @@ const MINUTE_OPTIONS = [
     { value: 45, label: '45' },
 ];
 
+/**
+ * The chips over «Групи посад», and nothing about who is in them.
+ *
+ * Membership used to be six spec keys written out here, which meant a post a
+ * director invented — the very thing «Довідник посад» exists for — could not
+ * be management however it was set up, and landed under «Інші» beside the
+ * packers. The trades come from TRADE_GROUPS, shared with the output picker;
+ * management comes from the server, on the people themselves.
+ */
 const MACRO_CATS = [
-    {
-        key: 'MANAGEMENT',
-        label: 'Керівництво',
-        specs: ['director', 'super_admin', 'shift_supervisor', 'sub_admin', 'group_leader', 'hr'],
-    },
-    { key: 'SOLDERERS', label: 'Паяльники', specs: ['senior_solderer', 'solderer'] },
-    { key: 'WELDERS', label: 'Зварники', specs: ['senior_welder', 'welder'] },
-    { key: 'WORKERS', label: 'Інші', specs: [] },
+    { key: 'MANAGEMENT', label: 'Керівництво' },
+    ...TRADE_GROUPS.map((group) => ({ key: group.key, label: group.peopleLabel })),
+    { key: 'WORKERS', label: 'Інші' },
 ];
-
-const getMacroCategory = (spec: string) => {
-    for (const cat of MACRO_CATS) {
-        if (cat.specs.includes(spec)) return cat.key;
-    }
-    return 'WORKERS';
-};
 
 const chipBase =
     'shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors duration-100';
@@ -95,6 +92,11 @@ interface AttendanceTabProps {
      */
     justMarked: number[];
     availableSpecs: string[];
+    /**
+     * Which of `availableSpecs` are management, decided by the backend's
+     * `is_management` on the people holding them rather than by a list here.
+     */
+    managementSpecs: Set<string>;
     /** Notes other foremen left today — read-only in the comment modal. */
     othersComments: OtherForemanComment[];
     toggleAttendance: (workerId: number) => void;
@@ -113,6 +115,7 @@ export default function AttendanceTab({
     tabCounts,
     justMarked,
     availableSpecs,
+    managementSpecs,
     othersComments,
     toggleAttendance,
     handleHoursChange,
@@ -159,17 +162,20 @@ export default function AttendanceTab({
     };
 
     const categorySpecs = useMemo(() => {
-        const cats: Record<string, string[]> = {
-            MANAGEMENT: [],
-            SOLDERERS: [],
-            WELDERS: [],
-            WORKERS: [],
-        };
+        const cats: Record<string, string[]> = {};
+        MACRO_CATS.forEach((cat) => {
+            cats[cat.key] = [];
+        });
         availableSpecs.forEach((spec: string) => {
-            cats[getMacroCategory(spec)]?.push(spec);
+            // Management first: a director who is also on a trade post is on
+            // this screen as management, which is how the plant reads them.
+            const key = managementSpecs.has(spec)
+                ? 'MANAGEMENT'
+                : (tradeGroupOf(spec)?.key ?? 'WORKERS');
+            cats[key]?.push(spec);
         });
         return cats;
-    }, [availableSpecs]);
+    }, [availableSpecs, managementSpecs]);
 
     // activeFilters blocks rather than admits (see useForemanStore), so a
     // category counts as on while any of its posts is not explicitly hidden.

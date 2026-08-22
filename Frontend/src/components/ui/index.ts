@@ -5,6 +5,7 @@ export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Card, CardHeader, type CardProps } from './Card';
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog';
+export { Collapsible, type CollapsibleProps } from './Collapsible';
 export { ConnectionBadge } from './ConnectionBadge';
 export {
     BlockingOverlay,

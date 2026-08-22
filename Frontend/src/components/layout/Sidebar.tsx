@@ -5,7 +5,7 @@ import { ThemeToggleButton } from '@/components/ui';
 import type { NavItem } from './types';
 
 interface SidebarProps {
-    nav: NavItem[];
+    nav: readonly NavItem[];
     active: string;
     onSelect: (id: string) => void;
     userName: string;

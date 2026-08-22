@@ -5,7 +5,7 @@ import TopBar from './TopBar';
 import type { NavItem } from './types';
 
 interface AppShellProps {
-    nav: NavItem[];
+    nav: readonly NavItem[];
     active: string;
     onSelect: (id: string) => void;
     title: string;

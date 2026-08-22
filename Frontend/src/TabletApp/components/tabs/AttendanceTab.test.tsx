@@ -45,6 +45,7 @@ function renderTab(overrides: {
                 tabCounts={overrides.tabCounts ?? { present: 1, absent: 0 }}
                 justMarked={overrides.justMarked ?? []}
                 availableSpecs={['solderer']}
+                managementSpecs={new Set<string>()}
                 othersComments={overrides.othersComments ?? []}
                 toggleAttendance={vi.fn()}
                 handleHoursChange={vi.fn()}
@@ -186,6 +187,7 @@ describe('AttendanceTab and management', () => {
                     tabCounts={{ present: 0, absent: 0 }}
                     justMarked={[]}
                     availableSpecs={['director']}
+                    managementSpecs={new Set(['director'])}
                     othersComments={[]}
                     toggleAttendance={toggle}
                     handleHoursChange={vi.fn()}

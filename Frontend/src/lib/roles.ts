@@ -148,6 +148,58 @@ export const normalizeRoleKey = (dbVal: string | null | undefined) => {
     return RETIRED_LABELS[safeVal] ?? dbVal;
 };
 
+/**
+ * The three trades the plant records output for, and which posts do them.
+ *
+ * `TASK_TYPES` names the same three things from the other side — what was
+ * done rather than who did it — and two of the pay rates on `workers` are
+ * keyed to them, so this cannot simply become a dictionary the director edits.
+ * What it can stop being is three private copies of one idea.
+ *
+ * `WorkerPicker` matched by substring, so the «Зварювання» tag swept in a
+ * «Старший зварник» by accident and missed «Стажер зварник» entirely — one
+ * post in because its key happens to contain another's, one out because its
+ * key is Ukrainian. Membership is spelled out here instead, and read through
+ * `normalizeRoleKey`, so a legacy «Паяльщик» lands in the same group as a
+ * modern `solderer`.
+ */
+export interface TradeGroup {
+    key: 'SOLDERERS' | 'WELDERS' | 'ASSEMBLERS';
+    /** «Паяльники» — the people, for a list grouped by who is in it. */
+    peopleLabel: string;
+    /** «Паяння» — the work, for a filter standing next to the task buttons. */
+    processLabel: string;
+    specs: readonly string[];
+}
+
+export const TRADE_GROUPS: readonly TradeGroup[] = [
+    {
+        key: 'SOLDERERS',
+        peopleLabel: 'Паяльники',
+        processLabel: 'Паяння',
+        specs: ['senior_solderer', 'solderer', 'Стажер паяльщик'],
+    },
+    {
+        key: 'WELDERS',
+        peopleLabel: 'Зварники',
+        processLabel: 'Зварювання',
+        specs: ['senior_welder', 'welder', 'Стажер зварник'],
+    },
+    {
+        key: 'ASSEMBLERS',
+        peopleLabel: 'Комплектувальники',
+        processLabel: 'Збірка',
+        specs: ['assembler'],
+    },
+];
+
+/** Which trade a post belongs to, or null for one that belongs to none. */
+export const tradeGroupOf = (spec: string | null | undefined): TradeGroup | null => {
+    const key = normalizeRoleKey(spec);
+    if (!key) return null;
+    return TRADE_GROUPS.find((group) => group.specs.includes(key)) ?? null;
+};
+
 /** Full Ukrainian label for a role key (or label) as stored in the DB. */
 export const getRoleLabel = (val: string | null | undefined) => {
     if (!val) return 'Без посади';
