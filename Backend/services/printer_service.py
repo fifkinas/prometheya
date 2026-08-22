@@ -717,23 +717,38 @@ def default_production_month() -> str:
     return f"{today.month:02d}.{today.year}"
 
 
-def box_rows(units: int, date_text: str) -> list[LabelRow]:
-    """What a box label says under the model name — one row, not two.
+def box_items(name: str, units: int, date_str: str) -> list[TextItem]:
+    """One box label, as the three strings the head is told to burn.
 
-    It used to be «Кількість: 9» and «Дата виробництва: 08.2026», which is what
-    a 58x40 sticker had room for. The owner moved this label to the 65x20 roll
-    (22.08.2026), and 20 mm is 160 dots: 128 of them usable, and a title at
-    double height plus two rows needs 130. Two dots.
+    Deliberately the twin of `battery_small_items` above: same font, same size,
+    same x, same three y positions. That is not tidiness, it is the
+    instruction. The owner's own GoLabel template `наКоробку.ezpx` is these
+    three lines stacked tight, and the arrangement to copy was named outright
+    on 22.08.2026 — the small battery sticker, the one with the model, the
+    weight and the date: «в таком же формате нужно сделать и для коробки».
 
-    So the two rows become one and the model name keeps the size that lets it
-    be read off a pallet, which is the whole reason a box carries a label. The
-    content is unchanged — how many, and when — it is a line break that went.
+    What was here before was mine and wrong twice over: the two rows had been
+    collapsed into one under a double-height title, and «Кількість: 9» had been
+    reworded to «У коробці: 9 шт». Neither was asked for. The wording here is
+    the wording the plant prints.
 
-    Both the print and the preview call this. A second copy of the wording is
-    how a preview stops being a picture of the label and becomes a picture of
-    what somebody thought the label said.
+    The rows sit at 40-dot intervals — 5 mm, the same step as in the template —
+    so nothing is searched and nothing is scaled. The widest line is the fixed
+    «Дата виробництва: 08.2026», 25 characters of a 16-dot cell from x=40: 440
+    of the 520 the roll has. That leaves the model name 30 characters, and a
+    longer one runs off the edge the way it does on the small battery sticker,
+    visibly on the preview and silently on the paper.
+
+    `ezpl_field` on the name and the date for the reason it is used next door:
+    a model name is a card field, nothing stops one being typed «Тягова™», and
+    an encoder that raises inside the print worker takes the whole run with it.
     """
-    return [LabelRow("У коробці", f"{units} шт, {date_text}")]
+    rows = [
+        (20, ezpl_field(name)),
+        (60, f"Кількість: {units}"),
+        (100, f"Дата виробництва: {ezpl_field(date_str)}"),
+    ]
+    return [TextItem("D", 40, y, 1, text) for y, text in rows]
 
 
 def _build_label_job(
@@ -796,9 +811,12 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     date_text = request.date_str or default_production_month()
     printer = printer_for_kind("box")
     for run in runs:
-        ezpl_bytes = await _render_job(
-            card.name, box_rows(run.units, date_text), printer, run.labels
-        )
+        # Fixed coordinates, so there is nothing to search and nothing that can
+        # overflow — the job is built here rather than through `_render_job`,
+        # which exists to turn a `LabelOverflowError` into a 422 the big label
+        # can raise and this one cannot.
+        items = box_items(card.name, run.units, date_text)
+        ezpl_bytes = ezpl_items([items] * run.labels, printer)
         await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
 
     labels = total_labels(runs)
@@ -874,11 +892,11 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         raise HTTPException(status_code=422, detail="Вкажіть назву батареї")
 
     if request.kind == "box":
-        rows = box_rows(per_box or 1, request.date_str or default_production_month())
-        printer = printer_for_kind("box")
-    else:
-        rows = card_rows
-        printer = printer_for_kind("battery_spec")
+        items = box_items(title, per_box or 1, request.date_str or default_production_month())
+        return await _preview_png(items, printer_for_kind("box"))
+
+    rows = card_rows
+    printer = printer_for_kind("battery_spec")
 
     # No refusal for an empty `rows`. `render_label` draws a title on its own
     # (`max(..., default=0)`, `if rows else 0`), and a card being typed up has

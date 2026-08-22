@@ -85,7 +85,7 @@ class BoxPrintRequest(BaseModel):
     # The card's number is a default, not a rule: a run may be packed differently.
     units_per_box: int = Field(gt=0, le=10000)
     # Exactly one of the two. `total_units` is the mode that does the arithmetic
-    # — 100 at 9 to a box is eleven «У коробці: 9 шт» and one «У коробці: 1 шт» —
+    # — 100 at 9 to a box is eleven «Кількість: 9» and one «Кількість: 1» —
     # and `boxes` is the plain «print me N identical ones».
     total_units: int | None = Field(default=None, gt=0, le=100000)
     boxes: int | None = Field(default=None, gt=0, le=1000)

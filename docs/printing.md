@@ -27,7 +27,7 @@ The third printer is USB S/N `254607F6`, read off its own self-test page, on a 5
 
 `box` moved off `spec` on 22.08.2026 — «наклейки на коробку переместить на маленькие но длинные» (owner). Two things about that move are worth knowing before anything is moved back:
 
-- **The long roll is the wider one.** 488 usable dots against 432. What it costs is height: 128 against 288, and a title at double height plus two body rows needs 130. So `box_rows` says the same thing in one row instead of two, and the model name keeps the size that lets it be read off a pallet. The limit on a battery name went *up*, from 27 characters to 30.
+- **It is the small battery sticker with one row swapped.** `box_items` is deliberately the twin of `battery_small_items`: font `D`, multiplier 1, x=40, rows at y=20/60/100. Same three lines, same 40-dot step. The first attempt at this move invented a layout instead — one collapsed row under a double-height name — and the owner sent back the GoLabel template it was supposed to look like: «просто возьми и сожми эти данные… по высоте их друг к другу приблизь и всё» (22.08.2026). Nothing here is searched, so nothing can raise `LabelOverflowError` either: a model name past 30 characters runs off the edge, visibly on the preview and silently on the paper, exactly as it always has on the battery sticker.
 - **It is two places, not one.** `BUILTIN_LABEL_KINDS` is the floor the image ships and a fresh install falls back to; `a9e4c7b1d503` moves the row on a plant that is already running. Changing one without the other means the factory server and the file disagree, and the file is not the one printing labels.
 
 ## There is no failover
@@ -124,7 +124,7 @@ Running these tests needs Pillow and the DejaVu fonts, which the backend image h
 
 ## Boxes, and the four print routes
 
-`core/boxes.py` is one line of arithmetic in its own module, because it is the line the shop checks against a pallet. `box_runs(100, 9)` is `[BoxRun(9, 11), BoxRun(1, 1)]` — eleven full boxes and one holding a single battery, twelve labels. 99 at 9 gives eleven and no remainder label; 5 at 9 gives one label saying «У коробці: 5 шт». **Boxes are not numbered**: «там нуберация не надо» (owner, 19.08.2026), and numbering would make the labels non-interchangeable — a reprint leaves a hole in the sequence, printing a pallet twice makes two box 3s.
+`core/boxes.py` is one line of arithmetic in its own module, because it is the line the shop checks against a pallet. `box_runs(100, 9)` is `[BoxRun(9, 11), BoxRun(1, 1)]` — eleven full boxes and one holding a single battery, twelve labels. 99 at 9 gives eleven and no remainder label; 5 at 9 gives one label saying «Кількість: 5». **Boxes are not numbered**: «там нуберация не надо» (owner, 19.08.2026), and numbering would make the labels non-interchangeable — a reprint leaves a hole in the sequence, printing a pallet twice makes two box 3s.
 
 Runs rather than a flat list of twelve, because identical labels ride one bitmap and a copy count.
 

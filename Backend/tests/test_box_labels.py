@@ -1,13 +1,15 @@
 """An order of batteries becomes a stack of box labels.
 
 The arithmetic is one line and the tests are still worth writing, because the
-label is believed: a box marked «У коробці: 9 шт» holding one battery is a
+label is believed: a box marked «Кількість: 9» holding one battery is a
 shortage discovered by a customer rather than by the person who packed it.
 
 The owner's own example, twice on 19.08.2026: 100 batteries at 9 to a box is
 eleven boxes of nine and one box of one — twelve labels. «Там нуберация не надо»
 was the other half of that instruction, so none of them carries a number.
 """
+
+from itertools import pairwise
 
 import pytest
 from fastapi import HTTPException
@@ -16,7 +18,7 @@ from core.boxes import BoxRun, box_runs, total_labels
 from core.printer_registry import printer_for_kind
 from database.models import BatteryConfig, BatteryLabelLine
 from services import printer_service
-from services.label_render import LabelOverflowError, LabelRow, plan_label
+from services.label_render import LabelRow, render_items
 
 
 @pytest.fixture
@@ -408,72 +410,97 @@ async def test_a_retired_card_is_not_offered_for_printing(db):
 # ---------------------------------------------------------------------------
 # The 65 x 20 roll
 #
-# «наклейки на коробку переместить на маленькие но длинные» (owner, 22.08.2026).
-# The move is a row in `label_kinds`, but what actually decides whether it was a
-# good idea is arithmetic: 65 x 20 mm at 203 dpi is 520 x 160 dots, and 2 mm of
-# margin all round leaves 488 x 128. Wider than the 58 mm roll it came off
-# (488 against 432) and far shorter (128 against 288). These tests hold the two
-# ends of that: it still fits, and the name is still the thing you read first.
+# «наклейки на коробку переместить на маленькие но длинные» (owner, 22.08.2026),
+# and then, on the same day and about what came back:
+# «просто возьми и сожми эти данные… по высоте их друг к другу приблизь и всё».
+# The base to copy was named in the same message: the sticker that carries the
+# model, the weight and the date.
+#
+# That is the small battery sticker, and it is on this same roll. So the box
+# label is not a layout of its own: it is `battery_small_items` with one row
+# swapped. These tests hold exactly that, because the thing that went wrong the
+# first time was a layout somebody invented rather than copied.
 # ---------------------------------------------------------------------------
 
 
-def test_the_box_label_fits_the_long_roll_at_all():
-    plan = plan_label("PRO-6S3P", printer_service.box_rows(9, "08.2026"), printer_for_kind("box"))
+def test_the_box_label_says_what_the_plant_prints():
+    items = printer_service.box_items("PRO-6S3P", 9, "08.2026")
 
-    assert len(plan.lines) == 1, "two rows plus a big title do not fit 20 mm — this is why"
-    assert plan.lines[0] == "У коробці: 9 шт, 08.2026"
-    # Nothing may be placed where the head cannot burn it.
+    assert [item.text for item in items] == [
+        "PRO-6S3P",
+        "Кількість: 9",
+        "Дата виробництва: 08.2026",
+    ]
+
+
+def test_the_box_label_is_laid_out_exactly_like_the_battery_sticker():
+    """«В таком же формате» held by code rather than by a promise.
+
+    Same font, same size, same x, same three y positions — the only difference
+    between the two labels is which caption sits in the middle row. If either
+    one is ever moved, this is where the pair comes apart.
+    """
+    box = printer_service.box_items("PRO-6S3P", 9, "08.2026")
+    battery = printer_service.battery_small_items("PRO-6S3P", "1,32", "08.2026")
+
+    assert [(i.font, i.x, i.y, i.mult) for i in box] == [
+        (i.font, i.x, i.y, i.mult) for i in battery
+    ]
+    assert [item.y for item in box] == [20, 60, 100]
+
+
+def test_the_rows_are_a_five_millimetre_step_like_the_template():
+    # 40 dots at 8 dots/mm. The owner's own GoLabel file stacks these three
+    # lines at the same pitch; «сожми по высоте» is this number and nothing
+    # else, so it is worth failing on rather than drifting.
+    items = printer_service.box_items("PRO-6S3P", 9, "08.2026")
+    steps = [b.y - a.y for a, b in pairwise(items)]
+
+    assert steps == [40, 40]
+    assert all(item.mult == 1 for item in items), "no row is bigger than another"
+
+
+def test_a_four_digit_box_still_fits_the_roll():
+    # `units_per_box` is capped at 10000 by the router. The widest line is not
+    # that one anyway: «Дата виробництва: 08.2026» is 25 characters of a 16-dot
+    # cell from x=40, 440 of the 520 the roll has.
     printer = printer_for_kind("box")
-    assert plan.title_y >= 16 and plan.body_x >= 16
-    assert plan.body_y + plan.line_pitch <= printer.height_mm * 8 - 16
+    items = printer_service.box_items("PRO-6S3P", 1000, "08.2026")
+
+    widest = max(40 + len(item.text) * 16 for item in items)
+    assert widest <= printer.width_mm * 8
 
 
-def test_the_model_name_is_still_twice_the_size_of_the_row():
-    # The reason the two rows became one. On this roll a title at double height
-    # plus two rows needs 130 of the 128 dots there are; with one row it fits
-    # with a dot to spare, and the name stays readable off a pallet.
-    plan = plan_label("PRO-6S3P", printer_service.box_rows(9, "08.2026"), printer_for_kind("box"))
+def test_a_name_too_long_for_the_roll_runs_off_the_edge_visibly():
+    """No refusal, and that is the deliberate half of copying the sticker.
 
-    assert plan.title_mult == 2
-    assert plan.body_mult == 1
-
-
-def test_a_long_name_shrinks_itself_instead_of_refusing_to_print():
-    # 24 characters at double width is 768 dots on a 488-dot label. The search
-    # steps the title down rather than raising, which is the difference between
-    # a smaller label and a foreman who cannot print the run at all.
-    plan = plan_label(
-        "PRO-6S3P-21700-EVE50E-01", printer_service.box_rows(9, "08.2026"), printer_for_kind("box")
+    `plan_label` would have raised «Скоротіть назву»; fixed coordinates cannot.
+    The small battery sticker has always clipped a long name silently, and the
+    box label now behaves the same way — with the preview showing it, which is
+    the only thing that made it findable before somebody collected the labels.
+    """
+    printer = printer_for_kind("box")
+    fits = render_items(
+        printer_service.box_items("PRO-6S3P-21700-EVE50E-01", 9, "08.2026"), printer
     )
+    over = render_items(printer_service.box_items("П" * 40, 9, "08.2026"), printer)
 
-    assert plan.title_mult == 1
-    assert plan.body_mult == 1
+    def last_ink(image):
+        black = image.convert("L").point(lambda v: 255 if v < 128 else 0)
+        return max(
+            x for x in range(image.width) if black.crop((x, 0, x + 1, image.height)).getbbox()
+        )
 
-
-def test_a_four_digit_box_still_fits():
-    # `units_per_box` is capped at 10000 by the router, and the widest row it
-    # can make — «У коробці: 1000 шт, 08.2026» — is 27 characters, 432 of the
-    # 488 dots there are. The margin is thin enough to be worth a test.
-    plan = plan_label(
-        "PRO-6S3P", printer_service.box_rows(1000, "08.2026"), printer_for_kind("box")
-    )
-
-    assert plan.body_mult == 1
-
-
-def test_a_name_nobody_could_fit_is_refused_in_ukrainian():
-    # 31 characters at 16 dots each is 496 on a 488-dot label. The limit on the
-    # old 58 mm roll was 27, so this move made names LONGER, not shorter — but
-    # there is still a limit, and hitting it must read as an instruction.
-    with pytest.raises(LabelOverflowError) as exc:
-        plan_label("П" * 31, printer_service.box_rows(9, "08.2026"), printer_for_kind("box"))
-
-    assert "Скоротіть" in str(exc.value)
+    edge = printer.width_mm * 8
+    assert last_ink(fits) < edge - 60, "a 24-character name leaves the edge clear"
+    assert last_ink(over) >= edge - 2, "and a 40-character one runs into it"
 
 
 @pytest.mark.asyncio
-async def test_the_queued_box_label_carries_the_one_row_it_was_given(db, make_worker, drain_queue):
-    """What is queued is what `box_rows` said, not a second copy of the wording.
+async def test_the_queued_box_label_carries_the_three_rows_it_was_given(
+    db, make_worker, drain_queue
+):
+    """What is queued is what `box_items` said, not a second copy of the wording.
 
     The preview and the print read the same function; if they ever stop, the
     screen becomes a picture of what somebody thought the label said.
@@ -486,5 +513,5 @@ async def test_the_queued_box_label_carries_the_one_row_it_was_given(db, make_wo
     )
 
     text = drain_queue()[0]["ezpl"].decode("cp1251")
-    assert "У коробці: 9 шт, 08.2026" in text
-    assert "Дата виробництва" not in text, "the caption that no longer fits is gone, not shrunk"
+    for item in printer_service.box_items("PRO-6S3P", 9, "08.2026"):
+        assert f"A{item.font},{item.x},{item.y},{item.mult},{item.mult},0,0,{item.text}" in text

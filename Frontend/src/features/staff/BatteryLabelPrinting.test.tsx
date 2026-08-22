@@ -203,8 +203,8 @@ describe('the box labels', () => {
         await user.type(screen.getByLabelText(/Всього батарей/), '100');
 
         expect(screen.getByText(/100 батарей по 9 у коробці — 12 наклейок/)).toBeInTheDocument();
-        expect(screen.getByText('11 × «У коробці: 9 шт»')).toBeInTheDocument();
-        expect(screen.getByText('1 × «У коробці: 1 шт»')).toBeInTheDocument();
+        expect(screen.getByText('11 × «Кількість: 9»')).toBeInTheDocument();
+        expect(screen.getByText('1 × «Кількість: 1»')).toBeInTheDocument();
     });
 
     it('has no remainder label when the order divides evenly', async () => {
@@ -215,20 +215,20 @@ describe('the box labels', () => {
         await user.type(screen.getByLabelText(/Всього батарей/), '99');
 
         expect(screen.getByText(/99 батарей по 9 у коробці — 11 наклейок/)).toBeInTheDocument();
-        expect(screen.queryByText(/× «У коробці: 1 шт»/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/× «Кількість: 1»/)).not.toBeInTheDocument();
     });
 
     it('draws the box that is actually going to be printed, not the field', async () => {
         // «5 по 6» is one box holding five. The split under the fields said
-        // «1 × У коробці: 5 шт» while the picture said «У коробці: 6 шт» —
-        // the number from the field, which no label in that run will carry.
+        // «1 × Кількість: 5» while the picture said «Кількість: 6» — the number
+        // from the field, which no label in that run will carry.
         const user = userEvent.setup();
         renderWithProviders(<BoxPrintForm batteries={[THREE_S_NINE_P]} />);
 
         await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '8');
         await user.type(screen.getByLabelText(/Всього батарей/), '5');
 
-        expect(screen.getByText('1 × «У коробці: 5 шт»')).toBeInTheDocument();
+        expect(screen.getByText('1 × «Кількість: 5»')).toBeInTheDocument();
         await waitFor(
             () =>
                 expect(staffApi.previewLabel).toHaveBeenLastCalledWith(
@@ -245,9 +245,7 @@ describe('the box labels', () => {
         await user.selectOptions(screen.getByLabelText('Батарея', { selector: 'select' }), '7');
         await user.type(screen.getByLabelText(/Всього батарей/), '100');
 
-        expect(
-            screen.getByText(/Остання, неповна, буде з написом «У коробці: 1 шт»/),
-        ).toBeVisible();
+        expect(screen.getByText(/Остання, неповна, буде з написом «Кількість: 1»/)).toBeVisible();
         await waitFor(
             () =>
                 expect(staffApi.previewLabel).toHaveBeenLastCalledWith(

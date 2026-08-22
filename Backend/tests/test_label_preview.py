@@ -229,6 +229,36 @@ async def test_a_battery_that_is_gone_is_a_404_rather_than_a_blank_picture(db, q
 
 
 # ---------------------------------------------------------------------------
+# The box sticker, which rides the same roll
+
+
+@pytest.mark.asyncio
+async def test_the_box_preview_is_the_box_label(db, quiet_queue):
+    """Byte for byte, and on the long roll, not the big square one.
+
+    The box label was drawn by `plan_label` until 22.08.2026 and its preview
+    came out with a double-height name over one collapsed row — a layout
+    nobody asked for. It is fixed coordinates now, the twin of the small
+    battery sticker, and this is what stops the screen and the paper parting
+    company again.
+    """
+    battery = await make_battery(db, name="PRO-6S3P")
+
+    drawn = await printer_service.render_label_preview(
+        db,
+        LabelPreviewRequest(kind="box", battery_id=battery.id, units_per_box=9, date_str="08.2026"),
+    )
+    expected = label_png(
+        render_items(printer_service.box_items("PRO-6S3P", 9, "08.2026"), printer_for_kind("box")),
+        3,
+    )
+
+    assert drawn == expected
+    assert png_size(drawn) == (520 * 3, 160 * 3)
+    assert printer_service.print_queue.empty()
+
+
+# ---------------------------------------------------------------------------
 # What the request will not accept
 
 
