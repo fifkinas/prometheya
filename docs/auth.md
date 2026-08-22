@@ -47,7 +47,9 @@ A worker's ticket is issued **only** when the identify call carries a live QR se
 
 ## Workers — QR only
 
-`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`. Lifetime is role-based via `session_expire_minutes()` (core/security.py): plain workers get `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h — their credential is a QR scan, cheap to redo), while every `PASSWORD_2FA_ROLES` holder gets `MANAGEMENT_SESSION_EXPIRE_MINUTES` (default 30 days; owner decision 2026-08-15 — the director and foremen were re-logging every morning). Both the JWT expiry and the cookie max_age must come from that one helper. `token_version` still revokes management cookies instantly on a role change. Workers have no password.
+`api/routers/auth.py`. JWT in an HttpOnly cookie named `worker_code`. Lifetime is role-based via `session_expire_minutes()` (core/security.py): plain workers get `ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h — their credential is a QR scan, cheap to redo), while every `PASSWORD_2FA_ROLES` holder gets `MANAGEMENT_SESSION_EXPIRE_MINUTES` (default 7 days; owner decision 2026-08-15 — the director and foremen were re-logging every morning — shortened from 30 days on 22.08.2026). Both the JWT expiry and the cookie max_age must come from that one helper.
+
+**The management session slides.** `session_renewal()` re-mints the cookie on any authenticated request that finds it past halfway, so a week is only the limit for a session nobody uses; the number that actually changed on 22.08.2026 is how long a login *forgotten* on a tablet keeps working. It runs at the end of `get_current_user`, after every check — a revoked or off-LAN cookie is refused, never re-issued on the way out — and it is deliberately not applied to plain workers: their tablet is shared, so their twelve hours are fixed and then they scan again. A cookie carrying MORE life than the current setting (one minted in the 30-day era) is trimmed rather than honoured, which is what carried the fleet over the change. `tests/test_session_renewal.py`. `token_version` still revokes management cookies instantly on a role change. Workers have no password.
 
 `POST /login` **requires a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in Redis (`QrSessionStore`, `services/ws_manager.py`), keyed by the **tablet**, never by the socket:
 
@@ -318,7 +320,7 @@ Notification audiences follow the same rule with one deliberate exception. Most 
 
 Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
 
-Until that day the backend **says so on every start**: `session_security_warnings()` logs that the session cookie crosses the plant network in clear text, and, separately, that a management session lasting more than `LONG_SESSION_WARNING_DAYS` (7) is that many days of an intercepted cookie still working. Both are settings, not bugs — `secure=True` over plain HTTP means the cookie is never sent at all, and thirty days is an owner decision from 15.08.2026 that stopped the director logging in every morning. The runtime's job is to keep saying which trade is currently in force, in the place the person who can change it will read.
+Until that day the backend **says so on every start**: `session_security_warnings()` logs that the session cookie crosses the plant network in clear text, and, separately, that a management session lasting more than `LONG_SESSION_WARNING_DAYS` (7) is that many days of an intercepted cookie still working. The default now sits exactly on that line and so the second warning is silent — it is there for a plant that raises the variable. `secure=True` over plain HTTP means the cookie is never sent at all, so the first one is a setting, not a bug. The runtime's job is to keep saying which trade is currently in force, in the place the person who can change it will read.
 
 ## Who may edit whom (rank)
 
@@ -363,7 +365,7 @@ The cookie payload is `{"sub": code, "ver": token_version}`, minted only via
 `create_session_token()`. A role change (`update_worker_role`) bumps
 `workers.token_version`, so every cookie minted earlier answers 401 «Сесія
 недійсна» — a demoted director does not keep director access for the rest of
-the cookie's lifetime (30 days for management). Legacy tokens without `"ver"` read as version 0, matching
+the cookie's lifetime (7 days for management, renewed on activity). Legacy tokens without `"ver"` read as version 0, matching
 the backfilled column, so deploying this logged nobody out. The same check
 runs in `/auth/check`, `/foreman/check-session` and the WebSocket dashboard
 subscription.

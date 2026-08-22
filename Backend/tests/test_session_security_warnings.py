@@ -3,10 +3,15 @@ What the session settings cost, said in the deploy log on every start.
 
 `COOKIE_SECURE=false` is the correct setting while the plant runs on plain
 HTTP — a `secure` cookie is never sent over HTTP at all, so switching it on
-early would lock every manager out. It is also the setting under which a
-management cookie valid for thirty days crosses the factory network in clear
-text on every request. Both are true at once, which is exactly why the runtime
-has to say which trade it is making rather than leaving it to a document.
+early would lock every manager out. It is also the setting under which every
+management cookie crosses the factory network in clear text on every request.
+Both are true at once, which is exactly why the runtime has to say which trade
+it is making rather than leaving it to a document.
+
+The second line is about the lifetime, and since 22.08.2026 the shipped default
+(seven days) sits exactly on the threshold, so it stays silent unless a plant
+raises the variable. These tests monkeypatch the number rather than reading it,
+which is why they say the same thing either side of that change.
 """
 
 import pytest

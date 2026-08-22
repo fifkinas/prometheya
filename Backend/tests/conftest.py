@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
-from core.security import PASSWORD_2FA_ROLES, create_access_token
+from core.security import PASSWORD_2FA_ROLES, create_access_token, session_expire_minutes
 from core.timeutils import today_kyiv
 from database.config import engine, get_db
 from database.models import Worker
@@ -217,11 +217,20 @@ def auth_cookie():
     A header is returned rather than a cookies= parameter: per-request cookies are
     deprecated in httpx, and they cannot be kept on the client either, because one
     test acts as several different people.
+
+    The lifetime is the role's own, not a flat half hour, because since the
+    sliding renewal landed the remaining life of the cookie is behaviour: a
+    management cookie past halfway is re-minted by `get_current_user`, and a
+    fixture that always handed out a nearly-dead one would put a Set-Cookie on
+    the answer to every management request in the suite. No «ver» claim, which
+    reads as version 0 — the backfilled value, so a test that bumps
+    token_version still sees the cookie it bumped die.
     """
 
     def _headers(worker: Worker) -> dict:
+        minutes = session_expire_minutes(worker.system_role)
         token = create_access_token(
-            {"sub": worker.unique_code}, expires_delta=timedelta(minutes=30)
+            {"sub": worker.unique_code}, expires_delta=timedelta(minutes=minutes)
         )
         return {"Cookie": f"worker_code={token}"}
 

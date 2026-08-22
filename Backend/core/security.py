@@ -2,10 +2,10 @@ import hashlib
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Literal, TypedDict, cast
 
 import jwt
-from fastapi import Cookie, Depends, HTTPException, Request
+from fastapi import Cookie, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -50,16 +50,49 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 
 # decision, 2026-08-15): the director and foremen had to log in again every
 # single morning. Their credential is strong, and token_version still revokes
 # every outstanding cookie the moment a role changes.
-MANAGEMENT_SESSION_EXPIRE_MINUTES = int(
-    os.getenv("MANAGEMENT_SESSION_EXPIRE_MINUTES", 60 * 24 * 30)
-)
+#
+# Seven days, not thirty (owner decision, 22.08.2026). While the plant runs on
+# plain HTTP the cookie crosses the factory network in clear text on every
+# request, and thirty days is how long a copy of it would have been worth
+# something. Nobody signs in weekly because of it: `session_renewal` below
+# pushes the expiry back on activity, so the number that actually changed is
+# how long a login FORGOTTEN on a tablet survives — a week instead of a month.
+MANAGEMENT_SESSION_EXPIRE_MINUTES = int(os.getenv("MANAGEMENT_SESSION_EXPIRE_MINUTES", 60 * 24 * 7))
+
+# A session is renewed once less than this share of its life is left. Half is
+# the cheap end of the trade: a manager who opens the panel at any point in the
+# second half of the week never notices the limit, and the cookie is re-minted
+# at most once per half-window instead of on every request.
+SESSION_RENEW_BELOW_FRACTION = 0.5
 
 # Cookie flags. secure=True is switched on with a single variable once the plant
 # has HTTPS; for now it stays off deliberately.
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax")
+# cast, not validation: whatever is configured goes to Starlette exactly as it
+# does today. The annotation exists so `**COOKIE_PARAMS` type-checks against
+# set_cookie — a plain dict of mixed values unpacks as `object` into every
+# parameter, which is how a cookie could have been set with the wrong flags
+# and nothing would have said so.
+COOKIE_SAMESITE = cast(Literal["lax", "strict", "none"], os.getenv("COOKIE_SAMESITE", "lax"))
 
-COOKIE_PARAMS = {
+
+class CookieParams(TypedDict):
+    """The flags every session cookie is set with, unpacked at five call sites.
+
+    One shape, one definition. The four login routes and the sliding renewal in
+    `get_current_user` all set the SAME cookie, and a flag that drifted between
+    them — `secure` on one path and not another — would be invisible until a
+    browser silently stopped sending it.
+    """
+
+    key: str
+    httponly: bool
+    secure: bool
+    samesite: Literal["lax", "strict", "none"]
+    path: str
+
+
+COOKIE_PARAMS: CookieParams = {
     "key": "worker_code",
     "httponly": True,
     "secure": COOKIE_SECURE,
@@ -79,7 +112,7 @@ COOKIE_PARAMS = {
 # a cookie quietly aged out overnight.
 KIOSK_SESSION_EXPIRE_MINUTES = int(os.getenv("KIOSK_SESSION_EXPIRE_MINUTES", 60 * 24 * 365))
 
-KIOSK_COOKIE_PARAMS = {
+KIOSK_COOKIE_PARAMS: CookieParams = {
     "key": "kiosk_token",
     "httponly": True,
     "secure": COOKIE_SECURE,
@@ -88,8 +121,8 @@ KIOSK_COOKIE_PARAMS = {
 }
 
 # Above this, a session that rides an unencrypted network is worth saying out
-# loud about. Seven days is the number the runbook proposes for the day HTTPS
-# arrives; until then the default is thirty and this is what reports it.
+# loud about. Seven days is both the shipped default and the number the runbook
+# proposes, so the line below stays silent unless a plant raises the variable.
 LONG_SESSION_WARNING_DAYS = 7
 
 
@@ -100,9 +133,8 @@ def session_security_warnings() -> list[str]:
     `COOKIE_SECURE=false` is the CORRECT setting while the plant runs on plain
     HTTP: a `secure` cookie is never sent over HTTP at all, so switching it on
     early locks every manager out of the panel. It is also the setting under
-    which a management cookie that lives for thirty days crosses the factory
-    network in clear text on every request, and both of those are true at the
-    same time.
+    which every management cookie crosses the factory network in clear text on
+    every request, and both of those are true at the same time.
 
     So this is not a lint and not an error — it is the runtime saying which
     trade it is currently making, in the deploy log, where the person who can
@@ -213,6 +245,48 @@ def create_session_token(worker: "Worker", expires_delta: timedelta) -> str:
     return create_access_token(
         {"sub": worker.unique_code, "ver": worker.token_version or 0}, expires_delta
     )
+
+
+def session_renewal(worker: "Worker", token: str) -> tuple[str, int] | None:
+    """
+    A fresh (token, minutes) for a session worth pushing back, else None.
+
+    The week-long management session is short enough to be safe on a plain-HTTP
+    network only because it is also renewed: a director working every day must
+    never be signed out mid-week, while a login left on a tablet in the office
+    must die on its own. Those two are the same setting once the clock restarts
+    on activity, which is what this does — called from `get_current_user`, so
+    any authenticated request counts as activity, not just a visit to the panel.
+
+    Deliberately NOT for plain workers. Their whole credential is a QR scan on
+    the factory floor and the tablet they scan at is shared, so a session that
+    kept sliding forward would end the shift belonging to whoever touched it
+    last. Twelve fixed hours, then scan again.
+
+    Two cases renew. Past halfway is the ordinary one. Longer than a full
+    lifetime is the other, and it is what carries the fleet over this change:
+    a cookie minted under the old thirty-day setting is trimmed to a week the
+    first time its holder does anything, instead of outliving the decision by
+    three weeks.
+    """
+    if cast(str, worker.system_role) not in password_2fa_roles():
+        return None
+    minutes = session_expire_minutes(cast(str, worker.system_role))
+
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    exp = payload.get("exp")
+    if not isinstance(exp, int | float):
+        return None
+
+    full = timedelta(minutes=minutes)
+    remaining = datetime.fromtimestamp(float(exp), UTC) - datetime.now(UTC)
+    if full * (1 - SESSION_RENEW_BELOW_FRACTION) < remaining <= full:
+        return None
+
+    return create_session_token(worker, full), minutes
 
 
 def verify_token(token: str) -> tuple[str, int]:
@@ -348,7 +422,10 @@ def kiosk_device_id(token: str | None) -> str | None:
 
 
 async def get_current_user(
-    request: Request, worker_code: str = Cookie(None), db: AsyncSession = Depends(get_db)
+    request: Request,
+    response: Response,
+    worker_code: str = Cookie(None),
+    db: AsyncSession = Depends(get_db),
 ) -> Worker:
     """
     The only way to identify a user is the signed cookie.
@@ -389,6 +466,15 @@ async def get_current_user(
     # the factory floor — so their cookie is honoured exclusively from the LAN.
     if user.system_role not in long_session_roles and not connection_on_factory_lan(request):
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
+
+    # Activity pushes a management session back (see `session_renewal`). It
+    # happens here, after every check above has passed, so a cookie that is
+    # about to be refused is never re-issued on the way out — a demoted
+    # director does not leave with a fresh week of the role they just lost.
+    renewed = session_renewal(user, worker_code)
+    if renewed is not None:
+        token, minutes = renewed
+        response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     return user
 
