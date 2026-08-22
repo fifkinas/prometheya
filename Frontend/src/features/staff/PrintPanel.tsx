@@ -1,7 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
-import { Button, Card, Input, Select, TabPanel, Tabs, useToast } from '@/components/ui';
+import {
+    Button,
+    Card,
+    Input,
+    LabelPreview,
+    Select,
+    TabPanel,
+    Tabs,
+    useToast,
+} from '@/components/ui';
 import { staffApi, type PrintRole } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import BatterySpecPrintForm from '@/features/staff/BatterySpecPrintForm';
@@ -28,6 +37,11 @@ import type { WorkerInfo } from '@/types';
  * column -- fine on the tablet it was drawn for, and about a metre of scrolling
  * on the desktop where the director actually prints, the owner on 21.08.2026:
  * «на компе вниз листать не удобно».
+ *
+ * Every tab shows the label before it prints. The two here were the last two
+ * without a preview, and they are the two the plant prints most often -- the
+ * only reason they were left out is that nothing could draw them until their
+ * generators started describing a layout instead of formatting a string.
  */
 
 const ROLES: { value: PrintRole; label: string }[] = [
@@ -119,6 +133,35 @@ export default function PrintPanel({
         onSuccess: (res) => toast.success(res.message || 'Черга батарей запущена'),
         onError: (err: Error) => toast.error(err.message, 6000),
     });
+
+    // Null until somebody is chosen: the hook does not fire, and the card shows
+    // its placeholder rather than an error about a code that is simply not
+    // typed yet. `startFrom` is in here because it is printed on the sticker —
+    // the picture is the first of the run, and getting the first number wrong
+    // is the mistake that ruins a whole stack.
+    const workerPreview = targetCode
+        ? {
+              kind: 'people' as const,
+              workerCode: targetCode,
+              role,
+              startFrom: clampAmount(startFrom),
+          }
+        : null;
+
+    const batteryPreview = batteryId
+        ? {
+              kind: 'battery_small' as const,
+              batteryId: Number(batteryId),
+              dateStr: `${month}.${year}`,
+          }
+        : null;
+
+    const workerRunCaption = (() => {
+        const count = clampAmount(amount);
+        const first = clampAmount(startFrom);
+        if (count === 1) return `Одна етикетка, № ${first}.`;
+        return `Показано першу з ${count}. Номери ${first}–${first + count - 1}.`;
+    })();
 
     const submitWorker = (e: React.SyntheticEvent) => {
         e.preventDefault();
@@ -218,6 +261,12 @@ export default function PrintPanel({
                             />
                         </div>
 
+                        <LabelPreview
+                            request={workerPreview}
+                            placeholder="Оберіть працівника, щоб побачити етикетку"
+                            caption={workerRunCaption}
+                        />
+
                         <Button type="submit" size="lg" isLoading={workerPrintMut.isPending}>
                             Друкувати етикетки
                         </Button>
@@ -289,6 +338,12 @@ export default function PrintPanel({
                                 }
                                 onBlur={() => setBatteryAmount(String(clampAmount(batteryAmount)))}
                                 hint="1–1000"
+                            />
+
+                            <LabelPreview
+                                request={batteryPreview}
+                                placeholder="Оберіть батарею, щоб побачити наклейку"
+                                caption="Назва і вага — з картки батареї. Порожня вага прибирає рядок."
                             />
 
                             <Button

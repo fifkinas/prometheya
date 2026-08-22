@@ -85,7 +85,7 @@ class BoxPrintRequest(BaseModel):
     # The card's number is a default, not a rule: a run may be packed differently.
     units_per_box: int = Field(gt=0, le=10000)
     # Exactly one of the two. `total_units` is the mode that does the arithmetic
-    # — 100 at 9 to a box is eleven «Кількість: 9» and one «Кількість: 1» —
+    # — 100 at 9 to a box is eleven «У коробці: 9 шт» and one «У коробці: 1 шт» —
     # and `boxes` is the plain «print me N identical ones».
     total_units: int | None = Field(default=None, gt=0, le=100000)
     boxes: int | None = Field(default=None, gt=0, le=1000)
@@ -104,7 +104,16 @@ class PreviewLine(BaseModel):
 
 
 class LabelPreviewRequest(BaseModel):
-    kind: Literal["battery_spec", "box"]
+    """One request for all four stickers. Draws; prints nothing, queues nothing.
+
+    The two fixed-layout labels joined on 22.08.2026. They were left out at
+    first because nothing could draw them — they were format strings rather
+    than a layout anything could read back — which left the two stickers the
+    plant prints most often as the two nobody could check before pressing
+    print.
+    """
+
+    kind: Literal["battery_spec", "box", "people", "battery_small"]
 
     # Two ways in, because there are two screens. The print form knows a
     # battery id and wants what the card says today. The card editor is
@@ -118,8 +127,32 @@ class LabelPreviewRequest(BaseModel):
     units_per_box: int | None = Field(default=None, gt=0, le=10000)
     date_str: str = Field(default="", max_length=20, pattern=NO_NEWLINES)
 
+    # --- the worker sticker ---
+    # A code the caller already has: it came out of a list only somebody with
+    # PRINT_LABELS can see, and nothing is looked up with it — it is drawn.
+    # Pattern-restricted all the same, because EZPL is a line protocol and this
+    # is the one preview field that reaches a command builder rather than a
+    # battery card.
+    worker_code: str = Field(default="", max_length=20, pattern=NO_NEWLINES)
+    # A whole number for the reason TraineePrintRequest gives: an int cannot
+    # carry a newline. Set, it wins — the padding rule «21 -> Ст_021» stays in
+    # `trainee_code` rather than being spelled a second time on the client.
+    trainee_number: int | None = Field(default=None, gt=0, le=999)
+    role: Literal["solderer", "welder", "trainee"] = "solderer"
+    # The picture is the FIRST sticker of the run, and the counter printed on
+    # it is the only thing that differs from the rest.
+    start_from: int = Field(default=1, gt=0, le=100000)
+
     @model_validator(mode="after")
     def something_to_draw(self):
+        if self.kind == "people":
+            if not self.worker_code.strip() and self.trainee_number is None:
+                raise ValueError("Немає що показувати: вкажіть працівника або номер стажера")
+            return self
+        if self.kind == "battery_small":
+            if self.battery_id is None:
+                raise ValueError("Немає що показувати: вкажіть батарею")
+            return self
         if self.battery_id is None and self.lines is None:
             raise ValueError("Немає що показувати: вкажіть батарею або рядки наклейки")
         return self

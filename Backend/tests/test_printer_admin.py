@@ -72,9 +72,15 @@ async def test_the_panel_shows_every_machine_and_what_prints_on_it(db):
 
     spec = next(p for p in data["printers"] if p["code"] == "spec")
     assert spec["width_mm"] == 58 and spec["height_mm"] == 40, "the roll the owner measured"
-    # Named rather than counted: «Коробка» is what has to be moved first.
-    assert "Коробка" in spec["label_kinds"]
     assert spec["is_builtin"] is True
+
+    # Named rather than counted, and named on the machine it is actually on:
+    # the box label moved to the long roll on 22.08.2026, and this list is
+    # where a director looks to find out which machine to load.
+    batteries = next(p for p in data["printers"] if p["code"] == "batteries")
+    assert "Коробка" in batteries["label_kinds"]
+    assert "Батарея (мала)" in batteries["label_kinds"]
+    assert "Коробка" not in spec["label_kinds"]
 
 
 @pytest.mark.asyncio
@@ -86,7 +92,7 @@ async def test_a_roll_change_is_an_edit_rather_than_a_deploy(db, make_worker):
     )
 
     # The registry, not the row: this is what the next print job will read.
-    printer = printer_for_kind("box")
+    printer = printer_for_kind("battery_spec")
     assert (printer.width_mm, printer.height_mm) == (100, 60)
 
 
@@ -113,10 +119,14 @@ async def test_a_label_kind_moves_to_another_machine_without_a_deploy(db, make_w
     # «Выбирать принтер, на который это печатать» — the owner, 19.08.2026.
     director = await make_worker(role="director")
 
-    await printer_admin_service.assign_label_kind(db, "box", "batteries", director)
+    # Back onto the big roll, which is where it lived until 22.08.2026: the
+    # point is that a director can move a sticker between machines at all, and
+    # the direction that proves it is the one the shipped map does not already
+    # agree with.
+    await printer_admin_service.assign_label_kind(db, "box", "spec", director)
 
-    assert printer_for_kind("box").code == "batteries"
-    assert printer_for_kind("battery_spec").code == "spec", "only the one kind moved"
+    assert printer_for_kind("box").code == "spec"
+    assert printer_for_kind("battery_small").code == "batteries", "only the one kind moved"
 
 
 @pytest.mark.asyncio
@@ -137,7 +147,11 @@ async def test_a_switched_off_machine_refuses_the_job_instead_of_ignoring_the_sw
     # Without this the «Активний» switch changes nothing at all, which is worse
     # than having no switch: it reads as an assurance nobody is honouring.
     director = await make_worker(role="director")
-    await printer_admin_service.update_printer(db, "spec", PrinterPatch(is_active=False), director)
+    # The machine the box label is on since 22.08.2026 — switching off the one
+    # it used to be on would leave this test passing for the wrong reason.
+    await printer_admin_service.update_printer(
+        db, "batteries", PrinterPatch(is_active=False), director
+    )
 
     sent = []
     monkeypatch.setattr(

@@ -112,11 +112,17 @@ BUILTIN_PRINTERS: dict[str, PrinterRecord] = {
     "spec": PrinterRecord("spec", "Великі наклейки", "254607F6", "MOCK", 58, 40, 3, 12, 4),
 }
 
+# The box label rides on `batteries` rather than `spec`, and that is the owner's
+# reading of the two rolls rather than an arrangement of the code: 22.08.2026,
+# «наклейки на коробку переместить на маленькие но длинные». The 65x20 roll is
+# in fact the WIDER of the two (488 usable dots against 432) — what it costs is
+# height, and `plan_label` spends that by dropping the box label to a single
+# body row. Moving it back is one line here plus a9e4c7b1d503 in reverse.
 BUILTIN_LABEL_KINDS: dict[str, LabelKindRecord] = {
     "people": LabelKindRecord("people", "Етикетки працівників", "people", 1),
     "battery_small": LabelKindRecord("battery_small", "Батарея (мала)", "batteries", 2),
     "battery_spec": LabelKindRecord("battery_spec", "Батарея (характеристики)", "spec", 3),
-    "box": LabelKindRecord("box", "Коробка", "spec", 4),
+    "box": LabelKindRecord("box", "Коробка", "batteries", 4),
 }
 
 _printers: dict[str, PrinterRecord] = dict(BUILTIN_PRINTERS)

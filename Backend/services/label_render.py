@@ -40,6 +40,7 @@ understand `GW` at all.
 from __future__ import annotations
 
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -67,6 +68,27 @@ CELL_H = 24
 # The `A` command's multipliers are integers. Four is as large as anything can
 # usefully get on a 58 mm roll and keeps the search over a handful of steps.
 MAX_MULTIPLIER = 4
+
+# Every internal font anything in this codebase places, and one character of it
+# at multiplier 1.
+#
+# `D` is measured off two labels that have printed for years — see above. `G` is
+# NOT. There is no Godex manual in this repository, and the only evidence it
+# leaves is the centring the worker sticker ships with: `generate_ezpl_command`
+# puts six characters at x=7 and five at x=26 on a 240-dot label, and both
+# readings come to 37.6 dots per character. Consistent, and still a
+# reconstruction rather than a fact, so it is written down as one.
+#
+# What a wrong number here costs is bounded, and that is why it is acceptable at
+# all: this table is used only to DRAW a preview. The bytes that reach the head
+# carry a font letter and a multiplier, and the printer lays them out itself. A
+# wrong cell shows the code a little larger or smaller on screen than it comes
+# off the roll; it cannot change what is printed. One sticker held next to the
+# screen settles it, and until somebody does that this is the honest number.
+EZPL_CELLS: dict[str, tuple[int, int]] = {
+    "D": (CELL_W, CELL_H),
+    "G": (38, 57),
+}
 
 # Leading, as a share of the cell: the tightest the rows are ever set, and what
 # the size search below measures a layout against.
@@ -285,39 +307,80 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
     )
 
 
-def _text_command(x: int, y: int, mult: int, text: str) -> bytes:
-    return f"A{EZPL_FONT},{x},{y},{mult},{mult},0,0,".encode("ascii") + to_cp1251(text) + b"\r\n"
+@dataclass(frozen=True)
+class TextItem:
+    """One string, where an `A` command puts it. Dots from the top-left.
+
+    Every label this system prints is a list of these, whether the positions
+    were searched by `plan_label` or written down years ago as literals. Making
+    that list the thing the code passes around is what lets one description
+    become both the bytes sent to the head and the picture on the screen — a
+    preview built by separate code is a drawing of a label rather than the
+    label, and nothing notices when the two drift apart.
+    """
+
+    font: str
+    x: int
+    y: int
+    mult: int
+    text: str
+    # A hint for the preview and nothing else: the head has one weight per
+    # internal font, so this cannot reach the printer. It is here because the
+    # thing meant to be read across a room should look like it on screen too.
+    bold: bool = False
 
 
-def ezpl_text_label(
-    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int = 1
+def _text_command(item: TextItem) -> bytes:
+    return (
+        f"A{item.font},{item.x},{item.y},{item.mult},{item.mult},0,0,".encode("ascii")
+        + to_cp1251(item.text)
+        + b"\r\n"
+    )
+
+
+def ezpl_items(
+    labels: Sequence[Sequence[TextItem]], printer: PrinterRecord, extra: str = ""
 ) -> bytes:
-    """A complete print job for one big label, repeated `copies` times.
+    """A complete print job: one `^L…E` block per label in `labels`.
 
     The envelope is copied whole from the two generators that have printed on
     these machines for years: the card's setup block with `^P1`, one `^L…E` per
     label rather than a count the printer is asked to repeat, and the trailing
     near-empty label they both end with. Byte for byte the same shape — the one
     run that deviated from it printed nothing.
+
+    A list per label rather than one block and a copy count, because the worker
+    sticker's labels are not identical: each one carries its own number.
     """
+    job = bytearray(ezpl_setup(printer, extra=extra).encode("ascii"))
+    for items in labels:
+        job.extend(b"^L\r\n")
+        for item in items:
+            job.extend(_text_command(item))
+        job.extend(b"E\r\n")
+    job.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
+    return bytes(job)
+
+
+def plan_items(plan: LabelPlan) -> list[TextItem]:
+    """A searched layout, as the same placed strings a fixed one is made of."""
+    items = [TextItem(EZPL_FONT, plan.title_x, plan.title_y, plan.title_mult, plan.title, True)]
+    y = plan.body_y
+    for line in plan.lines:
+        items.append(TextItem(EZPL_FONT, plan.body_x, y, plan.body_mult, line))
+        y += plan.line_pitch
+    return items
+
+
+def ezpl_text_label(
+    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int = 1
+) -> bytes:
+    """A complete print job for one big label, repeated `copies` times."""
     if copies < 1:
         raise ValueError("copies must be at least 1")
 
-    plan = plan_label(title, rows, printer)
-
-    block = bytearray(b"^L\r\n")
-    block.extend(_text_command(plan.title_x, plan.title_y, plan.title_mult, plan.title))
-    y = plan.body_y
-    for line in plan.lines:
-        block.extend(_text_command(plan.body_x, y, plan.body_mult, line))
-        y += plan.line_pitch
-    block.extend(b"E\r\n")
-
-    job = bytearray(ezpl_setup(printer).encode("ascii"))
-    for _ in range(copies):
-        job.extend(block)
-    job.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
-    return bytes(job)
+    items = plan_items(plan_label(title, rows, printer))
+    return ezpl_items([items] * copies, printer)
 
 
 @lru_cache(maxsize=64)
@@ -356,34 +419,41 @@ def _font_for_cell(bold: bool, cell_width: int) -> ImageFont.FreeTypeFont:
     return best
 
 
-def render_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Image.Image:
-    """The same layout, as pixels, for the browser preview.
+def render_items(items: Sequence[TextItem], printer: PrinterRecord) -> Image.Image:
+    """Placed strings, as pixels, for the browser preview.
 
     Black on white, at the exact dot size of the roll in that machine, drawn in
     a fixed-width face at the cell the printer will use — so what the owner
     approves on screen is the character grid the head will burn, not a nicer
     drawing of it.
+
+    A font the table does not know falls back to `D`'s cell rather than raising.
+    A preview drawn at the wrong size is a small wrong; a print form that shows
+    an error because somebody added a font letter is a screen that stopped
+    working.
     """
-    plan = plan_label(title, rows, printer)
     image = Image.new("1", (printer.width_mm * DOTS_PER_MM, printer.height_mm * DOTS_PER_MM), 1)
+    draw = ImageDraw.Draw(image)
+    for item in items:
+        cell_width = EZPL_CELLS.get(item.font, (CELL_W, CELL_H))[0]
+        draw.text(
+            (item.x, item.y),
+            item.text,
+            font=_font_for_cell(item.bold, cell_width * item.mult),
+            fill=0,
+        )
+    return image
+
+
+def render_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Image.Image:
+    """The searched layout, as pixels."""
+    plan = plan_label(title, rows, printer)
+    image = render_items(plan_items(plan), printer)
     # Carried on the image itself: the size that won the search is the one thing
     # about a rendered label that cannot be read back off the pixels, and «the
     # text got smaller when a line was added» is what a test has to check.
     image.info["title_mult"] = plan.title_mult
     image.info["body_mult"] = plan.body_mult
-
-    draw = ImageDraw.Draw(image)
-    draw.text(
-        (plan.title_x, plan.title_y),
-        plan.title,
-        font=_font_for_cell(True, CELL_W * plan.title_mult),
-        fill=0,
-    )
-    body_font = _font_for_cell(False, CELL_W * plan.body_mult)
-    y = plan.body_y
-    for line in plan.lines:
-        draw.text((plan.body_x, y), line, font=body_font, fill=0)
-        y += plan.line_pitch
     return image
 
 

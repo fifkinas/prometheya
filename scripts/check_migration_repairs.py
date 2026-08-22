@@ -58,6 +58,11 @@ MIDPOINT = "c4e8b7d3f2a6"
 # b7d1c93a0f45 to find.
 ROLES_ARE_DATA = "f2a6c9b4d817"
 
+# The last revision before a9e4c7b1d503 that already has printers and
+# label_kinds in it — where the registry can be damaged before the box label
+# is asked to move.
+PRINTERS_LANDED = "b3e7a1d5c084"
+
 # The revision a4e7c2b9f513 sits on. Dropping a constraint is the one kind of
 # migration whose dangerous direction is DOWN: coming back up the ladder means
 # re-imposing a rule on rows that were legal while it was off. Step [8] walks
@@ -296,6 +301,32 @@ INSERT INTO attendance_history (id, worker_id, work_date, actor_name, action, de
 
 
 # --------------------------------------------------------------------------
+# Applied once the printer tables exist, before a9e4c7b1d503 moves the box
+# label onto the long roll.
+#
+# The registry is the one part of this schema a director edits from a screen,
+# and the screen can leave it half empty. Two shapes matter here:
+#
+#   * the `box` row is simply gone. An UPDATE would report zero and say
+#     nothing; the migration inserts instead, which is why it is written as
+#     INSERT ... ON CONFLICT DO UPDATE rather than as an UPDATE.
+#   * the whole `batteries` machine is gone, and with it the kind that pointed
+#     at it. fk_label_kinds_printer_code is RESTRICT, so pointing the box label
+#     at a printer that no longer exists fails and takes the deploy down. The
+#     migration re-seeds the machine first.
+#
+# Note what this does to the printer checks below: the `batteries` row they
+# assert is now the one a9e4c7b1d503 wrote, not the one f5c1e8a3b0d7 wrote.
+# That is the point. The two seeds have to be the same numbers, and a database
+# that has lost the row has to come back with the roll that is in the machine.
+# --------------------------------------------------------------------------
+PRINTER_REGISTRY_DAMAGE = """
+DELETE FROM label_kinds WHERE code IN ('box', 'battery_small');
+DELETE FROM printers WHERE code = 'batteries';
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -323,23 +354,23 @@ def main() -> int:
     try:
         env = {**os.environ, "DATABASE_URL": scratch_sa_url}
 
-        print(f"[1/8] schema at {BEFORE}")
+        print(f"[1/9] schema at {BEFORE}")
         subprocess.run(["alembic", "upgrade", BEFORE], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[2/8] seeding a thoroughly broken database")
+        print("[2/9] seeding a thoroughly broken database")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(SEED)
 
-        print(f"[3/8] alembic upgrade {MIDPOINT}")
+        print(f"[3/9] alembic upgrade {MIDPOINT}")
         subprocess.run(["alembic", "upgrade", MIDPOINT], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
 
-        print("[4/8] drifting the schema the way production has drifted before")
+        print("[4/9] drifting the schema the way production has drifted before")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(LATE_DAMAGE)
 
-        print(f"[5/8] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
+        print(f"[5/9] alembic upgrade {ROLES_ARE_DATA}, then a bundle of the director's own")
         subprocess.run(["alembic", "upgrade", ROLES_ARE_DATA], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
@@ -348,7 +379,13 @@ def main() -> int:
             conn.execute(BATCH_17_DRIFT)
             conn.execute(BATCH_19_DRIFT)
 
-        print("[6/8] alembic upgrade head")
+        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied")
+        subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(PRINTER_REGISTRY_DAMAGE)
+
+        print("[7/9] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
                                 capture_output=True, text=True)
         print(result.stdout.rstrip())
@@ -358,11 +395,11 @@ def main() -> int:
             print("On the plant's server that is the backend refusing to start.")
             return 1
 
-        print("[7/8] checking what it did")
+        print("[8/9] checking what it did")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify(conn)
 
-        print(f"[8/8] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it")
+        print(f"[9/9] alembic downgrade {BEFORE_OPTIONAL_STEALTH}, with a reasonless stealth in it")
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(HIDDEN_WITHOUT_A_REASON)
         result = subprocess.run(["alembic", "downgrade", BEFORE_OPTIONAL_STEALTH], cwd=backend,
@@ -647,9 +684,15 @@ def verify(conn: psycopg.Connection) -> None:
               "(SELECT 1 FROM printers p WHERE p.code = k.printer_code)") == 0,
           "every label kind points at a printer that exists — the FK is RESTRICT, so the "
           "database refuses to lose the machine a sticker is still assigned to")
-    check(one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 2,
-          "the extended battery label and the box label share the third machine: one roll, "
-          "two layouts")
+    check(one("SELECT count(*) FROM label_kinds WHERE printer_code = 'spec'") == 1,
+          "the third machine is left carrying the extended battery label alone — the box "
+          "label moved off it on 22.08.2026 and the 58x40 roll is now single-purpose")
+    check(one("SELECT printer_code = 'batteries' FROM label_kinds WHERE code = 'box'"),
+          "and it came back pointing at the long 65x20 roll even though the whole row had "
+          "been deleted first: an UPDATE would have moved nothing and reported success")
+    check(one("SELECT count(*) FROM printers WHERE code = 'batteries'") == 1,
+          "the machine it points at was re-seeded before it was pointed at, because the FK "
+          "is RESTRICT and a missing printer is a deploy that will not start")
     check(one("SELECT count(*) FROM printers WHERE graphic_invert") == 0,
           "and every one of them came out of b3e7a1d5c084 reading «a set bit is "
           "black»: which way a Godex packs a GW bitmap is the one thing nobody can "

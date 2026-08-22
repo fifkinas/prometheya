@@ -96,8 +96,8 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
     // The picture is ONE label, and a run is often two different labels: 100 at
     // 9 to a box is eleven boxes of nine and one box of one. Drawing the number
     // from the field made the preview disagree with the split shown right above
-    // it — «1 × Кількість: 5» in the list and «Кількість: 6» in the picture,
-    // for an order of 5 that will never fill a box.
+    // it — «1 × У коробці: 5 шт» in the list and «У коробці: 6 шт» in the
+    // picture, for an order of 5 that will never fill a box.
     const previewUnits = runs[0]?.units ?? perBoxNumber;
     const lastRun = runs.length > 1 ? runs[runs.length - 1] : undefined;
 
@@ -225,7 +225,7 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
                     <ul className="mt-1 flex flex-col gap-0.5 text-ink-muted">
                         {runs.map((run) => (
                             <li key={run.units}>
-                                {run.labels} × «Кількість: {run.units}»
+                                {run.labels} × «У коробці: {run.units} шт»
                             </li>
                         ))}
                     </ul>
@@ -237,7 +237,7 @@ export default function BoxPrintForm({ batteries }: { batteries: PrintableBatter
                 placeholder="Оберіть батарею і вкажіть, скільки в коробці"
                 caption={
                     lastRun
-                        ? `Показано першу коробку. Остання, неповна, буде з написом «Кількість: ${lastRun.units}».`
+                        ? `Показано першу коробку. Остання, неповна, буде з написом «У коробці: ${lastRun.units} шт».`
                         : 'Усі коробки отримають однакову наклейку.'
                 }
             />

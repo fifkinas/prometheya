@@ -16,6 +16,20 @@ This is the same trade `roles` made, and it carries the same floor for the same 
 
 The third printer is USB S/N `254607F6`, read off its own self-test page, on a 58 × 40 mm roll measured by the owner. Its gap is seeded at the 3 mm the printer itself reports; if the roll disagrees, that is one edit on the printer card, not a deploy.
 
+### Which sticker comes off which roll
+
+| Label kind | Printer | Roll | Usable after 2 mm margins |
+|---|---|---|---|
+| `people` | `people` | 30 × 20 mm | 176 × 128 dots |
+| `battery_small` | `batteries` | 65 × 20 mm | 488 × 128 dots |
+| `box` | `batteries` | 65 × 20 mm | 488 × 128 dots |
+| `battery_spec` | `spec` | 58 × 40 mm | 432 × 288 dots |
+
+`box` moved off `spec` on 22.08.2026 — «наклейки на коробку переместить на маленькие но длинные» (owner). Two things about that move are worth knowing before anything is moved back:
+
+- **The long roll is the wider one.** 488 usable dots against 432. What it costs is height: 128 against 288, and a title at double height plus two body rows needs 130. So `box_rows` says the same thing in one row instead of two, and the model name keeps the size that lets it be read off a pallet. The limit on a battery name went *up*, from 27 characters to 30.
+- **It is two places, not one.** `BUILTIN_LABEL_KINDS` is the floor the image ships and a fresh install falls back to; `a9e4c7b1d503` moves the row on a plant that is already running. Changing one without the other means the factory server and the file disagree, and the file is not the one printing labels.
+
 ## There is no failover
 
 Printing used to reroute a failed run to the other machine. That is switched off by owner decision (19.08.2026): each Godex carries a different roll, so a battery run rescued onto the worker-sticker printer is not a rescue — it is a ruined roll plus a label nobody can use. `_attempt_print` reports the machine **by its Ukrainian name** and lets the job fail. Do not reintroduce a fallback printer.
@@ -75,7 +89,7 @@ They were drawn once and sent as a `GW` bitmap. On 21.08.2026 the plant ran the 
 
 `plan_label` is the single layout: it searches body multipliers downwards, lets the title take one step above the body where that still fits, and pads captions to one width so every value starts in the same column (free in a fixed-width font, and why a row is one command rather than two). «Чтобы при добавлении пункта весь текст уменьшался до одного размера» is that search — one row prints large, five rows print smaller, and all five print at one size. A layout that will not fit even at multiplier 1 raises `LabelOverflowError` with a Ukrainian message rather than printing something unreadable.
 
-That search is settled by **width**: «Дата виробництва: 08.2026» is twenty-five characters, 400 of the 432 dots a 58 mm roll leaves, and the next multiplier up would need 800. So a big label cannot be made larger — and at the tight leading it came out as three lines stacked in the middle of a roll two thirds empty. Vertical is the only room left, so once the size is settled `_leading` pushes the rows apart to `MAX_LINE_PITCH` or as far as the roll allows, whichever comes first, and the block is centred on where the ink actually ends rather than on the reserved height. The whole row step under the last line stays reserved: the preview's DejaVu is matched to the cell's *width* and comes out taller than the cell, and that step is the slack its descenders need.
+That search is settled by **width**: on the 58 mm roll the extended label's longest row runs about twenty-five characters, 400 of the 432 dots it leaves, and the next multiplier up would need 800. So a big label cannot be made larger — and at the tight leading it came out as three lines stacked in the middle of a roll two thirds empty. Vertical is the only room left, so once the size is settled `_leading` pushes the rows apart to `MAX_LINE_PITCH` or as far as the roll allows, whichever comes first, and the block is centred on where the ink actually ends rather than on the reserved height. The whole row step under the last line stays reserved: the preview's DejaVu is matched to the cell's *width* and comes out taller than the cell, and that step is the slack its descenders need.
 
 The title is set **flush with the rows**, not centred over them. The longest row is usually wider than the model name, so centring started the name a few millimetres right of every caption under it — «почему у меня артикул по центру центруется, а не по левой стороне, как характеристики» (owner, 21.08.2026). A heading that lines up with nothing below it reads as a slip, not as a heading.
 
@@ -85,6 +99,23 @@ Geometry comes from the printer card in millimetres and is converted at `DOTS_PE
 
 `to_cp1251` is the only encoder anything on a label goes through, including the small battery sticker. cp1251 covers Ukrainian and most of what a phone keyboard produces, but not a non-breaking hyphen and not an emoji — and `.encode("cp1251")` raising inside the print worker takes a hundred box labels down over one character in a battery's name. Substitutions first for what has a plain equivalent, then `errors="replace"`.
 
+### One description, two outputs (`TextItem`)
+
+The worker sticker and the small battery sticker were the last two labels nobody could look at before pressing print, and the reason was duller than anyone deciding they did not need it: both generators were format strings. A format string is not a layout — nothing can read back where a line landed — so there was nothing to draw.
+
+«нужно добавить превью и когда печатаешь людям наклейки и когда на маленькие наклейки для батарей» (owner, 22.08.2026). Both now describe their label as a list of `TextItem(font, x, y, mult, text)`, and one description feeds both ends:
+
+- `ezpl_items(labels, printer, extra="")` turns it into the command stream — `A{font},{x},{y},{mult},{mult},0,0,` plus cp1251 text, one `^L…E` block per label, the same trailing near-empty label as before;
+- `render_items(items, printer)` turns the same list into the picture.
+
+`plan_label` did this already for the two big labels; `plan_items` is the adapter, so all four stickers now reach the head through `ezpl_items` and the screen through `render_items`.
+
+**The bytes did not change, and that is asserted rather than hoped for.** The tests in `test_printer_service.py` and `test_trainee_labels.py` that pin the old coordinates, the counter arithmetic, the cp1251 encoding and the trailing label were left untouched through the refactor. Green there means the plant prints what it printed.
+
+**Font `G` is a reconstruction, and the only number here that is.** The worker sticker sets its code in `G` and its counter in `D`. `D` is measured off two labels that have printed for years (above); nothing in the repository documents `G`. `EZPL_CELLS["G"] = (38, 57)` comes from how the shipped generator centres the code on a 240-dot roll — six characters at x=7, five at x=26, both landing on ≈37.6 dots per character. The blast radius is bounded: the picture can be a few per cent off the sticker, the *bytes* carry a font letter and the head does the laying out. One printed sticker held next to the screen settles it.
+
+On the small battery sticker the preview immediately shows an old silent fault. Its rows start at x=40 in `D`, so a name longer than thirty characters runs into the edge of a 520-dot roll and the rest simply does not print — no error, no refusal, nothing to see until somebody picks a sticker off the machine. This label has no `plan_label` to shrink it, and giving it one would change what the plant prints today, so the honest fix is that the picture shows the clipping.
+
 ### What is left of the bitmap
 
 `ezpl_graphic` and `printers.graphic_invert` still exist, with exactly one caller: `queue_test_print`. «Тестовий друк» sends **two** labels back to back, one spelled and one drawn, each naming itself in a «Спосіб» row. One press settles whether these machines render `GW` at all — if they do the drawn label can come back and this section gets shorter; if they do not, the function and the column go together in the next batch. The two labels are concatenated into one job rather than queued twice, because two queue entries can be separated by somebody else's run and two diagnostic labels are only an answer while they come off the roll next to each other.
@@ -93,7 +124,7 @@ Running these tests needs Pillow and the DejaVu fonts, which the backend image h
 
 ## Boxes, and the four print routes
 
-`core/boxes.py` is one line of arithmetic in its own module, because it is the line the shop checks against a pallet. `box_runs(100, 9)` is `[BoxRun(9, 11), BoxRun(1, 1)]` — eleven full boxes and one holding a single battery, twelve labels. 99 at 9 gives eleven and no remainder label; 5 at 9 gives one label saying «Кількість: 5». **Boxes are not numbered**: «там нуберация не надо» (owner, 19.08.2026), and numbering would make the labels non-interchangeable — a reprint leaves a hole in the sequence, printing a pallet twice makes two box 3s.
+`core/boxes.py` is one line of arithmetic in its own module, because it is the line the shop checks against a pallet. `box_runs(100, 9)` is `[BoxRun(9, 11), BoxRun(1, 1)]` — eleven full boxes and one holding a single battery, twelve labels. 99 at 9 gives eleven and no remainder label; 5 at 9 gives one label saying «У коробці: 5 шт». **Boxes are not numbered**: «там нуберация не надо» (owner, 19.08.2026), and numbering would make the labels non-interchangeable — a reprint leaves a hole in the sequence, printing a pallet twice makes two box 3s.
 
 Runs rather than a flat list of twelve, because identical labels ride one bitmap and a copy count.
 
@@ -103,7 +134,7 @@ Runs rather than a flat list of twelve, because identical labels ride one bitmap
 | `POST /print/battery` | the small battery sticker: EZPL text, name and weight from the card |
 | `POST /print/battery-spec` | the extended label: everything on the battery card, drawn |
 | `POST /print/box` | box labels, either from a total (`total_units`) or a plain count (`boxes`) |
-| `POST /print/preview` | the PNG of either big label. Prints nothing, queues nothing |
+| `POST /print/preview` | the PNG of any of the four stickers. Prints nothing, queues nothing |
 
 All four sit behind `PRINT_LABELS`. The rate limits on the new three are deliberately generous: through the router's NAT hairpin the whole building arrives from one address, so a limit tight enough to stop an attacker stops a shift instead, and the permission check is the real gate.
 

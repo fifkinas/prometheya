@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 
-import { Button, Input, useToast } from '@/components/ui';
+import { Button, Input, LabelPreview, useToast } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 
 /**
@@ -67,6 +67,18 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
         // Carry the current choice into the field, so «Інший» after «Стажер 3»
         // starts from 3 instead of blanking what was already selected.
         setCustom(String(number));
+    };
+
+    const startNumber = clamp(startFrom, 999);
+    const sheetCount = clamp(amount, MAX_AMOUNT);
+
+    // Never null here: unlike the worker tab there is nobody to choose, the
+    // number always has a value, and so there is always a sticker to draw.
+    const previewRequest = {
+        kind: 'people' as const,
+        traineeNumber: number,
+        role: 'trainee' as const,
+        startFrom: startNumber,
     };
 
     const submit = (e: React.SyntheticEvent) => {
@@ -146,11 +158,23 @@ export default function TraineePrintForm({ onPrinted }: { onPrinted?: () => void
             </div>
 
             {/* What will actually come out of the printer, before it comes out
-                of the printer: a mistyped number is otherwise found on a rack. */}
+                of the printer: a mistyped number is otherwise found on a rack.
+                The line stays above the picture because it is instant and the
+                picture is a round trip — on a tablet with a bad connection the
+                sentence is still the answer. */}
             <p className="text-sm text-ink-muted">
                 На наліпці буде:{' '}
                 <span className="font-semibold text-ink">{traineeLabelText(number)}</span>
             </p>
+
+            <LabelPreview
+                request={previewRequest}
+                caption={
+                    sheetCount === 1
+                        ? `Одна наліпка, № ${startNumber}.`
+                        : `Показано першу з ${sheetCount}. Номери ${startNumber}–${startNumber + sheetCount - 1}.`
+                }
+            />
 
             <Button type="submit" size="lg" isLoading={printMut.isPending}>
                 Друкувати для стажера

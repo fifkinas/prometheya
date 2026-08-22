@@ -14,6 +14,8 @@ vi.mock('@/api/staff.api', () => ({
         printTraineeLabels: vi.fn(),
         printWorkerLabels: vi.fn(),
         printBatteryLabels: vi.fn(),
+        previewLabel: vi.fn(),
+        getPrintableBatteries: vi.fn(),
     },
 }));
 
@@ -40,6 +42,10 @@ describe('trainee label printing', () => {
             status: 'success',
             message: 'Відправлено на принтер для стажера 001!',
         });
+        vi.mocked(staffApi.previewLabel).mockResolvedValue(
+            new Blob(['png'], { type: 'image/png' }),
+        );
+        vi.mocked(staffApi.getPrintableBatteries).mockResolvedValue([]);
     });
 
     it('prints for the trainee whose button was pressed', async () => {
@@ -100,6 +106,46 @@ describe('trainee label printing', () => {
         await waitFor(() => expect(staffApi.printTraineeLabels).toHaveBeenCalledWith(1, 5, 7));
     });
 
+    /**
+     * The sticker, drawn, not only spelled.
+     *
+     * The line above the picture says «Ст_021» and is instant; the picture says
+     * where on the roll it lands and which number the first one carries. The
+     * second is what a run of forty gets wrong — «Почати з №» is typed once and
+     * read off a rack afterwards.
+     */
+    it('asks for a picture of the first sticker of the run', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<TraineePrintForm />);
+
+        const start = screen.getByLabelText(/Почати з №/);
+        await user.clear(start);
+        await user.type(start, '7');
+
+        await waitFor(() =>
+            expect(staffApi.previewLabel).toHaveBeenLastCalledWith({
+                kind: 'people',
+                traineeNumber: 1,
+                role: 'trainee',
+                startFrom: 7,
+            }),
+        );
+    });
+
+    it('says how many follow the one on screen', async () => {
+        const user = userEvent.setup();
+        renderWithProviders(<TraineePrintForm />);
+
+        const amount = screen.getByLabelText(/Кількість наліпок/);
+        await user.clear(amount);
+        await user.type(amount, '4');
+        const start = screen.getByLabelText(/Почати з №/);
+        await user.clear(start);
+        await user.type(start, '7');
+
+        expect(screen.getByText('Показано першу з 4. Номери 7–10.')).toBeInTheDocument();
+    });
+
     it('closes the dialog it was opened in once the job is queued', async () => {
         const user = userEvent.setup();
         const onPrinted = vi.fn();
@@ -137,5 +183,23 @@ describe('who sees the trainee card in the print panel', () => {
         // has to be "no rights", never "all rights".
         renderWithProviders(<PrintPanel foremanCode="001" />);
         expect(screen.queryByRole('tab', { name: 'Стажери' })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «нужно добавить превью и когда печатаешь людям наклейки» — the owner,
+ * 22.08.2026.
+ *
+ * These two tabs were the last without a picture, and they are the two the
+ * plant prints most often. What the preview catches is not typography: it is
+ * the wrong person, the wrong role prefix and the wrong starting number, each
+ * of which is otherwise discovered on a rack of finished stickers.
+ */
+describe('the worker tab draws the sticker before it prints it', () => {
+    it('asks for nothing until somebody is chosen', async () => {
+        renderWithProviders(<PrintPanel foremanCode="001" permissions={['print_labels']} />);
+
+        await waitFor(() => expect(staffApi.previewLabel).not.toHaveBeenCalled());
+        expect(screen.getByText('Оберіть працівника, щоб побачити етикетку')).toBeInTheDocument();
     });
 });

@@ -219,13 +219,22 @@ def test_every_label_kind_names_a_printer_that_exists():
         assert kind.printer_code in BUILTIN_PRINTERS, kind.code
 
 
-def test_the_big_labels_share_the_third_printer():
-    # One roll, two layouts: the extended battery label and the box label are
-    # physically the same 58x40 sticker.
-    assert printer_for_kind("battery_spec").code == "spec"
-    assert printer_for_kind("box").code == "spec"
-    assert printer_for_kind("people").code == "people"
+def test_the_box_label_rides_with_the_small_battery_sticker():
+    # «наклейки на коробку переместить на маленькие но длинные» (owner,
+    # 22.08.2026). The long roll is the 65x20 one the small battery stickers
+    # come off — not the 30x20 people roll, which the owner ruled out by name.
+    assert printer_for_kind("box").code == "batteries"
     assert printer_for_kind("battery_small").code == "batteries"
+    # And the two that did not move.
+    assert printer_for_kind("battery_spec").code == "spec"
+    assert printer_for_kind("people").code == "people"
+
+
+def test_the_box_label_did_not_land_on_the_people_roll():
+    # The mistake this move is one keystroke away from: «маленькие стикеры» is
+    # two different rolls, and 30x20 is the one a box label must never reach.
+    assert printer_for_kind("box").code != "people"
+    assert (printer_for_kind("box").width_mm, printer_for_kind("box").height_mm) == (65, 20)
 
 
 def test_a_legacy_job_still_finds_its_printer():

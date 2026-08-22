@@ -497,23 +497,29 @@ export const staffApi = {
         }),
 
     /**
-     * The PNG of a label nobody has printed. Drawn by the same function that
-     * draws the bitmap sent to the head, so this is the label rather than a
-     * picture of one.
+     * The PNG of a label nobody has printed. Drawn from the same description
+     * that becomes the bytes sent to the head, so this is the label rather
+     * than a picture of one.
      *
-     * `lines` sends the draft on screen — the card editor is arranging rows
-     * that have not been saved, and «save it to see it» is the wrong way round
-     * for a screen whose whole job is arranging them. `batteryId` alone asks
-     * for what the saved card says today.
+     * All four stickers, since 22.08.2026. `lines` sends the draft on screen —
+     * the card editor is arranging rows that have not been saved, and «save it
+     * to see it» is the wrong way round for a screen whose whole job is
+     * arranging them. `batteryId` alone asks for what the saved card says
+     * today. `workerCode` / `traineeNumber` draw the FIRST sticker of a run:
+     * the rest differ only in the counter printed on them.
      */
     previewLabel: (payload: {
-        kind: 'battery_spec' | 'box';
+        kind: 'battery_spec' | 'box' | 'people' | 'battery_small';
         batteryId?: number;
         title?: string;
         lines?: { label: string; value: string }[];
         includePositions?: number[];
         unitsPerBox?: number;
         dateStr?: string;
+        workerCode?: string;
+        traineeNumber?: number;
+        role?: PrintRole | 'trainee';
+        startFrom?: number;
     }) =>
         api.postBlob('/api/v1/print/preview', {
             kind: payload.kind,
@@ -523,5 +529,9 @@ export const staffApi = {
             include_positions: payload.includePositions ?? null,
             units_per_box: payload.unitsPerBox ?? null,
             date_str: payload.dateStr ?? '',
+            worker_code: payload.workerCode ?? '',
+            trainee_number: payload.traineeNumber ?? null,
+            role: payload.role ?? 'solderer',
+            start_from: payload.startFrom ?? 1,
         }),
 };

@@ -3,8 +3,8 @@
 One line of arithmetic, in its own module because it is the line everybody in
 the shop will check against the pallet: «100 батарей по 9 у коробці» is eleven
 full boxes and one box holding a single battery, and the twelfth label has to
-say «Кількість: 1» rather than «Кількість: 9». A label that lies about what is
-inside the box is worse than no label, because it is believed.
+say «У коробці: 1 шт» rather than «У коробці: 9 шт». A label that lies about
+what is inside the box is worse than no label, because it is believed.
 
 **No numbering.** Not an oversight — «там нуберация не надо» (owner, 19.08.2026).
 Numbering boxes means the labels stop being interchangeable: reprint one and the

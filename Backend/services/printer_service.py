@@ -11,20 +11,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
-from core.printer_registry import PrinterRecord, ezpl_setup, printer_for, printer_for_kind
+from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.security import Permission, permissions_for
 from core.timeutils import today_kyiv
 from database.models import BatteryConfig, BatteryLabelLine, Worker
 from services.label_render import (
     LabelOverflowError,
     LabelRow,
+    TextItem,
     ezpl_field,
     ezpl_graphic,
+    ezpl_items,
     ezpl_text_label,
     label_png,
+    render_items,
     render_label,
     rows_from_pairs,
-    to_cp1251,
 )
 
 # The one entry point every caller still uses. Behind it the worker fans jobs
@@ -134,6 +136,30 @@ LABEL_PREFIXES = {
 }
 
 
+def worker_label_text(unique_code: str, role: str) -> tuple[str, int]:
+    """What the big line says, and the x the shipped layout centres it at."""
+    short_name, specific_x = LABEL_PREFIXES.get(role, LABEL_PREFIXES["solderer"])
+    return f"{short_name}_{unique_code}", specific_x
+
+
+def worker_label_items(final_text: str, specific_x: int, counter: int) -> list[TextItem]:
+    """One worker sticker, as the two strings the head is told to burn.
+
+    The coordinates are the ones this label has shipped with: the code in font
+    `G` at y=33, the counter in font `D` right-aligned at y=111 by the same
+    `230 - len*20` arithmetic. Nothing here is searched and nothing may be
+    tidied — this is a label the plant prints hundreds of times a day, and the
+    only reason it is written as items rather than as a format string is so the
+    preview can be drawn from the same description that becomes the bytes.
+    """
+    counter_text = str(counter)
+    counter_x = 230 - (len(counter_text) * 20)
+    return [
+        TextItem("G", specific_x, 33, 1, final_text, bold=True),
+        TextItem("D", counter_x, 111, 1, counter_text),
+    ]
+
+
 def generate_ezpl_command(
     unique_code: str,
     role: str,
@@ -145,16 +171,43 @@ def generate_ezpl_command(
     # database is the map that ships in the image — so this function still
     # answers on its own, exactly as it did when the geometry was a literal.
     printer = printer or printer_for_kind("people")
-    short_name, specific_x = LABEL_PREFIXES.get(role, LABEL_PREFIXES["solderer"])
-    final_text = f"{short_name}_{unique_code}"
-    setup_commands = ezpl_setup(printer)
-    labels_commands = ""
-    for i in range(start_from, amount + start_from):
-        counter_text = str(i)
-        counter_x = 230 - (len(counter_text) * 20)
-        labels_commands += f"^L\r\nAG,{specific_x},33,1,1,0,0,{final_text}\r\nAD,{counter_x},111,1,1,0,0,{counter_text}\r\nE\r\n"
-    labels_commands += "^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n"
-    return (setup_commands + labels_commands).encode("cp1251"), final_text
+    final_text, specific_x = worker_label_text(unique_code, role)
+    labels = [
+        worker_label_items(final_text, specific_x, i)
+        for i in range(start_from, amount + start_from)
+    ]
+    return ezpl_items(labels, printer), final_text
+
+
+def battery_small_items(name: str, weight: str | None, date_str: str) -> list[TextItem]:
+    """One small battery sticker, as the strings the head is told to burn.
+
+    An empty weight drops the LINE, not just the number. «Вага: --- кг» was what
+    the label said for a type the old if/elif did not know, and a card with the
+    field left empty inherited it — three rows, one of them a row of dashes
+    where a number belongs. The owner's answer (21.08.2026): print the name and
+    the date, and lay those two out properly.
+
+    65 × 20 mm at 203 dpi is roughly 160 dots tall. Three rows sit at 20/60/100,
+    the last glyphs ending near 130. Two rows go to 30/85 instead, so the space
+    above, between and below them is even rather than the label looking
+    top-heavy with a hole under it.
+
+    Everything goes out through `to_cp1251` further down rather than through the
+    codec directly: a model name is a card field now, nothing stops the owner
+    naming one «Тягова™», and an encoder that raises here takes the whole run
+    down inside the print worker. `ezpl_field` on the date for the same reason
+    the name gets it — the router's pattern is not the last line of defence.
+    """
+    full_text = ezpl_field(name)
+    weight_value = ezpl_field(weight or "")
+    date_line = f"Дата виробництва: {ezpl_field(date_str)}"
+
+    if weight_value:
+        rows = [(20, full_text), (60, f"Вага: {weight_value} кг"), (100, date_line)]
+    else:
+        rows = [(30, full_text), (85, date_line)]
+    return [TextItem("D", 40, y, 1, text) for y, text in rows]
 
 
 def generate_battery_ezpl_command(
@@ -169,46 +222,8 @@ def generate_battery_ezpl_command(
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
     # afterwards.
     printer = printer or printer_for_kind("battery_small")
-    full_text = ezpl_field(name)
-    weight_value = ezpl_field(weight or "")
-    date_bytes = to_cp1251("Дата виробництва: ") + date_str.encode("ascii")
-
-    # An empty weight drops the LINE, not just the number. «Вага: --- кг» was
-    # what the label said for a type the old if/elif did not know, and a card
-    # with the field left empty inherited it — three rows, one of them a row of
-    # dashes where a number belongs. The owner's answer (21.08.2026): print the
-    # name and the date, and lay those two out properly.
-    #
-    # 65 × 20 mm at 203 dpi is roughly 160 dots tall. Three rows sit at
-    # 20/60/100, the last glyphs ending near 130. Two rows go to 30/85 instead,
-    # so the space above, between and below them is even rather than the label
-    # looking top-heavy with a hole under it.
-    #
-    # cp1251 throughout rather than ascii: a model name is a card field now,
-    # and nothing stops the owner naming one «Тягова-48». Through `to_cp1251`
-    # rather than the codec directly, because nothing stops them naming one
-    # «Тягова™» either, and an encoder that raises here takes the whole run
-    # down inside the print worker.
-    rows: list[tuple[int, bytes]] = []
-    if weight_value:
-        rows.append((20, to_cp1251(full_text)))
-        rows.append((60, to_cp1251(f"Вага: {weight_value} кг")))
-        rows.append((100, date_bytes))
-    else:
-        rows.append((30, to_cp1251(full_text)))
-        rows.append((85, date_bytes))
-
-    command_bytes = bytearray(ezpl_setup(printer, extra="^I8\r\n").encode("ascii"))
-
-    for _ in range(amount):
-        command_bytes.extend(b"^L\r\n")
-        for y, text_bytes in rows:
-            command_bytes.extend(f"AD,40,{y},1,1,0,0,".encode("ascii"))
-            command_bytes.extend(text_bytes)
-            command_bytes.extend(b"\r\n")
-        command_bytes.extend(b"E\r\n")
-    command_bytes.extend(b"^L\r\nAD,1,1,1,1,0,0, \r\nE\r\n")
-    return bytes(command_bytes)
+    items = battery_small_items(name, weight, date_str)
+    return ezpl_items([items] * amount, printer, extra="^I8\r\n")
 
 
 def send_to_hardware(device_path: str, data: bytes):
@@ -582,11 +597,14 @@ async def print_worker():
 
 @dataclass(frozen=True)
 class BatteryLabelCard:
-    """Everything the two big labels need from one battery's card."""
+    """Everything any of the four labels needs from one battery's card."""
 
     name: str
     units_per_box: int | None
     rows: list[LabelRow]
+    # Only the small sticker prints it, and only its preview reads it from
+    # here — the print route has always taken it straight off the row.
+    weight: str | None = None
 
 
 async def list_printable_batteries(db: AsyncSession) -> list[dict]:
@@ -662,14 +680,14 @@ async def load_battery_card(
     """
     row = (
         await db.execute(
-            select(BatteryConfig.name, BatteryConfig.units_per_box).where(
+            select(BatteryConfig.name, BatteryConfig.units_per_box, BatteryConfig.weight).where(
                 BatteryConfig.id == battery_id
             )
         )
     ).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Батарею не знайдено")
-    name, units_per_box = row
+    name, units_per_box, weight = row
 
     lines = (
         await db.execute(
@@ -683,7 +701,9 @@ async def load_battery_card(
     pairs = [
         (label, value) for position, label, value in lines if wanted is None or position in wanted
     ]
-    return BatteryLabelCard(name=name, units_per_box=units_per_box, rows=rows_from_pairs(pairs))
+    return BatteryLabelCard(
+        name=name, units_per_box=units_per_box, rows=rows_from_pairs(pairs), weight=weight
+    )
 
 
 def default_production_month() -> str:
@@ -695,6 +715,25 @@ def default_production_month() -> str:
     """
     today = today_kyiv()
     return f"{today.month:02d}.{today.year}"
+
+
+def box_rows(units: int, date_text: str) -> list[LabelRow]:
+    """What a box label says under the model name — one row, not two.
+
+    It used to be «Кількість: 9» and «Дата виробництва: 08.2026», which is what
+    a 58x40 sticker had room for. The owner moved this label to the 65x20 roll
+    (22.08.2026), and 20 mm is 160 dots: 128 of them usable, and a title at
+    double height plus two rows needs 130. Two dots.
+
+    So the two rows become one and the model name keeps the size that lets it
+    be read off a pallet, which is the whole reason a box carries a label. The
+    content is unchanged — how many, and when — it is a line break that went.
+
+    Both the print and the preview call this. A second copy of the wording is
+    how a preview stops being a picture of the label and becomes a picture of
+    what somebody thought the label said.
+    """
+    return [LabelRow("У коробці", f"{units} шт, {date_text}")]
 
 
 def _build_label_job(
@@ -757,11 +796,9 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     date_text = request.date_str or default_production_month()
     printer = printer_for_kind("box")
     for run in runs:
-        rows = [
-            LabelRow("Кількість", str(run.units)),
-            LabelRow("Дата виробництва", date_text),
-        ]
-        ezpl_bytes = await _render_job(card.name, rows, printer, run.labels)
+        ezpl_bytes = await _render_job(
+            card.name, box_rows(run.units, date_text), printer, run.labels
+        )
         await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
 
     labels = total_labels(runs)
@@ -777,18 +814,52 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     }
 
 
+async def _preview_png(items: list[TextItem], printer: PrinterRecord) -> bytes:
+    """Placed strings to a PNG, both halves off the event loop (invariant 21)."""
+    image = await asyncio.to_thread(render_items, items, printer)
+    return await asyncio.to_thread(label_png, image, 3)
+
+
 async def render_label_preview(db: AsyncSession, request) -> bytes:
     """The PNG of a label nobody has printed yet.
 
-    Drawn by the same function that draws the bitmap sent to the head, which is
-    the whole reason the big labels are pictures: a preview built by different
-    code is a drawing of a label rather than the label.
+    Drawn from the same placed strings that become the bytes sent to the head:
+    a preview built by separate code is a drawing of a label rather than the
+    label, and nothing notices when the two drift apart.
 
-    Two doors in. The print form sends a battery id and gets what the card says
-    today. The card editor sends the draft on the screen, because the lines it
-    is showing have not been saved and «save it to see it» is the wrong way
-    round for a screen whose whole job is arranging them.
+    All four stickers since 22.08.2026. The two fixed-layout ones were left out
+    at first only because nothing could draw them — they were format strings,
+    not a layout anything could read back — which left the two labels the plant
+    prints most often as the two nobody could check before pressing print.
+
+    Doors in, by kind. `people` needs no database at all: a code, a role and the
+    number the run starts at. `battery_small` reads the card. The two big ones
+    take either a battery id, for what the card says today, or the draft on the
+    card editor's screen — «save it to see it» is the wrong way round for a
+    screen whose whole job is arranging those lines.
     """
+    if request.kind == "people":
+        # A run is a stack of stickers differing only in their number, so the
+        # picture is the first one and the form says what follows it.
+        code = ezpl_field(request.worker_code or "")
+        role = request.role
+        if request.trainee_number is not None:
+            code, role = trainee_code(request.trainee_number), "trainee"
+        if not code:
+            raise HTTPException(status_code=422, detail="Оберіть працівника")
+        final_text, specific_x = worker_label_text(code, role)
+        items = worker_label_items(final_text, specific_x, max(request.start_from, 1))
+        return await _preview_png(items, printer_for_kind("people"))
+
+    if request.kind == "battery_small":
+        if request.battery_id is None:
+            raise HTTPException(status_code=422, detail="Оберіть батарею")
+        card = await load_battery_card(db, request.battery_id)
+        items = battery_small_items(
+            card.name, card.weight, request.date_str or default_production_month()
+        )
+        return await _preview_png(items, printer_for_kind("battery_small"))
+
     if request.lines is not None:
         title = (request.title or "").strip()
         card_rows = rows_from_pairs([(line.label, line.value) for line in request.lines])
@@ -803,10 +874,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         raise HTTPException(status_code=422, detail="Вкажіть назву батареї")
 
     if request.kind == "box":
-        rows = [
-            LabelRow("Кількість", str(per_box or 1)),
-            LabelRow("Дата виробництва", request.date_str or default_production_month()),
-        ]
+        rows = box_rows(per_box or 1, request.date_str or default_production_month())
         printer = printer_for_kind("box")
     else:
         rows = card_rows
