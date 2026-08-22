@@ -82,7 +82,7 @@ async def test_output_rows_are_labelled_by_battery_when_there_is_no_order(
     shift, _ = closed_shift_with_output
 
     _attendance, logs = await get_daily_shift_data(db, shift.date)
-    labels = {row["Замовлення"] for row in logs}
+    labels = {row["Виріб (Батарея)"] for row in logs}
 
     assert "PRO-6S3P" in labels
     assert "PRO-13S4P" in labels
@@ -92,7 +92,7 @@ async def test_identical_rows_are_summed_not_duplicated(db, closed_shift_with_ou
     shift, _ = closed_shift_with_output
 
     _attendance, logs = await get_daily_shift_data(db, shift.date)
-    solder = [r for r in logs if r["Замовлення"] == "PRO-6S3P" and r["Тип роботи"] == "Паяння"]
+    solder = [r for r in logs if r["Виріб (Батарея)"] == "PRO-6S3P" and r["Тип роботи"] == "Паяння"]
 
     assert len(solder) == 1, "однакові записи мали злитися в один рядок"
     # One foreman entering the same job twice in one shift is a long day, not a

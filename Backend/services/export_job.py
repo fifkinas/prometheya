@@ -191,10 +191,18 @@ async def consolidate_shift_logs(db, shift_ids):
     details: dict[tuple, list[dict]] = {}
     for log, worker, order in work_logs:
         task_name = log.task_type.value if hasattr(log.task_type, "value") else log.task_type
+        # The battery first, the order number only if there is no battery.
+        # This column used to be headed «Замовлення» and hold a battery name in
+        # every row the plant has ever produced: the foreman panel sends
+        # order_id: null and identifies work by battery, so the join above finds
+        # nothing to join. Owner decision, 22.08.2026: name the column after
+        # what is in it. If orders are ever finished — a real order to pick in
+        # the panel — the header comes back for discussion; the outer join and
+        # this fallback are what make that possible without a migration.
         label = (
-            order.order_number
-            if order
-            else (getattr(log, "battery_name", None) or "Без замовлення")
+            getattr(log, "battery_name", None)
+            or (order.order_number if order else None)
+            or "Без назви"
         )
         worker_key = worker.id if worker else f"deleted:{log.worker_id}"
         worker_name = worker.full_name if worker else "Видалений працівник"
@@ -206,7 +214,7 @@ async def consolidate_shift_logs(db, shift_ids):
                 "amount": log.amount,
                 "is_defect": log.is_defect,
                 "Працівник": worker_name,
-                "Замовлення": label,
+                "Виріб (Батарея)": label,
                 "Тип роботи": task_name,
             }
         )
@@ -225,7 +233,7 @@ async def consolidate_shift_logs(db, shift_ids):
         out.append(
             {
                 "Працівник": merged["Працівник"],
-                "Замовлення": merged["Замовлення"],
+                "Виріб (Батарея)": merged["Виріб (Батарея)"],
                 "Тип роботи": merged["Тип роботи"],
                 # «Придатних», not «Кількість»: the old single column silently
                 # included defect rows, so the shop counted its own scrap as output.

@@ -48,7 +48,12 @@ def test_shift_report_sheets_are_named_in_ukrainian():
         }
     ]
     logs = [
-        {"Працівник": "Тест", "Замовлення": "PRO-6S3P", "Тип роботи": "Паяння", "Кількість (шт)": 5}
+        {
+            "Працівник": "Тест",
+            "Виріб (Батарея)": "PRO-6S3P",
+            "Тип роботи": "Паяння",
+            "Кількість (шт)": 5,
+        }
     ]
 
     buffer = generate_shift_report_buffer(att, logs)

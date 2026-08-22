@@ -345,7 +345,9 @@ def generate_corporate_worklog_buffer(
     row_idx = 3
     for i, log in enumerate(log_data, 1):
         worker_name = log.get("Працівник", log.get("worker_name", "Невідомо"))
-        battery = log.get("Замовлення", log.get("Батарея", log.get("battery_name", "Невідомо")))
+        battery = log.get(
+            "Виріб (Батарея)", log.get("Батарея", log.get("battery_name", "Невідомо"))
+        )
         task_type = log.get("Тип роботи", log.get("task_type", ""))
         good = log.get("Придатних (шт)", log.get("good", 0))
         defect = log.get("Брак (шт)", log.get("defect", 0))

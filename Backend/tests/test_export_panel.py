@@ -77,8 +77,8 @@ async def test_preview_output_carries_draft_production(db, mixed_day):
     final_rows = await get_output_rows(db, today_kyiv())
     preview_rows = await get_output_rows(db, today_kyiv(), include_drafts=True)
 
-    assert not any(r["Замовлення"] == "PRO-ЧЕРНЕТКА" for r in final_rows)
-    assert any(r["Замовлення"] == "PRO-ЧЕРНЕТКА" for r in preview_rows)
+    assert not any(r["Виріб (Батарея)"] == "PRO-ЧЕРНЕТКА" for r in final_rows)
+    assert any(r["Виріб (Батарея)"] == "PRO-ЧЕРНЕТКА" for r in preview_rows)
 
 
 async def test_download_endpoints_stream_workbooks(client, make_worker, auth_cookie, mixed_day):
