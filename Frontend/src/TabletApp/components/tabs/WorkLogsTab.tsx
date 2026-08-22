@@ -140,19 +140,37 @@ export default function WorkLogsTab() {
             setBatteryId('');
             return;
         }
-        addWorkLogMut.mutate({
-            shiftId: currentShiftId,
-            workerId,
-            // null, not 0: the panel works by battery name, orders are not
-            // chosen here. Zero is a reference to an order that does not exist,
-            // which only corrupts reports and breaks the foreign key.
-            orderId: null,
-            batteryName: battery.name,
-            taskType: taskType,
-            amount: Number(amount),
-            timePeriod: activePeriod,
-        });
-        setAmount('');
+        const entered = Number(amount);
+        addWorkLogMut.mutate(
+            {
+                shiftId: currentShiftId,
+                workerId,
+                // null, not 0: the panel works by battery name, orders are not
+                // chosen here. Zero is a reference to an order that does not
+                // exist, which only corrupts reports and breaks the foreign key.
+                orderId: null,
+                batteryName: battery.name,
+                taskType: taskType,
+                amount: entered,
+                timePeriod: activePeriod,
+            },
+            {
+                // The field is emptied HERE and nowhere else. It used to be
+                // emptied the moment the request left, with no handler on
+                // either side — so a 422, a 500 or a dead network took the
+                // number with it in silence, and the foreman went on believing
+                // the plant's output was recorded. This is the main data-entry
+                // screen of the whole factory.
+                onSuccess: () => {
+                    setAmount('');
+                    toast.success(`Записано: ${entered} шт`);
+                },
+                // The number STAYS in the field on a refusal: whoever has to
+                // try again should not have to remember what they typed.
+                onError: (error: Error) =>
+                    toast.error(error.message || 'Не вдалося записати виробіток', 6000),
+            },
+        );
     };
 
     // The defect goes onto the same worker x battery x phase row the modal was
@@ -199,10 +217,17 @@ export default function WorkLogsTab() {
             danger: true,
             confirmLabel: 'Видалити',
         });
-        if (ok) {
-            deleteWorkLogMut.mutate(logId);
-            setSelectedAggLog(null);
-        }
+        if (!ok) return;
+        deleteWorkLogMut.mutate(logId, {
+            // The modal closes on success only: on a refusal the row is still
+            // there, and closing the list it lives in would say otherwise.
+            onSuccess: () => {
+                setSelectedAggLog(null);
+                toast.success('Запис видалено');
+            },
+            onError: (error: Error) =>
+                toast.error(error.message || 'Не вдалося видалити запис', 6000),
+        });
     };
 
     const setInputAmount = (val: string) => {

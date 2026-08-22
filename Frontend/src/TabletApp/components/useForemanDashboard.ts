@@ -4,6 +4,7 @@ import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } fro
 import { foremanKeys } from '@/api/queryKeys';
 import { get, set as setIDB } from 'idb-keyval';
 import { todayLocalISO } from '@/lib/date';
+import { ApiError } from '@/api/client';
 import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
 import {
     useUpdateAttendanceMutation,
@@ -219,10 +220,28 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
      * optimistic edit is already drawn by then, so accepting simply lets it
      * stand, and no handler has to call itself again to retry.
      */
+    /**
+     * Says why a mark was refused, when the server is the one refusing.
+     *
+     * `useUpdateAttendanceMutation` already refetches on error, so a refused
+     * mark springs back on its own — and a switch that flips itself back with
+     * nothing said reads as a broken tablet, which is how the whole
+     * «директора нельзя отметить» report started. A NETWORK failure stays
+     * silent on purpose: working offline is a supported state here, the marks
+     * ride out with the shift, and a message per tap would teach the foreman
+     * to ignore messages.
+     */
+    const reportMarkError = useCallback(
+        (error: unknown) => {
+            if (error instanceof ApiError) showStatus(error.message, 'error');
+        },
+        [showStatus],
+    );
+
     const sendMark = useCallback(
         (payload: ReturnType<typeof toMarkPayload> & { comment?: string }) => {
             if (shiftStatus !== 'closed' && shiftStatus !== 'exported') {
-                updateAttMut.mutate(payload);
+                updateAttMut.mutate(payload, { onError: reportMarkError });
                 return;
             }
             // Restores the server's truth over the optimistic edit: nothing else
@@ -245,7 +264,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 }
                 try {
                     await reopenShiftMut.mutateAsync(payload.shiftId);
-                    updateAttMut.mutate(payload);
+                    updateAttMut.mutate(payload, { onError: reportMarkError });
                     showStatus('Звіт відкликано — не забудьте здати його знову', 'warning');
                 } catch (e) {
                     showStatus(
@@ -256,7 +275,15 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 }
             })();
         },
-        [confirm, queryClient, reopenShiftMut, shiftStatus, showStatus, updateAttMut],
+        [
+            confirm,
+            queryClient,
+            reopenShiftMut,
+            reportMarkError,
+            shiftStatus,
+            showStatus,
+            updateAttMut,
+        ],
     );
 
     /**
@@ -481,7 +508,23 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             await syncShiftMut.mutateAsync(payload);
             useForemanStore.getState().setSearchQuery('');
             showStatus('Успішно збережено!', 'success');
-        } catch {
+        } catch (error) {
+            // An ApiError means the server ANSWERED: 409 «зміну вже здано», a
+            // 422, a 500. None of those is «немає мережі», and none of them may
+            // go into the offline queue — the bare `catch` that used to be here
+            // queued every one of them, told the foreman «Збережено локально»,
+            // optimistically marked the shift closed, and left the queue
+            // replaying the same refusal at the server for ever. A shift that
+            // was not accepted must not look accepted.
+            if (error instanceof ApiError) {
+                showStatus(
+                    error.status >= 500
+                        ? 'Сервер не відповів. Спробуйте здати звіт ще раз.'
+                        : error.message,
+                    'error',
+                );
+                return;
+            }
             try {
                 const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
                 queue.push(payload);

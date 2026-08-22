@@ -114,6 +114,7 @@ The "why" for each lives in the matching doc.
 26. Tests must never reach api.telegram.org — the autouse stub guards the factory's **live** bot token; read `docs/testing.md` before touching notification code.
 27. Anything added under `Backend/` ships inside the image unless `.dockerignore` says otherwise — secrets are mounted, never baked in.
 28. People are ordered by «посада → прізвище → id» and nothing else — `compareWorkers` (frontend) / `worker_sort_key` (backend); attendance, conflicts and output may never enter a sort key, and Ukrainian names collate through `localeCompare(_, 'uk')` / `name_sort_key`, never code points. See «Порядок людей» in `docs/frontend.md`.
+29. A write the server refused is never reported as done — clear the field and close the modal in `onSuccess`, say `error.message` in `onError`, and queue for replay only a genuine network failure (an `ApiError` means the server answered). See «A write that was refused is never reported as done» in `docs/frontend.md`.
 
 ## Known broken / rough spots
 

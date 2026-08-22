@@ -1,0 +1,157 @@
+/**
+ * Submitting the shift when the server says no.
+ *
+ * `executeCloseShift` caught everything with a bare `catch`: a 409
+ * «зміну вже здано», a 422, a 500 and a dead network all took the same road
+ * into the offline queue. The foreman was told «Збережено локально», the shift was
+ * optimistically marked closed, and the queue then replayed the same refusal
+ * at the server for ever — the report was never accepted and nothing on the
+ * tablet ever said so.
+ *
+ * The rule these tests pin: the queue is for a network that is not there. An
+ * answer from the server, whatever its number, is news for the person holding
+ * the tablet.
+ */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import { act } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '@/api/client';
+import { foremanKeys } from '@/api/queryKeys';
+import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { useForemanDashboard } from './useForemanDashboard';
+
+const syncShift = vi.fn();
+
+function currentShift() {
+    return {
+        shift_id: 42,
+        shift_status: 'draft',
+        attendances: [
+            { worker_id: 5, is_present: true, hours: 9, minutes: 0, absence_reason: null },
+        ],
+        others_comments: [],
+    };
+}
+
+vi.mock('@/features/foreman/api/foremanQueries', () => ({
+    useWorkersQuery: () => ({ data: [{ id: 5, full_name: 'Петренко Іван' }] }),
+    useCurrentShiftQuery: () => ({ data: currentShift(), isError: false }),
+}));
+
+vi.mock('@/features/foreman/api/foremanMutations', () => ({
+    useUpdateAttendanceMutation: () => ({ mutate: vi.fn() }),
+    useSyncShiftMutation: () => ({ mutateAsync: syncShift }),
+    useDeleteWorkerMutation: () => ({ mutateAsync: vi.fn() }),
+    useReopenShiftMutation: () => ({ mutateAsync: vi.fn() }),
+}));
+
+vi.mock('@/components/ui', () => ({ useConfirm: () => () => Promise.resolve(true) }));
+
+// The queue itself: whether anything was written to it is the whole question.
+vi.mock('idb-keyval', () => ({ get: vi.fn(), set: vi.fn() }));
+
+function renderDashboardHook() {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(foremanKeys.currentShift(), currentShift());
+    const rendered = renderHook(() => useForemanDashboard({ foremanCode: 'F1' }), {
+        wrapper: ({ children }) => (
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+    });
+    return { ...rendered, queryClient };
+}
+
+/** What the cache says about the shift — the thing the optimism used to lie about. */
+const cachedStatus = (queryClient: QueryClient) =>
+    queryClient.getQueryData<{ shift_status: string }>(foremanKeys.currentShift())?.shift_status;
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(idbGet).mockResolvedValue(undefined);
+    syncShift.mockResolvedValue({ status: 'success' });
+});
+
+describe('a report the server refused is not reported as submitted', () => {
+    it("repeats the refusal in the server's own words", async () => {
+        syncShift.mockRejectedValue(new ApiError(409, { detail: 'Зміну вже здано' }));
+        const { result, queryClient } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg).toEqual({
+            text: 'Зміну вже здано',
+            type: 'error',
+        });
+        expect(idbSet).not.toHaveBeenCalled();
+        expect(cachedStatus(queryClient)).toBe('draft');
+    });
+
+    it('asks for another attempt when the server broke rather than refused', async () => {
+        // A 500 says nothing a foreman can act on, so he is told the one thing
+        // he can do about it. It still does not go into the queue: replaying it
+        // would only produce the same 500.
+        syncShift.mockRejectedValue(new ApiError(500, { detail: 'Internal Server Error' }));
+        const { result, queryClient } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(result.current.state.statusMsg).toEqual({
+            text: 'Сервер не відповів. Спробуйте здати звіт ще раз.',
+            type: 'error',
+        });
+        expect(idbSet).not.toHaveBeenCalled();
+        expect(cachedStatus(queryClient)).toBe('draft');
+    });
+});
+
+describe('a report that never reached the server is kept', () => {
+    it('goes into the queue and says so', async () => {
+        // What `fetch` throws when there is no network: not an ApiError,
+        // because there was no answer to build one from.
+        syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
+        const { result, queryClient } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        await waitFor(() => expect(idbSet).toHaveBeenCalledTimes(1));
+        expect(idbSet).toHaveBeenCalledWith('pending_shifts', [
+            expect.objectContaining({ foreman_code: 'F1' }),
+        ]);
+        expect(result.current.state.statusMsg).toEqual({
+            text: 'Збережено локально!',
+            type: 'warning',
+        });
+        expect(cachedStatus(queryClient)).toBe('closed');
+    });
+
+    it('keeps what is already waiting there', async () => {
+        vi.mocked(idbGet).mockResolvedValue([{ foreman_code: 'F0' }]);
+        syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
+        const { result } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        await waitFor(() => expect(idbSet).toHaveBeenCalledTimes(1));
+        expect(idbSet).toHaveBeenCalledWith('pending_shifts', [
+            { foreman_code: 'F0' },
+            expect.objectContaining({ foreman_code: 'F1' }),
+        ]);
+    });
+});
+
+describe('a report the server took', () => {
+    it('is confirmed, and nothing is queued', async () => {
+        const { result } = renderDashboardHook();
+
+        await act(() => result.current.actions.executeCloseShift());
+
+        expect(syncShift).toHaveBeenCalledTimes(1);
+        expect(result.current.state.statusMsg).toEqual({
+            text: 'Успішно збережено!',
+            type: 'success',
+        });
+        expect(idbSet).not.toHaveBeenCalled();
+    });
+});

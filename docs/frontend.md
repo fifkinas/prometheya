@@ -243,6 +243,36 @@ The socket carries a **signal, not data** — the dashboard is assembled from se
 
 `useDirectorData` keeps a slow `refetchInterval` (120 s) as a safety net: a socket can die quietly behind a proxy, and a dashboard that looks live while showing this morning's numbers is worse than a slow one. Do not remove it, and do not lower it back toward the old 15 s.
 
+## A write that was refused is never reported as done
+
+Three screens told the foreman his work was saved when it was not, each in its
+own way. One rule replaced all three: **nothing on screen may claim a write
+happened until the server says it did.**
+
+- **The field is cleared in `onSuccess`, never beside `mutate`.** `WorkLogsTab`
+  emptied the amount box the moment the request left, with no handler on either
+  side of it — a 422, a 500 or a dead network took the number away in silence,
+  on the screen the whole plant's output is typed into. A refusal leaves the
+  number where it was typed: whoever has to try again should not have to
+  remember it.
+- **A modal closes on success only.** Its contents are a snapshot, so closing
+  the list an entry lives in is a statement that the entry is gone.
+- **The offline queue is for a network that is not there, and for nothing
+  else.** `executeCloseShift` caught every failure with a bare `catch`, queued
+  it, said «Збережено локально» and optimistically marked the shift closed — so
+  a 409 «зміну вже здано» looked exactly like a report that went in, and the
+  queue then replayed the same refusal at the server for ever. An `ApiError`
+  means the server ANSWERED, and is told to the person holding the tablet; only
+  a thrown `TypeError` is offline.
+- **Staying silent is a decision and needs its own reason.** A refused
+  attendance mark is spoken (`reportMarkError`), because the switch springs back
+  on its own and a switch that flips itself back with nothing said reads as a
+  broken tablet. A network failure on that same mark stays silent, because
+  working offline is a supported state here and a message per tap teaches the
+  foreman to ignore messages.
+
+Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
+
 ## Offline support
 
 The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api/`). `useTabletCore.ts` keeps a `pending_shifts` queue in IndexedDB via `idb-keyval` and retries it every 30 s and on the `online` event. Kiosk UI state uses `usePersistentState` so a reload mid-shift loses nothing.
