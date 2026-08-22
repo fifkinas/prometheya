@@ -223,23 +223,25 @@ async def test_day_reset_with_no_marks_is_a_409(client, make_worker, auth_cookie
 
 
 async def test_reset_permissions(client, make_worker, auth_cookie):
-    """Per-worker reset rides VIEW_ALL_LOGS — the same right that guards the
-    existing override, held by foremen and supervisors alike — so a line
-    worker is refused. Erasing the whole day is MANAGE_SYSTEM: even the
-    shift supervisor may not."""
+    """Per-worker reset now rides OVERRIDE_ATTENDANCE, not VIEW_ALL_LOGS.
+
+    It used to ride the read right, so «pinned here so a permission change is
+    loud» said out loud that a foreman could erase anybody's day. Batch 19
+    split the write off; the shift supervisor keeps it, the foreman does not,
+    and a line worker never had it. Erasing the WHOLE day stays MANAGE_SYSTEM:
+    even the shift supervisor may not.
+    """
     line_worker = await make_worker("worker")
     foreman = await make_worker("sub_admin")
     supervisor = await make_worker("shift_supervisor")
     target = await make_worker("worker")
 
-    denied = await _reset_worker(client, auth_cookie(line_worker), target.id, today_kyiv())
-    assert denied.status_code == 403, denied.text
+    for stranger in (line_worker, foreman):
+        denied = await _reset_worker(client, auth_cookie(stranger), target.id, today_kyiv())
+        assert denied.status_code == 403, denied.text
 
-    # sub_admin holds VIEW_ALL_LOGS by design (foremen read reports), so the
-    # reset is open to them — pinned here so a permission change is loud.
-    for actor in (foreman, supervisor):
-        allowed = await _reset_worker(client, auth_cookie(actor), target.id, today_kyiv())
-        assert allowed.status_code == 200, allowed.text
+    allowed = await _reset_worker(client, auth_cookie(supervisor), target.id, today_kyiv())
+    assert allowed.status_code == 200, allowed.text
 
     day_denied = await client.post(
         "/api/v1/director/attendance/reset-day",

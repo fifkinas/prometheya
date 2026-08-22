@@ -282,6 +282,14 @@ A permission split is never only a permission. The same change closed two ways b
 
 **`workers.is_elite` overrides all of it.** Flipping it on an HR manager grants `ACCESS_CONTROL_PANEL` and undoes the restriction in one click. That is the flag doing exactly its job; it simply must not be given to the person the restriction exists for.
 
+### A write behind a read, twice
+
+`VIEW_ALL_LOGS` is «бачить явку і виробіток усіх». Three routes that **rewrite and erase** attendance were gated on it: `PUT /director/attendance/{id}/override`, `PUT /director/attendance/override-day` and `POST /director/attendance/reset`, the last of which deletes every mark a person has for a date and leaves a tombstone so no panel can put one back. Every foreman holds `VIEW_ALL_LOGS`, so every foreman could erase any worker's day, and the erased day went into payroll. This is the same defect `MANAGE_WAREHOUSE` was split off to fix, found again in another corner (22.08.2026).
+
+`OVERRIDE_ATTENDANCE` is the write half, seeded by `a3f6b2e70c94`. That migration deliberately does **not** follow the capability the way `d8b3f1c6a742` and `f7d3a2c8e061` did, and the difference is the whole point: seeding every `view_all_logs` holder would reproduce the hole exactly and call it a migration. The grant is by code — `director`, `super_admin`, `shift_supervisor`, `hr` — and «Бригадир» is the one bundle meant to lose it. He marks his own shift through the foreman panel, which has its own guard; these routes reach across every foreman's shift at once. A bundle a director built by hand and used for corrections loses it too, and gets it back with one tick in «Системні ролі» — the migration names those bundles in the deploy log so the day it happens is the day it is noticed.
+
+Reading was left alone: a foreman still opens the calendar, the output and a person's attendance history. `WorkerDossierModal` takes `canOverrideAttendance` and simply does not draw «Скинути явку» or the correction block without it — a button that answers «Недостатньо прав» is worse than no button.
+
 ### The registry, and why an empty table is survivable
 
 `core/role_registry.py` holds the snapshot. `BUILTIN_ROLES` in that module is a **complete, working access map** — it ships in the image, the migration seeds the table from it, and every lookup falls back to it when `roles` is empty or unreadable. A wiped table is a factory running on this morning's rules, not a factory nobody can log into. `refresh_roles` also keeps the last good snapshot when the query *raises*: a database hiccup must not demote every logged-in manager for the length of one request.
@@ -309,6 +317,8 @@ Rights that are data can be switched off with a click, including the click that 
 Notification audiences follow the same rule with one deliberate exception. Most are derived from a **right** (`roles_with(Permission.X)`). Shift paperwork — submitted, recalled, disputed — is derived from **rank** (`SUPERVISOR_RANK = 4`, `supervisor_roles()`), because no right separates «Керівник зміни» from «Бригадир» in that direction: a foreman holds strictly *more* rights (`DELETE_WORKERS`) and still must not be told about every brigade's paperwork. Today's audience is unchanged by the move, and a test pins that.
 
 Cookies are `secure=False` until the factory has HTTPS. Flip `COOKIE_SECURE=true` (one env var, already wired) at that point — step 4 of `docs/https-runbook.md`.
+
+Until that day the backend **says so on every start**: `session_security_warnings()` logs that the session cookie crosses the plant network in clear text, and, separately, that a management session lasting more than `LONG_SESSION_WARNING_DAYS` (7) is that many days of an intercepted cookie still working. Both are settings, not bugs — `secure=True` over plain HTTP means the cookie is never sent at all, and thirty days is an owner decision from 15.08.2026 that stopped the director logging in every morning. The runtime's job is to keep saying which trade is currently in force, in the place the person who can change it will read.
 
 ## Who may edit whom (rank)
 

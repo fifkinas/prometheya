@@ -93,6 +93,7 @@ function renderMainTab(data: DashboardData) {
             data={d}
             live={false}
             canGrantElite
+            canOverrideAttendance
             viewerCode={null}
             viewerRole="director"
             loadData={vi.fn()}

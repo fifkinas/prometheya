@@ -55,6 +55,15 @@ interface WorkerDossierModalProps {
     worker: StaffMember;
     /** Whether the viewer holds manage_system — only they may flip the elite switch. */
     canGrantElite: boolean;
+    /**
+     * Whether the viewer holds `override_attendance`.
+     *
+     * Correcting somebody else's day used to follow from being able to READ
+     * the calendar, which every foreman can — so the two controls below were
+     * drawn for a foreman who could then use them. The server refuses them now
+     * (batch 19); this keeps the panel from offering a button that 403s.
+     */
+    canOverrideAttendance: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
@@ -114,6 +123,7 @@ function formatHistoryStamp(iso: string | null): string {
 export default function WorkerDossierModal({
     worker: liveWorker,
     canGrantElite,
+    canOverrideAttendance,
     viewerCode,
     viewerRole,
     onClose,
@@ -869,18 +879,21 @@ export default function WorkerDossierModal({
                         Ніхто з бригадирів ще не відмітив працівника.
                     </div>
                 )}
-                {/* Always offered, marks or none: even an unmarked day gets a
-                    tombstone, so the «авто-явка» cannot re-add the person. */}
-                <Button
-                    variant="outline"
-                    size="sm"
-                    className="mt-3 w-full"
-                    onClick={() => void handleResetAttendance()}
-                    isLoading={resetMutation.isPending}
-                >
-                    <Eraser size={14} aria-hidden="true" />
-                    Скинути явку за {attDate}
-                </Button>
+                {/* Offered whether there are marks or none — even an unmarked
+                    day gets a tombstone, so the «авто-явка» cannot re-add the
+                    person — but only to whoever may actually erase a day. */}
+                {canOverrideAttendance && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-3 w-full"
+                        onClick={() => void handleResetAttendance()}
+                        isLoading={resetMutation.isPending}
+                    >
+                        <Eraser size={14} aria-hidden="true" />
+                        Скинути явку за {attDate}
+                    </Button>
+                )}
             </div>
 
             {/* CHANGE LOG — the worker-keyed history that survives the marks
@@ -911,7 +924,7 @@ export default function WorkerDossierModal({
             )}
 
             {/* ATTENDANCE CORRECTION — writes into EVERY foreman's shift */}
-            {overrideData && (
+            {canOverrideAttendance && overrideData && (
                 <div className="bg-accent/5 p-5 rounded-lg border border-accent/30 mb-6">
                     <span className="overline mb-4 block">Корекція явки (всі бригадири)</span>
 

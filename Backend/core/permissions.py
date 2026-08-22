@@ -26,6 +26,18 @@ class Permission(str, Enum):
     PRINT_TRAINEE_LABELS = "print_trainee_labels"
     VIEW_OWN_LOGS = "view_own_logs"
     VIEW_ALL_LOGS = "view_all_logs"
+    # Rewriting somebody else's attendance, and erasing a person's day.
+    # Split off VIEW_ALL_LOGS on 22.08.2026. Those three routes — the single-row
+    # override, the whole-day override and «Скинути явку» — sat behind a READ
+    # right that every foreman and the HR manager hold, so any foreman could
+    # erase any worker's attendance for a day and the deletion went straight
+    # into payroll. Same shape of mistake as MANAGE_WAREHOUSE before it: a write
+    # protected by a read.
+    #
+    # It is NOT given to «Бригадир». A foreman marks his own shift through the
+    # foreman panel, which has its own guard; these routes reach across every
+    # foreman's shift at once, which is a supervisor's job.
+    OVERRIDE_ATTENDANCE = "override_attendance"
     DOWNLOAD_EXCEL = "download_excel"
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
@@ -83,7 +95,8 @@ PERMISSION_LABELS = {
     Permission.PRINT_LABELS: "Друкує етикетки",
     Permission.PRINT_TRAINEE_LABELS: "Друкує етикетки для стажерів",
     Permission.VIEW_OWN_LOGS: "Бачить власний виробіток",
-    Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх, коригує явку",
+    Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх",
+    Permission.OVERRIDE_ATTENDANCE: "Виправляє чужу явку, скидає день",
     Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
     Permission.REGISTER_WORKERS: "Додає нових працівників",
     Permission.DELETE_WORKERS: "Видаляє працівників",

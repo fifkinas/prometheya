@@ -272,6 +272,30 @@ VALUES ('programmer', true, 77, true, 'worker');
 
 
 # --------------------------------------------------------------------------
+# Also at ROLES_ARE_DATA: half of batch 19's grant already in place.
+#
+# a3f6b2e70c94 seeds `override_attendance` to four bundles by code. On a plant
+# where somebody ticked the box by hand first — or where a half-finished deploy
+# ran the seed once already — the insert meets uq_role_permissions_role_perm.
+# ON CONFLICT DO NOTHING is what keeps that from failing the whole upgrade, and
+# this is what proves it rather than asserting it.
+#
+# And the shape b6d3f8c04e17 has to survive: `action` is a closed vocabulary
+# guarded by a CHECK, so the only way an unknown value gets in is somebody
+# dropping the constraint to force an INSERT through. Widening a CHECK cannot
+# invalidate a row that already satisfied the narrow one — this is the case
+# that would otherwise fail ADD CONSTRAINT and take the deploy with it.
+# --------------------------------------------------------------------------
+BATCH_19_DRIFT = """
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('hr', 'override_attendance');
+ALTER TABLE attendance_history DROP CONSTRAINT IF EXISTS ck_attendance_history_action;
+INSERT INTO attendance_history (id, worker_id, work_date, actor_name, action, details) VALUES
+    (9111, 9002, DATE '2026-03-05', 'Директор', 'hand_edit', 'правив руками в базі');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -322,6 +346,7 @@ def main() -> int:
             conn.execute(DIRECTOR_MADE_BUNDLE)
             conn.execute(DRAFT_STILL_OPEN)
             conn.execute(BATCH_17_DRIFT)
+            conn.execute(BATCH_19_DRIFT)
 
         print("[6/8] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -512,14 +537,17 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
           "the seven bundles the code shipped with are rows now")
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
-    # view_warehouse from d8b3f1c6a742, and manage_posts from f7d3a2c8e061.
-    # The number is spelled out on purpose: a bundle that silently gains a
-    # right in a migration is the one thing this file exists to catch. The
-    # last two are splits, not grants — the capability was already inside
-    # view_all_logs and manage_system respectively.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 13,
+    # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061, and
+    # override_attendance from a3f6b2e70c94. The number is spelled out on
+    # purpose: a bundle that silently gains a right in a migration is the one
+    # thing this file exists to catch — this check failed the day
+    # override_attendance was added, which is what it is for. The last three
+    # are splits, not grants: the capability was already inside view_all_logs,
+    # manage_system and view_all_logs again.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 14,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
-          "trainee labels, the warehouse read and the posts dictionary split out of it")
+          "trainee labels, the warehouse read, the posts dictionary and the attendance "
+          "correction split out of it")
     check(one("SELECT count(*) FROM role_permissions "
               "WHERE role_code = 'hr' AND permission_code = 'manage_posts'") == 1,
           "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
@@ -719,6 +747,33 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM workers WHERE can_mark_self IS NOT FALSE") == 0,
           "and every row reads false: the rule the plant already runs on is that nobody "
           "marks themselves, so deploy day must change nothing")
+
+    print("\n who may rewrite somebody else's attendance")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+              "AND permission_code = 'override_attendance'") == 1,
+          "a right somebody had already ticked by hand is not inserted twice")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'override_attendance' "
+              "AND role_code IN ('director', 'super_admin', 'shift_supervisor', 'hr')") == 4,
+          "the four bundles that settle the plant's day all hold it")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+              "AND permission_code = 'override_attendance'") == 0,
+          "«Бригадир» does not — he marks his own shift through the foreman panel, and "
+          "erasing anybody's day from behind a READ right is the hole this closes")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+              "AND permission_code = 'view_all_logs'") == 1,
+          "while he still reads the calendar: only the write moved")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'stock_keeper' "
+              "AND permission_code = 'override_attendance'") == 0,
+          "and a bundle the director built with view_all_logs does not pick the write up "
+          "by following the capability — that would have reproduced the hole and called "
+          "it a migration")
+
+    check(one("SELECT action FROM attendance_history WHERE id = 9111") == 'override',
+          "a history row with an action nobody recognises becomes «override» — the "
+          "narrowest claim in the vocabulary — instead of failing the ADD CONSTRAINT")
+    check(one("SELECT count(*) FROM pg_constraint "
+              "WHERE conname = 'ck_attendance_history_action'") == 1,
+          "and the CHECK the drift dropped is back, one row wider")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

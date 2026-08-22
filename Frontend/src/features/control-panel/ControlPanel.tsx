@@ -241,6 +241,7 @@ export default function ControlPanel() {
                         data={dashboardData}
                         live={isLive}
                         canGrantElite={permissions.includes('manage_system')}
+                        canOverrideAttendance={permissions.includes('override_attendance')}
                         viewerRole={role || ''}
                         viewerCode={adminCode ?? null}
                         loadData={loadData}

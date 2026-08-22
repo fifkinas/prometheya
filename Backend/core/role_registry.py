@@ -119,6 +119,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
             Permission.DOWNLOAD_EXCEL,
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
@@ -142,6 +143,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
             Permission.DOWNLOAD_EXCEL,
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
@@ -169,6 +171,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
             Permission.DOWNLOAD_EXCEL,
             Permission.SUBMIT_REPORTS,
             Permission.REGISTER_WORKERS,
@@ -202,6 +205,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # MANAGE_POSTS joined on 21.08.2026. She registers everybody, so she is the
     # one who finds out a post is missing — and the alternative was handing her
     # MANAGE_SYSTEM, which is the audit log and the printer registry too.
+    #
+    # OVERRIDE_ATTENDANCE joined on 22.08.2026 for the same reason it left
+    # «Бригадир»: correcting the calendar IS the HR manager's work, and it was
+    # never a capability she had to be given — she has been doing it all along
+    # through VIEW_ALL_LOGS, which is exactly the problem the split solves.
     "hr": RoleRecord(
         code="hr",
         label_uk="HR-Менеджер",
@@ -212,6 +220,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         permissions=[
             Permission.VIEW_OWN_LOGS,
             Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
             Permission.DOWNLOAD_EXCEL,
             Permission.REGISTER_WORKERS,
             Permission.MANAGE_POSTS,

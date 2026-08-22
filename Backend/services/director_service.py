@@ -734,6 +734,29 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
         )
     )
 
+    # The dossier's «Історія змін явки» is keyed by worker, and reads
+    # AttendanceHistory alone. The day-wide override and the reset both write
+    # here; this one did not, so a single-row correction was invisible on the
+    # very screen the director opens to ask who changed this person's day.
+    # AttendanceAudit keeps the before/after, but nothing renders it.
+    if shift is not None and att.worker_id is not None:
+        db.add(
+            AttendanceHistory(
+                worker_id=att.worker_id,
+                work_date=shift.date,
+                actor_name=director.full_name,
+                action="override",
+                details=(
+                    "перезаписав відмітку бригадира: "
+                    + (
+                        f"присутній, {new_hours} год {new_minutes} хв"
+                        if data.is_present
+                        else f"відсутній ({new_reason})"
+                    )
+                ),
+            )
+        )
+
     try:
         await db.commit()
     except Exception:

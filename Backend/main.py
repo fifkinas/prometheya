@@ -30,7 +30,7 @@ from core.logger import logger
 from core.observability import init_sentry
 from core.printer_registry import refresh_printers
 from core.role_registry import refresh_roles
-from core.security import kiosk_password_is_set
+from core.security import kiosk_password_is_set, session_security_warnings
 from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.printer_service import print_worker
@@ -61,6 +61,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # leaves the map that ships in the image, so the shop keeps printing on
         # this morning's geometry rather than not at all.
         await refresh_printers(db)
+
+    # Said on every start, not once in a document: the settings that decide
+    # how long an intercepted cookie is worth something are environment
+    # variables, and nothing else reports what they are set to.
+    for line in session_security_warnings():
+        logger.warning(line)
 
     printer_task = asyncio.create_task(print_worker())
     start_scheduler()

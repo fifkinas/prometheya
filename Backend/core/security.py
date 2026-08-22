@@ -87,6 +87,47 @@ KIOSK_COOKIE_PARAMS = {
     "path": "/",
 }
 
+# Above this, a session that rides an unencrypted network is worth saying out
+# loud about. Seven days is the number the runbook proposes for the day HTTPS
+# arrives; until then the default is thirty and this is what reports it.
+LONG_SESSION_WARNING_DAYS = 7
+
+
+def session_security_warnings() -> list[str]:
+    """
+    What the session settings cost right now, in words, once per start.
+
+    `COOKIE_SECURE=false` is the CORRECT setting while the plant runs on plain
+    HTTP: a `secure` cookie is never sent over HTTP at all, so switching it on
+    early locks every manager out of the panel. It is also the setting under
+    which a management cookie that lives for thirty days crosses the factory
+    network in clear text on every request, and both of those are true at the
+    same time.
+
+    So this is not a lint and not an error — it is the runtime saying which
+    trade it is currently making, in the deploy log, where the person who can
+    change it will see it. The whole switch is one variable and step 4 of
+    `docs/https-runbook.md`.
+
+    Returns the lines rather than logging them so a test can read them.
+    """
+    if COOKIE_SECURE:
+        return []
+
+    lines = [
+        "[БЕЗПЕКА] COOKIE_SECURE вимкнено — сесійна кука йде мережею заводу "
+        "відкритим текстом. Так і має бути, поки сайт працює по HTTP; "
+        "вмикати разом із сертифікатом (docs/https-runbook.md, крок 4).",
+    ]
+    days = MANAGEMENT_SESSION_EXPIRE_MINUTES // (60 * 24)
+    if days > LONG_SESSION_WARNING_DAYS:
+        lines.append(
+            f"[БЕЗПЕКА] Управлінська сесія живе {days} дн. без шифрування. "
+            f"Перехопленої куки вистачить на {days} дн. — поки немає HTTPS, "
+            f"варто зменшити MANAGEMENT_SESSION_EXPIRE_MINUTES."
+        )
+    return lines
+
 
 # The access map as it ships in the image. Since batch 10 the live one is a
 # pair of tables the director edits (core/role_registry.py); these three names

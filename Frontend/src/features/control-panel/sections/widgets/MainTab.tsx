@@ -28,6 +28,8 @@ interface MainTabProps {
     live: boolean;
     /** Passed to the dossier: only a manage_system holder may grant elite access. */
     canGrantElite: boolean;
+    /** Passed to the dossier: who may rewrite and erase somebody else's day. */
+    canOverrideAttendance: boolean;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
     /** The viewer's own payroll number, so the dossier knows when it is theirs. */
@@ -48,6 +50,7 @@ export default function MainTab({
     data,
     live,
     canGrantElite,
+    canOverrideAttendance,
     viewerRole,
     viewerCode,
     loadData,
@@ -114,6 +117,7 @@ export default function MainTab({
                 <WorkerDossierModal
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
+                    canOverrideAttendance={canOverrideAttendance}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}
                     onClose={() => setSelectedWorkerId(null)}

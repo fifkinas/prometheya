@@ -626,8 +626,11 @@ class AttendanceHistory(Base):
     __table_args__ = (
         # The dossier reads one worker's entries newest-first.
         Index("ix_attendance_history_worker_created", "worker_id", "created_at"),
+        # A closed vocabulary because the dossier renders by it. «override» is
+        # one foreman's mark rewritten, «override_all» the same decision
+        # written into every foreman's shift for the date.
         CheckConstraint(
-            "action IN ('override_all', 'reset', 'reset_day')",
+            "action IN ('override', 'override_all', 'reset', 'reset_day')",
             name="ck_attendance_history_action",
         ),
     )

@@ -405,7 +405,10 @@ async def override_attendance(
     att_id: int,
     data: DirectorAttendanceUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    # OVERRIDE_ATTENDANCE, not VIEW_ALL_LOGS: this rewrites a mark somebody
+    # else made, and VIEW_ALL_LOGS is the right to READ the calendar — which
+    # every foreman holds.
+    current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
     await director_service.override_attendance(db, att_id, data, current_user)
     # The dashboard is open to more people than whoever just edited the timesheet.
@@ -422,7 +425,7 @@ class OverrideDayRequest(DirectorAttendanceUpdate):
 async def override_day_attendance(
     payload: OverrideDayRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
     """The director's mark overwrites EVERY foreman's shift for the date —
     the single-row override left the others standing and the merge re-opened
@@ -461,7 +464,9 @@ class AttendanceDayResetRequest(BaseModel):
 async def reset_worker_attendance(
     payload: AttendanceResetRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    # The most destructive of the three: every mark for the day dies and a
+    # tombstone keeps the panels from re-adding one. It stood behind a read.
+    current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
     """«Скинути явку» for one person: every foreman sees them unmarked again."""
     removed = await director_service.reset_worker_attendance(

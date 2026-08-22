@@ -78,6 +78,7 @@ function renderDossier(
     overrides: {
         worker?: StaffMember;
         canGrantElite?: boolean;
+        canOverrideAttendance?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
@@ -97,6 +98,7 @@ function renderDossier(
         <WorkerDossierModal
             worker={overrides.worker ?? worker}
             canGrantElite={overrides.canGrantElite ?? false}
+            canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'director'}
             onClose={vi.fn()}
@@ -839,5 +841,33 @@ describe('WorkerDossierModal personal finances', () => {
         renderDossier({ viewerRole: 'sub_admin' });
 
         expect(screen.queryByText('Персональні фінанси (грн)')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * Correcting somebody else's day is `override_attendance`, not a consequence
+ * of being able to read the calendar.
+ *
+ * «Скинути явку» deletes every mark a person has for a date and leaves a
+ * tombstone so no panel can put one back — and it sat behind VIEW_ALL_LOGS,
+ * which every foreman holds. The server refuses it now; drawing the button
+ * anyway would only produce «Недостатньо прав» on a screen that offered it.
+ */
+describe('WorkerDossierModal attendance corrections', () => {
+    it('offers both controls to whoever may use them', async () => {
+        renderDossier({ canOverrideAttendance: true });
+
+        expect(await screen.findByRole('button', { name: /Скинути явку/ })).toBeInTheDocument();
+        expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
+    });
+
+    it('offers neither without the right', async () => {
+        renderDossier({ canOverrideAttendance: false });
+
+        // The dossier itself still opens, and the marks are still readable —
+        // that is the read right, and taking it away would blind the foreman.
+        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Скинути явку/ })).not.toBeInTheDocument();
+        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
     });
 });

@@ -105,6 +105,31 @@ def test_the_warehouse_split_took_the_screen_from_nobody_else():
     assert lost == {"hr"}
 
 
+def test_correcting_the_calendar_is_not_granted_by_reading_it():
+    """
+    The same shape of mistake as the warehouse one above, found on 22.08.2026:
+    the single-row override, the day-wide override and «Скинути явку» were all
+    gated on VIEW_ALL_LOGS. That is the right to SEE the calendar, and every
+    foreman holds it — so any foreman could erase any worker's day, and the
+    erased day went into payroll.
+
+    «Бригадир» is the one bundle meant to lose it: he marks his own shift
+    through the foreman panel, which has its own guard, while these routes
+    reach across every foreman's shift at once.
+    """
+    holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.OVERRIDE_ATTENDANCE in p}
+    assert holders == {"director", "super_admin", "shift_supervisor", "hr"}
+    assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS["sub_admin"]
+    assert Permission.OVERRIDE_ATTENDANCE not in ROLE_PERMISSIONS["sub_admin"]
+
+
+def test_correcting_the_calendar_implies_seeing_it():
+    """A bundle that may rewrite a day but not read one can only work blind."""
+    for role, perms in ROLE_PERMISSIONS.items():
+        if Permission.OVERRIDE_ATTENDANCE in perms:
+            assert Permission.VIEW_ALL_LOGS in perms, f"{role} править явку, але не бачить її"
+
+
 def test_writing_the_warehouse_implies_reading_it():
     """A bundle that may change stock but not see it can only work blind."""
     for role, perms in ROLE_PERMISSIONS.items():
