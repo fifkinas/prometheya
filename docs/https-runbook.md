@@ -36,6 +36,16 @@ from `FACTORY_LAN_CIDRS` — enforced by the backend per request
 
 ## 2. Factory router
 
+- **Reserve the server's address before anything else.** In the router's DHCP
+  settings, bind `192.168.0.109` to the server's MAC. The forward below points
+  at an IP, and an IP the DHCP server may reassign is not an address — it is a
+  lease. The plant stood still on 24.08.2026 for exactly this: the server was
+  rebooted, came back holding a different lease, and the forwarding rule went
+  on aiming at an address where nothing answered. Nothing was *refused* — the
+  packets simply vanished — which is why the phones sat on «Перевіряємо
+  сесію» instead of showing an error, and why `ssh` to the old address hung
+  as well. Every container was healthy throughout. Verify the reservation the
+  only way that counts: reboot the server, then `ping 192.168.0.109`.
 - Forward TCP **80** and **443** → the server (`192.168.0.109`).
 - Enable **NAT loopback / hairpin** so on-site devices that open
   `https://svarog.net.ua` still arrive. Hairpinned clients keep their

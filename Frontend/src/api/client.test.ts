@@ -30,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
     setSessionExpiredHandler(null);
     vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
 
 describe('session death reporting', () => {
@@ -86,5 +87,136 @@ describe('session death reporting', () => {
         vi.stubGlobal('fetch', answer(401));
 
         await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
+    });
+});
+
+/**
+ * The deadline on every request.
+ *
+ * On 24.08.2026 the plant stood still looking at a spinner. The server's DHCP
+ * lease had moved it off 192.168.0.109 while the router kept forwarding 80/443
+ * to that address, so packets went nowhere — and nowhere is the failure TCP is
+ * slowest to admit. There was no timeout in this file, so the promise stayed
+ * unsettled, `useSessionQuery` stayed `isLoading`, and «Перевіряємо сесію» ran
+ * for ever. The error screen with «Спробувати ще раз» existed the whole time
+ * and was simply unreachable.
+ */
+function neverAnswers() {
+    return vi.fn((_url: string, init?: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+            // What a real fetch does when its signal fires. A mock that just
+            // hangs would hang the test instead of proving anything.
+            init?.signal?.addEventListener('abort', () =>
+                reject(new DOMException('The operation was aborted.', 'AbortError')),
+            );
+        });
+    });
+}
+
+describe('request deadline', () => {
+    it('gives up on a server that accepts the connection and never answers', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', neverAnswers());
+
+        const pending = api.get('/api/v1/auth/check');
+        const settled = expect(pending).rejects.toThrow('Сервер не відповідає');
+
+        await vi.advanceTimersByTimeAsync(20_000);
+        await settled;
+    });
+
+    it('holds on right up to the deadline', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', neverAnswers());
+
+        let done = false;
+        const pending = api.get('/api/v1/auth/check').catch(() => {
+            done = true;
+        });
+
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(done, 'a healthy-but-slow answer must not be cut off early').toBe(false);
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        await pending;
+        expect(done).toBe(true);
+    });
+
+    /**
+     * A report is a transfer, not a JSON document, and nginx gives it
+     * `proxy_read_timeout 300s`. Cutting it off at the JSON budget would abort
+     * an export the server is still happily generating.
+     */
+    it('gives a report download the transfer budget, not the JSON one', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', neverAnswers());
+
+        let done = false;
+        const pending = api.download('/api/v1/admin/export/workers', 'staff.xlsx').catch(() => {
+            done = true;
+        });
+
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(done, 'an Excel export must outlive the 20 s JSON deadline').toBe(false);
+
+        await vi.advanceTimersByTimeAsync(250_000);
+        await pending;
+        expect(done).toBe(true);
+    });
+
+    it('lets one slow route ask for more time without raising the floor', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', neverAnswers());
+
+        let done = false;
+        const pending = api.get('/api/v1/director/summary', { timeoutMs: 60_000 }).catch(() => {
+            done = true;
+        });
+
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(done).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(31_000);
+        await pending;
+        expect(done).toBe(true);
+    });
+
+    /**
+     * The caller's own signal still works — it is merged into the deadline
+     * rather than replaced by it — and it is reported as a connection failure,
+     * because nothing timed out: somebody cancelled.
+     */
+    it("honours a caller's own abort signal", async () => {
+        vi.stubGlobal('fetch', neverAnswers());
+
+        const controller = new AbortController();
+        const pending = api.get('/api/v1/admin/workers', { signal: controller.signal });
+        const settled = expect(pending).rejects.toThrow("Помилка з'єднання з сервером");
+
+        controller.abort();
+        await settled;
+    });
+
+    /**
+     * These tablets are not reloaded for weeks — the same reason the object URL
+     * in downloadFile is revoked in a `finally`. A settled request that leaves
+     * its timer running is a leak that only shows up after a long shift.
+     */
+    it('leaves no timer running behind a request that succeeded', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', answer(200, { status: 'ok' }));
+
+        await api.get('/api/v1/auth/check');
+
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('leaves no timer running behind a request the server refused', async () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('fetch', answer(403, { detail: 'Недостатньо прав' }));
+
+        await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
+
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

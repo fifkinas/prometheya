@@ -122,6 +122,6 @@ Present in the current code; don't assume they're your change breaking things.
 
 - `alembic check` always wants to drop `ix_workers_full_name_lower` — a functional index autogenerate can't recognise; a false positive. Everything else it reports is real.
 - The foreman panel doesn't use production orders: it sends `order_id: null` and identifies work by `battery_name`. The reports column is therefore named "Виріб (Батарея)" and prefers the battery, falling back to the order number (owner decision D-7, 22.08.2026).
-- Hardcoded addresses: print-agent `192.168.0.208:8001` in `scheduler_service.py`; `192.168.0.109` as the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`.
+- Hardcoded addresses: print-agent `192.168.0.208:8001` in `scheduler_service.py`; `192.168.0.109` as the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. The server's `192.168.0.109` has to be a DHCP **reservation** on the router, not a lease — a reboot moved it on 24.08.2026 and took the whole plant offline while every container stayed healthy (`docs/https-runbook.md` §2).
 - Auth cookies are `secure=False` until the HTTPS switch is completed — `docs/https-runbook.md` is the owner's step-by-step (DNS, router, certificate, then `COOKIE_SECURE=true`).
 - The automatic warehouse deduction never actually fires today (no client sends output through sync-shift); whether it should is an open business decision — `docs/warehouse.md`.

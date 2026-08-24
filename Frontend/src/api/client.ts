@@ -8,7 +8,93 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 export type FetchOptions = Omit<RequestInit, 'headers'> & {
     headers?: Record<string, string>;
     params?: Record<string, string | number | boolean>;
+    /**
+     * Override the deadline for this one call. For a route that is genuinely
+     * slower than the rest — raising the floor for everybody instead is how a
+     * deadline stops being one.
+     */
+    timeoutMs?: number;
 };
+
+/**
+ * How long a request may go unanswered before it counts as a failure.
+ *
+ * There was no limit here at all until 24.08.2026, and that is what turned a
+ * network outage into an application that looked like it had hung. The
+ * factory server's DHCP lease moved it off 192.168.0.109; the router went on
+ * forwarding 80/443 to the old address, so every packet fell into a black
+ * hole — and a black hole is the one failure TCP cannot report quickly, it
+ * just retries the handshake for a minute or two. Meanwhile the phone sat on
+ * «Перевіряємо сесію», because `useSessionQuery` reports `isLoading` for
+ * exactly as long as the promise is unsettled, and the reload everybody
+ * reaches for restarts the wait from the beginning. The honest error screen —
+ * «Немає зв'язку із сервером» with a «Спробувати ще раз» button — was already
+ * written and sitting right there; nothing could ever reach it.
+ *
+ * 20 s: longer than any healthy answer on the plant LAN, short enough that a
+ * foreman learns the truth instead of watching a wheel spin.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
+
+/**
+ * The budget for the two routes that move a file instead of a JSON document —
+ * the Excel export and the label-preview bitmap. It matches
+ * `proxy_read_timeout 300s` in Frontend/nginx.conf on purpose: a tighter limit
+ * on this side would abort a report that nginx is still perfectly willing to
+ * wait for, which is a regression dressed up as a fix.
+ */
+const TRANSFER_TIMEOUT_MS = 300_000;
+
+/**
+ * A signal that fires when the budget runs out — or when the caller's own
+ * signal does, whichever comes first.
+ *
+ * Hand-rolled rather than `AbortSignal.timeout()` / `AbortSignal.any()`, for
+ * two reasons that both bite here: those want Chrome 103 / 116 and nothing in
+ * this repo pins what the wall tablets run, and they are invisible to vitest's
+ * fake timers, so none of the behaviour above could be covered by a test.
+ *
+ * `release()` has to run on every path, success included. A settled request
+ * still holding a live timer is the same slow leak the object URL further down
+ * guards against, on tablets nobody reloads for weeks.
+ */
+function withDeadline(timeoutMs: number, caller?: AbortSignal | null) {
+    const controller = new AbortController();
+    let expired = false;
+
+    const timer = setTimeout(() => {
+        expired = true;
+        controller.abort();
+    }, timeoutMs);
+
+    const relay = () => controller.abort();
+    if (caller) {
+        if (caller.aborted) relay();
+        else caller.addEventListener('abort', relay, { once: true });
+    }
+
+    return {
+        signal: controller.signal,
+        /** Whether it was the deadline that killed the request, not the caller. */
+        expired: () => expired,
+        release: () => {
+            clearTimeout(timer);
+            caller?.removeEventListener('abort', relay);
+        },
+    };
+}
+
+/**
+ * The Ukrainian sentence for a request that never came back, told apart from
+ * one that could not go out at all. «Перевірте підключення» is useless advice
+ * when the Wi-Fi is fine and it is the server that has gone quiet.
+ */
+function networkFailure(error: unknown, expired: boolean, what: string): Error {
+    log.warn(`[network] ${what} failed:`, error);
+    return expired
+        ? new Error("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.")
+        : new Error("Помилка з'єднання з сервером. Перевірте підключення.");
+}
 
 // STAGE 5: get rid of `any`. Use `unknown`
 export class ApiError extends Error {
@@ -89,7 +175,7 @@ function isSessionDeath(endpoint: string, status: number): boolean {
 }
 
 async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
-    const { params, headers, ...customOptions } = options;
+    const { params, headers, timeoutMs, signal, ...customOptions } = options;
 
     // FIX (stage 6): join the base URL and the endpoint correctly.
     // Prevents double slashes (e.g. http://...//api/...)
@@ -103,6 +189,8 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
         url += `?${urlParams.toString()}`;
     }
 
+    const deadline = withDeadline(timeoutMs ?? REQUEST_TIMEOUT_MS, signal);
+
     const config: RequestInit = {
         credentials: 'include', // Always send cookies
         headers: {
@@ -110,6 +198,10 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
             ...headers,
         },
         ...customOptions,
+        // After the spread, never before: a caller must not be able to hand in
+        // a signal that quietly replaces the deadline. Theirs is merged into
+        // it by withDeadline instead.
+        signal: deadline.signal,
     };
 
     try {
@@ -130,8 +222,9 @@ async function fetchClient<T>(endpoint: string, options: FetchOptions = {}): Pro
     } catch (error) {
         if (error instanceof ApiError) throw error;
 
-        log.warn('[network] request failed:', error);
-        throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
+        throw networkFailure(error, deadline.expired(), 'request');
+    } finally {
+        deadline.release();
     }
 }
 
@@ -153,7 +246,7 @@ async function downloadFile(
     filename: string,
     options: FetchOptions = {},
 ): Promise<void> {
-    const { params, headers, ...customOptions } = options;
+    const { params, headers, timeoutMs, signal, ...customOptions } = options;
 
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
     let url = `${API_BASE_URL}${cleanEndpoint}`;
@@ -164,39 +257,47 @@ async function downloadFile(
         url += `?${urlParams.toString()}`;
     }
 
-    let response: Response;
+    // The transfer budget, not the JSON one — and it has to cover reading the
+    // body, not just the handshake, because on a report that is where the wait
+    // actually is. Hence one deadline around the whole function.
+    const deadline = withDeadline(timeoutMs ?? TRANSFER_TIMEOUT_MS, signal);
+
     try {
-        response = await fetch(url, {
+        const response = await fetch(url, {
             credentials: 'include',
             ...(headers ? { headers } : {}),
             ...customOptions,
+            signal: deadline.signal,
         });
+
+        if (!response.ok) {
+            // A failed download still answers in JSON — that is where FastAPI
+            // puts the Ukrainian `detail` explaining why there is no report.
+            const data: unknown = await response.json().catch(() => ({}));
+            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            throw new ApiError(response.status, data);
+        }
+
+        const blob = await response.blob();
+        const objectUrl = window.URL.createObjectURL(blob);
+        try {
+            const link = document.createElement('a');
+            link.href = objectUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } finally {
+            // Without this the whole .xlsx stays in memory until the tab closes,
+            // and these tablets are not reloaded for weeks.
+            window.URL.revokeObjectURL(objectUrl);
+        }
     } catch (error) {
-        log.warn('[network] download failed:', error);
-        throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
-    }
+        if (error instanceof ApiError) throw error;
 
-    if (!response.ok) {
-        // A failed download still answers in JSON — that is where FastAPI puts
-        // the Ukrainian `detail` explaining why there is no report.
-        const data: unknown = await response.json().catch(() => ({}));
-        if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
-        throw new ApiError(response.status, data);
-    }
-
-    const blob = await response.blob();
-    const objectUrl = window.URL.createObjectURL(blob);
-    try {
-        const link = document.createElement('a');
-        link.href = objectUrl;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
+        throw networkFailure(error, deadline.expired(), 'download');
     } finally {
-        // Without this the whole .xlsx stays in memory until the tab closes,
-        // and these tablets are not reloaded for weeks.
-        window.URL.revokeObjectURL(objectUrl);
+        deadline.release();
     }
 }
 
@@ -218,30 +319,37 @@ async function postBlob(
     body: unknown,
     options: FetchOptions = {},
 ): Promise<Blob> {
-    const { headers, ...customOptions } = options;
+    const { headers, timeoutMs, signal, ...customOptions } = options;
     const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
 
-    let response: Response;
+    // Same reasoning as the download: a bitmap is a transfer, and the deadline
+    // has to still be running while the body is read.
+    const deadline = withDeadline(timeoutMs ?? TRANSFER_TIMEOUT_MS, signal);
+
     try {
-        response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
+        const response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json', ...(headers ?? {}) },
             body: JSON.stringify(body),
             ...customOptions,
+            signal: deadline.signal,
         });
+
+        if (!response.ok) {
+            const data: unknown = await response.json().catch(() => ({}));
+            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            throw new ApiError(response.status, data);
+        }
+
+        return await response.blob();
     } catch (error) {
-        log.warn('[network] preview failed:', error);
-        throw new Error("Помилка з'єднання з сервером. Перевірте підключення.");
-    }
+        if (error instanceof ApiError) throw error;
 
-    if (!response.ok) {
-        const data: unknown = await response.json().catch(() => ({}));
-        if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
-        throw new ApiError(response.status, data);
+        throw networkFailure(error, deadline.expired(), 'preview');
+    } finally {
+        deadline.release();
     }
-
-    return response.blob();
 }
 
 // STAGE 5: type `body` as `unknown` so bugs are not waved through

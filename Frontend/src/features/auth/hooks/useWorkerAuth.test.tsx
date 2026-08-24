@@ -201,6 +201,30 @@ describe('useWorkerAuth when the check itself fails', () => {
         // striking it out would cost a walk back to the tablet for nothing.
         expect(result.current.hasQrSession).toBe(true);
     });
+
+    /**
+     * The 24.08.2026 outage, pinned so it cannot come back silently.
+     *
+     * The server had taken a new DHCP lease while the router went on
+     * forwarding 80/443 to the address it used to hold, so requests fell into
+     * a black hole instead of being refused — and TCP answers that slowly.
+     * Before api/client.ts grew a deadline the promise never settled at all,
+     * this hook stayed on 'checking' and the plant spent the morning watching
+     * «Перевіряємо сесію» spin. The point of this test is not which sentence
+     * appears: it is that an unanswered request now ENDS.
+     */
+    it('reaches the error screen when the server never answers at all', async () => {
+        vi.mocked(authApi.checkSession).mockRejectedValue(
+            new Error("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз."),
+        );
+
+        const { result } = renderAuth(null);
+
+        await waitFor(() => expect(result.current.status).toBe('error'));
+        // canRetry is what draws «Спробувати ще раз», which refetches in place
+        // rather than reloading — a reload would throw away a scanned code.
+        expect(result.current.canRetry).toBe(true);
+    });
 });
 
 describe('useWorkerAuth has no way to register anybody', () => {
