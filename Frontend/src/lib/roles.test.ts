@@ -22,7 +22,10 @@ import {
     getRoleLabel,
     getWorkerSpec,
     normalizeRoleKey,
+    tradeGroupOf,
+    TRADE_GROUPS,
 } from './roles';
+import { TASK_TYPES } from '@/types';
 
 describe('role dictionaries', () => {
     // The ROLE_PRIORITY consistency test is gone with the map itself: roster
@@ -219,5 +222,53 @@ describe('compareWorkers', () => {
             expect(order()).toEqual(before);
         }
         expect(marked.size).toBe(crew.length);
+    });
+});
+
+describe('tradeGroupOf', () => {
+    /**
+     * The residual half of B-6.
+     *
+     * `WorkerPicker` was fixed to ask this function; the output form next to
+     * it kept deciding by substring — `spec.includes('solderer')` — right up
+     * until now. Two posts fall through such a test: a trainee, whose key is
+     * Ukrainian and contains no English trade word at all, and any post a
+     * director invented this morning — the whole point of «Довідник посад».
+     */
+    it('puts a trainee in the trade they are training for', () => {
+        expect(tradeGroupOf('Стажер паяльщик')?.processLabel).toBe('Паяння');
+        expect(tradeGroupOf('Стажер зварник')?.processLabel).toBe('Зварювання');
+    });
+
+    it('keeps a senior in the same trade as the junior', () => {
+        expect(tradeGroupOf('senior_solderer')?.key).toBe('SOLDERERS');
+        expect(tradeGroupOf('solderer')?.key).toBe('SOLDERERS');
+        expect(tradeGroupOf('senior_welder')?.key).toBe('WELDERS');
+    });
+
+    it('reads a legacy Ukrainian post as the modern key it became', () => {
+        expect(tradeGroupOf('Паяльщик')?.key).toBe('SOLDERERS');
+    });
+
+    /**
+     * Answering «none» is the correct answer, not a gap: the output form must
+     * leave the process empty and let the foreman choose, rather than guess.
+     * A substring test could not even express this — it silently guessed.
+     */
+    it('claims no trade for a post that does none of them', () => {
+        expect(tradeGroupOf('Пакувальник виробів')).toBeNull();
+        expect(tradeGroupOf('director')).toBeNull();
+        expect(tradeGroupOf('')).toBeNull();
+        expect(tradeGroupOf(null)).toBeNull();
+        expect(tradeGroupOf(undefined)).toBeNull();
+    });
+
+    /**
+     * The groups and the task buttons name the same three things. `TaskType`
+     * on `processLabel` makes the compiler enforce one direction; this covers
+     * the other — a trade added to TASK_TYPES and forgotten here.
+     */
+    it('covers every process the output form can record', () => {
+        expect([...TRADE_GROUPS.map((g) => g.processLabel)].sort()).toEqual([...TASK_TYPES].sort());
     });
 });

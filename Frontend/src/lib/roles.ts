@@ -8,6 +8,8 @@
  * purely visual concerns (colors, filter chips) local, never the wording.
  */
 
+import type { TaskType } from '@/types';
+
 // The ROLE_PRIORITY sort map that lived here is retired: roster order now
 // ships from the backend as `spec_order` on each worker (the director's
 // drag-order of «Довідник посад», services/spec_order.py). A frontend copy
@@ -167,8 +169,16 @@ export interface TradeGroup {
     key: 'SOLDERERS' | 'WELDERS' | 'ASSEMBLERS';
     /** «Паяльники» — the people, for a list grouped by who is in it. */
     peopleLabel: string;
-    /** «Паяння» — the work, for a filter standing next to the task buttons. */
-    processLabel: string;
+    /**
+     * «Паяння» — the work, for a filter standing next to the task buttons.
+     *
+     * `TaskType`, not `string`: the paragraph above says this names the same
+     * three things `TASK_TYPES` does, and while it was a bare string that was
+     * only a claim in a comment. Now a fourth trade, or a reworded task type,
+     * fails the build instead of quietly filling the output form with a
+     * process the buttons cannot show.
+     */
+    processLabel: TaskType;
     specs: readonly string[];
 }
 

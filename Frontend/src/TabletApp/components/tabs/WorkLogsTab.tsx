@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import type { TaskType, TimePeriod, WorkerInfo } from '@/types';
 import { TASK_TYPES } from '@/types';
+import { tradeGroupOf } from '@/lib/roles';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
     useWorkersQuery,
@@ -59,19 +60,25 @@ export default function WorkLogsTab() {
     const [selectedAggLog, setSelectedAggLog] = useState<AggregatedLog | null>(null);
 
     /**
-     * Selecting a worker fills in their phase immediately.
+     * Selecting a worker fills in their process immediately.
      *
      * This was an effect on [workerId, safeWorkers] -- so it also fired every
      * time React Query refreshed the worker list, silently overwriting the
-     * phase the foreman had just set by hand. It now happens exactly where it
+     * process the foreman had just set by hand. It now happens exactly where it
      * should: at the moment of the tap.
+     *
+     * Which trade a post belongs to is asked of `tradeGroupOf`, never of a
+     * substring. `spec.includes('solderer')` was the last surviving instance of
+     * B-6: it matches nothing at all for «Стажер паяльщик» or for any post a
+     * director created, so those people got no process filled in and the
+     * foreman picked one by hand — with nothing stopping him picking wrong.
+     * `processLabel` on the group is the same «Паяння»/«Зварювання»/«Збірка»
+     * the buttons below are drawn from, so the two cannot drift apart.
      */
     const selectWorker = (worker: WorkerInfo) => {
         setWorkerId(worker.id);
-        const spec = worker.specialization || '';
-        if (spec.includes('solderer')) setTaskType('Паяння');
-        else if (spec.includes('welder')) setTaskType('Зварювання');
-        else if (spec.includes('assembler')) setTaskType('Збірка');
+        const process = tradeGroupOf(worker.specialization)?.processLabel;
+        if (process) setTaskType(process);
     };
 
     const aggregatedLogs = useMemo(() => {
