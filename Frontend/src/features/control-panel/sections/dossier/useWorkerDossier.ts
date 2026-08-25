@@ -5,7 +5,7 @@ import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
-import { directorKeys, staffKeys } from '@/api/queryKeys';
+import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
 import {
     draftFromRecord,
@@ -151,6 +151,12 @@ export function useWorkerDossier({
         staleTime: 0,
         gcTime: 0,
     });
+
+    // Held here rather than read back off the roster, for the same reason the
+    // subject itself is a snapshot: `loadData()` decides when the roster comes
+    // round again, and a face that appears two minutes after it was uploaded
+    // reads as an upload that did not work.
+    const [photoVersion, setPhotoVersion] = useState<number | null>(worker.photo_version ?? null);
 
     const storedPhone = contacts?.phone ?? null;
     const storedEmail = contacts?.email ?? null;
@@ -518,6 +524,49 @@ export function useWorkerDossier({
         onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
     });
 
+    /**
+     * The photograph is stored the moment it is chosen, not by «Зберегти».
+     *
+     * It has nothing to do with the payroll number or the rates beside it, and
+     * a half-filled form must not hold a face hostage — nor should closing the
+     * dossier without saving quietly throw one away.
+     */
+    const photoUploadMutation = useMutation({
+        mutationFn: (file: File) => adminApi.uploadWorkerPhoto(worker.id, file),
+        onSuccess: (result) => {
+            setPhotoVersion(result.version);
+            setModalError(null);
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            loadData();
+            toast.success(
+                result.bg_removed ? 'Фото оновлено' : 'Фото збережено, але фон прибрати не вдалося',
+            );
+        },
+        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
+    });
+
+    const photoRemoveMutation = useMutation({
+        mutationFn: () => adminApi.deleteWorkerPhoto(worker.id),
+        onSuccess: () => {
+            setPhotoVersion(null);
+            setModalError(null);
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            loadData();
+            toast.success('Фото видалено');
+        },
+        onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
+    });
+
+    const handleRemovePhoto = async () => {
+        const ok = await confirm({
+            title: 'Видалити фото?',
+            message: `Замість обличчя ${worker.full_name} скрізь будуть ініціали. Можна завантажити нове будь-коли.`,
+            confirmLabel: 'Так, видалити',
+            danger: true,
+        });
+        if (ok) photoRemoveMutation.mutate();
+    };
+
     const removeMutation = useMutation({
         mutationFn: (mode: 'archive' | 'delete') => foremanApi.deleteWorker(worker.id, mode),
         onSuccess: (res) => {
@@ -628,6 +677,15 @@ export function useWorkerDossier({
         closePasswordStep,
         specOptions,
         currentIsManagement,
+        /** «Фото», ready to spread into DossierPhoto. */
+        photo: {
+            name: worker.full_name,
+            version: photoVersion,
+            isBusy: photoUploadMutation.isPending || photoRemoveMutation.isPending,
+            onPick: (file: File) => photoUploadMutation.mutate(file),
+            onRemove: () => void handleRemovePhoto(),
+        },
+
         /** «Контакти», ready to spread into DossierContacts. */
         contacts: {
             phone,

@@ -25,6 +25,8 @@ vi.mock('@/api/admin.api', () => ({
         updateWorkerProfile: vi.fn(),
         issueTempPassword: vi.fn(),
         getWorkerContacts: vi.fn(),
+        uploadWorkerPhoto: vi.fn(),
+        deleteWorkerPhoto: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', () => ({
@@ -190,6 +192,8 @@ beforeEach(() => {
     window.localStorage.clear();
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
+    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 1, bg_removed: true });
+    vi.mocked(adminApi.deleteWorkerPhoto).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue(SERVER_ROLES);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
         {
@@ -1043,5 +1047,91 @@ describe('WorkerDossierModal contacts', () => {
         const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
         expect(payload).not.toHaveProperty('phone');
         expect(payload).not.toHaveProperty('email');
+    });
+});
+
+/**
+ * The face at the top of «Дані».
+ *
+ * Behind `register_workers`, like the contacts beneath it: the routes are, and
+ * a control that is absent before the click beats a 403 after it.
+ */
+describe('WorkerDossierModal photograph', () => {
+    const aPhotograph = () => new File([new Uint8Array(8)], 'face.png', { type: 'image/png' });
+    const face = () => document.body.querySelector('img');
+
+    it('is not drawn at all for a viewer who may not change it', async () => {
+        renderDossier({ canEditContacts: false });
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Фото працівника')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /фото/i })).not.toBeInTheDocument();
+    });
+
+    it('shows the stored photograph at the version the roster carries', async () => {
+        renderDossier({
+            canEditContacts: true,
+            worker: { ...worker, photo_version: 5 },
+        });
+
+        await screen.findByLabelText('ID-код');
+        expect(face()).toHaveAttribute('src', '/api/v1/workers/7/photo?size=full&v=5');
+    });
+
+    it('stores a chosen photograph at once, without waiting for «Зберегти»', async () => {
+        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 6, bg_removed: true });
+        renderDossier({
+            canEditContacts: true,
+            worker: { ...worker, photo_version: 5 },
+        });
+        await screen.findByLabelText('ID-код');
+
+        await userEvent.upload(screen.getByLabelText('Фото працівника'), aPhotograph());
+
+        await waitFor(() =>
+            expect(adminApi.uploadWorkerPhoto).toHaveBeenCalledWith(7, expect.any(File)),
+        );
+        // A photograph has nothing to do with the payroll number beside it, and
+        // closing the dossier unsaved must not throw a face away.
+        expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+        await waitFor(() =>
+            expect(face()).toHaveAttribute('src', '/api/v1/workers/7/photo?size=full&v=6'),
+        );
+    });
+
+    it('asks before taking one off, and puts the initials back afterwards', async () => {
+        renderDossier({
+            canEditContacts: true,
+            worker: { ...worker, photo_version: 5 },
+        });
+        await screen.findByLabelText('ID-код');
+
+        await userEvent.click(screen.getByRole('button', { name: /Видалити фото/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Так, видалити' }));
+
+        await waitFor(() => expect(adminApi.deleteWorkerPhoto).toHaveBeenCalledWith(7));
+        await waitFor(() => expect(face()).toBeNull());
+        expect(screen.getByText('ТП')).toBeInTheDocument();
+    });
+
+    it('offers nothing to delete when there is no photograph', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(screen.queryByRole('button', { name: /Видалити фото/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Додати фото/ })).toBeInTheDocument();
+    });
+
+    it('says a refused upload out loud instead of showing a face that is not there', async () => {
+        vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValue(
+            new Error('Файл завеликий — оберіть фото до 10 МБ'),
+        );
+        renderDossier({ canEditContacts: true });
+        await screen.findByLabelText('ID-код');
+
+        await userEvent.upload(screen.getByLabelText('Фото працівника'), aPhotograph());
+
+        expect(await screen.findByText(/Файл завеликий/)).toBeInTheDocument();
+        expect(face()).toBeNull();
     });
 });

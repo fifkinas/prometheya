@@ -14,6 +14,7 @@ import {
 } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
+import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
@@ -147,6 +148,8 @@ export default function PersonCard({
 
             <TabPanel id="data" active={activeTab}>
                 <div className="flex flex-col gap-4">
+                    {canEditContacts && <DossierPhoto workerId={d.worker.id} {...d.photo} />}
+
                     <div className="grid grid-cols-2 gap-4">
                         <Input
                             label="ID-код"

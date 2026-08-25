@@ -50,6 +50,12 @@ export interface WorkerInfo {
      * too, and a hardcoded array can only ever know the ones that shipped.
      */
     is_management?: boolean;
+    /**
+     * Which photograph is current, or null/absent for somebody without one.
+     * The number only — the image is fetched separately by the `<img>` tag,
+     * and this roster is refetched on every mark any foreman makes.
+     */
+    photo_version?: number | null | undefined;
 }
 
 export interface OrderInfo {

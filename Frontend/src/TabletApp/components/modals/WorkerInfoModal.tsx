@@ -1,6 +1,7 @@
-import { Archive, Trash2, User } from 'lucide-react';
+import { Archive, Trash2 } from 'lucide-react';
 
-import { Button, Modal, useConfirm } from '@/components/ui';
+import { Avatar, Button, Modal, useConfirm } from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import type { WorkerInfo } from '@/types';
 import { getWorkerSpec } from '@/lib/roles';
 
@@ -22,12 +23,14 @@ export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInf
     return (
         <Modal isOpen={!!worker} onClose={onClose} size="sm" className="max-w-[360px]">
             <div className="text-center">
-                <div
-                    aria-hidden="true"
-                    className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised"
-                >
-                    <User size={40} />
-                </div>
+                {/* The big one, not the row's thumbnail: this is the card a
+                    foreman opens to be sure he has the right person. */}
+                <Avatar
+                    name={worker.full_name}
+                    src={workerPhotoUrl(worker.id, 'full', worker.photo_version)}
+                    size="lg"
+                    className="mx-auto mb-4"
+                />
                 <h2 className="mb-2 text-xl font-semibold text-ink">{worker.full_name}</h2>
                 <p className="mb-1 text-sm font-semibold text-accent-text">
                     {getWorkerSpec(worker)}

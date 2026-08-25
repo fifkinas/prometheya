@@ -1,9 +1,20 @@
 import { useState, useMemo } from 'react';
-import { Info, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
+import { MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Button, EmptyState, Input, Modal, Select, Switch, TabPanel, Tabs } from '@/components/ui';
+import {
+    Avatar,
+    Button,
+    EmptyState,
+    Input,
+    Modal,
+    Select,
+    Switch,
+    TabPanel,
+    Tabs,
+} from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
@@ -500,7 +511,19 @@ export default function AttendanceTab({
                                             aria-label={`Картка працівника: ${w.full_name}`}
                                             onClick={() => setInfoModalWorker(w)}
                                         >
-                                            <Info size={16} aria-hidden="true" />
+                                            {/* Inside the button that was already
+                                                there, in place of the ⓘ glyph. A
+                                                sixth zone in this row is not
+                                                available: the five it already has
+                                                need ~330px of the ~366px a 360px
+                                                phone gives them, and tapping a face
+                                                to open that person's card is what
+                                                anybody would try anyway. */}
+                                            <Avatar
+                                                name={w.full_name}
+                                                src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                                size="sm"
+                                            />
                                         </Button>
 
                                         <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">

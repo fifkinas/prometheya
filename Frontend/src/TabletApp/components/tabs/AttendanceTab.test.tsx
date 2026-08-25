@@ -332,3 +332,56 @@ describe('AttendanceTab says which emptiness this is', () => {
         expect(screen.getByText('Усі 4 відмічені як присутні.')).toBeInTheDocument();
     });
 });
+
+/**
+ * The face in the row.
+ *
+ * It sits INSIDE the card button that was already there, not beside it. The
+ * five zones this row carries need about 330px of the ~366px a 360px phone
+ * gives them, so a sixth would take the width from the name — the only reason
+ * the screen exists (docs/frontend.md, «Ряд явки»).
+ */
+describe('AttendanceTab shows who is who', () => {
+    const withPhoto: WorkerInfo = { ...worker, id: 5, photo_version: 2 };
+
+    it('draws the photograph inside the card button, adding no width to the row', () => {
+        renderTab({ workers: [withPhoto] });
+
+        const card = screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' });
+        expect(card.querySelector('img')).toHaveAttribute(
+            'src',
+            '/api/v1/workers/5/photo?size=thumb&v=2',
+        );
+    });
+
+    it('draws initials for somebody with no photograph', () => {
+        renderTab({ workers: [worker] });
+
+        const card = screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' });
+        expect(card.querySelector('img')).toBeNull();
+        expect(card).toHaveTextContent('ІК');
+    });
+
+    it('leaves the roster counter alone', () => {
+        renderTab({ workers: [withPhoto], rosterInTab: 12 });
+
+        // The counter is how a foreman knows a filter is hiding people. A
+        // change to the row must not disturb it.
+        expect(screen.getByText(/Показано 1 з 12/)).toBeInTheDocument();
+    });
+
+    it('opens that person’s card when the face is tapped', async () => {
+        renderTab({ workers: [withPhoto] });
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' }),
+        );
+
+        // The big photograph, not the row's thumbnail.
+        expect(await screen.findByText('ID: W-5')).toBeInTheDocument();
+        expect(document.body.querySelectorAll('img')[1]).toHaveAttribute(
+            'src',
+            '/api/v1/workers/5/photo?size=full&v=2',
+        );
+    });
+});

@@ -25,6 +25,10 @@ export const WorkerInfoSchema = z.object({
     system_role: z.string(),
     specialization: z.string().nullable(),
     is_hidden: z.boolean(),
+    // Which photograph is current, null for the people who have none. Declared
+    // here or it never arrives: zod drops what a schema does not name, so an
+    // undeclared key is a face the attendance list would never draw.
+    photo_version: z.number().nullable().optional(),
 });
 
 export const OrderInfoSchema = z.object({
