@@ -1,0 +1,338 @@
+"""Everything the panel hands over as a file, and the day merge behind it.
+
+The exports are bounded on purpose: `get_logs_dataframe` used to read the
+plant's entire print history into pandas before filtering it. The day merge
+below is the same arithmetic as the evening export — `core/timesheet.py` for
+what is paid, `core/output.py` for what was made — because a screen and a file
+that add the same rows up two ways will disagree on a shift somebody was paid
+for.
+"""
+
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from core.schemas import ROLE_TRANSLATIONS
+from core.timesheet import consolidate_attendance
+from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
+from database.models import (
+    Attendance,
+    PrintLog,
+    Shift,
+    Worker,
+)
+
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+
+# How many log rows are returned at once. print_logs is the fastest-growing table
+# (a row per printed label), and it used to be read IN FULL, with no date filter
+# and no limit, straight into pandas.
+# At the plant that would sooner or later have ended in an OOM during a routine export.
+MAX_EXPORT_ROWS = 200_000
+
+# How many days are taken when no period is given explicitly.
+DEFAULT_EXPORT_DAYS = 90
+
+
+async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -> pd.DataFrame:
+    """
+    Print operation log over a period.
+
+    The period is effectively mandatory: if none is passed we take the last
+    DEFAULT_EXPORT_DAYS days rather than all history.
+    """
+    if end_date is None:
+        end_date = today_kyiv()
+    if start_date is None:
+        start_date = end_date - timedelta(days=DEFAULT_EXPORT_DAYS)
+
+    period_start = start_of_day_kyiv(start_date)
+    period_end = start_of_day_kyiv(end_date + timedelta(days=1))
+
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(PrintLog)
+            .where(PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end)
+        )
+    ).scalar_one()
+
+    if total > MAX_EXPORT_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"За вибраний період {total:,} записів — це забагато для одного файлу. "
+                f"Звузьте діапазон дат (ліміт — {MAX_EXPORT_ROWS:,})."
+            ).replace(",", " "),
+        )
+
+    res = await db.execute(
+        select(PrintLog, Worker)
+        .outerjoin(Worker, PrintLog.worker_id == Worker.id)
+        .where(PrintLog.timestamp >= period_start, PrintLog.timestamp < period_end)
+        .order_by(PrintLog.timestamp)
+    )
+    data = []
+    for log, worker in res.all():
+        local_time = ""
+        if log.timestamp:
+            dt = (
+                log.timestamp.replace(tzinfo=ZoneInfo("UTC"))
+                if not log.timestamp.tzinfo
+                else log.timestamp
+            )
+            local_time = dt.astimezone(KYIV_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        data.append(
+            {
+                "ID Операції": log.id,
+                # A print with no worker is not always a hole in the data: a
+                # trainee has no worker card at all, so the number typed at the
+                # printer is the only name this row will ever have. Reading
+                # «Видалений/Невідомий» there would send the director looking
+                # for a worker who never existed.
+                "Код співробітника": worker.unique_code if worker else (log.trainee_code or "???"),
+                "Співробітник": worker.full_name
+                if worker
+                else (f"Стажер {log.trainee_code}" if log.trainee_code else "Видалений/Невідомий"),
+                "Час": local_time,
+                "Роль": ROLE_TRANSLATIONS.get(log.role, log.role),
+                "Кількість етикеток": log.amount,
+            }
+        )
+    return pd.DataFrame(data)
+
+
+async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
+    res = await db.execute(select(Worker))
+    data = [
+        {
+            "Унікальний код": w.unique_code,
+            "ПІБ": w.full_name,
+            "Email": w.email,
+            "Телефон": w.phone,
+            "Роль в системі": ROLE_TRANSLATIONS.get(w.system_role, w.system_role),
+            "Спеціалізація": ROLE_TRANSLATIONS.get(w.specialization, w.specialization)
+            if w.specialization
+            else "-",
+        }
+        for w in res.scalars().all()
+    ]
+    return pd.DataFrame(data)
+
+
+async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
+    """
+    Print totals by person and role.
+
+    Aggregated in SQL, not in pandas. This used to read ALL of print_logs --
+    a row per label for the plant's entire history -- and only then run a
+    groupby. Now the database returns as many rows as there are
+    worker+role pairs, regardless of how big the log is.
+    """
+    # Grouping by the column itself rather than by coalesce(...): Postgres matches the
+    # GROUP BY expression against the SELECT expression character by character, and
+    # SQLAlchemy substitutes DIFFERENT parameters for two identical coalesce calls --
+    # so the database refuses with a GroupingError. NULLs group together without
+    # coalesce anyway, so the label for deleted workers is applied on the Python side.
+    res = await db.execute(
+        select(
+            Worker.full_name,
+            PrintLog.role,
+            func.sum(PrintLog.amount).label("amount"),
+        )
+        .outerjoin(Worker, PrintLog.worker_id == Worker.id)
+        .group_by(Worker.full_name, PrintLog.role)
+        .order_by(func.sum(PrintLog.amount).desc())
+    )
+    rows = res.all()
+    if not rows:
+        return pd.DataFrame(columns=["Співробітник", "Роль", "Всього надруковано (шт)"])
+
+    return pd.DataFrame(
+        [
+            {
+                "Співробітник": full_name or "Видалений/Невідомий",
+                "Роль": ROLE_TRANSLATIONS.get(role, role),
+                "Всього надруковано (шт)": int(amount or 0),
+            }
+            for full_name, role, amount in rows
+        ]
+    )
+
+
+async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
+    """One merged attendance record per worker across the day's shifts."""
+    shift_ids = [s.id for s in shifts]
+    a_res = await db.execute(
+        select(Attendance, Worker)
+        # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3),
+        # and an inner join dropped a deleted person's hours from the export.
+        .outerjoin(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids))
+    )
+    attendances = a_res.all()
+    # as_aware/EPOCH instead of datetime.min: a naive bound next to a timestamptz
+    # crashed sorted() with a TypeError as soon as one shift had no submitted_at.
+    # A draft (preview mode) has no submitted_at yet -- its freshest autosave
+    # stands in, so its marks still order against closed statements sensibly.
+    shift_time_map = {s.id: as_aware(s.submitted_at or s.last_activity_at) for s in shifts}
+
+    # Foreman names for the «Коментарі» column: every note is prefixed with
+    # who wrote it, since several foremen may comment on the same person.
+    f_res = await db.execute(
+        select(Worker.id, Worker.full_name).where(
+            Worker.id.in_({s.foreman_id for s in shifts if s.foreman_id})
+        )
+    )
+    foreman_names = dict(f_res.all())
+    shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in shifts}
+
+    worker_attendances = {}
+    for att, worker in attendances:
+        # Deleted workers pool into one row: SET NULL erases which worker it
+        # was, the same convention the output sheet uses for work_logs.
+        wid = worker.id if worker else f"deleted:{att.worker_id}"
+        if wid not in worker_attendances:
+            worker_attendances[wid] = {
+                "Працівник": worker.full_name if worker else "Видалений працівник",
+                "Спеціалізація": (worker.specialization or worker.system_role) if worker else "-",
+                "records": [],
+                "comments": [],
+            }
+        comment = getattr(att, "comment", None)
+        if comment:
+            worker_attendances[wid]["comments"].append(
+                f"{shift_foreman_map.get(att.shift_id, 'Невідомо')}: {comment}"
+            )
+        worker_attendances[wid]["records"].append(
+            {
+                "is_present": att.is_present,
+                "hours": att.hours,
+                "minutes": getattr(att, "minutes", 0),
+                "absence_reason": getattr(att, "absence_reason", None),
+                "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
+                # The submitting foreman's own auto row -- outranked by any
+                # manual mark inside core.timesheet, not here.
+                "is_auto": att.is_auto_self,
+                # The director's override stamp, carried for core.timesheet to
+                # act on. Missing it here would make this export disagree with
+                # the 17:40 one about a day the director had already settled --
+                # the exact divergence this shared rule exists to prevent.
+                "locked_at": getattr(att, "locked_at", None),
+            }
+        )
+
+    # core.timesheet, not a local copy: this export and the automated 17:40 one are
+    # the same day's payroll figures in two documents, and they each used to
+    # implement the rule themselves.
+    consolidated_att = {}
+    for wid, w_data in worker_attendances.items():
+        paid = consolidate_attendance(w_data["records"])
+        if paid:
+            consolidated_att[wid] = {**w_data, **paid}
+    return consolidated_att
+
+
+async def _consolidated_output_rows(db: AsyncSession, shift_ids: list) -> list[dict]:
+    """The «Виробіток» rows for a set of shifts.
+
+    This used to be a third private copy of the merge — the same `+=` across
+    every foreman's rows, with no is_defect filter, as the evening export and
+    the phase chart carried. Three copies is how a doubled figure survives:
+    every screen agreed with every other, because all three were wrong in the
+    same direction. It now calls the one implementation, so the director's
+    manual «Виробіток» download cannot drift from the file the plant is sent.
+    """
+    # Imported inside the function, not at module level: export_job pulls in the
+    # Drive and Telegram clients, and admin_service is imported by routers that
+    # have no business waking those up to answer a roster request.
+    from services.export_job import consolidate_shift_logs
+
+    return await consolidate_shift_logs(db, shift_ids)
+
+
+def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
+    """The «Явка» rows a director reads: status and hours in Ukrainian."""
+    att_data = []
+    reason_map = {
+        "sick": "Лікарняний",
+        "vacation": "Відпустка",
+        "personal": "Відгул",
+        "truancy": "Прогул",
+    }
+    for data in consolidated_att.values():
+        att_data.append(
+            {
+                "Працівник": data["Працівник"],
+                "Спеціалізація": ROLE_TRANSLATIONS.get(
+                    data["Спеціалізація"], data["Спеціалізація"]
+                ),
+                "Явка": "Так"
+                if data["is_present"]
+                else reason_map.get(data["absence_reason"], "Прогул"),
+                "Відпрацьовані години": (
+                    f"{data['hours']} год"
+                    + (f" {data['minutes']} хв" if data["minutes"] > 0 else "")
+                )
+                if data["is_present"]
+                else "-",
+                # Every foreman's note, each prefixed with its author. Appended
+                # last so the sheet's positional styling (status colours on C,
+                # hours warning on D) keeps pointing at the same columns.
+                "Коментарі": "; ".join(data.get("comments", [])),
+            }
+        )
+    return att_data
+
+
+async def _day_shifts(db: AsyncSession, target_date: date, include_drafts: bool) -> list:
+    """The day's shifts feeding a merge; 404 when the day has nothing to merge.
+
+    Final mode reads submitted statements only. Preview mode (include_drafts)
+    also pulls shifts still in draft -- the director's intermediate merge shows
+    the day as it stands, clearly labelled, before anyone pressed submit.
+    """
+    statuses = ["draft", "closed", "exported"] if include_drafts else ["closed", "exported"]
+    s_res = await db.execute(
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(statuses))
+    )
+    shifts = list(s_res.scalars().all())
+    if not shifts:
+        detail = (
+            "Змін за цю дату не знайдено"
+            if include_drafts
+            else "Закритих змін за цю дату не знайдено"
+        )
+        raise HTTPException(status_code=404, detail=detail)
+    return shifts
+
+
+async def get_attendance_rows(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+) -> list[dict]:
+    """The merged «Явка» sheet rows for one day (the same merge as the exports)."""
+    shifts = await _day_shifts(db, target_date, include_drafts)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    return _attendance_sheet_rows(consolidated_att)
+
+
+async def get_output_rows(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+) -> list[dict]:
+    """The merged «Виробіток» sheet rows for one day."""
+    shifts = await _day_shifts(db, target_date, include_drafts)
+    return await _consolidated_output_rows(db, [s.id for s in shifts])
+
+
+async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
+    shifts = await _day_shifts(db, target_date, include_drafts=False)
+
+    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])
+    return _attendance_sheet_rows(consolidated_att), output_rows

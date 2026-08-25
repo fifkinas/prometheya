@@ -1,0 +1,243 @@
+"""What the plant looks like right now: who is on shift, who is on the floor.
+
+The two panels the director watches during the day. Nothing here writes;
+everything here is read again every couple of minutes by every management
+screen, which is why the queries are shaped the way they are.
+"""
+
+from datetime import date, datetime
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.schemas import ROLE_TRANSLATIONS
+from core.timesheet import (
+    locked_record,
+    manual_records,
+    records_disagree,
+)
+from database.models import (
+    Attendance,
+    Shift,
+    Worker,
+)
+from services.director_common import KYIV_TZ, to_kyiv_time
+from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
+
+
+async def get_live_shifts_status(db: AsyncSession):
+    target_date = datetime.now(KYIV_TZ).date()
+
+    # shift_supervisor appears both as a system_role and as a specialization --
+    # check both fields, or the shift supervisor disappears from the summary.
+    # is_hidden.isnot(True) rather than == False: in SQL `NULL = false` yields NULL,
+    # so rows with is_hidden unset (the column is in no migration, and old rows leave
+    # it empty) silently dropped out of the foreman list.
+    res_admins = await db.execute(
+        select(Worker).where(
+            or_(
+                Worker.system_role.in_(
+                    ["sub_admin", "super_admin", "director", "shift_supervisor"]
+                ),
+                Worker.specialization.in_(["shift_supervisor", "director"]),
+            ),
+            # Stealth level 2 is the single carve-out from is_hidden: hidden
+            # everywhere else, but still on THIS board. `.is_(True)` on the new
+            # flag is deliberate — only an explicit True un-hides.
+            or_(
+                Worker.is_hidden.isnot(True),
+                Worker.show_in_status_when_hidden.is_(True),
+            ),
+            # Stealth level 1: hidden from this board only, still present in
+            # rosters and reports. Same NULL-safe idiom as is_hidden.
+            Worker.is_hidden_from_status.isnot(True),
+            # A foreman who no longer works here has no shift to be in the
+            # middle of. Unlike the stealth flags, there is no carve-out: the
+            # archive is a fact about employment, not a visibility setting.
+            Worker.archived_at.is_(None),
+        )
+    )
+    admins = res_admins.scalars().all()
+
+    res_shifts = await db.execute(select(Shift).where(Shift.date == target_date))
+    shifts = res_shifts.scalars().all()
+    shift_map = {s.foreman_id: s for s in shifts}
+
+    result = []
+    for admin in admins:
+        s = shift_map.get(admin.id)
+        status = s.status if s else "not_started"
+        time_str = "-"
+        activity_str = "-"
+
+        if s and s.submitted_at:
+            local_time = to_kyiv_time(s.submitted_at)
+            time_str = local_time.strftime("%H:%M")
+        # The autosave stamp: lets the panel say «Бригадир в процесі» with the
+        # time of the last tablet edit, instead of just «Відкрито».
+        if s and s.last_activity_at:
+            activity_str = to_kyiv_time(s.last_activity_at).strftime("%H:%M")
+
+        result.append(
+            {
+                "foreman_id": admin.id,
+                "foreman_name": admin.full_name,
+                "shift_id": s.id if s else None,
+                "status": status,
+                "submitted_at": time_str,
+                "last_activity": activity_str,
+            }
+        )
+
+    result.sort(key=lambda x: x["foreman_name"])
+    return result
+
+
+async def get_live_attendance_board(
+    db: AsyncSession, target_date: date, include_drafts: bool = False
+):
+    """The management board for one day. Submitted statements only, by default.
+
+    Drafts used to be included unconditionally, so the board showed a foreman's
+    marks as he typed them, badged «Попередньо». The owner reversed that: a
+    draft belongs to the foreman until he presses «Зберегти зміну», and until
+    then management has no business reading it — the numbers moved under the
+    director's eyes and the submit button decided nothing. Do not restore the
+    old default; `include_drafts` is how someone asks for the draft on purpose,
+    and the UI exposes it as «Показати чернетки».
+
+    The same split already governs the day merge (admin_service._day_shifts)
+    and the salary report — both read `closed`/`exported` only.
+
+    Note what falls out with the drafts: a director override on a draft row
+    used to lose a race against the foreman's very next autosave PUT. By
+    default that row is no longer visible to override in the first place.
+    """
+    statuses = ["draft", "closed", "exported"] if include_drafts else ["closed", "exported"]
+    res_shifts = await db.execute(
+        select(Shift).where(Shift.date == target_date, Shift.status.in_(statuses))
+    )
+    day_shifts = res_shifts.scalars().all()
+    if not day_shifts:
+        return True, []
+
+    shift_ids = [s.id for s in day_shifts]
+    shift_map = {s.id: s for s in day_shifts}
+
+    res_foremen = await db.execute(select(Worker.id, Worker.full_name))
+    foremen_dict = {f.id: f.full_name for f in res_foremen.all()}
+
+    res_att = await db.execute(
+        select(Attendance, Worker)
+        # Deliberately an INNER join, unlike the exports: worker_id goes
+        # SET NULL on deletion (D-3), and the live board keys its cards by a
+        # numeric worker_id the frontend contract requires. A just-deleted
+        # worker has nothing actionable on a LIVE board; their hours still
+        # reach payroll through the export's outer join.
+        .join(Worker, Attendance.worker_id == Worker.id)
+        .where(Attendance.shift_id.in_(shift_ids))
+    )
+    attendances = res_att.all()
+
+    worker_data = {}
+    now = datetime.now(KYIV_TZ)
+    is_today = target_date == now.date()
+    shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
+
+    # Board order follows the director's drag-order of «Довідник посад».
+    spec_priority = await spec_priority_map(db)
+
+    for att, worker in attendances:
+        shift = shift_map.get(att.shift_id)
+        if not shift:
+            continue
+
+        if worker.id not in worker_data:
+            spec_ua = (
+                ROLE_TRANSLATIONS.get(worker.specialization, worker.specialization)
+                if worker.specialization
+                else "Різноробочий"
+            )
+            worker_data[worker.id] = {
+                # The id is what the dashboard keys its maps by — matching on
+                # full_name collapsed two same-named workers into one card.
+                "worker_id": worker.id,
+                "worker_name": worker.full_name,
+                "specialization": spec_ua,
+                "marks": [],
+                "has_conflict": False,
+                "_priority": spec_priority.get(spec_ua, UNKNOWN_ORDER),
+            }
+
+        foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
+        # Ordering stamp for the marks: a closed statement carries submitted_at;
+        # a draft falls back to its last autosave. Closed statements therefore
+        # always outrank drafts only via the merge's pool rule, not this sort --
+        # this is purely "which mark is freshest" for the board.
+        stamp = shift.submitted_at or shift.last_activity_at
+        submitted_timestamp = stamp.timestamp() if stamp else 0
+
+        live_hours = att.hours
+        live_minutes = getattr(att, "minutes", 0)
+
+        if is_today and att.is_present:
+            if now < shift_start:
+                live_hours, live_minutes = 0, 0
+            else:
+                elapsed_seconds = (now - shift_start).total_seconds()
+                elapsed_h = int(elapsed_seconds // 3600)
+                if att.hours > elapsed_h or (att.hours == elapsed_h and live_minutes > 0):
+                    live_hours = elapsed_h
+                    live_minutes = 0
+
+        worker_data[worker.id]["marks"].append(
+            {
+                "att_id": att.id,
+                "foreman": foreman_name,
+                "is_present": att.is_present,
+                "hours": att.hours,
+                "minutes": getattr(att, "minutes", 0),
+                "live_hours": live_hours,
+                "live_minutes": live_minutes,
+                "absence_reason": getattr(att, "absence_reason", None),
+                "comment": getattr(att, "comment", None),
+                "submitted_at": submitted_timestamp,
+                # When this person was decided about, as opposed to when the
+                # statement holding them was handed in. The HR calendar reports
+                # it as «Відмітив: Бражник С. · 09:14»; NULL for the rows that
+                # predate the column, and the card then simply says who.
+                "marked_at": to_kyiv_time(att.marked_at).isoformat() if att.marked_at else None,
+                # A foreman's own auto row (written by his submit) -- shown with
+                # an «Авто» badge, and outranked by manual marks in the merge.
+                "is_auto": att.is_auto_self,
+                # From a shift still in draft: the foreman has not submitted,
+                # so the mark is a work in progress, badged «Попередньо».
+                "is_preliminary": shift.status == "draft",
+                # Set by «Перезаписати явку в усіх бригадирів». The dossier
+                # badges it «Закріплено» so the director can see the button
+                # took, which is the whole complaint it was written to answer.
+                "locked_at": to_kyiv_time(att.locked_at) if att.locked_at else None,
+                "locked_by_id": att.locked_by_id,
+            }
+        )
+
+    for w_info in worker_data.values():
+        w_info["marks"].sort(key=lambda x: x["submitted_at"], reverse=True)
+        # core.timesheet.records_disagree, not a fourth hand-rolled copy of the
+        # same set-of-tuples comparison. This one had already drifted: it did
+        # not know about the director's lock, so a day he had settled kept
+        # showing «Бригадири не згодні» on his own board.
+        w_info["has_conflict"] = records_disagree(w_info["marks"])
+        # The badge and the read-only marks on the foreman's tablet both hang
+        # off this one flag, so it is computed where the marks are.
+        w_info["is_locked"] = locked_record(manual_records(w_info["marks"])) is not None
+
+    # name_sort_key, not the bare name: Python compares strings by code point,
+    # so «Іваненко» sorted below «Яременко» on the board the whole plant reads.
+    sorted_data = sorted(
+        worker_data.values(), key=lambda x: (x["_priority"], name_sort_key(x["worker_name"]))
+    )
+    for item in sorted_data:
+        del item["_priority"]
+
+    return False, sorted_data

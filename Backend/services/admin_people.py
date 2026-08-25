@@ -1,0 +1,483 @@
+"""The worker card: creating one, correcting one, and refusing a duplicate.
+
+The normalisation helpers at the top are shared by the two writers on purpose.
+Every one of them exists because those two disagreed once — registration
+normalised the payroll number and the dossier did not, so «7» typed onto a card
+already holding «007» made a second row the unique index accepted and nobody on
+the floor could tell apart. A refusal names the person who already holds the
+number or the contact, because a clash is almost always a typo on the wrong
+card rather than something invented.
+"""
+
+from fastapi import HTTPException
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.logger import logger
+from core.role_registry import (
+    role_label,
+)
+from core.schemas import ROLE_TRANSLATIONS
+from core.timeutils import now_kyiv, to_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    Worker,
+)
+from services.admin_authority import assert_can_manage, has_full_authority
+from services.admin_posts import (
+    assert_assignable_specialization,
+    assert_usable_as_post_default,
+)
+
+# Shared with the QR registration path: the same Postgres advisory lock, so two
+# people being registered at the same time can never get the same number. The
+# key is taken directly for the manual-number branch, which must serialize
+# against the auto-assignment scan without running it.
+from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
+from services.role_service import (
+    default_role_for_specialization,
+)
+
+
+def normalized_worker_code(raw: str) -> str:
+    """A typed payroll number as the database stores it.
+
+    `unique_code` is the JWT `sub` as well as the number on somebody's locker,
+    so it is digits only and zero-padded to three. Both writers share this:
+    registration used to normalize and the dossier did not, so «7» typed into
+    a card that already held «007» produced a second row the unique index was
+    happy with and no person in the plant could tell apart.
+    """
+    code = (raw or "").strip()
+    if not code.isdigit():
+        raise ValidationError("Табельний номер має складатися лише з цифр")
+    if int(code) == 0:
+        raise ValidationError("Табельний номер має бути більшим за нуль")
+    return f"{int(code):03d}"
+
+
+# What a taken contact reads as. Two sentences rather than one with a shared
+# tail: «номер» and «пошта» take different endings in Ukrainian, and a message
+# built by concatenation gets one of the two wrong.
+_CONTACT_TAKEN = {
+    "phone": "Цей номер телефону вже використовує: {name}",
+    "email": "Цю пошту вже використовує: {name}",
+}
+_CONTACT_ARCHIVED = {
+    "phone": "Цей номер телефону закріплений за працівником з архіву: {name}",
+    "email": "Цю пошту закріплено за працівником з архіву: {name}",
+}
+
+
+async def contact_conflict_detail(
+    db: AsyncSession, field: str, value: str, exclude_id: int
+) -> str | None:
+    """Who already signs in with this phone or email -- or None if nobody does.
+
+    Both columns are UNIQUE, so a clash is refused either way and
+    CONSTRAINT_MESSAGES holds the fallback sentence. This one names the person,
+    which is the half that makes the refusal actionable: a contact is almost
+    always typed onto the wrong card rather than invented.
+    """
+    column = Worker.phone if field == "phone" else Worker.email
+    res = await db.execute(select(Worker).where(column == value, Worker.id != exclude_id))
+    holder = res.scalar_one_or_none()
+    if not holder:
+        return None
+    template = _CONTACT_ARCHIVED if holder.archived_at is not None else _CONTACT_TAKEN
+    return template[field].format(name=holder.full_name)
+
+
+async def get_worker_contacts(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """The two fields the roster deliberately does not carry.
+
+    /admin/leaderboard is refetched every two minutes on every management
+    screen, and it already once shipped four pay rates to people whose screens
+    never drew them. Contacts are read one card at a time instead, by whoever
+    is about to edit that card -- and the same rank ladder decides who that is.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise NotFoundError("Співробітника не знайдено")
+
+    assert_can_manage(current_user, worker)
+    return {"phone": worker.phone, "email": worker.email}
+
+
+def normalized_full_name(raw: str | None) -> str:
+    """A typed name as the plant stores it, or a refusal saying what is missing.
+
+    One rule in one place. The form asked for two words and this service asked
+    for three characters, so «Іван» was refused on the screen and accepted
+    through the API — and the row it created has no surname on any timesheet
+    the plant prints. The panel still checks before sending, because a message
+    that appears while you type is better than one that arrives after a round
+    trip; it repeats this rule rather than standing in for it.
+
+    Inner whitespace is collapsed too: «Іван  Петренко» and «Іван Петренко»
+    must not be two people, and the duplicate check below compares strings.
+    """
+    full_name = " ".join((raw or "").split())
+    if len(full_name) < 3 or len(full_name.split(" ")) < 2:
+        raise ValidationError("Вкажіть прізвище та ім'я працівника")
+    return full_name
+
+
+async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -> Worker:
+    """
+    Register a person straight from the foreman/director dashboard.
+
+    The QR flow (services/auth_service.process_registration) needs the new
+    hire's own phone in hand: the tablet shows a code, the phone opens the
+    form, and the session dies in two minutes. That is unusable when a foreman
+    is simply adding someone to today's crew, so this path skips the QR
+    entirely and is gated by REGISTER_WORKERS instead.
+
+    The worker gets no password and no contact details are required — those are
+    filled in later if the person ever signs in from their own phone. Neither
+    is a post: «просто ввёл имя и добавил в штат» (owner, 21.08.2026). A
+    postless person still gets a payroll number, and `default_role_for_specialization`
+    already answers «Працівник» for no post at all.
+    """
+    full_name = normalized_full_name(data.full_name)
+
+    # Empty string and None are the same intention — «без посади» — and the
+    # column is nullable, so only one of the two shapes is ever stored.
+    specialization = (getattr(data, "specialization", None) or "").strip() or None
+    if specialization is not None:
+        await assert_assignable_specialization(db, specialization)
+
+    phone = (data.phone or "").strip() or None
+    email = (data.email or "").strip().lower() or None
+
+    # Two people called «Петренко» on one floor is ordinary, and
+    # ix_workers_full_name_lower is deliberately not unique. So the clash is a
+    # question, not a verdict: it names the person and their payroll number so
+    # the foreman can simply use the existing card.
+    #
+    # `allow_duplicate_name` is the answer «це інша людина», and it is sent
+    # only by a panel that asked out loud. Without it the screen was a dead
+    # end — the message appeared and there was no way past it.
+    if not getattr(data, "allow_duplicate_name", False):
+        dup = await db.execute(
+            select(Worker).where(func.lower(Worker.full_name) == full_name.lower())
+        )
+        existing = dup.scalar_one_or_none()
+        if existing:
+            raise ConflictError(
+                f"«{existing.full_name}» вже є в системі — табельний номер {existing.unique_code}",
+                code="duplicate_name",
+            )
+
+    # The number and the contacts stay unique whatever the answer was: a
+    # namesake is a second person, not a second card for the same phone.
+    for field, value in (("phone", phone), ("email", email)):
+        if not value:
+            continue
+        # exclude_id=0 because nobody is being edited — there is no row yet to
+        # exclude, and no worker has id 0.
+        conflict = await contact_conflict_detail(db, field, value, 0)
+        if conflict:
+            raise ConflictError(conflict)
+
+    manual_code = (getattr(data, "unique_code", None) or "").strip()
+    if manual_code:
+        new_code = normalized_worker_code(manual_code)
+        # The SAME advisory lock the auto scan takes (held to transaction
+        # end): without it a concurrent QR registration could scan the table
+        # before this insert lands and pick the very same number.
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY})
+        conflict = await code_conflict_detail(db, new_code)
+        if conflict:
+            raise HTTPException(status_code=409, detail=conflict)
+        # A high manual number simply becomes an occupied slot: the auto scan
+        # fills the gaps below it first, then continues past it.
+    else:
+        # Same advisory lock as the QR path — two foremen registering at once
+        # must receive different payroll numbers.
+        new_code = await get_next_worker_code_async(db)
+
+    # The post decides the rights (batch 10). Re-checked against the registrar's
+    # own rank rather than trusted from the dictionary: REGISTER_WORKERS is held
+    # by the shift supervisor and HR too, and a post whose default outranks them
+    # would otherwise be a way to mint an account above themselves.
+    granted_role = await default_role_for_specialization(db, specialization)
+    assert_usable_as_post_default(current_user, granted_role)
+
+    # A date already gone by is not a future start, it is somebody who works
+    # here: stored as NULL so no roster has to compare it every time it is read.
+    starts_on = getattr(data, "starts_on", None)
+    if starts_on is not None and starts_on <= today_kyiv():
+        starts_on = None
+
+    worker = Worker(
+        full_name=full_name,
+        unique_code=new_code,
+        phone=phone,
+        email=email,
+        specialization=specialization,
+        system_role=granted_role,
+        pin_code=None,
+        password_hash=None,
+        is_hidden=False,
+        starts_on=starts_on,
+    )
+    db.add(worker)
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Реєстрація",
+            description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
+            f"{ROLE_TRANSLATIONS.get(specialization, specialization) or 'Без посади'}, "
+            f"права: «{role_label(granted_role)}»"
+            + (f", вихід: {starts_on.strftime('%d.%m.%Y')}" if starts_on else ""),
+        )
+    )
+
+    try:
+        await db.commit()
+        await db.refresh(worker)
+    except IntegrityError:
+        # The advisory lock covers the code, but phone/email can still collide
+        # with a row inserted between our check and this commit.
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Такий працівник уже існує")
+    except Exception:
+        await db.rollback()
+        raise
+
+    logger.info("[ШТАТ] %s додав працівника %s (№%s)", current_user.full_name, full_name, new_code)
+    return worker
+
+
+async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    assert_can_manage(current_user, worker)
+
+    old_spec = worker.specialization
+    new_spec = data.specialization if data.specialization else None
+    changes = []
+
+    if old_spec != new_spec:
+        # Only a CHANGE is checked against the dictionary: a rates-only edit
+        # carries the current value back, and a worker holding a retired post
+        # keeps it (D-5 — retirement never mutates holders). Clearing is free.
+        if new_spec is not None:
+            await assert_assignable_specialization(db, new_spec)
+        changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
+    worker.specialization = new_spec
+
+    # The payroll number is a REGISTER_WORKERS edit, not a director-only one.
+    # It used to sit in the full-authority branch below, beside the pay rates,
+    # which left the HR manager unable to correct a number she had typed
+    # herself a minute earlier -- and she is the person who now enters
+    # everybody: «теперь у нас HR всех регистрирует» (owner, 21.08.2026).
+    # What keeps her off a foreman's card is assert_can_manage above: the
+    # rank ladder, not the list of fields.
+    if data.unique_code:
+        new_code = normalized_worker_code(data.unique_code)
+        if new_code != worker.unique_code:
+            # The same advisory lock create_worker_manually takes, for the same
+            # reason: the unique index would catch a concurrent registration
+            # landing on this number, but only as a 409 nobody can explain.
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:key)"), {"key": _WORKER_CODE_LOCK_KEY}
+            )
+            conflict = await code_conflict_detail(db, new_code)
+            if conflict:
+                raise HTTPException(status_code=409, detail=conflict)
+            changes.append(f"ID-код з '{worker.unique_code}' на '{new_code}'")
+            worker.unique_code = new_code
+
+    # The start date, on the same authority again -- if a start slipped by a
+    # week that is not a reason to enter the person a second time. A date in
+    # the past is stored as NULL: they are here now, and every roster reads
+    # this column, so the cheapest thing it can hold is nothing.
+    if "starts_on" in data.model_fields_set:
+        new_start = data.starts_on
+        if new_start is not None and new_start <= today_kyiv():
+            new_start = None
+        if new_start != worker.starts_on:
+            old = worker.starts_on.strftime("%d.%m.%Y") if worker.starts_on else "вже працює"
+            now = new_start.strftime("%d.%m.%Y") if new_start else "вже працює"
+            changes.append(f"дата виходу: '{old}' на '{now}'")
+            worker.starts_on = new_start
+
+    # Contacts, on the same authority as the number. Omitted means "leave
+    # alone" and null means "clear it" -- the model_fields_set contract the
+    # stealth pair below uses, and for the same reason: an empty phone is a
+    # state to reach deliberately when a number turns out to be somebody
+    # else's, not something a posts-only save should do by omission.
+    for field, label in (("phone", "телефон"), ("email", "пошту")):
+        if field not in data.model_fields_set:
+            continue
+        raw = (getattr(data, field) or "").strip()
+        value = (raw.lower() if field == "email" else raw) or None
+        if value == getattr(worker, field):
+            continue
+        if value is not None:
+            conflict = await contact_conflict_detail(db, field, value, worker.id)
+            if conflict:
+                raise HTTPException(status_code=409, detail=conflict)
+        changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        setattr(worker, field, value)
+
+    if has_full_authority(current_user):
+        if worker.hourly_rate != data.hourly_rate or worker.rate_solder != data.rate_solder:
+            changes.append("фінансові ставки")
+        worker.hourly_rate = data.hourly_rate
+        worker.rate_solder = data.rate_solder
+        worker.rate_weld = data.rate_weld
+        worker.rate_assemble = data.rate_assemble
+
+    # «Може відмічати себе» is a workflow switch, not a stealth level, so it is
+    # deliberately NOT behind the director-only gate below: whoever may edit
+    # this profile at all may decide it, and that ladder was already applied by
+    # assert_can_manage at the top of this function.
+    if data.can_mark_self is not None:
+        if bool(worker.can_mark_self) != data.can_mark_self:
+            changes.append(f"може відмічати себе: {'Так' if data.can_mark_self else 'Ні'}")
+        worker.can_mark_self = data.can_mark_self
+
+    # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
+    # branch, so a director toggling it in the dossier had the change silently
+    # dropped. Codes and rates above used to be super_admin-only for the same
+    # bad reason and now share this one boundary. None means "not in this
+    # payload" -- only fields the caller actually sent are judged or written.
+    # The level NUMBERS were swapped in batch 10, on the owner's instruction:
+    # they now climb with how much is hidden, so 3 is the most thorough. The
+    # columns did not move -- a number is a label on a combination of flags,
+    # and `is_hidden` alone is still what hides a person everywhere.
+    stealth_labels = {
+        "is_hidden": "рівень 3, повний",
+        "is_hidden_from_status": "рівень 1, статуси бригадирів",
+        "show_in_status_when_hidden": "рівень 2, видимий лише у статусах",
+        # Not a level at all -- a separate axis, judged by the same authority
+        # and written in the same breath. See get_public_leaderboard.
+        "is_hidden_from_rating": "поза рейтингом",
+    }
+    requested_stealth = {
+        field: value for field in stealth_labels if (value := getattr(data, field)) is not None
+    }
+    # For the flags above, None means "not in this payload". For a date and a
+    # free-text reason it cannot: None is also how the dossier says «безстроково»
+    # and «без причини». model_fields_set is the only thing that separates
+    # "sent as null" from "not sent at all".
+    sent_until = "stealth_until" in data.model_fields_set
+    sent_reason = "stealth_reason" in data.model_fields_set
+
+    if requested_stealth or sent_until or sent_reason:
+        if not has_full_authority(current_user):
+            raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
+
+        new_reason = (
+            (data.stealth_reason or "").strip() if sent_reason else (worker.stealth_reason or "")
+        )
+        new_until = data.stealth_until if sent_until else worker.stealth_until
+        # The state this payload ASKS for, computed before anything is written.
+        # Judging the worker object after mutating it would leave a rejected
+        # edit sitting dirty in the session, to fail at some later flush -- far
+        # from here and unable to explain itself.
+        #
+        # Rating exclusion is deliberately not part of the test: it keeps a
+        # name off one board, it does not hide a person from the plant.
+        is_stealthed = bool(
+            requested_stealth.get("is_hidden", worker.is_hidden)
+            or requested_stealth.get("is_hidden_from_status", worker.is_hidden_from_status)
+        )
+
+        # The reason used to be mandatory here and in ck_workers_stealth_reason
+        # under it. The owner dropped that in batch 13: hiding somebody is
+        # usually urgent and always logged -- AdminActionLog names who did it
+        # and when either way -- and a required field only bought a second
+        # attempt with the word «треба» typed into it.
+        if new_until and new_until < today_kyiv():
+            # A deadline already in the past would hide the person until the
+            # 03:00 job runs and then quietly un-hide them — a state nobody asked
+            # for and nobody would understand while looking at it.
+            raise HTTPException(status_code=422, detail="Термін стелсу вже минув")
+
+        stealth_changes = []
+        for field, value in requested_stealth.items():
+            if getattr(worker, field) != value:
+                stealth_changes.append(
+                    f"стелс-режим ({stealth_labels[field]}): {'Увімкнено' if value else 'Вимкнено'}"
+                )
+            setattr(worker, field, value)
+
+        if is_stealthed:
+            if new_reason != (worker.stealth_reason or ""):
+                stealth_changes.append(
+                    f"причина стелсу: «{new_reason}»" if new_reason else "прибрано причину стелсу"
+                )
+            if new_until != worker.stealth_until:
+                stealth_changes.append(
+                    f"термін стелсу: до {new_until.isoformat()}"
+                    if new_until
+                    else "стелс безстроково"
+                )
+            # NULL, never "": the column is nullable and every reader treats
+            # absence as "no reason given". An empty string would print as an
+            # empty quote on the roster card.
+            worker.stealth_reason = new_reason or None
+            worker.stealth_until = new_until
+            if stealth_changes:
+                # Author and timestamp describe the stealth that is in force
+                # NOW, so they are re-stamped every time it is reconfigured --
+                # the person who last narrowed a hidden worker's exposure is
+                # who the card should name.
+                worker.stealth_set_by_id = current_user.id
+                worker.stealth_set_at = now_kyiv()
+        else:
+            # Every stealth flag is off, so the reason, the deadline and the
+            # author describe nothing. Cleared rather than kept: the card reads
+            # them as "why this person is hidden", and they are not. The history
+            # survives in AdminActionLog.
+            if worker.stealth_reason or worker.stealth_until:
+                stealth_changes.append("знято причину та термін стелсу")
+            worker.stealth_reason = None
+            worker.stealth_until = None
+            worker.stealth_set_by_id = None
+            worker.stealth_set_at = None
+
+        changes.extend(stealth_changes)
+
+    if changes:
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Профіль",
+                description=f"Змінено профіль '{worker.full_name}': " + ", ".join(changes),
+            )
+        )
+    await db.commit()
+
+
+async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:
+    """Who holds a payroll number — or None if nobody does.
+
+    Both places that refuse a number used to stop at «вже зайнятий», which is
+    unanswerable: the number is not on any roster, because the person holding
+    it may well have left. The owner asked for the other half, 20.08.2026:
+    «выдает ошибку: у того-то этот номер зарезервирован» — and where they went.
+    """
+    res = await db.execute(select(Worker).where(Worker.unique_code == code))
+    holder = res.scalar_one_or_none()
+    if not holder:
+        return None
+    if holder.archived_at is not None:
+        when = to_kyiv(holder.archived_at)
+        stamp = when.strftime("%d.%m.%Y") if when else ""
+        return (
+            f"Табельний номер {code} закріплений за: {holder.full_name} — "
+            f"працівника переведено в архів {stamp}. Номер не звільняється."
+        )
+    return f"Табельний номер {code} вже зайнятий: {holder.full_name}"

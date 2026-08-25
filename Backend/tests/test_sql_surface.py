@@ -20,7 +20,9 @@ SCAN_DIRS = ("api", "services", "core", "database")
 # The only files allowed to call sqlalchemy.text(): both use a constant SQL
 # string with a bound :key parameter for the shared advisory lock.
 TEXT_ALLOWED = {
-    "services/admin_service.py",
+    # admin_service was cut into topic modules (4.3); the advisory lock went
+    # with the manual-registration branch that takes it.
+    "services/admin_people.py",
     "services/auth_service.py",
 }
 

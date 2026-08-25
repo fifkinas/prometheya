@@ -1,0 +1,186 @@
+"""The roster every management screen draws, and the board on the wall.
+
+Two counts of one person's day sit side by side here and they are not the same
+question: `today_total` is labels PRINTED, `today_output` is work RECORDED.
+They disagree all day by design — the label goes on before the battery is
+built, the work is written up after it — and one number quietly meaning the
+first while the plant read it as the second is what putting both here settled.
+"""
+
+from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from core.logger import logger
+from core.timeutils import start_of_day_kyiv, today_kyiv
+from database.models import (
+    PrintLog,
+    Worker,
+)
+from services.director_analytics import worker_output_totals
+from services.role_service import (
+    is_management_worker,
+)
+from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
+
+
+async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
+    """
+    A reduced leaderboard for the shop-floor screen (route /api/v1/public/leaderboard).
+
+    The TV hangs in a public place, so we return only the name and today's counter --
+    no payroll numbers and no hourly rates.
+
+    This is the only reader of is_hidden_from_rating, and that is the whole
+    point of the column: «поза рейтингом» is not a fourth stealth level but a
+    separate axis. The person stays in every roster, timesheet and export --
+    they are merely not on the board the entire shop can see from the floor.
+
+    Two counts of the same day leave here, and they are meant to disagree
+    (owner decision, 22.08.2026: «оба числа рядом»). `today_total` is labels
+    PRINTED — the live figure, because the label is printed before the work.
+    `today_output` is work RECORDED, which is what payroll is computed from and
+    what arrives only when a foreman writes the shift up. The board draws both
+    with their names on them; one number that quietly meant the first while
+    everybody read it as the second is what this replaces.
+
+    The order is still the printed figure. The shop watches this all day, and
+    for most of the day the recorded column is honestly empty — ranking by it
+    would leave the board looking broken until the evening.
+    """
+    today_start = start_of_day_kyiv()
+
+    res = await db.execute(
+        select(
+            Worker.id,
+            Worker.full_name,
+            func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"),
+        )
+        .outerjoin(
+            PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
+        )
+        .where(
+            Worker.is_hidden.isnot(True),
+            Worker.is_hidden_from_rating.isnot(True),
+            # Somebody who no longer works here cannot be on today's board.
+            Worker.archived_at.is_(None),
+        )
+        .group_by(Worker.id, Worker.full_name)
+    )
+    # The id is used to look the output up and then dropped: the row that leaves
+    # this function carries a name and two counts and nothing else, which is the
+    # rule for the one payload a screen in a public place can read.
+    made = await worker_output_totals(db, today_kyiv())
+    rows = [
+        {
+            "full_name": name,
+            "today_total": int(total or 0),
+            "today_output": made.get(wid, {}).get("good", 0),
+        }
+        for wid, name, total in res.all()
+    ]
+    rows.sort(key=lambda x: (-x["today_total"], x["full_name"]))
+    return rows
+
+
+async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
+    """The roster every management screen is built from.
+
+    `include_rates` is not a display preference — it decides whether four
+    money columns leave the server at all. Everyone holding VIEW_ALL_LOGS
+    reads this route, HR included, and a field the screen does not draw is
+    still a field in the browser. The route passes has_full_authority().
+    """
+    try:
+        # Archived people are gone from every roster this feeds: the director's
+        # panel, the HR calendar, the mobile admin panel. They are NOT gone
+        # from reports or payroll — those read work_logs with an outer join
+        # (invariant 3), which is what keeps a March leaver on March's payslip.
+        w_res = await db.execute(select(Worker).where(Worker.archived_at.is_(None)))
+        workers = w_res.scalars().all()
+        # Aware midnight in Kyiv: a naive value was compared against timestamptz as if it
+        # were UTC, which shifted the leaderboard window by 2-3 hours.
+        today_start = start_of_day_kyiv()
+
+        logs_res = await db.execute(
+            select(PrintLog.worker_id, func.sum(PrintLog.amount).label("total"))
+            .where(PrintLog.timestamp >= today_start)
+            .group_by(PrintLog.worker_id)
+        )
+        today_logs = logs_res.all()
+        logs_dict = {row.worker_id: row.total for row in today_logs}
+
+        # The other count of the same day. One extra query per roster refresh,
+        # deliberately reusing the reports' merge rather than adding a third
+        # way to sum work_logs (see worker_output_totals).
+        made = await worker_output_totals(db, today_kyiv())
+
+        # Roster sort rank shipped with each worker: the frontend used to keep
+        # its own ROLE_PRIORITY copy, which drifted from the report order.
+        spec_priority = await spec_priority_map(db)
+
+        # «Посада → прізвище → id», before the dicts are built. This list was
+        # ordered by full_name alone, with Python's code-point comparison — so
+        # posts were ignored entirely and every «Іваненко» sorted below every
+        # «Яременко». worker_sort_key reuses the map already fetched above.
+        workers = sorted(workers, key=lambda w: worker_sort_key(spec_priority, w))
+
+        leaderboard = [
+            {
+                "id": w.id,
+                "unique_code": w.unique_code,
+                "full_name": w.full_name,
+                "specialization": w.specialization if w.specialization else "",
+                "system_role": w.system_role,
+                "is_hidden": getattr(w, "is_hidden", False),
+                "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
+                "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
+                "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
+                "can_mark_self": getattr(w, "can_mark_self", False),
+                # Dates as ISO strings, not objects: this dict is serialised by
+                # FastAPI's plain JSON encoder and read by a zod schema.
+                "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
+                "starts_on": w.starts_on.isoformat() if w.starts_on else None,
+                "stealth_reason": w.stealth_reason,
+                # The author is shipped as an id, not a name — they are in this
+                # very list, so the card resolves them without a join here.
+                "stealth_set_by_id": w.stealth_set_by_id,
+                "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
+                "is_elite": getattr(w, "is_elite", False),
+                # Labels PRINTED today. Kept under its old name because every
+                # roster in the panel reads it, and renamed nowhere on purpose:
+                # what it needed was not a better name but a companion.
+                "today_total": logs_dict.get(w.id, 0),
+                # Work RECORDED today — the figure payroll is computed from,
+                # merged by core/output.py exactly as the export merges it.
+                # The two disagree during a shift by design (owner decision,
+                # 22.08.2026), and every screen that shows one now shows both.
+                "today_output": made.get(w.id, {}).get("good", 0),
+                "spec_order": spec_rank(spec_priority, w),
+                # Not a display preference: it decides whether a missing
+                # attendance row reads as a warning or as the normal state
+                # («Не потребує відмітки»), and every screen must agree.
+                "is_management": is_management_worker(w),
+                # Omitted entirely rather than zeroed: a zero rate is a lie the
+                # frontend would draw as a rate, and the zod schema now reads
+                # these four as optional for exactly this case.
+                **(
+                    {
+                        "hourly_rate": getattr(w, "hourly_rate", 0),
+                        "rate_solder": getattr(w, "rate_solder", 0),
+                        "rate_weld": getattr(w, "rate_weld", 0),
+                        "rate_assemble": getattr(w, "rate_assemble", 0),
+                    }
+                    if include_rates
+                    else {}
+                ),
+            }
+            for w in workers
+        ]
+        return leaderboard
+    except Exception as e:
+        # detail=str(e) handed the client raw SQLAlchemy/driver messages (table names,
+        # fragments of queries), bypassing the global handler in main.py.
+        logger.error(f"[РЕЙТИНГ] Помилка формування лідерборда: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Не вдалося сформувати рейтинг")

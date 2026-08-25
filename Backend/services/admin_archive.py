@@ -1,0 +1,162 @@
+"""Taking somebody off the roster without taking their work off the reports.
+
+Archiving and deleting are two different answers to "this person has left".
+The archive keeps the row, so their output still has a name on every report
+already printed and their payroll number never comes back round to somebody
+else. Deleting outright is for a card typed by mistake.
+"""
+
+from fastapi import HTTPException
+from sqlalchemy import desc
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from sqlalchemy.orm import aliased
+
+from core.role_registry import (
+    management_roles,
+)
+from core.timeutils import now_kyiv
+from database.models import (
+    AdminActionLog,
+    Worker,
+)
+from services.admin_authority import assert_can_manage, has_full_authority
+
+
+async def remove_worker(
+    db: AsyncSession, worker_id: int, current_user: Worker, mode: str = "delete"
+) -> dict:
+    """Take a person off the roster — into the archive, or out of the database.
+
+    The owner, 20.08.2026: «или удалить человека полностью, или в архив».
+    The two are genuinely different, and the difference is the payroll number.
+
+    `archive` keeps the row. Every roster stops showing them, reports and
+    payroll do not (invariant 3 — a person who left in March is still owed for
+    March), and `unique_code` stays theirs for good: the unique index on that
+    column reserves it, and `get_next_worker_code_async` reads the table
+    unfiltered, so the gap is never offered to a new hire.
+
+    `delete` is what this function always did. The number goes back into
+    circulation with the row — the code allocator fills gaps from below — so
+    the confirmation on the screen has to say so.
+    """
+    if mode not in ("archive", "delete"):
+        raise HTTPException(status_code=422, detail="Невідома дія над працівником")
+
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    if worker.id == current_user.id:
+        raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
+    assert_can_manage(current_user, worker)
+
+    # Management is deleted only from the top tier. assert_can_manage stops
+    # peers and superiors, but `hr` ranks BELOW a foreman — without this line a
+    # foreman could delete the HR manager's account outright. The old message
+    # said «Бригадирам…» while the check also fired on the shift supervisor.
+    if worker.system_role in management_roles() and not has_full_authority(current_user):
+        raise HTTPException(
+            status_code=403, detail="Відмова: видаляти керівництво може лише директор!"
+        )
+    if worker.system_role == "super_admin" and worker.id == 1:
+        raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
+
+    # No manual child deletes, and no except-everything (A-30: the old handler
+    # turned every failure into an anonymous 500 with nothing in the log). The
+    # schema owns what deletion means now: attendances and work_logs keep their
+    # rows with worker_id = NULL (D-3), shifts they ran are orphaned with the
+    # whole crew's data intact (D-4), print_logs cascade. An IntegrityError
+    # reaches the central CONSTRAINT_MESSAGES handler; anything else reaches
+    # the log as itself, with its traceback, and get_db rolls the session back.
+    name = str(worker.full_name)
+    code = str(worker.unique_code)
+
+    if mode == "archive":
+        if worker.archived_at is not None:
+            raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
+        worker.archived_at = now_kyiv()
+        worker.archived_by_id = current_user.id
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Архів",
+                description=f"Переведено в архів '{name}' (№{code}). "
+                f"Табельний номер {code} закріплено за ним назавжди.",
+            )
+        )
+        await db.commit()
+        return {"mode": "archive", "full_name": name, "unique_code": code}
+
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Видалення",
+            description=f"Видалено співробітника '{name}' (№{code}). "
+            f"Табельний номер {code} звільнено.",
+        )
+    )
+    await db.delete(worker)
+    await db.commit()
+    return {"mode": "delete", "full_name": name, "unique_code": code}
+
+
+async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """Bring somebody back out of the archive.
+
+    Without this the archive is a trap: a seasonal hand who comes back in
+    spring could not be re-employed under their own number, because the number
+    is reserved by the very row that has to be revived to release it.
+
+    Only `archived_at` and its author are cleared. Stealth flags are a separate
+    decision and stay exactly as they were — that is the whole reason the
+    archive is not another stealth level.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    assert_can_manage(current_user, worker)
+    if worker.archived_at is None:
+        raise HTTPException(status_code=409, detail=f"{worker.full_name} не в архіві")
+
+    worker.archived_at = None
+    worker.archived_by_id = None
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Архів",
+            description=f"Повернено з архіву '{worker.full_name}' (№{worker.unique_code})",
+        )
+    )
+    await db.commit()
+    return {"full_name": str(worker.full_name), "unique_code": str(worker.unique_code)}
+
+
+async def list_archived_workers(db: AsyncSession) -> list[dict]:
+    """Everyone the plant has parted with, newest first.
+
+    The author is resolved here rather than shipped as an id: unlike the
+    stealth card, this list is not rendered next to the roster it could look
+    the name up in — archived people are exactly the ones the roster omits.
+    """
+    author = aliased(Worker)
+    res = await db.execute(
+        select(Worker, author.full_name)
+        .outerjoin(author, Worker.archived_by_id == author.id)
+        .where(Worker.archived_at.isnot(None))
+        .order_by(desc(Worker.archived_at))
+    )
+    return [
+        {
+            "id": w.id,
+            "unique_code": w.unique_code,
+            "full_name": w.full_name,
+            "specialization": w.specialization or "",
+            "system_role": w.system_role,
+            "archived_at": w.archived_at.isoformat() if w.archived_at else None,
+            "archived_by": archived_by or "",
+        }
+        for w, archived_by in res.all()
+    ]
