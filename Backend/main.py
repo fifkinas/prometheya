@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
     admin,
+    audio,
     auth,
     director,
     foreman,
@@ -151,6 +152,12 @@ CONSTRAINT_MESSAGES = {
     "uq_battery_label_lines_battery_position": "Два рядки наклейки не можуть стояти "
     "на одному місці",
     "ck_battery_label_lines_no_newlines": "Рядок наклейки не може містити переносу рядка",
+    "uq_radio_stations_name": "Станція з такою назвою вже є у списку",
+    # Nobody can reach this from the panel — there is one settings row and
+    # the service upserts id=1. It is here because a constraint without a
+    # sentence is a 500 waiting for whoever writes the second way in.
+    "ck_audio_settings_singleton": "Налаштування звуку зберігаються одним записом",
+    "ck_audio_settings_duck_percent": "Приглушення радіо має бути від 0 до 100 відсотків",
 }
 
 
@@ -289,6 +296,7 @@ app.include_router(director.router)
 app.include_router(stats.router)
 app.include_router(public.router)
 app.include_router(workers.router)
+app.include_router(audio.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 
 

@@ -294,6 +294,12 @@ jobs:
           # CRITICAL on every boot until it is set.
           echo "TABLET_KIOSK_PASSWORD=${{ secrets.TABLET_KIOSK_PASSWORD }}" >> ./Backend/.env
 
+          # The ElevenLabs key, which is what the shop-floor announcements are
+          # spoken with. A Secret for the ordinary reason — it is billable —
+          # and optional: with no key the backend falls back to gTTS, so an
+          # unset value costs voice quality and nothing else.
+          echo "ELEVENLABS_API_KEY=${{ secrets.ELEVENLABS_API_KEY }}" >> ./Backend/.env
+
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env

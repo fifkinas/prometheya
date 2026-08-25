@@ -1,5 +1,5 @@
 import enum
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Time,
     UniqueConstraint,
 )
 from sqlalchemy import text as sa_text
@@ -1240,3 +1241,124 @@ class LabelKind(Base):
     printer: Mapped["Printer"] = relationship("Printer")
 
     __table_args__ = (UniqueConstraint("code", name="uq_label_kinds_code"),)
+
+
+# =============================================================================
+# THE SHOP FLOOR'S SOUND
+# =============================================================================
+#
+# The plant has a radio playing all day and a set of spoken announcements that
+# interrupt it — «перекур», «обід», the end of the shift. Until now both lived
+# on the server outside this application: MPD plays the stream, a systemd unit
+# called factory-announcer read a JSON file of times, and adding a break meant
+# an SSH session, ElevenLabs in a browser tab and an scp (owner, 25.08.2026:
+# «мы просто берем, добавляем и все» — describing what he wanted instead).
+#
+# The radio itself stays out there, and deliberately: MPD and its watchdog keep
+# the music on through a deploy, a backend crash and a rebuild of this image.
+# What moves in here is everything a person edits — which station, what is said,
+# and when.
+
+
+class RadioStation(Base):
+    """One internet radio stream the shop floor can be switched to.
+
+    A table rather than a list in the code because the point of the feature is
+    that the owner changes it without a deploy. The stream that was playing
+    when this was written (Radio ROKS) is seeded by the migration, so the first
+    screen is not an empty list.
+    """
+
+    __tablename__ = "radio_stations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    stream_url: Mapped[str] = mapped_column(String, nullable=False)
+    # The order the buttons appear in on the panel, which is the owner's taste
+    # and not something to derive from the name.
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (UniqueConstraint("name", name="uq_radio_stations_name"),)
+
+
+class AnnouncementSlot(Base):
+    """One thing the shop floor is told, and the time of day it is told at.
+
+    The audio is stored here beside the text, in the same row, for the reason
+    the whole feature exists: synthesis costs money and needs the internet, and
+    neither is available at 10:20 when the announcement has to play. The mp3 is
+    made once, when the text is saved, and after that a break announcement is a
+    local file read from the database.
+
+    `audio_hash` is what makes «once» honest. It covers the text and the voice,
+    so a row whose hash no longer matches its content is a row whose audio is
+    stale — the panel shows that, and the scheduler still plays what it has
+    rather than going silent over a wording change nobody regenerated.
+
+    `audio` is nullable because a failed synthesis must not lose the words.
+    Saving the text always succeeds; the mp3 can be retried from the panel.
+    """
+
+    __tablename__ = "announcement_slots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # Time of day, no date and no timezone: this is «20 past ten every day»,
+    # read against Europe/Kyiv wall-clock time by the dispatcher (invariant 2).
+    time: Mapped[time] = mapped_column(Time, nullable=False)
+    text: Mapped[str] = mapped_column(String, nullable=False)
+
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("true"))
+    # The two-tone chime before the words. Off by default: seventeen of these a
+    # day, each announced by a ding-dong, is what makes people stop hearing it.
+    chime: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("false"))
+
+    audio: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    audio_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Which ElevenLabs voice said it, kept per row rather than only globally:
+    # changing the house voice must not silently make every existing mp3 a lie
+    # about itself.
+    voice_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        # The dispatcher asks "what is due at this minute" once a minute, all
+        # day, and the panel lists the day in this order.
+        Index("ix_announcement_slots_time", "time"),
+    )
+
+
+class AudioSettings(Base):
+    """The two knobs that apply to every announcement, in a single row.
+
+    A one-row table (`id = 1`, enforced by a CHECK) rather than environment
+    variables, because both of these are things the owner tunes by standing in
+    the workshop and listening — and a deploy to try 15 % instead of 10 % is
+    not a thing anyone would do.
+    """
+
+    __tablename__ = "audio_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # NULL means "no voice chosen yet" — the panel asks for one before it will
+    # synthesise anything.
+    voice_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # What the radio is turned down to while something is being said, in
+    # percent of its current volume. The old systemd announcer used 35 and the
+    # owner could not make out the words over it (25.08.2026).
+    duck_percent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("10"))
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_audio_settings_singleton"),
+        CheckConstraint(
+            "duck_percent >= 0 AND duck_percent <= 100", name="ck_audio_settings_duck_percent"
+        ),
+    )

@@ -34,9 +34,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # It is here rather than vendored into the repo because DejaVu Sans is the one
 # font in Debian's base set that carries «і», «ї», «є» and «ґ» — and a label
 # missing a glyph does not fail, it prints a box.
+#
+# ffmpeg is the loudness stage, and the reason announcements can be heard at
+# all. A synthesised phrase arrives at about -13 LUFS; the radio it has to
+# carry over is broadcast-compressed and sits ten decibels louder, so the words
+# were lost — and multiplying the file's volume by ten, which is what was tried
+# instead, clipped it to +51 dBTP («звук как из бочки», owner, 25.08.2026).
+# `loudnorm` is EBU R128 done properly: measure the file, then apply one gain
+# behind a true-peak limiter (services/audio_pipeline.py).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata mpg123 pulseaudio-utils \
-       fonts-dejavu-core \
+       ffmpeg fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 ENV TZ=Europe/Kyiv
 

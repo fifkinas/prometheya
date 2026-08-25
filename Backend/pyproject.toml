@@ -69,8 +69,10 @@ ignore = [
 "services/backup_job.py" = ["S108"]
 # mpg123/pactl/paplay are installed by the Dockerfile apt layer and resolved
 # via PATH (S607); pinning /usr/bin paths would break the moment the base
-# image moves them.
+# image moves them. ffmpeg in audio_pipeline is the same apt layer and the
+# same argument.
 "services/broadcast_service.py" = ["S607"]
+"services/audio_pipeline.py" = ["S607"]
 # Alembic's generated env.py imports models for autogenerate side effects.
 "alembic/env.py" = ["E402", "F401"]
 # The restore CLI (`python -m core.backup_crypto`) talks to the operator on

@@ -22,6 +22,7 @@ from core.log_context import log_context
 from core.logger import logger
 from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
+from services.announce_service import announce_due_slots
 from services.backup_job import auto_backup_database
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
 from services.export_job import (
@@ -159,6 +160,19 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Щотижневий звіт по браку")(weekly_defect_report),
         CronTrigger(day_of_week="fri", hour=18, minute=30),
+    )
+    # The shop floor's spoken breaks, checked once a minute all day. This is
+    # the systemd unit that used to read a JSON file on the server; the times
+    # are rows now, edited in the panel, so the trigger cannot be a set of
+    # cron entries -- it has to ask the database what this minute holds.
+    #
+    # `misfire_grace_time` is 30 s and deliberately short: an announcement is
+    # about a moment. A backend that was restarting at 10:20 should not tell
+    # everyone to go on a break at 10:23, when half of them are already back.
+    scheduler.add_job(
+        job_guard("Оголошення за розкладом")(announce_due_slots),
+        CronTrigger(second=0),
+        misfire_grace_time=30,
     )
 
     scheduler.start()

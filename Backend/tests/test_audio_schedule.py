@@ -1,0 +1,435 @@
+"""The announcement schedule: the panel's routes, and the dispatcher.
+
+Nothing here plays a sound or synthesises one — both are faked at the seam. The
+subject is what the plant depends on: that a slot saved while the synthesiser
+is down keeps the words, that a slot with no recording is skipped instead of
+crashing the job, and that only the right people can put a voice through the
+speakers.
+"""
+
+from datetime import time
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+import services.announce_service as ann
+from core.redis_client import redis_client
+from database.models import AnnouncementSlot, AudioSettings, RadioStation
+
+MP3 = b"pretend-this-is-speech"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def fresh_redis_connections():
+    """
+    Each test runs in its own event loop, but the module-level redis client
+    pools connections bound to whichever loop used them first — reusing one
+    across loops raises «attached to a different loop». Dropping the pool's
+    connections makes every test dial Redis on its own loop.
+
+    Autouse: two routes in here carry a RateLimit dependency, which is Redis,
+    and a pool left bound to this file's closed loop is an error at the setup
+    of whichever file runs next.
+    """
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+@pytest_asyncio.fixture
+async def director(make_worker, auth_cookie):
+    """Somebody holding MANAGE_SYSTEM, and the headers to act as them."""
+    worker = await make_worker(role="super_admin")
+    return worker, auth_cookie(worker)
+
+
+@pytest_asyncio.fixture
+async def slot(db):
+    row = AnnouncementSlot(time=time(10, 20), text="Увага! Перерва п'ять хвилин.", enabled=True)
+    db.add(row)
+    await db.flush()
+    return row
+
+
+@pytest.fixture
+def synthesiser(monkeypatch):
+    """ElevenLabs, faked at the module boundary. CI never calls the real one."""
+
+    async def fake(text: str, voice_id: str) -> bytes:
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
+    monkeypatch.setattr(ann.audio_pipeline, "is_configured", lambda: True)
+    return fake
+
+
+@pytest.fixture
+def broken_synthesiser(monkeypatch):
+    async def fake(text: str, voice_id: str) -> bytes:
+        raise ann.audio_pipeline.SynthesisError("Сервіс синтезу мовлення недоступний.")
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", fake)
+    monkeypatch.setattr(ann.audio_pipeline, "is_configured", lambda: True)
+    return fake
+
+
+@pytest.fixture
+def speaker(monkeypatch):
+    """Records what would have gone to the workshop."""
+    played: list[tuple[bytes, bool, int]] = []
+
+    def fake(mp3: bytes, chime: bool = True, duck_percent: int = 10) -> None:
+        played.append((mp3, chime, duck_percent))
+
+    monkeypatch.setattr(ann.broadcast_service, "play_announcement_audio", fake)
+    return played
+
+
+@pytest_asyncio.fixture
+async def with_a_voice(db):
+    settings = await ann.get_settings(db)
+    settings.voice_id = "voice-7"
+    await db.flush()
+    return settings
+
+
+# --- saving a slot ----------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_new_slot_is_saved_and_voiced(client, director, synthesiser, with_a_voice, db):
+    _worker, headers = director
+
+    response = await client.post(
+        "/api/v1/audio/slots",
+        json={"time": "12:30", "text": "Обідня перерва", "enabled": True, "chime": True},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()["data"]
+    assert body["time"] == "12:30"
+    assert body["has_audio"] is True
+    assert body["stale"] is False
+    assert response.json()["warning"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_slot_saved_while_the_synthesiser_is_down_keeps_its_words(
+    client, director, broken_synthesiser, with_a_voice, db
+):
+    """The words are what a person typed; the audio is something a machine remakes.
+
+    Losing the sentence because ElevenLabs was unreachable would be the panel
+    punishing somebody for an outage they cannot see.
+    """
+    _worker, headers = director
+
+    response = await client.post(
+        "/api/v1/audio/slots",
+        json={"time": "12:30", "text": "Обідня перерва", "enabled": True, "chime": False},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["has_audio"] is False
+    assert "не озвучено" in response.json()["warning"]
+
+    # By text, not by time: the migration seeds a slot at 12:30 too, disabled
+    # and unvoiced, waiting for the owner to go through the list.
+    saved = (
+        await db.execute(select(AnnouncementSlot).where(AnnouncementSlot.text == "Обідня перерва"))
+    ).scalar_one()
+    assert saved.audio is None
+
+
+@pytest.mark.asyncio
+async def test_switching_a_slot_off_does_not_spend_a_synthesis(
+    client, director, slot, with_a_voice, monkeypatch
+):
+    """The commonest edit there is. It must not cost money or three seconds."""
+    _worker, headers = director
+    calls = []
+
+    async def counted(text: str, voice_id: str) -> bytes:
+        calls.append(text)
+        return MP3
+
+    monkeypatch.setattr(ann.audio_pipeline, "synthesize", counted)
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": False, "chime": False},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["enabled"] is False
+    assert calls == [], "the text did not change"
+
+
+@pytest.mark.asyncio
+async def test_changed_words_are_recorded_again(client, director, slot, with_a_voice, synthesiser):
+    _worker, headers = director
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": "Інші слова", "enabled": True, "chime": False},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["has_audio"] is True
+    assert response.json()["data"]["stale"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_recording_that_no_longer_matches_its_text_is_marked_stale(db, slot):
+    slot.audio = MP3
+    slot.voice_id = "voice-7"
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7")
+    assert ann.is_stale(slot) is False
+
+    slot.text = "Щось інше"
+    assert ann.is_stale(slot) is True
+
+
+@pytest.mark.asyncio
+async def test_a_slot_with_no_voice_chosen_says_which_setting_is_missing(db, slot):
+    with pytest.raises(ann.audio_pipeline.SynthesisError, match="Не обрано голос"):
+        await ann.regenerate_slot(db, slot)
+
+
+# --- who may do any of this -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_worker_cannot_reach_the_sound_settings(client, make_worker, auth_cookie):
+    worker = await make_worker(role="worker")
+
+    response = await client.get("/api/v1/audio/slots", headers=auth_cookie(worker))
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_foreman_cannot_put_a_voice_through_the_speakers(
+    client, make_worker, auth_cookie, slot
+):
+    foreman = await make_worker(role="shift_supervisor")
+
+    response = await client.post(
+        f"/api/v1/audio/slots/{slot.id}/play", headers=auth_cookie(foreman)
+    )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_nobody_signed_out_can_read_the_schedule(client):
+    assert (await client.get("/api/v1/audio/slots")).status_code == 401
+
+
+# --- playing ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_unvoiced_slot_cannot_be_played(client, director, slot):
+    _worker, headers = director
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 404
+    assert "не озвучено" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_playing_a_slot_uses_the_configured_ducking(client, director, slot, db, speaker):
+    _worker, headers = director
+    slot.audio = MP3
+    slot.chime = True
+    settings = await ann.get_settings(db)
+    settings.duck_percent = 25
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 200
+    assert speaker == [(MP3, True, 25)]
+
+
+@pytest.mark.asyncio
+async def test_the_recording_can_be_listened_to_in_the_browser(client, director, slot, db):
+    _worker, headers = director
+    slot.audio = MP3
+    await db.flush()
+
+    response = await client.get(f"/api/v1/audio/slots/{slot.id}/audio", headers=headers)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/mpeg"
+    # Caching this would play back the version somebody just replaced.
+    assert response.headers["cache-control"] == "no-store"
+    assert response.content == MP3
+
+
+# --- the dispatcher ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_only_the_slots_for_this_minute_are_due(db, slot):
+    other = AnnouncementSlot(time=time(11, 20), text="Пізніше", enabled=True)
+    db.add(other)
+    await db.flush()
+
+    due = await ann.due_slots(db, time(10, 20, 41))
+
+    assert [s.id for s in due] == [slot.id]
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_slot_is_never_due(db, slot):
+    slot.enabled = False
+    await db.flush()
+
+    assert await ann.due_slots(db, time(10, 20)) == []
+
+
+@pytest.mark.asyncio
+async def test_a_slot_with_no_recording_is_skipped_not_raised(db, slot, speaker, caplog):
+    """A row saved during an outage must not become a failed scheduler job."""
+    slot.audio = None
+    await db.flush()
+
+    due = await ann.due_slots(db, time(10, 20))
+    assert due, "the slot is due; it simply has nothing to play"
+
+    for row in due:
+        if row.audio:
+            await ann.play_audio(db, row.audio, row.chime)
+
+    assert speaker == []
+
+
+@pytest.mark.asyncio
+async def test_the_settings_row_is_made_if_it_is_missing(db):
+    """Every database gets one, including a schema built from the models."""
+    settings = await ann.get_settings(db)
+
+    assert settings.id == 1
+    assert settings.duck_percent == 10
+
+    again = await ann.get_settings(db)
+    assert again.id == 1
+    rows = (await db.execute(select(AudioSettings))).scalars().all()
+    assert len(rows) == 1
+
+
+# --- stations ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_station_needs_a_real_address(client, director):
+    _worker, headers = director
+
+    response = await client.post(
+        "/api/v1/audio/stations",
+        json={"name": "Погана", "stream_url": "не адреса"},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_an_address_with_a_newline_is_refused_at_the_edge(client, director):
+    """MPD commands end at a newline; one inside a URL is a second command."""
+    _worker, headers = director
+
+    response = await client.post(
+        "/api/v1/audio/stations",
+        json={"name": "Хитра", "stream_url": "http://x/\nkill"},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_station_can_be_added_and_listed(client, director, db):
+    _worker, headers = director
+
+    added = await client.post(
+        "/api/v1/audio/stations",
+        json={"name": "Хіт FM", "stream_url": "http://stream.hitfm.ua/hitfm", "sort_order": 1},
+        headers=headers,
+    )
+    assert added.status_code == 200
+
+    listed = await client.get("/api/v1/audio/stations", headers=headers)
+    names = [s["name"] for s in listed.json()["data"]]
+    assert "Хіт FM" in names
+
+
+@pytest.mark.asyncio
+async def test_two_stations_cannot_share_a_name(client, director, db):
+    _worker, headers = director
+    db.add(RadioStation(name="Хіт FM", stream_url="http://stream.hitfm.ua/hitfm"))
+    await db.flush()
+
+    response = await client.post(
+        "/api/v1/audio/stations",
+        json={"name": "Хіт FM", "stream_url": "http://other/stream"},
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    assert "вже є у списку" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_radio_does_not_blank_the_screen(client, director, db, monkeypatch):
+    """The firewall case, which is the state of the plant server today.
+
+    The station list still has to be drawn — being told the music server is
+    unreachable is the information the screen exists to give.
+    """
+    _worker, headers = director
+
+    async def refuse():
+        raise ann.audio_pipeline.SynthesisError("unused")
+
+    async def unreachable():
+        from services.radio_service import RadioUnavailableError
+
+        raise RadioUnavailableError("6600 закрито")
+
+    monkeypatch.setattr("services.radio_service.status", unreachable)
+
+    response = await client.get("/api/v1/audio/radio/status", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["available"] is False
+    assert data["stations"], "the list is still there"
+
+
+@pytest.mark.asyncio
+async def test_switching_station_without_a_radio_server_says_so(client, director, db, monkeypatch):
+    _worker, headers = director
+    station = RadioStation(name="Тест", stream_url="http://stream/test")
+    db.add(station)
+    await db.flush()
+
+    async def unreachable(url: str):
+        from services.radio_service import RadioUnavailableError
+
+        raise RadioUnavailableError("6600 закрито")
+
+    monkeypatch.setattr("services.radio_service.play_stream", unreachable)
+
+    response = await client.post(f"/api/v1/audio/radio/play/{station.id}", headers=headers)
+
+    assert response.status_code == 503
+    assert "Радіосервер недоступний" in response.json()["detail"]

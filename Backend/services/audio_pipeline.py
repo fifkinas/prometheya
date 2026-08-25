@@ -1,0 +1,299 @@
+"""Making an announcement that can be heard over a radio and a workshop.
+
+The problem this exists to solve, measured rather than guessed. The mp3s the
+owner had been generating sat at -13.4 LUFS; the radio stream they play over is
+commercial broadcast audio, compressed to within a decibel of the ceiling and
+loud all the way through. Ducking the radio to 35 % was not enough of a gap, so
+the words were lost — and the workaround, raising the file's volume by a factor
+of ten, took it to +29 LUFS with a true peak of +51 dBTP. That is not loud, it
+is clipped: every sample past full scale is a flat line, and a flat line is the
+«звук как из бочки» the owner described on 25.08.2026.
+
+The fix is loudness normalisation, not an equaliser. ffmpeg's `loudnorm`
+implements EBU R128: measure the whole file, then apply the one gain that puts
+its integrated loudness on target while a limiter guarantees the true peak
+never crosses -1.5 dBTP. The result is as loud as anything on the radio with no
+clipped samples in it at all.
+
+Two passes, because the single-pass form is a live compressor and pumps audibly
+on speech: pass one measures and prints JSON, pass two applies exact numbers.
+It costs about a second on a ten-second announcement.
+
+Everything here is either an HTTP call or a subprocess. `synthesize` is async;
+`normalize_loudness` is synchronous and callers hand it to `asyncio.to_thread`
+(invariant 21).
+"""
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from core import http
+from core.logger import logger
+
+ELEVENLABS_BASE = "https://api.elevenlabs.io/v1"
+
+# The multilingual model is the one that speaks Ukrainian; the English-only
+# models read «перекур» with English phonetics.
+ELEVENLABS_MODEL = "eleven_multilingual_v2"
+
+# 128 kbit/s at 44.1 kHz. What follows is mp3 -> WAV -> PulseAudio -> a speaker
+# bolted to a workshop wall; nothing finer than this survives the trip.
+ELEVENLABS_FORMAT = "mp3_44100_128"
+
+# Synthesis is slower than an ordinary API call and worth waiting for: it
+# happens while an administrator watches a spinner, never while a shift waits.
+SYNTHESIS_TIMEOUT_S = 60.0
+
+# EBU R128 targets. -14 LUFS is the streaming convention and sits about where
+# broadcast radio does; -1.5 dBTP leaves the mp3 encoder headroom, its output
+# being able to peak a little above what the samples say.
+TARGET_LUFS = -14.0
+TARGET_TRUE_PEAK = -1.5
+TARGET_LRA = 11.0
+
+FFMPEG_TIMEOUT_S = 120
+
+
+class SynthesisError(Exception):
+    """Nothing was produced. The text survives; the caller offers a retry."""
+
+
+def api_key() -> str:
+    """Read at call time, not at import.
+
+    The key arrives in `Backend/.env` written by the deploy workflow, and tests
+    set and clear it around themselves — a module-level constant would freeze
+    whatever was true when the first test imported this file.
+    """
+    return os.getenv("ELEVENLABS_API_KEY", "")
+
+
+def is_configured() -> bool:
+    """Whether there is a key at all — the panel asks before offering to synthesise."""
+    return bool(api_key())
+
+
+async def list_voices() -> list[dict[str, str]]:
+    """The voices on the plant's ElevenLabs account, as id and name."""
+    key = api_key()
+    if not key:
+        raise SynthesisError(
+            "Не налаштовано ключ ElevenLabs — зверніться до адміністратора системи."
+        )
+    try:
+        response = await http.get_client().get(
+            f"{ELEVENLABS_BASE}/voices",
+            headers={"xi-api-key": key},
+            timeout=SYNTHESIS_TIMEOUT_S,
+        )
+        response.raise_for_status()
+    except Exception as exc:
+        logger.error(f"[ЗВУК] Не вдалося отримати список голосів: {exc}")
+        raise SynthesisError("Сервіс синтезу мовлення недоступний.") from exc
+
+    voices = response.json().get("voices", [])
+    return [
+        {"voice_id": voice["voice_id"], "name": voice.get("name", voice["voice_id"])}
+        for voice in voices
+        if voice.get("voice_id")
+    ]
+
+
+async def synthesize(text: str, voice_id: str) -> bytes:
+    """Ukrainian speech as mp3 bytes, normalised and ready to play.
+
+    The normalisation is not a separate step a caller might forget: an
+    un-normalised announcement is the defect this module was written for, and
+    nothing in the plant wants one.
+    """
+    key = api_key()
+    if not key:
+        raise SynthesisError(
+            "Не налаштовано ключ ElevenLabs — зверніться до адміністратора системи."
+        )
+    if not voice_id:
+        raise SynthesisError("Не обрано голос для озвучення.")
+
+    try:
+        response = await http.get_client().post(
+            f"{ELEVENLABS_BASE}/text-to-speech/{voice_id}",
+            headers={"xi-api-key": key, "Accept": "audio/mpeg"},
+            params={"output_format": ELEVENLABS_FORMAT},
+            json={
+                "text": text,
+                "model_id": ELEVENLABS_MODEL,
+                # Stable rather than expressive: this is a public-address
+                # announcement read the same way every day, not a performance.
+                "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+            },
+            timeout=SYNTHESIS_TIMEOUT_S,
+        )
+    except Exception as exc:
+        logger.error(f"[ЗВУК] Запит до ElevenLabs не вдався: {exc}")
+        raise SynthesisError("Сервіс синтезу мовлення недоступний.") from exc
+
+    if response.status_code == 401:
+        raise SynthesisError("ElevenLabs відхилив ключ доступу.")
+    if response.status_code == 422:
+        raise SynthesisError("ElevenLabs не прийняв текст або обраний голос.")
+    if response.status_code >= 400:
+        logger.error(f"[ЗВУК] ElevenLabs {response.status_code}: {response.text[:200]}")
+        raise SynthesisError(f"Сервіс синтезу відповів помилкою {response.status_code}.")
+
+    raw = response.content
+    if not raw:
+        # A truncated answer used to "play" silently and report success; zero
+        # bytes is a failure here exactly as it is in broadcast_service.
+        raise SynthesisError("Сервіс синтезу повернув порожній файл.")
+
+    return normalize_loudness(raw)
+
+
+def _measure(path: Path) -> dict[str, str] | None:
+    """Pass one: what this file's loudness actually is.
+
+    `loudnorm` prints its measurements as JSON on stderr, in the middle of
+    everything else ffmpeg has to say — the muxing summary comes after it. So
+    the object is cut out between the last `{` and the last `}` rather than
+    read to the end of the stream: parsing from the brace to the end of stderr
+    is a JSONDecodeError on trailing data, and this function answering None
+    means every announcement quietly ships at its original loudness, which is
+    the whole defect this module exists to fix.
+    """
+    result = subprocess.run(  # noqa: S603 — fixed argv, the path is ours
+        (
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-i",
+            str(path),
+            "-af",
+            f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ),
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=FFMPEG_TIMEOUT_S,
+    )
+    stderr = result.stderr or ""
+    start = stderr.rfind("{")
+    end = stderr.rfind("}")
+    if result.returncode != 0 or start < 0 or end < start:
+        logger.warning(f"[ЗВУК] Вимірювання гучності не вдалося: {stderr[-300:]}")
+        return None
+    try:
+        measured: dict[str, str] = json.loads(stderr[start : end + 1])
+    except json.JSONDecodeError:
+        logger.warning(f"[ЗВУК] Не вдалося прочитати замір гучності: {stderr[start:][:200]}")
+        return None
+    return measured
+
+
+def _filter_from(measured: dict[str, str] | None) -> str:
+    """The `loudnorm` invocation for pass two, given what pass one found.
+
+    With a usable measurement it is `linear=true`: one constant gain and a
+    limiter, which is what keeps speech from pumping.
+
+    Without one it is the single-pass form, which measures as it goes. That is
+    the worse filter and the important fallback — ffmpeg refuses a
+    `measured_I` above 0 LUFS ("out of range [-99 - 0]"), and a file above 0
+    LUFS is precisely the thing this module was written about: the owner's
+    ×10 announcements measure +4.9 LUFS. Returning those untouched would mean
+    the one input that most needs fixing is the one input nothing is done to.
+    """
+    common = f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}"
+    if measured is None:
+        return f"{common}:print_format=summary"
+
+    try:
+        input_i = float(measured["input_i"])
+        input_thresh = float(measured["input_thresh"])
+        input_lra = float(measured["input_lra"])
+        input_tp = float(measured["input_tp"])
+        offset = float(measured["target_offset"])
+    except (KeyError, ValueError):
+        return f"{common}:print_format=summary"
+
+    # The ranges ffmpeg itself enforces on the measured_* options.
+    if not (-99 <= input_i <= 0 and -99 <= input_thresh <= 0 and 0 <= input_lra <= 99):
+        logger.info(f"[ЗВУК] Замір поза межами (I={input_i}) — нормалізуємо в один прохід")
+        return f"{common}:print_format=summary"
+
+    return (
+        f"{common}"
+        f":measured_I={input_i}"
+        f":measured_TP={input_tp}"
+        f":measured_LRA={input_lra}"
+        f":measured_thresh={input_thresh}"
+        f":offset={offset}"
+        ":linear=true:print_format=summary"
+    )
+
+
+def normalize_loudness(mp3: bytes) -> bytes:
+    """The same speech at a level that carries over a workshop, without clipping.
+
+    Synchronous: two ffmpeg runs, a second or so. Returns the input unchanged
+    if anything at all goes wrong — a quiet announcement is a complaint, no
+    announcement is a break nobody hears about.
+    """
+    with tempfile.TemporaryDirectory(prefix="loudnorm-") as tmp:
+        source = Path(tmp) / "in.mp3"
+        target = Path(tmp) / "out.mp3"
+        source.write_bytes(mp3)
+
+        try:
+            measured = _measure(source)
+            loudnorm = _filter_from(measured)
+            applied = subprocess.run(  # noqa: S603 — fixed argv, the paths are ours
+                (
+                    "ffmpeg",
+                    "-hide_banner",
+                    "-nostdin",
+                    "-y",
+                    "-i",
+                    str(source),
+                    "-af",
+                    loudnorm,
+                    # loudnorm resamples to 192 kHz internally, and the mp3
+                    # encoder cannot write that rate.
+                    "-ar",
+                    "44100",
+                    "-b:a",
+                    "128k",
+                    str(target),
+                ),
+                check=False,
+                capture_output=True,
+                timeout=FFMPEG_TIMEOUT_S,
+            )
+            if applied.returncode != 0 or not target.exists() or target.stat().st_size == 0:
+                logger.warning(
+                    "[ЗВУК] Нормалізація не вдалася, залишаємо як є: "
+                    f"{applied.stderr.decode(errors='replace')[-300:]}"
+                )
+                return mp3
+
+            normalized = target.read_bytes()
+            was = measured.get("input_i", "?") if measured else "?"
+            logger.info(
+                f"[ЗВУК] Нормалізовано {was} → {TARGET_LUFS} LUFS "
+                f"({len(mp3)} → {len(normalized)} байт)"
+            )
+            return normalized
+
+        except (OSError, subprocess.SubprocessError, KeyError) as exc:
+            # FileNotFoundError is the realistic one: an image built before
+            # ffmpeg joined the Dockerfile. Same answer as everything else here
+            # — keep the audio, say so in the log.
+            logger.warning(f"[ЗВУК] Нормалізація недоступна ({type(exc).__name__}: {exc})")
+            return mp3

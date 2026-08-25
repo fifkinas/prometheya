@@ -22,27 +22,53 @@ def _run_audio(*cmd: str) -> int:
         return 127
 
 
-def _sink_inputs() -> list[str]:
-    """Ids of the streams already playing on the host — the radio, in practice.
+def _sink_input_volumes() -> dict[str, str]:
+    """Every stream already playing on the host, and how loud it is.
 
-    `pactl list short sink-inputs` prints one row per stream, tab separated,
-    the id first. Anything unreadable answers an empty list: an announcement
-    over an unducked radio is worse than one over a muted radio, and far better
-    than no announcement at all.
+    The radio, in practice — MPD appears here as "Music Player Daemon". The
+    volume comes back as PulseAudio's own integer (65536 is 100 %), which is
+    what `set-sink-input-volume` takes, so restoring afterwards is exact rather
+    than a rounded percentage.
+
+    `pactl list sink-inputs` prints a block per stream:
+
+        Sink Input #42
+            ...
+            Volume: front-left: 65536 /  100% / 0.00 dB,  front-right: ...
+
+    Anything unreadable answers an empty dict: an announcement over an unducked
+    radio is worse than one over a quiet radio, and far better than none.
     """
     try:
         res = subprocess.run(
-            ("pactl", "list", "short", "sink-inputs"),
+            ("pactl", "list", "sink-inputs"),
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except OSError:
-        return []
+        return {}
     if res.returncode != 0:
-        return []
-    heads = (line.split("\t", 1)[0].strip() for line in res.stdout.splitlines())
-    return [head for head in heads if head.isdigit()]
+        return {}
+
+    volumes: dict[str, str] = {}
+    current: str | None = None
+    for line in (res.stdout or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Sink Input #"):
+            candidate = stripped.removeprefix("Sink Input #").strip()
+            current = candidate if candidate.isdigit() else None
+        elif current and stripped.startswith("Volume:"):
+            # The first number on the line is the first channel's raw value.
+            # Both channels are set together below, so one is all we need.
+            for token in stripped.replace(":", " ").replace(",", " ").split():
+                if token.isdigit():
+                    volumes[current] = token
+                    break
+            current = None
+    return volumes
 
 
 def _play_mp3(mp3_path: Path) -> None:
@@ -176,8 +202,8 @@ def audio_selfcheck() -> list[dict]:
 
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
-def play_factory_announcement(text: str):
-    """Mute the radio, say the thing at full volume, put the radio back.
+def play_announcement_audio(mp3: bytes, chime: bool = True, duck_percent: int = 10) -> None:
+    """Turn the radio down, say the thing at full volume, put the radio back.
 
     It used to duck `@DEFAULT_SINK@` to 20 % — the whole output. The
     announcement leaves through that same output, so it was turned down to
@@ -185,13 +211,24 @@ def play_factory_announcement(text: str):
     on 21.08.2026 from one line:
     «оно затихает, но ничего не говорит… или говорит, но очень тихо».
 
-    Muting the individual streams is what ducking should have been. The list is
-    taken BEFORE playback starts, so the announcement — which does not exist
-    yet — cannot end up muting itself, and the sink's own volume is never
-    touched: the old restore wrote a flat 100 % and overwrote whatever the
-    server had been set to, on every announcement.
+    Ducking the individual streams is what that should have been. The snapshot
+    is taken BEFORE playback starts, so the announcement — which does not exist
+    yet — cannot end up ducking itself, and the sink's own volume is never
+    touched: the old restore wrote a flat 100 % over whatever the server had
+    been set to, on every announcement.
+
+    `duck_percent` and not a mute, which is what the code did between then and
+    now. The owner chose it on 25.08.2026 for the scheduled announcements and
+    it is one setting for both paths; 0 is still a mute for anyone who wants
+    one. There is no fade in or out — the old systemd announcer ramped MPD's
+    volume over half a second, and reproducing that here would be ten
+    subprocesses in each direction for something nobody has asked to have back.
+
+    The bytes are played, not synthesised: by the time anything reaches this
+    function the mp3 exists and has been through `audio_pipeline`, which is
+    what makes it loud enough to be heard over the radio it is ducking.
     """
-    muted: list[str] = []
+    snapshot: dict[str, str] = {}
     try:
         # Pre-flight: without the host PulseAudio socket nothing below can reach
         # the speakers — fail with the actionable message, not a playback error.
@@ -201,38 +238,35 @@ def play_factory_announcement(text: str):
                 "не змонтовано або недоступний. Кроки налаштування — docs/audio-runbook.md."
             )
 
-        # 1. Silence whatever is already playing. Return codes are deliberately
-        # ignored: a stream that refuses to mute must not cancel the
-        # announcement, and one that ended on its own needs no muting.
-        muted = _sink_inputs()
-        for stream in muted:
-            _run_audio("pactl", "set-sink-input-mute", stream, "1")
+        # 1. Turn down whatever is already playing. Return codes are
+        # deliberately ignored: a stream that refuses to duck must not cancel
+        # the announcement, and one that ended on its own needs no ducking.
+        snapshot = _sink_input_volumes()
+        for stream in snapshot:
+            _run_audio("pactl", "set-sink-input-volume", stream, f"{duck_percent}%")
 
         sounds_dir = Path(__file__).resolve().parent.parent / "public" / "sounds"
 
-        # 2. Play the attention chime
-        ding_dong_path = sounds_dir / "ding_dong.mp3"
-        if ding_dong_path.exists():
-            _play_mp3(ding_dong_path)
-        else:
-            logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
+        # 2. The attention chime, when this announcement asked for one.
+        if chime:
+            ding_dong_path = sounds_dir / "ding_dong.mp3"
+            if ding_dong_path.exists():
+                _play_mp3(ding_dong_path)
+            else:
+                logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
-        # 3. Synthesise the voice (gTTS needs outbound internet)
-        tts = gTTS(text=text, lang="uk")
-        speech_path = sounds_dir / "announcement.mp3"
-        speech_path.parent.mkdir(parents=True, exist_ok=True)
-        tts.save(str(speech_path))
+        # 3. The words themselves, from a temporary file: mpg123 reads a path,
+        # and this way two announcements can never share one on disk.
+        if not mp3:
+            # A truncated answer from a synthesiser used to «play» silently and
+            # report success — the radio went quiet, nothing was said, and the
+            # panel showed a green toast. Zero bytes is a failure.
+            raise RuntimeError("Порожній аудіофайл — оголошення не озвучено.")
 
-        # 4. Play the synthesised voice
+        with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+            handle.write(mp3)
+            speech_path = Path(handle.name)
         try:
-            # A truncated answer from the synthesiser used to «play» silently
-            # and report success — the radio went quiet, nothing was said, and
-            # the panel showed a green toast. Zero bytes is a failure.
-            if speech_path.stat().st_size == 0:
-                raise RuntimeError(
-                    "Сервіс синтезу мовлення повернув порожній файл — оголошення не озвучено. "
-                    "Перевірте вихідний інтернет на сервері."
-                )
             _play_mp3(speech_path)
         finally:
             speech_path.unlink(missing_ok=True)
@@ -241,11 +275,36 @@ def play_factory_announcement(text: str):
         logger.error(f"[AUDIO] Помилка відтворення: {e}")
         raise Exception(str(e))  # 🔥 Re-raise the error!
     finally:
-        # Exactly the streams that were playing before, and nothing else — even
-        # when the announcement died half way, because a radio left muted is a
-        # silent shop floor until somebody notices.
-        for stream in muted:
-            _run_audio("pactl", "set-sink-input-mute", stream, "0")
+        # Exactly the streams that were playing before, at exactly the volume
+        # they were at — even when the announcement died half way, because a
+        # radio left turned down is a silent shop floor until somebody notices.
+        for stream, volume in snapshot.items():
+            _run_audio("pactl", "set-sink-input-volume", stream, volume)
+
+
+def gtts_mp3(text: str) -> bytes:
+    """Ukrainian speech from Google Translate's synthesiser, as bytes.
+
+    The fallback, and only that. ElevenLabs is what the plant's announcements
+    are made with (owner decision, 25.08.2026); this is what answers when the
+    key is missing or the service is down, because a break announced in a
+    worse voice is better than a break not announced. It needs outbound
+    internet just the same.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+        path = Path(handle.name)
+    try:
+        gTTS(text=text, lang="uk").save(str(path))
+        data = path.read_bytes()
+    finally:
+        path.unlink(missing_ok=True)
+
+    if not data:
+        raise RuntimeError(
+            "Сервіс синтезу мовлення повернув порожній файл — оголошення не озвучено. "
+            "Перевірте вихідний інтернет на сервері."
+        )
+    return data
 
 
 # 🔥 TELEGRAM BROADCAST

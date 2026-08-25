@@ -17,11 +17,8 @@ from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Shift, Worker
 from services import admin_service, defect_service, director_service, export_job
-from services.broadcast_service import (
-    audio_selfcheck,
-    play_factory_announcement,
-    send_telegram_broadcast,
-)
+from services.announce_service import speak_text
+from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -500,7 +497,9 @@ async def reset_day_attendance(
 # ==========================================
 
 
-@router.post("/broadcast")
+# Rate-limited like the speaker test, and for a stronger reason: this one
+# reaches every foreman's Telegram as well as the workshop speakers.
+@router.post("/broadcast", dependencies=[Depends(RateLimit("broadcast", limit=20, window=600))])
 async def broadcast(
     payload: BroadcastRequest,
     db: AsyncSession = Depends(get_db),
@@ -510,9 +509,9 @@ async def broadcast(
         await send_telegram_broadcast(current_user.full_name, payload.text, db)
         return {"status": "success", "message": "Повідомлення надіслано в Telegram"}
 
-    # Speech synthesis blocks the loop (mpg123 + gTTS), so it goes to its own thread.
+    # Synthesis and playback both block; speak_text threads each of them.
     try:
-        await asyncio.to_thread(play_factory_announcement, payload.text)
+        await speak_text(db, payload.text)
     except Exception as e:
         # The exception text is logged, not returned: it carries file paths,
         # binary names and PulseAudio socket details straight into a browser.
@@ -536,6 +535,7 @@ async def get_audio_status(
 
 @router.post("/audio-test", dependencies=[Depends(RateLimit("audio_test", limit=10, window=600))])
 async def test_audio(
+    db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
     """Say one short phrase in the shop, and report exactly what went wrong.
@@ -547,7 +547,7 @@ async def test_audio(
     alternative is reading container logs over SSH.
     """
     try:
-        await asyncio.to_thread(play_factory_announcement, "Перевірка звуку")
+        await speak_text(db, "Перевірка звуку")
     except Exception as e:
         logger.error(f"[BROADCAST] Тест звуку не пройшов: {e}")
         return {"status": "error", "message": str(e)}

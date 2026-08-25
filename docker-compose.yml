@@ -92,6 +92,11 @@ services:
     device_cgroup_rules:
       - "c 180:* rmw" # usbmisc: the three Godex label printers
       - "c 116:* rmw" # ALSA, in case announcements ever stop going via Pulse
+    # `host.docker.internal` is a Docker Desktop convenience that does not
+    # exist on Linux unless it is asked for. `host-gateway` resolves it to the
+    # bridge gateway, which is the address MPD is reachable at from in here.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./Backend/logs:/app/logs
       # The Google Drive keys are mounted from outside, read-only. They no
@@ -128,6 +133,19 @@ services:
       - PRINTER_SPEC=/dev/godex_spec
       - PULSE_SERVER=unix:/run/pulse/native
       - PULSE_COOKIE=/root/.config/pulse/cookie
+      # The radio is MPD, a system service on the host, and it stays out there
+      # on purpose: MPD and its one-line cron watchdog keep the music playing
+      # through a deploy, a crash of this backend and a rebuild of this image.
+      # What the panel does over this port is change the station and the
+      # volume — nothing the shop floor hears depends on it being up.
+      #
+      # The host firewall has to allow it, and by default does not: from this
+      # network port 22 on the host is open and 6600 is not, which is exactly
+      # how it presented. One ufw rule, in docs/audio-runbook.md. Without it
+      # the radio card in the panel says so and the announcements carry on —
+      # ducking goes through the PulseAudio socket above, not through MPD.
+      - MPD_HOST=host.docker.internal
+      - MPD_PORT=6600
       # The Redis host is the service name on this compose network. The code's
       # default (localhost) points at the backend's own container, so a
       # management login -- rate limiting plus the 2FA sessions -- died with a

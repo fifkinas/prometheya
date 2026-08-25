@@ -22,8 +22,8 @@ from core.redis_client import redis_client, redis_get_str
 from core.role_registry import ensure_roles_fresh, password_2fa_roles
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
+from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
-from services.broadcast_service import play_factory_announcement
 from services.foreman_service import confirm_session, deny_session
 from services.telegram_service import public_button_url
 
@@ -88,8 +88,15 @@ async def handle_shout(message):
         parse_mode="HTML",
     )
 
-    # 🔥 Run speech synthesis on its own thread so the async bot does not stall
-    _spawn_background(asyncio.to_thread(play_factory_announcement, text_to_shout))
+    # Synthesis and playback both block; speak_text puts each on a thread, so
+    # what is spawned here is only the waiting. Its own session, because the
+    # one above is closed by the time this runs.
+    _spawn_background(_shout_to_the_floor(text_to_shout))
+
+
+async def _shout_to_the_floor(text: str) -> None:
+    async with AsyncSessionLocal() as db:
+        await speak_text(db, text)
 
 
 # ==========================================

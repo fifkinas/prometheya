@@ -1,0 +1,192 @@
+"""What the shop floor is told, and when.
+
+Three jobs in one module, because they are one subject: keeping the audio for a
+slot in step with its text, dispatching the slots whose minute has come, and
+saying something out loud right now because a director typed it.
+
+What this replaces. Until now the daily announcements were a systemd unit on
+the server reading `/opt/factory_audio/config/schedule.json`, and adding one
+meant an SSH session, a browser tab at ElevenLabs, and scp. The owner asked,
+25.08.2026, that adding a new time and what to say at it be nothing more than
+typing it in and saving.
+
+Where the sound comes from is `audio_pipeline` (synthesis and loudness) and
+`broadcast_service` (ducking and playback); this module owns the database and
+the decisions.
+
+One announcement at a time, enforced here by `_speaking`. Two overlapping
+announcements would each duck the radio, and the first to finish would restore
+its snapshot — which was taken while the other was already playing. The lock is
+the reason that cannot happen, and it is also why the 12:30 and 13:15 slots
+would queue rather than talk over each other if they were ever set a second
+apart.
+"""
+
+import asyncio
+import hashlib
+from datetime import time
+
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.logger import logger
+from core.timeutils import now_kyiv
+from database.config import AsyncSessionLocal
+from database.models import AnnouncementSlot, AudioSettings
+from services import audio_pipeline, broadcast_service
+
+# Held for the whole of an announcement, chime included. Not a database lock:
+# APScheduler runs in this process and there is exactly one of it (there is a
+# comment in docker-compose.yml about why there is no `--workers`), so the
+# announcements that can collide are all in this event loop.
+_speaking = asyncio.Lock()
+
+
+def audio_hash(text: str, voice_id: str | None) -> str:
+    """What the stored mp3 was made from.
+
+    Text and voice together: changing either means the audio no longer says
+    what the row says it does. Stored beside the audio so the panel can show
+    «текст змінено» instead of silently playing yesterday's wording.
+    """
+    return hashlib.sha256(f"{voice_id or ''}\n{text}".encode()).hexdigest()
+
+
+async def get_settings(db: AsyncSession) -> AudioSettings:
+    """The single settings row, created if this database has never had one.
+
+    The migration seeds it, so in the plant it always exists. The upsert is for
+    every other database — a test schema built from the models, a developer's
+    empty stack — because a service with two code paths for "the settings may
+    not be there" is a service that gets one of them wrong.
+    """
+    await db.execute(
+        pg_insert(AudioSettings)
+        .values(id=1, duck_percent=10)
+        .on_conflict_do_nothing(index_elements=["id"])
+    )
+    settings = await db.get(AudioSettings, 1)
+    assert settings is not None  # noqa: S101 — just inserted if it was missing
+    return settings
+
+
+async def regenerate_slot(db: AsyncSession, slot: AnnouncementSlot) -> None:
+    """Make the mp3 this slot's text and voice call for, and store it.
+
+    Raises `audio_pipeline.SynthesisError` and leaves the row alone. Callers
+    save the text first and treat a failed synthesis as a slot to retry, never
+    as a save that failed: the words are what the owner typed, the audio is
+    something a machine can make again.
+    """
+    settings = await get_settings(db)
+    voice_id = slot.voice_id or settings.voice_id
+    if not voice_id:
+        raise audio_pipeline.SynthesisError("Не обрано голос — оберіть його у налаштуваннях звуку.")
+
+    slot.audio = await audio_pipeline.synthesize(slot.text, voice_id)
+    slot.audio_hash = audio_hash(slot.text, voice_id)
+    slot.voice_id = voice_id
+    logger.info(f"[ОГОЛОШЕННЯ] Озвучено слот {slot.time:%H:%M} ({len(slot.audio)} байт)")
+
+
+def is_stale(slot: AnnouncementSlot) -> bool:
+    """Whether the stored audio still matches the text beside it."""
+    if slot.audio is None:
+        return True
+    return slot.audio_hash != audio_hash(slot.text, slot.voice_id)
+
+
+async def play_audio(db: AsyncSession, mp3: bytes, chime: bool) -> None:
+    """Put an mp3 out of the speakers, one announcement at a time.
+
+    Playback is subprocesses from end to end (mpg123, paplay, pactl), so it
+    goes to a thread — invariant 21, and the event loop here is also serving
+    the tablets.
+    """
+    settings = await get_settings(db)
+    duck = settings.duck_percent
+    async with _speaking:
+        await asyncio.to_thread(broadcast_service.play_announcement_audio, mp3, chime, duck)
+
+
+async def speak_text(db: AsyncSession, text: str, chime: bool = True) -> None:
+    """Say something now, in the best voice available.
+
+    ElevenLabs first, because that is the voice the plant's announcements are
+    in and a broadcast should not sound like a different building. gTTS when
+    that fails for any reason — no key configured, no credit, no answer — since
+    the director pressing «Колонки» wants the shop floor told, not a lesson in
+    which synthesiser was unavailable. Both are normalised to the same loudness
+    on the way out.
+    """
+    settings = await get_settings(db)
+    mp3: bytes | None = None
+
+    if audio_pipeline.is_configured() and settings.voice_id:
+        try:
+            mp3 = await audio_pipeline.synthesize(text, settings.voice_id)
+        except audio_pipeline.SynthesisError as exc:
+            logger.warning(f"[ОГОЛОШЕННЯ] ElevenLabs недоступний, беремо gTTS: {exc}")
+
+    if mp3 is None:
+        raw = await asyncio.to_thread(broadcast_service.gtts_mp3, text)
+        mp3 = await asyncio.to_thread(audio_pipeline.normalize_loudness, raw)
+
+    await play_audio(db, mp3, chime)
+
+
+async def due_slots(db: AsyncSession, at: time) -> list[AnnouncementSlot]:
+    """The enabled slots whose minute this is.
+
+    Compared to the minute and not to the second: the dispatcher runs on a
+    cron trigger every minute, and a slot is «10:20», not «10:20:00».
+    """
+    result = await db.execute(
+        select(AnnouncementSlot)
+        .where(
+            AnnouncementSlot.enabled.is_(True),
+            AnnouncementSlot.time >= at.replace(second=0, microsecond=0),
+            AnnouncementSlot.time <= at.replace(second=59, microsecond=999999),
+        )
+        .order_by(AnnouncementSlot.id)
+    )
+    return list(result.scalars().all())
+
+
+async def announce_due_slots() -> None:
+    """The dispatcher: once a minute, all day.
+
+    Re-raises after logging, as every scheduled job must (invariant 22) — a job
+    that swallows its exception defeats `job_guard`, and the failure mode this
+    protects against is the shop floor quietly stopping being told about lunch.
+
+    A slot with no audio is skipped with a warning rather than an exception:
+    that is a row somebody saved while the synthesiser was down, and it is a
+    thing to fix in the panel, not a reason to page anyone at 10:20.
+    """
+    async with AsyncSessionLocal() as db:
+        slots = await due_slots(db, now_kyiv().time())
+        if not slots:
+            return
+
+        failure: Exception | None = None
+        for slot in slots:
+            if not slot.audio:
+                logger.warning(
+                    f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} увімкнено, але не озвучено — пропускаємо"
+                )
+                continue
+            try:
+                logger.info(f"[ОГОЛОШЕННЯ] {slot.time:%H:%M} — {slot.text[:60]}")
+                await play_audio(db, slot.audio, slot.chime)
+            except Exception as exc:
+                # One slot that will not play must not take the rest of the
+                # minute's announcements with it. The failure still has to
+                # leave the building, so the first one is kept and raised once
+                # every other slot has had its turn.
+                logger.error(f"[ОГОЛОШЕННЯ] Слот {slot.time:%H:%M} не відтворено: {exc}")
+                failure = failure or exc
+
+        if failure is not None:
+            raise failure
