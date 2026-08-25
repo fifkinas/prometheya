@@ -13,6 +13,7 @@ not read is still kept (owner decision, 25.08.2026).
 """
 
 import io
+import time
 
 import pytest
 from PIL import Image
@@ -176,6 +177,45 @@ class TestWhenTheModelCannotReadThePhotograph:
 
         assert res.status_code == 413
         assert "10 МБ" in res.json()["detail"]
+
+
+class TestHowLongTheCutOutIsGiven:
+    """The first call in a process loads a 176 MB graph; the rest do not.
+
+    Measured in the container: 52 s cold, 0.7 s warm. Under one budget the very
+    first upload after every restart quietly lost its background — and only
+    that one, which is the kind of defect nobody reports and nobody finds.
+    """
+
+    def _slow(self, seconds: float):
+        def remove(image):
+            time.sleep(seconds)
+            return image.convert("RGBA")
+
+        return remove
+
+    async def test_the_first_call_is_allowed_to_load_the_model(self, monkeypatch):
+        monkeypatch.setattr(photo_service, "_session", None)
+        monkeypatch.setattr(photo_service, "SEGMENT_TIMEOUT_S", 0.05)
+        monkeypatch.setattr(photo_service, "FIRST_SEGMENT_TIMEOUT_S", 5.0)
+        monkeypatch.setattr(photo_service, "_remove_background", self._slow(0.3))
+
+        processed = photo_service.process_photo(a_photograph())
+
+        assert processed.bg_removed is True
+
+    async def test_a_later_call_is_held_to_the_short_budget(self, monkeypatch):
+        # A graph is already loaded, so anything slow now is a run that hung.
+        monkeypatch.setattr(photo_service, "_session", object())
+        monkeypatch.setattr(photo_service, "SEGMENT_TIMEOUT_S", 0.05)
+        monkeypatch.setattr(photo_service, "FIRST_SEGMENT_TIMEOUT_S", 5.0)
+        monkeypatch.setattr(photo_service, "_remove_background", self._slow(0.3))
+
+        processed = photo_service.process_photo(a_photograph())
+
+        # Abandoned, and the photograph kept anyway.
+        assert processed.bg_removed is False
+        assert processed.full and processed.thumb
 
 
 class TestWhoMayChangeWhoseCard:

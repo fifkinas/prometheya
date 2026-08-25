@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -59,6 +60,14 @@ SEGMENT_MAX_PX = 1600
 # worker of the thread pool that never comes back.
 SEGMENT_TIMEOUT_S = 30
 
+# The FIRST call in a process also loads the 176 MB ONNX graph, and that is not
+# a fast operation: 39 s measured in the container against 0.7 s for the
+# inference that followed it. One budget for both would abandon the cut-out on
+# the first upload after every restart — the background would silently stay in
+# the picture, and only there. So the first call gets its own budget, and it is
+# generous: it is paid once, by one person, who is watching a spinner.
+FIRST_SEGMENT_TIMEOUT_S = 240
+
 # JPEG, not PNG: the background is a flat white by the time anything is saved,
 # and a PNG of a photograph is several times the size for no visible gain.
 JPEG_QUALITY = 85
@@ -68,6 +77,9 @@ WHITE = (255, 255, 255)
 # Set once, on first use, and reused: building a session loads the ONNX graph,
 # which is the expensive half of the whole operation.
 _session: Any = None
+# Two HR managers uploading at the same moment run in two threads, and without
+# this they would each build their own 176 MB graph.
+_session_lock = threading.Lock()
 
 
 def _get_session() -> Any:
@@ -79,11 +91,12 @@ def _get_session() -> Any:
     collection time to exercise code that mocks `_remove_background` anyway.
     """
     global _session
-    if _session is None:
-        from rembg import new_session
+    with _session_lock:
+        if _session is None:
+            from rembg import new_session
 
-        _session = new_session("u2net_human_seg")
-    return _session
+            _session = new_session("u2net_human_seg")
+        return _session
 
 
 def _remove_background(image: Image.Image) -> Image.Image:
@@ -187,9 +200,14 @@ def process_photo(raw: bytes) -> ProcessedPhoto:
     # run that never returns would otherwise hold this thread for the lifetime
     # of the process.
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="photo-bg")
+    # Read before the work starts, and it is the honest question: has this
+    # process loaded the graph yet? In the tests it never has — they patch
+    # `_remove_background` and the global stays None — which costs them
+    # nothing, because the patched function answers at once.
+    budget = SEGMENT_TIMEOUT_S if _session is not None else FIRST_SEGMENT_TIMEOUT_S
     try:
         future = pool.submit(_remove_background, _shrink_for_segmentation(image))
-        cutout = future.result(timeout=SEGMENT_TIMEOUT_S)
+        cutout = future.result(timeout=budget)
         image = _on_white(cutout.convert("RGBA"))
         bg_removed = True
     except Exception as exc:
