@@ -17,6 +17,7 @@ import importlib
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.future import select
 from starlette.requests import Request
 
 import core.netpolicy as netpolicy
@@ -26,7 +27,8 @@ from core.netpolicy import (
     ip_on_factory_lan,
 )
 from core.ratelimit import client_ip
-from core.security import kiosk_token_is_valid
+from core.security import create_access_token, kiosk_token_is_valid
+from database.models import AdminActionLog
 
 WAN_ADDRESS = "203.0.113.7"
 
@@ -420,3 +422,87 @@ def test_a_config_with_nothing_usable_left_falls_back_to_the_plant(monkeypatch):
     finally:
         monkeypatch.undo()
         importlib.reload(netpolicy)
+
+
+@pytest.mark.asyncio
+async def test_changing_the_kiosk_password_stops_the_tablets_that_had_the_old_one(
+    client, kiosk_budget, monkeypatch
+):
+    """
+    C-5. These cookies last a year, and until now they carried nothing that
+    said which password had bought them — so a device unlocked in January went
+    on showing QR codes in December on a password changed in between, and a
+    password that had leaked could not be taken back. Changing it revoked
+    nothing at all; the only real remedy was rotating the JWT secret, which
+    signs out the whole plant, workers included.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": KIOSK_PASSWORD})
+    token = resp.cookies.get("kiosk_token")
+    assert kiosk_token_is_valid(token) is True
+
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "Новий-пароль-2026")
+
+    assert kiosk_token_is_valid(token) is False
+
+
+@pytest.mark.asyncio
+async def test_a_tablet_keeps_working_while_the_password_stands(client, kiosk_budget, monkeypatch):
+    """
+    The other side of it, and the one that matters daily: nothing about an
+    ordinary day may ask the shop floor for the password again.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": KIOSK_PASSWORD})
+    token = resp.cookies.get("kiosk_token")
+
+    for _ in range(3):
+        assert kiosk_token_is_valid(token) is True
+
+
+@pytest.mark.asyncio
+async def test_a_token_minted_before_this_existed_is_no_longer_accepted(
+    client, kiosk_budget, monkeypatch
+):
+    """
+    Every tablet in the plant is holding one of these right now, and they will
+    all ask for the password once after this deploys. That is the intended
+    price and it is worth writing down: a token with no `kiosk_ver` cannot be
+    told apart from one minted against a password nobody remembers.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    legacy = create_access_token({"sub": "kiosk", "typ": "kiosk", "tid": "old-device"})
+
+    assert kiosk_token_is_valid(legacy) is False
+
+
+@pytest.mark.asyncio
+async def test_both_outcomes_reach_the_journal(client, kiosk_budget, monkeypatch, db):
+    """
+    2.4. One password is shared by every tablet, so «who unlocked a kiosk» has
+    no answer beyond an address and a time — and unwritten, a password that has
+    been passed around leaves no trace whatsoever. The failures are the more
+    interesting half: a run of them from one address is somebody guessing, and
+    the rate limiter alone only slows that down quietly.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+
+    await client.post("/api/v1/auth/kiosk-unlock", json={"password": "не той"})
+    await client.post("/api/v1/auth/kiosk-unlock", json={"password": KIOSK_PASSWORD})
+
+    rows = (
+        (
+            await db.execute(
+                select(AdminActionLog)
+                .where(AdminActionLog.action_type == "Планшет")
+                .order_by(AdminActionLog.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2
+    assert "Невдала спроба" in rows[0].description
+    assert "розблоковано" in rows[1].description
+    # The address is the only «who» a shared password can have.
+    assert all(r.admin_name.startswith("Планшет ") for r in rows)

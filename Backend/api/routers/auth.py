@@ -21,6 +21,7 @@ from core.security import (
     create_kiosk_token,
     create_session_token,
     get_current_user,
+    kiosk_device_id,
     kiosk_password_matches,
     permissions_for,
     session_expire_minutes,
@@ -28,7 +29,7 @@ from core.security import (
     verify_token_safe,
 )
 from database.config import get_db
-from database.models import Worker
+from database.models import AdminActionLog, Worker
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -199,7 +200,12 @@ class KioskUnlockRequest(BaseModel):
 @router.post(
     "/kiosk-unlock", dependencies=[Depends(RateLimit("kiosk_unlock", limit=10, window=600))]
 )
-async def unlock_kiosk(data: KioskUnlockRequest, response: Response, request: Request):
+async def unlock_kiosk(
+    data: KioskUnlockRequest,
+    response: Response,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
     """
     Turn the kiosk password into the cookie that lets a device show a QR.
 
@@ -207,14 +213,40 @@ async def unlock_kiosk(data: KioskUnlockRequest, response: Response, request: Re
     the kiosk role to a device standing in the plant, so there is no case where
     this should answer the internet. Rate-limited because a shared password
     that never locks out is a password someone eventually guesses.
+
+    Both outcomes reach the journal. One password is shared by every tablet in
+    the plant, so «who unlocked a kiosk» has no answer beyond an address and a
+    time — and without those written down, a password that has been passed
+    around leaves no trace at all. The failures matter more than the successes:
+    a run of them from one address is somebody trying passwords, and the rate
+    limiter alone would only slow that down quietly.
     """
     require_factory_lan(request)
+    address = client_ip(request)
 
     if not kiosk_password_matches(data.password):
+        db.add(
+            AdminActionLog(
+                admin_name=f"Планшет {address}",
+                action_type="Планшет",
+                description="Невдала спроба розблокувати екран QR — невірний пароль.",
+            )
+        )
+        await db.commit()
         raise HTTPException(status_code=401, detail="Невірний пароль планшета")
 
+    token = create_kiosk_token()
+    db.add(
+        AdminActionLog(
+            admin_name=f"Планшет {address}",
+            action_type="Планшет",
+            description=f"Екран QR розблоковано (пристрій {kiosk_device_id(token)}).",
+        )
+    )
+    await db.commit()
+
     response.set_cookie(
-        value=create_kiosk_token(),
+        value=token,
         max_age=KIOSK_SESSION_EXPIRE_MINUTES * 60,
         **KIOSK_COOKIE_PARAMS,
     )

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -364,6 +365,30 @@ def kiosk_password_matches(candidate: str) -> bool:
     return secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
 
+def kiosk_password_fingerprint() -> str:
+    """
+    Which kiosk password a token was minted against.
+
+    Derived, not stored, and that is the point: the tokens last a year, so
+    changing the password used to revoke nothing at all. Every tablet unlocked
+    before the change kept working, which meant a leaked password could not be
+    taken back — the one thing changing a password is supposed to do.
+
+    A keyed hash rather than a counter, so there is nothing for the owner to
+    remember to bump. Keyed with the JWT secret, so a stolen cookie cannot be
+    used to guess the password offline: without that secret the fingerprint is
+    not reproducible. And if the JWT secret itself is rotated, every kiosk
+    token fails on its signature anyway, which is the same answer by a
+    different road.
+
+    Sixteen hex characters — enough to tell two passwords apart, short enough
+    to be worth nobody's time as a target.
+    """
+    secret = os.getenv("TABLET_KIOSK_PASSWORD", "").strip()
+    digest = hmac.new(SECRET_KEY.encode("utf-8"), secret.encode("utf-8"), hashlib.sha256)
+    return digest.hexdigest()[:16]
+
+
 def create_kiosk_token() -> str:
     """
     Mint the cookie a wall tablet keeps in exchange for the password.
@@ -372,9 +397,16 @@ def create_kiosk_token() -> str:
     from the client for one reason: it is what `send_auth_success` addresses. A
     tablet id a device could name for itself would let any device on the LAN
     claim a neighbour's id and receive the unlock meant for it.
+
+    `kiosk_ver` is which password this was bought with — see above.
     """
     return create_access_token(
-        {"sub": "kiosk", "typ": "kiosk", "tid": secrets.token_urlsafe(9)},
+        {
+            "sub": "kiosk",
+            "typ": "kiosk",
+            "tid": secrets.token_urlsafe(9),
+            "kiosk_ver": kiosk_password_fingerprint(),
+        },
         expires_delta=timedelta(minutes=KIOSK_SESSION_EXPIRE_MINUTES),
     )
 
@@ -388,6 +420,13 @@ def kiosk_token_is_valid(token: str | None) -> bool:
     into a kiosk grant just because someone copies one cookie into the other's
     name — the claim is what decides, not where the string was found.
 
+    `kiosk_ver` must name the password in force right now. That is what makes
+    changing the kiosk password mean something: these cookies last a year, so
+    without it a device unlocked in January still showed QR codes in December
+    on a password that had been changed in between, and a leak could not be
+    taken back. The cost is that changing the password asks every tablet in
+    the plant for it once — which is exactly what changing it should do.
+
     With no password configured every device passes, and the caller says so in
     the log. A plant that has not set the variable yet must keep printing
     labels; it just does not get the protection.
@@ -400,7 +439,11 @@ def kiosk_token_is_valid(token: str | None) -> bool:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return False
-    return payload.get("typ") == "kiosk"
+    if payload.get("typ") != "kiosk":
+        return False
+    # compare_digest on two str: both sides are hex from hexdigest(), so ASCII
+    # is guaranteed here in a way it is not for a password (A-20, C-4).
+    return secrets.compare_digest(str(payload.get("kiosk_ver", "")), kiosk_password_fingerprint())
 
 
 def kiosk_device_id(token: str | None) -> str | None:
