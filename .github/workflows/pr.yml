@@ -63,6 +63,18 @@ jobs:
         working-directory: ./Frontend
         run: npm run build
 
+      # Blocking here, advisory in deploy.yml, and the split is deliberate.
+      #
+      # This job runs on every push to `dev`, which is how this repository is
+      # actually worked, so nothing new lands carrying a known high CVE. The
+      # production path stays advisory because a deploy is an emergency button:
+      # an advisory published by a stranger at 17:00 must not be able to stop
+      # the owner shipping a fix for something the plant is standing on. The
+      # code being deployed has already passed this gate on `dev`.
+      - name: 🔎 npm audit (blocking)
+        working-directory: ./Frontend
+        run: npm audit --omit=dev --audit-level=high
+
   backend:
     name: 🧪 Backend gate
     runs-on: ubuntu-latest
@@ -153,6 +165,28 @@ jobs:
       # damages a previous-revision database and migrates that (invariant 10).
       - name: 🗃️ Migrations survive a damaged database
         run: python scripts/check_migration_repairs.py
+
+      # Blocking here, advisory in deploy.yml, and the split is deliberate.
+      #
+      # This job runs on every push to `dev`, which is how this repository is
+      # actually worked, so nothing new lands carrying a known high CVE. The
+      # production path stays advisory because a deploy is an emergency button:
+      # an advisory published by a stranger at 17:00 must not be able to stop
+      # the owner shipping a fix for something the plant is standing on. The
+      # code being deployed has already passed this gate on `dev`.
+      #
+      # PYSEC-2026-2132 (CVE-2026-7246) is ignored, and it is the only one.
+      # It is command injection in `click.edit()`. Nothing in this repository
+      # imports click; it arrives under uvicorn's CLI and gTTS's, and neither
+      # of them calls `edit()`. There is also no way out of it: gTTS 2.5.4, the
+      # newest there is, pins `click<8.2`, and the fix is 8.3.3. Remove this
+      # flag the day gTTS relaxes that pin — and check then that nothing has
+      # started calling `click.edit()` in the meantime.
+      - name: 🔎 pip-audit (blocking)
+        working-directory: ./Backend
+        run: |
+          pip install -q pip-audit
+          pip-audit -r requirements.txt --ignore-vuln PYSEC-2026-2132
 
   language:
     name: 🗣️ Comment language

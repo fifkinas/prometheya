@@ -86,10 +86,12 @@ jobs:
         working-directory: ./Frontend
         run: npm run build
 
-      # Advisory for now (continue-on-error): known CVEs in production
-      # dependencies are printed into every run so they are SEEN, without a
-      # third-party disclosure timing the factory's deploys. Tighten to a hard
-      # failure once the current findings are triaged.
+      # Advisory HERE on purpose, and blocking in pr.yml, which runs on every
+      # push to `dev`. Nothing new can land carrying a known high CVE; but a
+      # deploy is an emergency button, and an advisory published by a stranger
+      # at 17:00 must not be able to stop the owner shipping a fix for
+      # something the plant is standing on. Whatever is being deployed has
+      # already passed the blocking copy on `dev`.
       - name: 🔎 npm audit (advisory)
         working-directory: ./Frontend
         continue-on-error: true
@@ -176,8 +178,9 @@ jobs:
         working-directory: ./Backend
         run: python -m pytest -q
 
-      # Advisory, same contract as npm audit in the quality gate: every run
-      # names the CVEs sitting in the backend's dependency pins.
+      # Advisory, same contract and same reason as npm audit above: the
+      # blocking copy is in pr.yml, on every push to `dev`. Every run here
+      # still names the CVEs sitting in the backend's dependency pins.
       - name: 🔎 pip-audit (advisory)
         working-directory: ./Backend
         continue-on-error: true
