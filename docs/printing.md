@@ -44,7 +44,13 @@ Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher t
 
 ## Finding a printer
 
-`get_printer_port_by_serial` probes `/sys/class/usbmisc/lp*/device/serial`, which needs `privileged: true` and the `/dev` + `/sys` mounts from `docker-compose.yml`. To read the serials off a machine nobody has configured yet:
+`get_printer_port_by_serial` probes `/sys/class/usbmisc/lp*`, and the label bytes go to `/dev/usb/lpN` — the `/dev/godex_*` names are udev symlinks onto those, keyed by USB serial (`/etc/udev/rules.d/99-godex.rules` on the server).
+
+**How the container is allowed to reach them.** It used to be `privileged: true`, which is root on the host in all but name. It is now the `/dev` bind mount plus two `device_cgroup_rules` in `docker-compose.yml`: major 180 (`usbmisc`, the printers) and major 116 (ALSA). `/sys` is no longer mounted at all — docker's own read-only sysfs already carries `/sys/class/usbmisc`, which is everything the probe reads.
+
+Do not "tidy" this into explicit `devices:` entries. A printer switched off at the wall takes its udev symlink with it, and compose refuses to *start* a container whose `devices:` names a path that is not there: one printer off in the morning would mean no login and no shift entry, for everybody. A device handed over at create time is also frozen at that minor number, so replugging a printer would point the container at the wrong machine in silence.
+
+To read the serials off a machine nobody has configured yet:
 
 ```bash
 docker compose exec backend python /app/list_printers.py

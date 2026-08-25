@@ -61,15 +61,46 @@ services:
     env_file:
       - ./Backend/.env
 
-    privileged: true
+    # `privileged: true` used to sit here, and it was root on the host in all
+    # but name: every capability, every device node the kernel has, a writable
+    # /sys, and neither seccomp nor apparmor. All it ever bought was the right
+    # to open three USB printers.
+    #
+    # Major 180 is `usbmisc`, where the three Godex G500s arrive as
+    # /dev/usb/lp0..2; `/dev/godex_*` are udev symlinks onto those, keyed by
+    # USB serial (/etc/udev/rules.d/99-godex.rules on the server). Major 116 is
+    # ALSA, granted because the shop-floor announcements are one host audio
+    # change away from needing it — today they reach the speakers through the
+    # PulseAudio socket mounted below and touch no device node at all.
+    #
+    # Explicit `devices:` entries are the obvious alternative and are the wrong
+    # tool here, for two reasons that both end with the plant stopped. A
+    # printer switched off at the wall takes its udev symlink with it, and
+    # compose refuses to *start* a container whose `devices:` names a path that
+    # is not there — one printer off in the morning would mean no login, no
+    # shift entry, nothing. And a device handed over at create time is frozen
+    # at that minor number, so replugging a printer would point the container
+    # at the wrong machine or at nothing, in silence. Keeping /dev bound and
+    # narrowing the cgroup instead lets the container see the bus as it
+    # actually is, moment to moment, which is what the serial probe needs.
+    #
+    # Rehearsed against the real hardware on 25.08.2026 in a throwaway
+    # non-privileged container: `probe_printer` resolved all three machines,
+    # `send_to_hardware` opened all three, and /dev/sda and /dev/mem were both
+    # refused. /sys is no longer bind-mounted — docker's own read-only sysfs
+    # already carries /sys/class/usbmisc, which is all the probe reads.
+    device_cgroup_rules:
+      - "c 180:* rmw" # usbmisc: the three Godex label printers
+      - "c 116:* rmw" # ALSA, in case announcements ever stop going via Pulse
     volumes:
       - ./Backend/logs:/app/logs
       # The Google Drive keys are mounted from outside, read-only. They no
       # longer go into the image (see Backend/.dockerignore): token.json, with
       # a refresh token that never expires, used to sit in an image layer.
       - ./Backend/secrets:/app/secrets:ro
+      # Bound whole and live, not device by device — see the note above.
+      # The device cgroup, not this mount, is what says which nodes may open.
       - /dev:/dev
-      - /sys:/sys
       # The host's PulseAudio/PipeWire socket: the shop-floor announcement
       # speakers are BLUETOOTH, owned by the host's audio session — a container
       # can only reach them through this socket (docs/audio-runbook.md).
