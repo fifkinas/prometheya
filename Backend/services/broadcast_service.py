@@ -77,7 +77,7 @@ def _play_mp3(mp3_path: Path) -> None:
 
     Two steps on purpose: `paplay` talks the native PulseAudio protocol over the
     socket mounted from the host (PULSE_SERVER), which is the ONLY way out of the
-    container to the Bluetooth speakers — the sink lives in the host's audio
+    container to the workshop speakers — the sink lives in the host's audio
     session, not in the container. Playing through mpg123 directly would depend
     on its pulse output module being compiled in; decoding needs no audio
     backend at all.
@@ -104,7 +104,7 @@ def _play_mp3(mp3_path: Path) -> None:
         if res != 0:
             raise RuntimeError(
                 "Аудіосистема сервера відхилила відтворення. "
-                "Перевірте, чи підключені Bluetooth-колонки (docs/audio-runbook.md)."
+                "Перевірте колонки та звук на сервері (docs/audio-runbook.md)."
             )
     finally:
         wav_path.unlink(missing_ok=True)

@@ -1,88 +1,173 @@
-# Shop-floor announcements — audio runbook
+# The shop floor's sound — runbook
 
-The «Колонки» button in the control panel (and the bot's `/shout`) synthesises
-Ukrainian speech with gTTS and plays it on the speakers connected to the
-factory server. The speakers are **Bluetooth** and belong to the **host's**
-audio session (the same one playing the radio 24/7) — a Docker container
-cannot see them directly. The bridge is the host's PulseAudio/PipeWire socket,
-mounted into the `backend` and `bot` containers by `docker-compose.yml`.
+Everything the workshop hears comes from one screen: **«Звук»** in the control
+panel (`manage_system`). Three things live there, and they fail independently
+on purpose.
 
-Inside the containers: `mpg123` decodes the mp3 to WAV (no audio backend
-needed), `paplay` sends the WAV over the socket at `--volume=65536` (full
-scale for that stream), and `pactl` mutes the **streams** that were already
-playing for the duration — the same bracket the scheduled break announcements
-use.
+| What | Where it runs | What happens if it breaks |
+|---|---|---|
+| The 24/7 radio | **MPD, on the host** — a system service, with a watchdog cron | The music keeps playing through any deploy; the panel can just no longer switch it |
+| The daily announcements | ERP: `announcement_slots` + an APScheduler job every minute | Nothing is said; the radio is untouched |
+| «Колонки» / `/shout` | ERP, on demand | One announcement fails, with the reason on screen |
 
-## One-time setup on the server (in order)
+The split is deliberate. MPD on the host means the plant does not go silent
+because a container is restarting. The ERP owning the schedule means adding a
+break is a form, not an SSH session.
 
-1. **Find the audio session.** On the server, as the desktop user that owns
-   the Bluetooth speakers:
+## The chain, end to end
+
+1. **Text** — typed into «Розклад оголошень», or into «Колонки» for a one-off.
+2. **Voice** — ElevenLabs (`eleven_multilingual_v2`), keyed by
+   `ELEVENLABS_API_KEY`. A scheduled slot is synthesised **once, when it is
+   saved**, and the mp3 is stored in the row: 10:20 is not the moment to
+   discover the synthesiser is unreachable. `/broadcast` falls back to gTTS
+   when ElevenLabs is unavailable, because the director pressing the button
+   wants the shop floor told.
+3. **Loudness** — two-pass `ffmpeg loudnorm` to **−14 LUFS / −1.5 dBTP**
+   (EBU R128, `linear=true`). This is the audibility fix; see below.
+4. **Ducking** — every PulseAudio sink-input that was already playing drops to
+   `audio_settings.duck_percent` (default 10%), and is restored to its exact
+   previous volume afterwards, including when playback failed half way.
+5. **Playback** — `mpg123` decodes to WAV, `paplay` sends it over the host's
+   PulseAudio socket at `--volume=65536`.
+
+The radio is ducked through **PulseAudio, not MPD**, which is why
+announcements work even when the panel cannot reach MPD at all.
+
+## Why announcements used to be inaudible
+
+Measured on the server, 25.08.2026:
+
+- The ElevenLabs originals sat at **−13.4 LUFS**. Broadcast radio is heavily
+  compressed and sits far louder, so a correctly-made announcement was buried
+  under it even with the radio ducked to 35%.
+- The workaround was to multiply the files by ten. That produced **+29 LUFS
+  and +51 dBTP** — clipped into a square wave, which is the «звук как из
+  бочки» the owner heard.
+
+An equaliser would not have helped either case: the problem was level, not
+tone. `loudnorm` fixes both, and a clipped input is handled by a single-pass
+fallback because ffmpeg refuses a `measured_I` above 0 — which is exactly the
+file that most needs fixing.
+
+## Owner's setup, in order
+
+1. **Create the GitHub Secret `ELEVENLABS_API_KEY`** (Settings → Secrets and
+   variables → Actions → *New repository secret*). A **Secret**, not a
+   Variable. `deploy.yml` writes it into `Backend/.env` on every deploy;
+   without it the panel says so and announcements fall back to gTTS.
+
+2. **Open MPD's port to the containers** (needs sudo, on the server):
 
    ```bash
-   pactl info        # works for both PulseAudio and PipeWire ("... on PipeWire")
-   id -u             # the uid — usually 1000
-   ls /run/user/$(id -u)/pulse/native   # must exist — this is the socket
+   docker network inspect prometheya_prometeya-network \
+     --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'   # confirm the subnet
+   sudo ufw allow from 172.19.0.0/16 to any port 6600 proto tcp comment 'ERP -> MPD'
    ```
 
-2. **Tell compose where the socket is.** In the repo root on the server
-   (NOT `Backend/.env` — deploys regenerate that one; the root `.env` is
-   read by docker-compose itself and survives deploys):
+   Until this is done the «Радіо» card shows a yellow line explaining itself
+   and the «Грати» buttons are disabled. Nothing else on the screen is
+   affected.
+
+3. **Deploy** (`dev` → `main`, when you decide).
+
+4. **In the panel → «Звук»:**
+   - «Налаштування»: pick a voice, leave ducking at 10%.
+   - «Розклад оголошень»: the seventeen times from the old `schedule.json` are
+     already there, **switched off and unvoiced**, with draft wording. For
+     each: correct the text, «Озвучити», ▶ to hear it at your desk, «У цех» to
+     hear it where it lands, then switch it on.
+
+5. **Only once the new schedule has been heard working**, retire the old
+   announcer:
 
    ```bash
-   echo "PULSE_SOCKET_DIR=/run/user/1000/pulse" >> .env   # your uid here
+   sudo systemctl disable --now factory-announcer.service
    ```
 
-   Skip this if the uid really is 1000 — that's the built-in default.
+   Leave `/opt/factory_audio` in place as an archive. **Do not touch MPD, the
+   watchdog or the crontab** — they are what keeps the radio playing.
 
-3. **Recreate the containers** (a restart is enough — mounts changed, code
-   didn't): `docker compose up -d backend bot`.
+Until step 5 both systems would announce, which is why the seeded slots ship
+disabled.
 
-4. **Check from inside the container:**
+## The PulseAudio bridge (one-time, already done on this server)
 
-   ```bash
-   docker compose exec backend pactl info
-   ```
+The speakers are on the **analog jack** of the factory server and belong to
+the host's audio session (PipeWire, uid 1000). A container cannot see them; the
+bridge is the host's socket, mounted into `backend` and `bot` by
+`docker-compose.yml` — the bot needs it too, for `/shout`.
 
-   - `Server Name: ...` → the bridge works, go to step 5.
-   - `Connection refused` / `No such file` → the socket path in step 2 is
-     wrong, or the desktop session isn't running.
-   - `Access denied` → the server demands cookie auth (classic PulseAudio).
-     Point compose at the real cookie and repeat:
+```bash
+pactl info                            # works for PulseAudio and PipeWire alike
+id -u                                 # the uid — 1000 here
+ls /run/user/$(id -u)/pulse/native    # the socket must exist
+```
 
-     ```bash
-     echo "PULSE_COOKIE_FILE=/home/<user>/.config/pulse/cookie" >> .env
-     docker compose up -d backend bot
-     ```
+If the uid is not 1000, tell compose where to look. This goes in the **root**
+`.env`, not `Backend/.env` — deploys regenerate that one, and compose reads
+the root file itself:
 
-5. **Smoke test the whole path:**
+```bash
+echo "PULSE_SOCKET_DIR=/run/user/1000/pulse" >> .env
+docker compose up -d backend bot
+```
 
-   ```bash
-   docker compose exec backend sh -c \
-     "mpg123 -q -w /tmp/t.wav /app/public/sounds/ding_dong.mp3 && paplay /tmp/t.wav"
-   ```
+Then check from inside the container:
 
-   You should hear the chime on the shop-floor speakers. Then press
-   «Колонки» in the control panel.
+```bash
+docker compose exec backend pactl info
+```
 
-## Known behaviors
+- `Server Name: ...` → the bridge works.
+- `Connection refused` / `No such file` → wrong socket path, or the desktop
+  session is not running.
+- `Access denied` → classic PulseAudio wants cookie auth:
 
-- **Bluetooth speaker dropped** → the sink disappears from
-  `pactl list sinks short`; playback fails with the Ukrainian toast about the
-  audio system. Re-pair/power the speaker; nothing needs restarting on our side.
-- **gTTS needs outbound internet** (Google Translate TTS). No internet → the
-  synthesis step fails; the toast says so.
-- The default sink is whatever the host considers default
-  (`pactl get-default-sink`). If announcements come out of the wrong device,
-  fix the host default, not the containers.
-- **The sink's volume is never touched.** It used to be: the announcement
-  ducked `@DEFAULT_SINK@` to 20% and restored a flat 100%. The announcement
-  goes out of that same sink, so it was ducked to 20% too — the radio went
-  quiet and nothing audible was said — and the restore overwrote whatever
-  volume the server had been left at. What is muted now is each `sink-input`
-  that `pactl list short sink-inputs` reported **before** playback started;
-  the announcement's own stream is created after that snapshot and so is never
-  in it. Exactly those ids are unmuted afterwards, including when playback
-  failed half way.
-- **A stream that ends during an announcement** is unmuted by id that no longer
-  exists; `pactl` returns non-zero and it is ignored, which is correct — the
-  radio being back is what matters, not the bookkeeping.
+  ```bash
+  echo "PULSE_COOKIE_FILE=/home/<user>/.config/pulse/cookie" >> .env
+  docker compose up -d backend bot
+  ```
+
+Smoke test the whole path:
+
+```bash
+docker compose exec backend sh -c \
+  "mpg123 -q -w /tmp/t.wav /app/public/sounds/ding_dong.mp3 && paplay /tmp/t.wav"
+```
+
+## Diagnosing on the screen instead of over SSH
+
+«Звук» ends with **«Гучномовець у цеху»** — four checks, each naming its own
+repair: the PulseAudio socket, `mpg123`, `paplay`, and speech synthesis. This
+panel exists because `/broadcast` deliberately hides its failure text (it
+carries paths and socket details), so for a while the entire diagnosis
+available to the owner was one red toast.
+
+## Known behaviour
+
+- **The sink's master volume is never touched.** It used to be: the
+  announcement ducked `@DEFAULT_SINK@` to 20% and restored a flat 100%. The
+  announcement goes out of that same sink, so it was ducked too — the radio
+  went quiet and nothing audible was said — and the restore overwrote whatever
+  the server had been left at. What is ducked now is each **sink-input** that
+  was playing before the announcement started; the announcement's own stream is
+  created after that snapshot and so is never in it.
+- **A stream that ends mid-announcement** is restored by an id that no longer
+  exists; `pactl` returns non-zero and it is ignored. The radio being back is
+  what matters, not the bookkeeping.
+- **The hourly `mpc` restart at :59** re-buffers the stream, so a slot at :00
+  plays while the radio is mid-reconnect. Harmless — the radio is ducked at
+  that moment anyway.
+- **ElevenLabs needs outbound internet.** No internet: a scheduled slot cannot
+  be recorded (the words still save, and the slot is marked «Немає запису»),
+  and «Колонки» falls back to gTTS, which needs the internet too.
+- **A slot switched on with no recording** is skipped with a warning in the
+  log rather than an exception. That is a row somebody saved while the
+  synthesiser was down; the panel shows it in yellow with the retry button.
+- **The default sink is whatever the host says it is**
+  (`pactl get-default-sink`). If sound comes out of the wrong device, fix the
+  host default, not the containers.
+- **One announcement at a time.** Two overlapping ones would each duck the
+  radio, and the first to finish would restore a snapshot taken while the
+  other was already playing. A lock in `announce_service` prevents it.
