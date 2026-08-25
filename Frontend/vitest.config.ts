@@ -33,15 +33,21 @@ export default defineConfig({
             reporter: ['text-summary'],
             include: ['src/**'],
             exclude: ['src/test/**', 'src/**/*.test.*', 'src/vite-env.d.ts'],
-            // Measured reality (2026-08-11, after the F-6/F-7 test additions)
-            // over the WHOLE tree, not an aspiration: the previous scope counted
-            // only api/ui/hooks and flattered the number.
+            // Measured reality over the WHOLE tree, not an aspiration: an
+            // earlier scope counted only api/ui/hooks and flattered the number.
             // Raise these as new tests land; never lower them.
+            //
+            // 2026-08-25: 65.43 / 59.92 / 56.77 / 66.50, set a few points under
+            // so an honest refactor does not fail the build while a whole
+            // untested screen still does. The old floor said 21 — measured on
+            // 2026-08-11 and left behind by every batch of tests since, which
+            // is what a floor nobody runs turns into. It is a gate now: `pr.yml`
+            // runs `npm run test:coverage` on every push to `dev`.
             thresholds: {
-                statements: 21,
-                branches: 15,
-                functions: 14,
-                lines: 21,
+                statements: 63,
+                branches: 57,
+                functions: 54,
+                lines: 64,
             },
         },
     },

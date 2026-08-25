@@ -71,18 +71,24 @@ async function openClosing(user: ReturnType<typeof userEvent.setup>) {
     await user.click(await screen.findByRole('button', { name: /Закриття дня/ }));
 }
 
-function renderPanel(canRunFinalMerge = true) {
+/** The real toast and the real confirm take part: the guards ARE the wiring. */
+function makeWrapper() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    const wrapper = ({ children }: { children: ReactNode }) => (
+    return ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>{children}</ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<ExportPanel liveShifts={[]} canRunFinalMerge={canRunFinalMerge} />, { wrapper });
+}
+
+function renderPanel(canRunFinalMerge = true) {
+    return render(<ExportPanel liveShifts={[]} canRunFinalMerge={canRunFinalMerge} />, {
+        wrapper: makeWrapper(),
+    });
 }
 
 beforeEach(() => {
@@ -94,6 +100,14 @@ beforeEach(() => {
     });
     vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
     vi.mocked(directorApi.downloadOutputMerge).mockResolvedValue(undefined);
+    vi.mocked(directorApi.runDailyExport).mockResolvedValue({
+        status: 'success',
+        message: 'Фінальне зведення виконано',
+    });
+    vi.mocked(directorApi.resetDayAttendance).mockResolvedValue({
+        status: 'success',
+        message: 'Явку скинуто всім за день',
+    });
 });
 
 describe('ExportPanel download line', () => {
@@ -267,5 +281,160 @@ describe('ExportPanel closing block', () => {
         renderPanel();
 
         expect(await screen.findByText(/бригадир здасть зміну заново/)).toBeInTheDocument();
+    });
+});
+
+/**
+ * The final merge and the day reset: the two things on this screen that cannot
+ * be taken back, and the two that had no test at all.
+ *
+ * The merge flips every closed shift to «вивантажено», puts the files on
+ * Google Drive and makes the 17:40 export skip the date; the reset erases every
+ * attendance mark every foreman made that day. Each is guarded three deep —
+ * button, typed date, dialog — and every one of those barriers is only worth
+ * what a test says it is.
+ */
+describe('ExportPanel final merge', () => {
+    it('will not run until the date is typed out in full', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+
+        const proceed = screen.getByRole('button', { name: 'Продовжити' });
+        expect(proceed).toBeDisabled();
+
+        // Nearly right is wrong: this is the barrier against a director who is
+        // on the button out of habit.
+        await user.type(screen.getByLabelText(/введіть дату зведення/), '2026-01-01');
+        expect(proceed).toBeDisabled();
+    });
+
+    it('goes to Drive only after the typed date and the dialog', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+        const iso = todayISO();
+        await user.type(screen.getByLabelText(/введіть дату зведення/), iso);
+        await user.click(screen.getByRole('button', { name: 'Продовжити' }));
+
+        await user.click(await screen.findByRole('button', { name: 'Виконати зведення' }));
+
+        await waitFor(() => expect(directorApi.runDailyExport).toHaveBeenCalledWith(iso));
+        expect(await screen.findByText('Фінальне зведення виконано')).toBeInTheDocument();
+    });
+
+    it('sends nothing when the dialog is answered «no»', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+        await user.type(screen.getByLabelText(/введіть дату зведення/), todayISO());
+        await user.click(screen.getByRole('button', { name: 'Продовжити' }));
+        await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(directorApi.runDailyExport).not.toHaveBeenCalled();
+    });
+
+    it('names the foremen whose reports will be left out', async () => {
+        // The whole point of the pause: a merge run at 15:00 leaves out
+        // everybody still typing, and their day does not reach payroll.
+        const user = userEvent.setup();
+        render(
+            <ExportPanel
+                liveShifts={[
+                    {
+                        foreman_id: 1,
+                        foreman_name: 'Коваленко Сергій Петрович',
+                        shift_id: 5,
+                        status: 'draft',
+                        submitted_at: '-',
+                        last_activity: '14:20',
+                    },
+                ]}
+                canRunFinalMerge
+            />,
+            { wrapper: makeWrapper() },
+        );
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+
+        expect(screen.getByText(/Ще в процесі/)).toBeInTheDocument();
+        expect(screen.getByText(/Коваленко/)).toBeInTheDocument();
+    });
+
+    it('says plainly when there is nothing left in draft', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+
+        expect(screen.getByText('Всі бригадири здали звіти — чернеток немає.')).toBeInTheDocument();
+    });
+
+    it('does not report a merge the server refused', async () => {
+        vi.mocked(directorApi.runDailyExport).mockRejectedValue(new Error('Немає закритих змін'));
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Фінальне зведення дня/ }));
+        await user.type(screen.getByLabelText(/введіть дату зведення/), todayISO());
+        await user.click(screen.getByRole('button', { name: 'Продовжити' }));
+        await user.click(await screen.findByRole('button', { name: 'Виконати зведення' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Немає закритих змін');
+    });
+});
+
+describe('ExportPanel day reset', () => {
+    it('erases the day only after the typed date and the dialog', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Скинути явку всім за день/ }));
+        const proceed = screen.getByRole('button', { name: 'Продовжити' });
+        expect(proceed).toBeDisabled();
+
+        const iso = todayISO();
+        await user.type(screen.getByLabelText(/введіть дату/), iso);
+        await user.click(proceed);
+        await user.click(await screen.findByRole('button', { name: 'Скинути явку' }));
+
+        await waitFor(() => expect(directorApi.resetDayAttendance).toHaveBeenCalledWith(iso));
+    });
+
+    it('erases nothing when the dialog is answered «no»', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+        await openClosing(user);
+
+        await user.click(screen.getByRole('button', { name: /Скинути явку всім за день/ }));
+        await user.type(screen.getByLabelText(/введіть дату/), todayISO());
+        await user.click(screen.getByRole('button', { name: 'Продовжити' }));
+        await user.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(directorApi.resetDayAttendance).not.toHaveBeenCalled();
+    });
+});
+
+describe('ExportPanel download', () => {
+    it('says why when the file does not come', async () => {
+        vi.mocked(directorApi.downloadAttendanceMerge).mockRejectedValue(
+            new Error('Немає даних за цю дату'),
+        );
+        const user = userEvent.setup();
+        renderPanel();
+
+        await user.click(screen.getByRole('button', { name: /Завантажити/ }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Немає даних за цю дату');
     });
 });

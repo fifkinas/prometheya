@@ -55,9 +55,18 @@ jobs:
         working-directory: ./Frontend
         run: npm run format:check
 
-      - name: 🧪 Vitest
+      # With coverage, and the thresholds in vitest.config.ts are what make it
+      # a gate. They were written down on 2026-08-11 and never enforced by
+      # anything, so by today the tree had drifted three times past them and
+      # nobody would have noticed a batch of code landing with no tests at all.
+      #
+      # `deploy.yml` still runs the plain `npm test`, on the same reasoning as
+      # the audit split below: a deploy is an emergency button, and a coverage
+      # floor must not be able to stop the owner shipping a fix. Whatever is
+      # being deployed has already passed this gate on `dev`.
+      - name: 🧪 Vitest (with the coverage floor)
         working-directory: ./Frontend
-        run: npm test
+        run: npm run test:coverage
 
       - name: 🏗️ Production build
         working-directory: ./Frontend
