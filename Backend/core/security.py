@@ -350,11 +350,18 @@ def kiosk_password_matches(candidate: str) -> bool:
 
     The secret stays inside this module — call sites pass a candidate and get
     a yes or no, so it never has to be read into a router to be checked.
+
+    Compared as UTF-8 bytes, for the reason `core.passwords` already carries:
+    `compare_digest` on `str` accepts ASCII only and raises TypeError on
+    anything else. So one Cyrillic character typed on a wall tablet answered
+    500 instead of «невірний пароль» — and a kiosk password SET in Cyrillic
+    would have made every unlock attempt in the plant fail that way, with no
+    device ever able to show a QR again.
     """
     expected = os.getenv("TABLET_KIOSK_PASSWORD", "").strip()
     if not expected:
         return False
-    return secrets.compare_digest(candidate, expected)
+    return secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
 
 
 def create_kiosk_token() -> str:

@@ -192,7 +192,7 @@ KIOSK_PASSWORD = "correct-horse-battery"
 async def kiosk_budget():
     """
     Redis is not rolled back between tests, and the unlock limiter counts ten
-    attempts per address per ten minutes. Four tests share one address here,
+    attempts per address per ten minutes. Six tests share one address here,
     and a suite re-run inside that window shares it too — without this the
     last of them collects a 429 that belongs to nobody.
 
@@ -256,6 +256,39 @@ async def test_an_unconfigured_password_cannot_be_matched_by_an_empty_one(client
     """
     resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": ""})
     assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_a_cyrillic_attempt_is_refused_rather_than_crashing(
+    client, kiosk_budget, monkeypatch
+):
+    """
+    One Cyrillic character used to answer 500.
+
+    `secrets.compare_digest` on two `str` accepts ASCII only and raises
+    TypeError on anything else, so a wall tablet where somebody typed «пароль»
+    got «Внутрішня помилка сервера» instead of being told the password was
+    wrong. The same defect was found and fixed in core/passwords.py (A-20);
+    this is the kiosk half of it.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": "пароль"})
+    assert resp.status_code == 401
+    assert "set-cookie" not in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_a_cyrillic_kiosk_password_can_actually_be_used(client, kiosk_budget, monkeypatch):
+    """
+    The worse half of the same bug: with a Cyrillic password CONFIGURED, every
+    unlock in the plant raised, so no tablet could ever show a QR again — and
+    nothing in the deploy would have said why.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "Зміна-2026")
+    resp = await client.post("/api/v1/auth/kiosk-unlock", json={"password": "Зміна-2026"})
+
+    assert resp.status_code == 200
+    assert kiosk_token_is_valid(resp.cookies.get("kiosk_token")) is True
 
 
 # ---------------------------------------------------------------------------
