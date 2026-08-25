@@ -1,10 +1,158 @@
+from datetime import date
+
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.output import consolidate_output
 from core.security import Permission, permissions_for
-from core.timeutils import days_ago_start, to_kyiv, today_kyiv
-from database.models import PrintLog, Worker
+from core.timesheet import consolidate_attendance
+from core.timeutils import as_aware, days_ago_start, to_kyiv, today_kyiv
+from database.models import Attendance, PrintLog, Shift, Worker, WorkLog
+
+
+async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
+    """
+    Hours credited and pieces made — the two things a worker actually asks.
+
+    The phone cabinet showed three counters and all three counted *printed
+    labels*. That is a real number and it is not the question anyone at a
+    machine has: «мені явку поставили?» is, and until now the answer lived
+    entirely in a foreman's tablet. The dispute that follows is conducted by
+    voice, from memory, days later.
+
+    Money is deliberately absent. Rates and payroll stay with the accounting
+    office (owner decision, 25.08.2026): hours and pieces are facts the worker
+    can check the same day, while a sum on a phone is an argument about a
+    calculation nobody here is running.
+
+    **Both merge rules are imported, never re-derived.** Several foremen keep
+    separate shift rows for one date and one person can appear in more than
+    one, so a plain SUM over attendances pays a worker twice for a day two
+    people watched him, and a plain SUM over work_logs was exactly the defect
+    core/output.py was written to kill. This screen has to agree with the
+    payroll sheet to the minute — a phone that says nine hours next to an
+    export that says eight is worse than a phone that says nothing.
+
+    Draft shifts count. The export only reads closed ones, and rightly, but the
+    question here is about today, and today's shift is open until the evening.
+    """
+    today = today_kyiv()
+    month_start = today.replace(day=1)
+
+    attendances = (
+        await db.execute(
+            select(
+                Shift.date,
+                Shift.submitted_at,
+                Attendance.is_present,
+                Attendance.hours,
+                Attendance.minutes,
+                Attendance.absence_reason,
+                Attendance.is_auto_self,
+                Attendance.locked_at,
+            )
+            .join(Shift, Attendance.shift_id == Shift.id)
+            .where(
+                Attendance.worker_id == worker.id,
+                Shift.date >= month_start,
+                Shift.date <= today,
+            )
+        )
+    ).all()
+
+    marks: dict[date, list[dict]] = {}
+    for row in attendances:
+        marks.setdefault(row.date, []).append(
+            {
+                "is_present": row.is_present,
+                "hours": row.hours,
+                "minutes": row.minutes,
+                "absence_reason": row.absence_reason,
+                # EPOCH for a shift nobody has submitted yet, same as the
+                # export: consolidate_attendance sorts on this and a naive
+                # value beside a timestamptz raises TypeError.
+                "submitted_at": as_aware(row.submitted_at),
+                "is_auto": row.is_auto_self,
+                "locked_at": row.locked_at,
+            }
+        )
+
+    logs = (
+        await db.execute(
+            select(
+                Shift.date,
+                WorkLog.shift_id,
+                WorkLog.amount,
+                WorkLog.is_defect,
+                WorkLog.battery_name,
+                WorkLog.task_type,
+            )
+            .join(Shift, WorkLog.shift_id == Shift.id)
+            .where(
+                WorkLog.worker_id == worker.id,
+                Shift.date >= month_start,
+                Shift.date <= today,
+            )
+        )
+    ).all()
+
+    # The date is part of the key so two days never merge into each other, and
+    # `day` rides along so the merged figures can be split back out by date --
+    # consolidate_output carries through whatever it does not recognise.
+    merged = consolidate_output(
+        [
+            {
+                "key": (row.date, row.battery_name, row.task_type),
+                "shift_id": row.shift_id,
+                "amount": row.amount,
+                "is_defect": row.is_defect,
+                "day": row.date,
+            }
+            for row in logs
+        ]
+    )
+    pieces: dict[date, int] = {}
+    for job in merged.values():
+        pieces[job["day"]] = pieces.get(job["day"], 0) + job["net"]
+
+    month_minutes = 0
+    month_days = 0
+    today_mark = None
+    for day, records in marks.items():
+        paid = consolidate_attendance(records)
+        if paid is None:
+            continue
+        if day == today:
+            today_mark = paid
+        if paid["is_present"]:
+            month_minutes += (paid["hours"] or 0) * 60 + (paid["minutes"] or 0)
+            month_days += 1
+
+    if today_mark is None:
+        # Not an alarm. Before the foreman fills the shift in, nobody has been
+        # marked yet and this is what every morning looks like.
+        state = "unmarked"
+    elif today_mark["is_present"]:
+        state = "present"
+    else:
+        state = "absent"
+
+    return {
+        "today": {
+            "state": state,
+            "hours": today_mark["hours"] if state == "present" else 0,
+            "minutes": today_mark["minutes"] if state == "present" else 0,
+            "absence_reason": today_mark["absence_reason"] if state == "absent" else None,
+            "pieces": pieces.get(today, 0),
+        },
+        "month": {
+            "days": month_days,
+            "hours": month_minutes // 60,
+            "minutes": month_minutes % 60,
+            "pieces": sum(pieces.values()),
+        },
+    }
 
 
 async def get_worker_stats_data(
@@ -65,4 +213,7 @@ async def get_worker_stats_data(
         else "-",
         "week_avg": week_avg,
         "trends": {"vs_last_active": trend_yesterday, "vs_week_avg": trend_week},
+        # The label counters above answer «скільки я надрукував». This answers
+        # «що мені зарахували», which is the question the screen was missing.
+        "work": await get_work_summary(target_worker, db),
     }

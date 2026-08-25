@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import { Button, Input, LabelPreview, Select, useToast } from '@/components/ui';
 import { staffApi, type PrintableBattery } from '@/api/staff.api';
+import { plural } from '@/lib/plural';
 
 /**
  * Box labels for a run.
@@ -38,24 +39,11 @@ interface BoxRun {
     labels: number;
 }
 
-/**
- * «1 наклейка», «2 наклейки», «5 наклейок».
- *
- * The line above the button counted in one form for every number, so a run of
- * a single box announced itself as «1 наклейок».
- */
-const plural = (n: number, one: string, few: string, many: string): string => {
-    const teens = n % 100;
-    if (teens >= 11 && teens <= 14) return many;
-    const last = n % 10;
-    if (last === 1) return one;
-    if (last >= 2 && last <= 4) return few;
-    return many;
-};
-
-// The same split the backend makes, shown before the button is pressed. Neither
-// this nor `plural` is exported: a second export from a component file costs
-// fast refresh, and the arithmetic is asserted through what the form renders.
+// The same split the backend makes, shown before the button is pressed. Not
+// exported: a second export from a component file costs fast refresh, and the
+// arithmetic is asserted through what the form renders. `plural` used to live
+// here for the same reason and moved to lib/ once the worker cabinet needed to
+// count days — the rule is one rule, and two copies of it drift.
 const boxRuns = (totalUnits: number, unitsPerBox: number): BoxRun[] => {
     if (totalUnits < 1 || unitsPerBox < 1) return [];
     const full = Math.floor(totalUnits / unitsPerBox);

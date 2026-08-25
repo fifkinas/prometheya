@@ -3,6 +3,7 @@ import { Printer, TrendingDown, TrendingUp } from 'lucide-react';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import type { WorkerStats } from '@/api/stats.api';
 import { Badge, Button, StatCard, ThemeToggleButton } from '@/components/ui';
+import { ShiftToday } from './ShiftToday';
 
 interface DashboardProps {
     workerName: string;
@@ -18,6 +19,13 @@ interface DashboardProps {
  * code-badge, welcome-subtext — existed in no stylesheet, so the whole page
  * rendered as unstyled text on a black background. Rebuilt on the shared
  * primitives and semantic tokens, so it follows the theme like everything else.
+ *
+ * The hero used to be «Етикеток за сьогодні», and every counter on the screen
+ * measured the same thing: labels that came off a printer. Nobody at a machine
+ * is asking that. The shift now leads — hours credited, pieces made, and
+ * whether anyone has marked the person at all (`ShiftToday`) — and the label
+ * counters stay below it, at ordinary size, under a heading that says what
+ * they count.
  */
 
 function Trend({ value }: { value: number }) {
@@ -69,21 +77,26 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                 <ThemeToggleButton />
             </header>
 
-            <StatCard
-                label="Етикеток за сьогодні"
-                value={displayCount(stats?.today)}
-                size="lg"
-                hint={trendBadge(stats?.trends?.vs_last_active)}
-            />
+            {stats?.work && <ShiftToday work={stats.work} />}
 
-            <div className="grid grid-cols-2 gap-4">
-                <StatCard label="Минула зміна" value={displayCount(stats?.last_active)} />
+            <section className="flex flex-col gap-4" aria-label="Друк етикеток">
+                <h2 className="overline text-ink-muted">Друк етикеток</h2>
+
                 <StatCard
-                    label="Середнє (7 днів)"
-                    value={displayCount(stats?.week_avg)}
-                    hint={trendBadge(stats?.trends?.vs_week_avg)}
+                    label="Етикеток за сьогодні"
+                    value={displayCount(stats?.today)}
+                    hint={trendBadge(stats?.trends?.vs_last_active)}
                 />
-            </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                    <StatCard label="Минула зміна" value={displayCount(stats?.last_active)} />
+                    <StatCard
+                        label="Середнє (7 днів)"
+                        value={displayCount(stats?.week_avg)}
+                        hint={trendBadge(stats?.trends?.vs_week_avg)}
+                    />
+                </div>
+            </section>
 
             {/* The one thing this screen exists for — thumb-sized and pinned
                 to the bottom, where a hand holding a phone actually reaches. */}
