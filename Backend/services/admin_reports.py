@@ -9,6 +9,7 @@ for.
 """
 
 from datetime import date, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -190,10 +191,10 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
             Worker.id.in_({s.foreman_id for s in shifts if s.foreman_id})
         )
     )
-    foreman_names = dict(f_res.all())
+    foreman_names = dict(f_res.tuples().all())
     shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in shifts}
 
-    worker_attendances = {}
+    worker_attendances: dict[int | str, dict[str, Any]] = {}
     for att, worker in attendances:
         # Deleted workers pool into one row: SET NULL erases which worker it
         # was, the same convention the output sheet uses for work_logs.

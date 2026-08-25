@@ -8,10 +8,10 @@ same rows under the same query key.
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.timeutils import to_kyiv
 from database.models import (
     AdminActionLog,
 )
-from services.director_common import to_kyiv_time
 
 
 async def get_action_logs(db: AsyncSession, limit: int = 500) -> list[dict]:
@@ -36,12 +36,12 @@ async def get_action_logs(db: AsyncSession, limit: int = 500) -> list[dict]:
             "admin": log.admin_name,
             "action": log.action_type,
             "desc": log.description,
-            "time": to_kyiv_time(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-",
+            "time": to_kyiv(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-",
             # The same instant, machine-readable. «21.08 14:31» cannot be
             # searched by year and cannot be regrouped by day; the search box
             # the owner asked for needs both, and the screen keeps rendering
             # the short form above.
-            "at": to_kyiv_time(log.timestamp).isoformat() if log.timestamp else None,
+            "at": to_kyiv(log.timestamp).isoformat() if log.timestamp else None,
         }
         for log in logs
     ]

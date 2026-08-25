@@ -154,8 +154,7 @@ async def refresh_printers(db: AsyncSession) -> None:
     from database.models import LabelKind, Printer
 
     # Columns, not the entity, for the reason `role_registry._read_roles` gives:
-    # `database.models` still declares plain `Column()` without `Mapped[]`, so a
-    # loaded instance reads as `Column[str]` to the type checker.
+    # this builds a plain map that is cached and read from the print path.
     try:
         printer_rows = (
             await db.execute(

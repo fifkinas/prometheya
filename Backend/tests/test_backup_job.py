@@ -60,7 +60,7 @@ def pipeline(db, monkeypatch):
         state["calls"].append(("prune", keep_days))
         return 3
 
-    async def fake_verify(parsed, env, enc_path):
+    async def fake_verify(parsed, env, enc_path, key):
         state["calls"].append(("verify", enc_path))
         return "✅ Копію перевірено відновленням: 20 таблиць, 999 рядків."
 

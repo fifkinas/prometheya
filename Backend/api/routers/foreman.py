@@ -15,6 +15,7 @@ from core.security import (
     RequirePermission,
     create_session_token,
     get_current_user,
+    payroll_number,
     permissions_for,
     session_expire_minutes,
     session_matches,
@@ -240,7 +241,7 @@ async def get_current_shift(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
-    return await foreman_service.get_or_create_shift(current_user.unique_code, db)
+    return await foreman_service.get_or_create_shift(payroll_number(current_user), db)
 
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")
@@ -337,7 +338,7 @@ async def submit_complaint(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     await foreman_service.process_complaint(
-        shift_id, current_user.unique_code, payload.text, db, background_tasks
+        shift_id, payroll_number(current_user), payload.text, db, background_tasks
     )
     return {"status": "success"}
 

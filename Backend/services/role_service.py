@@ -123,7 +123,7 @@ def _assert_rank_within_actor(actor: Worker, rank: int) -> None:
     be stricter by one step, which is why a director could not tick a box on
     the «Директор» bundle: rank 6 is not below rank 6.
     """
-    actor_rank = role_rank(cast(str, actor.system_role))
+    actor_rank = role_rank(actor.system_role)
     if actor_rank >= FULL_AUTHORITY_RANK:
         if rank <= actor_rank:
             return
@@ -163,15 +163,8 @@ def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> N
         raise ForbiddenError(f"«Керівник» — аварійний доступ, ці права незнімні: {names}")
 
 
-async def _load_role(db: AsyncSession, code: str) -> Any:
-    """The row itself, because the callers below edit it.
-
-    Typed `Any` on purpose: `database/models.py` still declares plain `Column()`
-    without `Mapped[]`, so a type checker reads every attribute of a loaded row
-    as the column descriptor rather than its value, and each field access here
-    would be a false error. Reverting this to `-> Role` is part of the SQLAlchemy
-    2.0 `Mapped[]` conversion, not of this module.
-    """
+async def _load_role(db: AsyncSession, code: str) -> Role:
+    """The row itself, because the callers below edit it."""
     row = (await db.execute(select(Role).where(Role.code == code))).scalar_one_or_none()
     if row is None:
         raise NotFoundError("Набір прав не знайдено")
@@ -434,7 +427,7 @@ async def update_role(
     # actor out: this request arrived signed by a live cookie a moment ago and
     # the server is the party that changed the rules. Same answer as a self
     # role change, so the route can mint a replacement.
-    actor_refreshed = revoked and cast(str, current_user.system_role) == code
+    actor_refreshed = revoked and current_user.system_role == code
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,

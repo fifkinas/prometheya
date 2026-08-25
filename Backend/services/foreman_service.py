@@ -17,7 +17,7 @@ from core.errors import AttendanceLockedError, ShiftStateError
 from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.permissions import Permission
-from core.redis_client import redis_client
+from core.redis_client import redis_client, redis_get_str
 from core.role_registry import management_roles, password_2fa_roles, supervisor_roles
 from core.schemas import SyncShiftRequest
 from core.timeutils import now_kyiv, today_kyiv
@@ -321,7 +321,7 @@ async def check_auth_session_status(poll_token: str, db: AsyncSession) -> tuple[
 
 async def confirm_session(confirm_token: str):
     """Confirmation from Telegram. Takes the token that exists only in that chat."""
-    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    poll_token = await redis_get_str(f"auth_confirm:{confirm_token}")
     if not poll_token:
         raise HTTPException(status_code=404, detail="Запит не знайдено або час підтвердження минув")
 
@@ -353,7 +353,7 @@ async def deny_session(confirm_token: str):
     the very link the owner just refused could still approve the login for
     the rest of its TTL.
     """
-    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    poll_token = await redis_get_str(f"auth_confirm:{confirm_token}")
     if not poll_token:
         raise HTTPException(status_code=404, detail="Запит не знайдено або час підтвердження минув")
 
@@ -420,7 +420,9 @@ async def _reset_tombstones(db: AsyncSession, work_date: date, worker_ids: set[i
             AttendanceReset.worker_id.in_(worker_ids),
         )
     )
-    return set(res.scalars().all())
+    # `IN (...)` never matches NULL, so the query already excludes a row whose
+    # worker was deleted; the comprehension is what says so to the type checker.
+    return {wid for wid in res.scalars().all() if wid is not None}
 
 
 async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
@@ -779,7 +781,9 @@ async def get_readonly_shift_data(shift_id: int, db: AsyncSession) -> dict:
     worker_ids = {a.worker_id for a in attendances} | {wl.worker_id for wl in work_logs}
     res_w = await db.execute(select(Worker).where(Worker.id.in_(worker_ids)))
     workers = res_w.scalars().all()
-    worker_map = {
+    # Keyed `int | None` because that is what is looked up in it: a row whose
+    # worker was deleted carries NULL and has to miss, not fail.
+    worker_map: dict[int | None, dict[str, str]] = {
         w.id: {"name": w.full_name, "role": w.specialization or w.system_role} for w in workers
     }
 
@@ -1349,6 +1353,10 @@ async def remove_work_log(db: AsyncSession, log_id: int, current_user: Worker) -
 
     # Permission to delete is decided by the owner of the SHIFT the row belongs to:
     # previously anyone could erase someone else's output by guessing log_id.
+    # A row whose shift was deleted belongs to nobody, and it is refused here
+    # rather than by `Shift.id == None` quietly rendering as IS NULL.
+    if log.shift_id is None:
+        raise HTTPException(status_code=404, detail="Зміну не знайдено")
     await assert_can_edit_shift(db, log.shift_id, current_user)
 
     await db.delete(log)

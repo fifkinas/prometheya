@@ -18,7 +18,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
-from core.redis_client import redis_client
+from core.redis_client import redis_client, redis_get_str
 from core.role_registry import ensure_roles_fresh, password_2fa_roles
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
@@ -41,7 +41,7 @@ if not BOT_TOKEN:
 bot = AsyncTeleBot(BOT_TOKEN)
 
 # User state (in-memory store)
-user_states = {}
+user_states: dict[int, dict] = {}
 
 # Fire-and-forget tasks must be referenced until done: asyncio keeps only a weak
 # reference, so an unreferenced task can be garbage-collected mid-flight and its
@@ -303,7 +303,7 @@ async def _foreign_2fa_press(confirm_token: str, chat_id: int) -> str | None:
     deny_session, and answering it here would tell a stranger whether a token
     is live.
     """
-    poll_token = await redis_client.get(f"auth_confirm:{confirm_token}")
+    poll_token = await redis_get_str(f"auth_confirm:{confirm_token}")
     if not poll_token:
         return None
 
@@ -453,9 +453,12 @@ async def process_appeal_step(message):
             admins = res_adm.scalars().all()
 
             for admin in admins:
+                admin_chat_id = admin.tg_chat_id
+                if admin_chat_id is None:  # already excluded by the query
+                    continue
                 try:
                     await bot.send_message(
-                        admin.tg_chat_id,
+                        admin_chat_id,
                         f"⚖️ <b>АПЕЛЯЦІЯ ВІД {html.escape(sender_name.upper())} (Звіт #{shift_id})</b>\n\n"
                         f"💬 <i>«{appeal_text}»</i>\n\n"
                         f"Будь ласка, узгодьте дані та внесіть виправлення в панелі.",

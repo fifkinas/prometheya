@@ -6,6 +6,7 @@ screen, which is why the queries are shaped the way they are.
 """
 
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,12 +17,13 @@ from core.timesheet import (
     manual_records,
     records_disagree,
 )
+from core.timeutils import to_kyiv
 from database.models import (
     Attendance,
     Shift,
     Worker,
 )
-from services.director_common import KYIV_TZ, to_kyiv_time
+from services.director_common import KYIV_TZ
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
 
@@ -63,7 +65,7 @@ async def get_live_shifts_status(db: AsyncSession):
     shifts = res_shifts.scalars().all()
     shift_map = {s.foreman_id: s for s in shifts}
 
-    result = []
+    result: list[dict[str, Any]] = []
     for admin in admins:
         s = shift_map.get(admin.id)
         status = s.status if s else "not_started"
@@ -71,12 +73,12 @@ async def get_live_shifts_status(db: AsyncSession):
         activity_str = "-"
 
         if s and s.submitted_at:
-            local_time = to_kyiv_time(s.submitted_at)
+            local_time = to_kyiv(s.submitted_at)
             time_str = local_time.strftime("%H:%M")
         # The autosave stamp: lets the panel say «Бригадир в процесі» with the
         # time of the last tablet edit, instead of just «Відкрито».
         if s and s.last_activity_at:
-            activity_str = to_kyiv_time(s.last_activity_at).strftime("%H:%M")
+            activity_str = to_kyiv(s.last_activity_at).strftime("%H:%M")
 
         result.append(
             {
@@ -206,7 +208,7 @@ async def get_live_attendance_board(
                 # statement holding them was handed in. The HR calendar reports
                 # it as «Відмітив: Бражник С. · 09:14»; NULL for the rows that
                 # predate the column, and the card then simply says who.
-                "marked_at": to_kyiv_time(att.marked_at).isoformat() if att.marked_at else None,
+                "marked_at": to_kyiv(att.marked_at).isoformat() if att.marked_at else None,
                 # A foreman's own auto row (written by his submit) -- shown with
                 # an «Авто» badge, and outranked by manual marks in the merge.
                 "is_auto": att.is_auto_self,
@@ -216,7 +218,7 @@ async def get_live_attendance_board(
                 # Set by «Перезаписати явку в усіх бригадирів». The dossier
                 # badges it «Закріплено» so the director can see the button
                 # took, which is the whole complaint it was written to answer.
-                "locked_at": to_kyiv_time(att.locked_at) if att.locked_at else None,
+                "locked_at": to_kyiv(att.locked_at) if att.locked_at else None,
                 "locked_by_id": att.locked_by_id,
             }
         )

@@ -7,20 +7,20 @@ it is.
 """
 
 from datetime import date
+from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.role_registry import supervisor_roles
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
     AdminActionLog,
     DayExport,
     Shift,
     Worker,
 )
-from services.director_common import to_kyiv_time
 from services.telegram_service import notify_chats
 
 
@@ -61,7 +61,7 @@ async def get_day_export_state(db: AsyncSession, work_date: date) -> dict:
                 "drive_link": row.drive_link,
                 "worklog_file_name": row.worklog_file_name,
                 "worklog_link": row.worklog_link,
-                "created_at": to_kyiv_time(row.created_at),
+                "created_at": to_kyiv(row.created_at),
             }
             for row in exports
         ],
@@ -91,7 +91,9 @@ async def reopen_exported_day(
         .values(status="closed", reopened_at=now_kyiv())
         .execution_options(synchronize_session=False)
     )
-    unlocked = result.rowcount or 0
+    # An UPDATE always comes back as a CursorResult; the base `Result` the
+    # session is declared to return is the one that has no rowcount.
+    unlocked = cast("CursorResult[Any]", result).rowcount or 0
     if not unlocked:
         raise HTTPException(status_code=409, detail="За цю дату немає вивантажених змін")
 

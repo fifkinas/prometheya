@@ -4,6 +4,7 @@ import ipaddress
 import os
 import random
 from datetime import datetime
+from decimal import Decimal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -112,15 +113,15 @@ async def send_message(
     if not chat_id or not BOT_TOKEN:
         return False
 
+    form: dict | None = None
+    body: dict | None = None
     if document:
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendDocument"
-        form: dict = {"chat_id": chat_id, "caption": text}
+        form = {"chat_id": chat_id, "caption": text}
         if parse_mode:
             form["parse_mode"] = parse_mode
-        body = None
     else:
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-        form = None
         body = {"chat_id": chat_id, "text": text}
         if parse_mode:
             body["parse_mode"] = parse_mode
@@ -291,7 +292,11 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
             )
 
 
-async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: str, amount: float):
+async def send_warehouse_confirmation(
+    chat_id: str, tx_id: int, material_name: str, amount: Decimal
+):
+    # Decimal, not float: warehouse quantities never become floats (invariant 5),
+    # and this only ever formats the number into a message.
     await send_message(
         chat_id,
         f"📦 <b>ЗАПИТ ЗІ СКЛАДУ</b>\n\n"

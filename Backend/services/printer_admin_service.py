@@ -25,7 +25,7 @@ So the guards here are about what cannot be undone from the shop floor:
 
 import asyncio
 import re
-from typing import Any, Protocol
+from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,21 +124,15 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None =
     }
 
 
-async def _load_printer(db: AsyncSession, code: str) -> Any:
-    """The row itself, because the callers below edit it.
-
-    Typed `Any` on purpose, for the reason `role_service._load_role` gives:
-    `database/models.py` still declares plain `Column()` without `Mapped[]`,
-    so a type checker reads every attribute of a loaded row as the column
-    descriptor rather than its value.
-    """
+async def _load_printer(db: AsyncSession, code: str) -> Printer:
+    """The row itself, because the callers below edit it."""
     row = (await db.execute(select(Printer).where(Printer.code == code))).scalar_one_or_none()
     if row is None:
         raise NotFoundError(f"Принтер «{code}» не знайдено")
     return row
 
 
-async def _load_label_kind(db: AsyncSession, code: str) -> Any:
+async def _load_label_kind(db: AsyncSession, code: str) -> LabelKind:
     """Same as `_load_printer`, for the assignment table."""
     row = (await db.execute(select(LabelKind).where(LabelKind.code == code))).scalar_one_or_none()
     if row is None:

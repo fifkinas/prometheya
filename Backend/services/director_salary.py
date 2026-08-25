@@ -38,8 +38,8 @@ _EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
 
 def _generate_salary_excel(
     df: pd.DataFrame,
-    start_date: str,
-    end_date: str,
+    start_date: date,
+    end_date: date,
     total_hours_sum: float,
     total_salary_sum: float,
 ) -> io.BytesIO:

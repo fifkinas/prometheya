@@ -1,6 +1,5 @@
 import logging
 from datetime import timedelta
-from typing import cast
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -15,6 +14,7 @@ from core.netpolicy import (
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import password_2fa_roles, role_label
 from core.security import (
+    COOKIE_DELETE_PARAMS,
     COOKIE_PARAMS,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
@@ -23,6 +23,7 @@ from core.security import (
     get_current_user,
     kiosk_device_id,
     kiosk_password_matches,
+    payroll_number,
     permissions_for,
     session_expire_minutes,
     session_matches,
@@ -85,10 +86,6 @@ class LoginRequest(BaseModel):
 # turned on with a single switch once the plant is on HTTPS. max_age is set
 # per login via session_expire_minutes(): a foreman scanning the tablet QR
 # must not get a shorter session than the same foreman on a password login.
-
-# To delete a cookie the flags must match the ones it was set with, otherwise the
-# browser does not consider it the same cookie and leaves it in place.
-COOKIE_DELETE_PARAMS = {k: v for k, v in COOKIE_PARAMS.items() if k != "key"}
 
 
 # There is no /register here any more, and that is the point.
@@ -173,7 +170,7 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
             "telegram_ticket": (
                 await issue_telegram_ticket(worker) if outcome == "management" else None
             ),
-            "role_label": role_label(cast(str, worker.system_role)),
+            "role_label": role_label(worker.system_role),
         }
 
     telegram_ticket = None
@@ -338,7 +335,7 @@ async def check_session(
             try:
                 today_prints = await get_today_prints(db, worker.id)
                 await manager.send_auth_success(
-                    session_id, worker.unique_code, worker.full_name, today_prints
+                    session_id, payroll_number(worker), worker.full_name, today_prints
                 )
             except Exception as e:
                 logger.warning(f"WS Error: {e}")
@@ -374,8 +371,8 @@ async def get_role_notice(current_user: Worker = Depends(get_current_user)):
     if not current_user.role_notice_from:
         return {"notice": None}
 
-    old_role = cast(str, current_user.role_notice_from)
-    new_role = cast(str, current_user.system_role)
+    old_role = current_user.role_notice_from
+    new_role = current_user.system_role
     return {
         "notice": {
             "from": old_role,

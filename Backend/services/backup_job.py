@@ -26,7 +26,10 @@ GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 # (the bookkeeper, a manager) also received the full dump: names, phones, emails,
 # tg_chat_id, password hashes and every worker's hourly rate.
 # If the variable is unset the old behaviour remains, so the backup does not vanish entirely.
-GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_ID
+# "" rather than None for an unset folder: both helpers below already treat a
+# falsy id as "no Drive configured", and the upload is what refuses first --
+# prune only ever runs after a link came back.
+GDRIVE_BACKUP_FOLDER_ID = os.getenv("GDRIVE_BACKUP_FOLDER_ID") or GDRIVE_FOLDER_ID or ""
 
 # How many days the nightly copies are kept, and how many always survive.
 BACKUP_KEEP_DAYS = int(os.getenv("BACKUP_KEEP_DAYS", 30))
@@ -141,7 +144,7 @@ async def _table_counts(parsed, env: dict, dbname: str) -> dict:
     return counts
 
 
-async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
+async def _verify_backup_restores(parsed, env: dict, enc_path: str, key: str) -> str:
     """
     Restores the file that is about to be (or has just been) uploaded, into a
     throwaway database, and checks the factory comes back out of it.
@@ -166,7 +169,7 @@ async def _verify_backup_restores(parsed, env: dict, enc_path: str) -> str:
 
     plain_path = f"/tmp/{RESTORE_CHECK_DB}.sql"
     try:
-        await asyncio.to_thread(decrypt_file, enc_path, plain_path, BACKUP_ENCRYPTION_KEY)
+        await asyncio.to_thread(decrypt_file, enc_path, plain_path, key)
 
         await _run(["dropdb", *_pg_conn_args(parsed), "--if-exists", RESTORE_CHECK_DB], env)
         code, _, err = await _run(["createdb", *_pg_conn_args(parsed), RESTORE_CHECK_DB], env)
@@ -331,7 +334,9 @@ async def auto_backup_database():
             # be withheld. What must not happen is the message saying the backup
             # succeeded when nobody has established that it can be restored.
             if BACKUP_VERIFY:
-                verify_note = await _verify_backup_restores(parsed, dump_env, enc_path)
+                verify_note = await _verify_backup_restores(
+                    parsed, dump_env, enc_path, BACKUP_ENCRYPTION_KEY
+                )
             else:
                 verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
                 logger.warning(

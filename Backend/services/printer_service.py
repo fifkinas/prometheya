@@ -32,7 +32,7 @@ from services.label_render import (
 # The one entry point every caller still uses. Behind it the worker fans jobs
 # out to one queue per printer, so a run of a hundred box labels cannot hold up
 # a welder waiting for six worker stickers.
-print_queue = asyncio.Queue()
+print_queue: asyncio.Queue[dict] = asyncio.Queue()
 _printer_queues: dict[str, asyncio.Queue] = {}
 
 # Which kind of sticker a job is asking for. The two legacy job_type values map
@@ -327,6 +327,12 @@ async def submit_mobile_print_job(db: AsyncSession, request, current_user: Worke
         raise HTTPException(status_code=422, detail="Невідома роль для друку етикеток")
 
     target_code = request.target_worker_code or current_user.unique_code
+    # Same 404 the lookup below would give, raised before the query rather than
+    # after it: `Worker.unique_code == None` renders as IS NULL, so a card with
+    # no payroll number would have matched whichever other card also has none
+    # and the labels would have been logged against a stranger.
+    if not target_code:
+        raise HTTPException(status_code=404, detail="Працівника з таким номером не знайдено")
 
     if target_code != current_user.unique_code:
         allowed = permissions_for(current_user)
@@ -506,10 +512,13 @@ async def _run_one_job(job: dict) -> None:
         await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
         return
 
+    # Indexed, not `.get()`: every producer of a worker sticker sets all three,
+    # and a job that somehow does not should stop here rather than print a
+    # label with «None» on it.
     ezpl_bytes, final_text = generate_ezpl_command(
-        job.get("unique_code"),
-        job.get("role"),
-        job.get("amount"),
+        job["unique_code"],
+        job["role"],
+        job["amount"],
         job.get("start_from", 1),
         printer,
     )
@@ -690,7 +699,7 @@ async def load_battery_card(
     not clear a value somebody typed. None means «every line that has a value».
 
     Columns rather than entities, for the reason `role_registry._read_roles`
-    gives: `database.models` still declares plain `Column()`.
+    gives: this builds a card to print from, not a row to edit.
     """
     row = (
         await db.execute(

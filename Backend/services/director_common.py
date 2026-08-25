@@ -1,15 +1,11 @@
-"""Two things every part of the director's panel needs.
-
-`to_kyiv_time` is what turns a timestamptz into something a person reads; it
-lives here rather than in `core.timeutils` because it also repairs a naive
-value by assuming UTC, which the rest of the tree must not start doing.
+"""The rule every part of the director's panel needs.
 
 `assert_day_not_exported` is the rule that a day already on Google Drive is
 closed: both timesheet writers ask it before they write, and it is the reason
 `reopen_exported_day` exists at all.
 """
 
-from datetime import date, datetime
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -41,13 +37,3 @@ async def assert_day_not_exported(db: AsyncSession, work_date: date) -> None:
         raise ShiftStateError(
             f"Табель за {work_date.strftime('%d.%m.%Y')} вже експортовано — зміни неможливі"
         )
-
-
-def to_kyiv_time(dt: datetime) -> datetime:
-    if not dt:
-        return None
-    return (
-        dt.astimezone(KYIV_TZ)
-        if dt.tzinfo
-        else dt.replace(tzinfo=ZoneInfo("UTC")).astimezone(KYIV_TZ)
-    )

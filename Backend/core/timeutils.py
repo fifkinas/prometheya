@@ -8,6 +8,7 @@ sorted() with a TypeError. All new time arithmetic must go through these.
 """
 
 from datetime import date, datetime, timedelta
+from typing import overload
 from zoneinfo import ZoneInfo
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
@@ -37,8 +38,17 @@ def days_ago_start(days: int) -> datetime:
     return start_of_day_kyiv(today_kyiv() - timedelta(days=days))
 
 
+@overload
+def to_kyiv(dt: datetime) -> datetime: ...
+@overload
+def to_kyiv(dt: None) -> None: ...
 def to_kyiv(dt: datetime | None) -> datetime | None:
-    """Converts a value from the database to Kyiv time; a naive value is treated as UTC."""
+    """Converts a value from the database to Kyiv time; a naive value is treated as UTC.
+
+    Overloaded so a caller that has already tested the column for NULL is not
+    made to test the result again: most of the timestamps in this schema are
+    nullable, and `if x: to_kyiv(x).strftime(...)` is the ordinary shape.
+    """
     if not dt:
         return None
     if dt.tzinfo is None:

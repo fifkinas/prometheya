@@ -277,7 +277,9 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     )
 
     delivered = 0
-    for foreman in foremen:
-        if await telegram_service.send_message(foreman.tg_chat_id, message, context="TG BROADCAST"):
+    # The query already excludes a NULL chat id; the comprehension is what
+    # says so to the type checker.
+    for chat_id in [f.tg_chat_id for f in foremen if f.tg_chat_id]:
+        if await telegram_service.send_message(chat_id, message, context="TG BROADCAST"):
             delivered += 1
     return delivered

@@ -12,6 +12,7 @@ from sqlalchemy.future import select
 
 from core.redis_client import redis_client
 from core.role_registry import password_2fa_roles
+from core.security import payroll_number
 from database.models import PrintLog, Worker
 from services.ws_manager import manager
 
@@ -136,7 +137,7 @@ async def issue_login_ticket(worker: Worker) -> str:
     """
     ticket = secrets.token_urlsafe(24)
     await redis_client.setex(
-        f"{LOGIN_TICKET_PREFIX}{ticket}", TICKET_TTL_SECONDS, worker.unique_code
+        f"{LOGIN_TICKET_PREFIX}{ticket}", TICKET_TTL_SECONDS, payroll_number(worker)
     )
     return ticket
 
@@ -267,7 +268,7 @@ async def process_login(
         # This used to catch any exception and hand the error text to the client in
         # detail -- leaking internal details outward.
         if not await manager.send_auth_success(
-            session_id, worker.unique_code, worker.full_name, today_prints
+            session_id, payroll_number(worker), worker.full_name, today_prints
         ):
             raise HTTPException(
                 status_code=409,

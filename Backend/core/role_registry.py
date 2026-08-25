@@ -307,10 +307,9 @@ async def _read_roles(db: AsyncSession) -> dict[str, RoleRecord]:
             continue
         granted.setdefault(role_code, []).append(permission)
 
-    # Columns, not the entity: `database.models` still declares plain `Column()`
-    # without `Mapped[]`, so a loaded instance reads as `Column[str]` to the type
-    # checker. Selecting the columns gives the row proper Python types, and this
-    # module is not on the mypy carve-out list.
+    # Columns, not the entity: this runs on every registry refresh and needs
+    # seven fields, so there is no reason to build Role objects and no reason
+    # for the identity map to hold them afterwards.
     rows = (
         await db.execute(
             select(

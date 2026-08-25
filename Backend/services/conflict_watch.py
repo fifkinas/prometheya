@@ -6,6 +6,7 @@ registered there under job_guard.
 """
 
 from datetime import datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.future import select
@@ -102,7 +103,7 @@ def _conflict_details(worker_records: dict) -> tuple[list[str], set[int]]:
                 unique_marks.add((False, 0, 0, mark["absence_reason"]))
 
         if len(unique_marks) > 1:
-            variants = {}
+            variants: dict[tuple[Any, ...], list[str]] = {}
             for mark in marks:
                 val = (
                     mark["is_present"],

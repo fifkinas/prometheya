@@ -232,7 +232,7 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             admin_name=current_user.full_name,
             action_type="Реєстрація",
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
-            f"{ROLE_TRANSLATIONS.get(specialization, specialization) or 'Без посади'}, "
+            f"{ROLE_TRANSLATIONS.get(specialization, specialization) if specialization else 'Без посади'}, "
             f"права: «{role_label(granted_role)}»"
             + (f", вихід: {starts_on.strftime('%d.%m.%Y')}" if starts_on else ""),
         )

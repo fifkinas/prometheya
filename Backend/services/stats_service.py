@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -129,23 +130,35 @@ async def get_work_summary(worker: Worker, db: AsyncSession) -> dict:
             month_minutes += (paid["hours"] or 0) * 60 + (paid["minutes"] or 0)
             month_days += 1
 
+    # Built inside the branches rather than read back out of `state`: the mark
+    # is only there to be read in two of the three cases, and saying so once is
+    # what keeps the other two from reaching into it.
     if today_mark is None:
         # Not an alarm. Before the foreman fills the shift in, nobody has been
         # marked yet and this is what every morning looks like.
-        state = "unmarked"
+        today_block: dict[str, Any] = {
+            "state": "unmarked",
+            "hours": 0,
+            "minutes": 0,
+            "absence_reason": None,
+        }
     elif today_mark["is_present"]:
-        state = "present"
+        today_block = {
+            "state": "present",
+            "hours": today_mark["hours"],
+            "minutes": today_mark["minutes"],
+            "absence_reason": None,
+        }
     else:
-        state = "absent"
+        today_block = {
+            "state": "absent",
+            "hours": 0,
+            "minutes": 0,
+            "absence_reason": today_mark["absence_reason"],
+        }
 
     return {
-        "today": {
-            "state": state,
-            "hours": today_mark["hours"] if state == "present" else 0,
-            "minutes": today_mark["minutes"] if state == "present" else 0,
-            "absence_reason": today_mark["absence_reason"] if state == "absent" else None,
-            "pieces": pieces.get(today, 0),
-        },
+        "today": {**today_block, "pieces": pieces.get(today, 0)},
         "month": {
             "days": month_days,
             "hours": month_minutes // 60,
@@ -181,7 +194,7 @@ async def get_worker_stats_data(
     )
     logs = logs_res.all()
 
-    daily_totals = {}
+    daily_totals: dict[date, int] = {}
     for timestamp, amount in logs:
         if timestamp:
             d = to_kyiv(timestamp).date()
@@ -192,7 +205,11 @@ async def get_worker_stats_data(
     last_active_total = daily_totals[past_dates[0]] if past_dates else None
 
     week_totals = list(daily_totals.values())
-    week_avg = round(sum(week_totals) / len(week_totals)) if week_totals else "-"
+    # Two names for one figure: the arithmetic below needs a number or nothing,
+    # while the phone renders «-» for an empty week. Comparing against the
+    # sentinel was how `week_avg > 0` ended up being asked of a string.
+    week_average = round(sum(week_totals) / len(week_totals)) if week_totals else None
+    week_avg: int | str = week_average if week_average is not None else "-"
 
     trend_yesterday = None
     if today_total > 0 and last_active_total is not None and last_active_total > 0:
@@ -201,9 +218,9 @@ async def get_worker_stats_data(
         trend_yesterday = 100
 
     trend_week = None
-    if today_total > 0 and week_avg != "-" and week_avg > 0:
-        trend_week = round(((today_total - week_avg) / week_avg) * 100)
-    elif today_total > 0 and (week_avg == "-" or week_avg == 0):
+    if today_total > 0 and week_average is not None and week_average > 0:
+        trend_week = round(((today_total - week_average) / week_average) * 100)
+    elif today_total > 0 and (week_average is None or week_average == 0):
         trend_week = 100
 
     return {

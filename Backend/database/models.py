@@ -1,9 +1,10 @@
 import enum
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
-    Column,
     Date,
     DateTime,
     ForeignKey,
@@ -13,7 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import text as sa_text
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
 
@@ -57,28 +58,30 @@ class TaskType(str, enum.Enum):
 class Worker(Base):
     __tablename__ = "workers"
 
-    id = Column(Integer, primary_key=True, index=True)
-    full_name = Column(String, nullable=False)
-    unique_code = Column(String, unique=True, index=True)
-    phone = Column(String, unique=True, nullable=True)
-    email = Column(String, unique=True, nullable=True)
-    tg_chat_id = Column(String, nullable=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    full_name: Mapped[str] = mapped_column(String, nullable=False)
+    unique_code: Mapped[str | None] = mapped_column(String, unique=True, index=True)
+    phone: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
+    tg_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Legacy PIN (unsalted SHA-256). Kept only for a smooth transition: on the first
     # successful login the value moves to password_hash (bcrypt) and is cleared here.
     # No new rows are written to it.
-    pin_code = Column(String, nullable=True)
+    pin_code: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Management password -- bcrypt. Empty for ordinary workers:
     # they only ever sign in through the tablet's QR code.
-    password_hash = Column(String, nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # Set by issue_temp_password, cleared by change_own_pin. A director-issued
     # password is meant to survive exactly one login: it is spoken aloud across
     # a shop floor, and until it is replaced two people know it. Same NOT NULL
     # + server_default shape as is_hidden — a nullable boolean here would
     # resurrect the NULL-rows bug documented below.
-    must_change_password = Column(Boolean, default=False, server_default="false", nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     # NOT NULL with a server default. A NULL here reaches the permission lookup
     # as an empty list, so the account is silently locked out of everything and
@@ -87,24 +90,26 @@ class Worker(Base):
     # Still a string code, not an id: fourteen places compare it to a literal
     # («'super_admin'», «.in_([...])»), and an FK to roles.code buys referential
     # integrity without touching a single one of them.
-    system_role = Column(
+    system_role: Mapped[str] = mapped_column(
         String,
         ForeignKey("roles.code", name="fk_workers_system_role", ondelete="RESTRICT"),
         default="worker",
         server_default="worker",
         nullable=False,
     )
-    specialization = Column(String, nullable=True)
+    specialization: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    hourly_rate = Column(Integer, default=0)
-    rate_solder = Column(Integer, default=0)
-    rate_weld = Column(Integer, default=0)
-    rate_assemble = Column(Integer, default=0)
+    hourly_rate: Mapped[int | None] = mapped_column(Integer, default=0)
+    rate_solder: Mapped[int | None] = mapped_column(Integer, default=0)
+    rate_weld: Mapped[int | None] = mapped_column(Integer, default=0)
+    rate_assemble: Mapped[int | None] = mapped_column(Integer, default=0)
 
     # NOT NULL + server_default: older rows used to hold NULL here, and the condition
     # `is_hidden == False` yields NULL rather than TRUE in SQL -- which is how workers
     # silently vanished from lists (the director's panel came up empty).
-    is_hidden = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     # Stealth level 1: hidden ONLY from the director's «Статуси бригадирів»
     # board. is_hidden above is level 3 -- hidden everywhere (rosters, TV,
@@ -114,14 +119,16 @@ class Worker(Base):
     # The NUMBERS were swapped in batch 10 (owner's instruction): they now climb
     # with how much is hidden. No column moved -- a level is a name for a
     # combination of these flags and lives only in the labels.
-    is_hidden_from_status = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_hidden_from_status: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     # Stealth level 2 = is_hidden PLUS this flag: hidden everywhere level 3
     # hides, except the «Статуси бригадирів» board, where the person stays
     # visible. A flag on top of is_hidden rather than an enum so every existing
     # `.isnot(True)` read keeps hiding them untouched; the status board is the
     # single carve-out reader.
-    show_in_status_when_hidden = Column(
+    show_in_status_when_hidden: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
 
@@ -136,45 +143,53 @@ class Worker(Base):
     # NOT NULL with a server default, like every boolean above it: a NULL here
     # would read as neither true nor false in `.is_(True)` and quietly decide
     # somebody's visibility with nothing on screen to explain it.
-    can_mark_self = Column(Boolean, default=False, server_default="false", nullable=False)
+    can_mark_self: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     # «Поза рейтингом» — an independent axis, NOT a fourth stealth level. A
     # person can stay visible in every roster, timesheet and export and still be
     # kept off the shop-floor TV board, which is the one thing the whole plant
     # reads. Exactly one reader: get_public_leaderboard.
-    is_hidden_from_rating = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_hidden_from_rating: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     # Stealth with an end date. NULL means indefinite — which is what every
     # stealth set before batch 10 is, so no backfill can invent a deadline. The
     # 03:00 job is the ONLY writer that acts on it: the day after this date it
     # clears the flags and NULLs the column, and every reader stays the plain
     # `.isnot(True)` flag read it already was.
-    stealth_until = Column(Date, nullable=True)
+    stealth_until: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Why, who, when. The reason is optional -- see the note where
     # ck_workers_stealth_reason used to be, below -- but the author and the
     # timestamp are stamped on every stealth change regardless, so a name that
     # quietly stopped appearing always has somebody's name against it.
-    stealth_reason = Column(String(300), nullable=True)
+    stealth_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
     # Self-reference, SET NULL: deleting the director who set the stealth must
     # not take the hidden worker with them, and must not block the deletion
     # either. The card resolves the name from the roster it already has.
-    stealth_set_by_id = Column(
+    stealth_set_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )
-    stealth_set_at = Column(DateTime(timezone=True), nullable=True)
+    stealth_set_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Per-person Control Panel access override («елітний бригадир»).
     # Role-based access lives in ROLE_PERMISSIONS; this is the exception
     # switch a director flips in the worker dossier. Same NOT NULL +
     # server_default pattern as is_hidden — a nullable boolean here would
     # resurrect the NULL-rows bug documented above.
-    is_elite = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_elite: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     # Session revocation counter: the JWT carries {"ver": token_version} and
     # get_current_user rejects a mismatch. Bumped on role change, so demoting
     # a director kills their live cookie instead of waiting out the 12 h TTL.
     # Legacy tokens without "ver" read as 0 — valid until the first bump.
-    token_version = Column(Integer, default=0, server_default="0", nullable=False)
+    token_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
 
     # «Вашу роль змінено: X → Y», waiting to be shown. The role the person wore
     # BEFORE the change; `system_role` above is the Y, so one column carries the
@@ -186,8 +201,8 @@ class Worker(Base):
     # session left to show a toast in. Whatever they are told has to survive
     # until they next sign in, and AdminActionLog is free text written for a
     # director to read, not a per-person queue.
-    role_notice_from = Column(String, nullable=True)
-    role_notice_at = Column(DateTime(timezone=True), nullable=True)
+    role_notice_from: Mapped[str | None] = mapped_column(String, nullable=True)
+    role_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # The day this person starts. NULL means «вже працює» -- which is what
     # every row written before this column existed is, so there is no backfill
@@ -202,7 +217,7 @@ class Worker(Base):
     # A Date, not a timestamp: nobody starts at 14:30, and a timestamptz would
     # drag the «which day is it» question into a column that is only ever
     # compared against today_kyiv().
-    starts_on = Column(Date, nullable=True)
+    starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # «Этот номер 101 по-прежнему закрепляется за этим человеком» (owner,
     # 20.08.2026). NULL means the person works here; a timestamp means they do
@@ -216,11 +231,13 @@ class Worker(Base):
     #
     # Rosters filter on it. Reports and payroll do NOT: a person who left in
     # March is still owed for the shifts they worked in March (invariant 3).
-    archived_at = Column(DateTime(timezone=True), nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Self-reference, SET NULL: deleting the director who archived somebody
     # must not take the archived worker with them, and must not block the
     # deletion either. Same shape as stealth_set_by_id above.
-    archived_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    archived_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
 
     __table_args__ = (
         # Worker lists are filtered by role together with is_hidden everywhere
@@ -267,17 +284,23 @@ class Role(Base):
 
     __tablename__ = "roles"
 
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(String(40), nullable=False)
-    label_uk = Column(String(60), nullable=False)
-    rank = Column(Integer, server_default="0", nullable=False)
-    display_order = Column(Integer, server_default="999", nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    label_uk: Mapped[str] = mapped_column(String(60), nullable=False)
+    rank: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, server_default="999", nullable=False)
     # Builtin bundles may be re-permissioned but never renamed away or deleted:
     # the code compares against these literals in fourteen places, and
     # `super_admin` is the break-glass account.
-    is_builtin = Column(Boolean, default=False, server_default="false", nullable=False)
-    is_management = Column(Boolean, default=False, server_default="false", nullable=False)
-    long_session = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_builtin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    is_management: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    long_session: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     __table_args__ = (
         UniqueConstraint("code", name="uq_roles_code"),
@@ -298,13 +321,13 @@ class RolePermission(Base):
 
     __tablename__ = "role_permissions"
 
-    id = Column(Integer, primary_key=True, index=True)
-    role_code = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    role_code: Mapped[str] = mapped_column(
         String(40),
         ForeignKey("roles.code", name="fk_role_permissions_role_code", ondelete="CASCADE"),
         nullable=False,
     )
-    permission_code = Column(String(40), nullable=False)
+    permission_code: Mapped[str] = mapped_column(String(40), nullable=False)
 
     __table_args__ = (
         # The panel sends the whole row of the matrix on every save, so a
@@ -327,25 +350,29 @@ class Specialization(Base):
 
     __tablename__ = "specializations"
 
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(String, nullable=False)
-    is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String, nullable=False)
+    is_retired: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     # The director's drag-order for «Довідник посад» — the ONE ordering every
     # roster and report sort derives from (services/spec_order.py). Positions
     # are rewritten 1..N on each reorder; create_specialization appends max+1.
     # 9999 = "end of the list", relied on only by raw SQL inserts.
-    display_order = Column(Integer, server_default="9999", nullable=False)
+    display_order: Mapped[int] = mapped_column(Integer, server_default="9999", nullable=False)
     # Whether the post is paid the high solder/weld rate in the salary report.
     # Lives in the dictionary, not as a substring match on the label:
     # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
-    is_high_rate = Column(Boolean, default=False, server_default="false", nullable=False)
+    is_high_rate: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
     # The permission bundle a person gets when they are registered onto this
     # post — the one field that joins «що людина робить» to «що вона може».
     # NOT NULL with 'worker' as the floor: a post whose rights are unspecified
     # would have to be resolved by guessing, and the guess would be a security
     # decision. Deliberately a DEFAULT and not a lock — the dossier can still
     # give one solderer the foreman's bundle without inventing a post for him.
-    default_role_code = Column(
+    default_role_code: Mapped[str] = mapped_column(
         String(40),
         ForeignKey("roles.code", name="fk_specializations_default_role_code", ondelete="RESTRICT"),
         server_default="worker",
@@ -377,10 +404,12 @@ class DefectReason(Base):
 
     __tablename__ = "defect_reasons"
 
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(String(64), nullable=False)
-    is_retired = Column(Boolean, default=False, server_default="false", nullable=False)
-    display_order = Column(Integer, server_default="9999", nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_retired: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    display_order: Mapped[int] = mapped_column(Integer, server_default="9999", nullable=False)
 
     __table_args__ = (UniqueConstraint("code", name="uq_defect_reasons_code"),)
 
@@ -388,17 +417,19 @@ class DefectReason(Base):
 class ProductionOrder(Base):
     __tablename__ = "production_orders"
 
-    id = Column(Integer, primary_key=True, index=True)
-    order_number = Column(String, unique=True, index=True)
-    description = Column(String, nullable=True)
-    status = Column(String, default="active", server_default="active", nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    order_number: Mapped[str | None] = mapped_column(String, unique=True, index=True)
+    description: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String, default="active", server_default="active", nullable=False
+    )
 
 
 class Shift(Base):
     __tablename__ = "shifts"
 
-    id = Column(Integer, primary_key=True, index=True)
-    date = Column(Date, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    date: Mapped[date] = mapped_column(Date, nullable=False)
     # Left nullable on purpose. A shift with no foreman is still read by the
     # evening export, so its timesheet still reaches payroll -- which means the
     # migration could neither delete such rows nor invent an owner for them, and
@@ -408,15 +439,21 @@ class Shift(Base):
     # remove_worker to delete the shifts first, and the shift CASCADE took the
     # whole crew's timesheet and output with it. An orphaned shift keeps every
     # crew row and still reaches payroll.
-    foreman_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"))
+    foreman_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL")
+    )
     # A NULL status is skipped by `WHERE status = 'closed'`, so the shift is
     # never exported and never reported missing either.
-    status = Column(String, default="draft", server_default="draft", nullable=False)
-    submitted_at = Column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String, default="draft", server_default="draft", nullable=False
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Bumped by every attendance/output edit the tablet autosaves. The director
     # panel reads it as «Бригадир в процесі: остання дія HH:MM» -- submitted_at
     # alone could not tell an untouched draft from one being actively filled.
-    last_activity_at = Column(DateTime(timezone=True), nullable=True)
+    last_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Set when this shift is pulled back out of `exported` to be corrected;
     # cleared when it is exported again. This is the only thing that separates
     # "closed, waiting for its first export" from "closed again after a
@@ -427,7 +464,7 @@ class Shift(Base):
     # Deliberately not a fourth status value: `exported` is tested in fourteen
     # places across six modules, and every one of them would have to learn the
     # new name. A nullable column changes two queries.
-    reopened_at = Column(DateTime(timezone=True), nullable=True)
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # The evening export and the catch-up for missed ones: WHERE date = ? AND status = ?
@@ -455,38 +492,48 @@ class Shift(Base):
 class Attendance(Base):
     __tablename__ = "attendances"
 
-    id = Column(Integer, primary_key=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    shift_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("shifts.id", ondelete="CASCADE")
+    )
     # SET NULL, matching work_logs.worker_id (owner decision D-3): deleting a
     # worker used to destroy their hours for any not-yet-exported shift while
     # their piece-rate output survived. Readers outerjoin and show the row as
     # «Видалений працівник».
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
     # The defaults say "present for a full day", which is what the panel assumes
     # when it opens a shift. The migration backfilled existing NULLs to 0/false
     # instead -- not the same question: that is what consolidate_attendance
     # already reads a NULL as (`r["hours"] or 0`), so the backfill changed no
     # payroll figure.
-    is_present = Column(Boolean, default=True, server_default="true", nullable=False)
-    hours = Column(Integer, default=9, server_default="9", nullable=False)
-    minutes = Column(Integer, default=0, server_default="0", nullable=False)
+    is_present: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    hours: Mapped[int] = mapped_column(Integer, default=9, server_default="9", nullable=False)
+    minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     # 🔥 Reason for absence (sick leave, unpaid leave and so on)
-    absence_reason = Column(String, nullable=True)
-    edited_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    absence_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    edited_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
 
     # Written by the act of a foreman submitting his own shift, not by a person
     # deciding about him. A foreman is excluded from his own roster, so his
     # presence exists only as this auto row -- and the payroll merge lets any
     # deliberate mark from someone else outrank it (core/timesheet.py). Every
     # manual write path resets this to false.
-    is_auto_self = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
+    is_auto_self: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
 
     # A foreman's note on the mark («запізнився на годину»), visible to
     # everyone who marks and concatenated into the «Коментарі» export column.
     # Write convention at the API boundary: absent field = leave alone, empty
     # string = clear — so flipping a switch never eats an existing note.
-    comment = Column(String, nullable=True)
+    comment: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # When this mark was last decided. Added on the owner's instruction of
     # 19.08.2026: the HR calendar has to say who marked a person AND when.
@@ -501,7 +548,9 @@ class Attendance(Base):
     # nullable because history has rows whose time is genuinely unknown — the
     # backfill in e4a9c7b2f651 takes what the shift can tell it and invents
     # nothing for the rest.
-    marked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=True)
+    marked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=True
+    )
 
     # Stamped by «Перезаписати явку в усіх бригадирів» and by nothing else.
     #
@@ -513,10 +562,12 @@ class Attendance(Base):
     # (foreman_service), and the merge returns its value as settled rather than
     # minimising against it (core/timesheet.py). Cleared only by deleting the
     # row — «Скинути явку за ДАТУ» — or by a second override.
-    locked_at = Column(DateTime(timezone=True), nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # SET NULL, like every other actor column here: deleting a director must not
     # unlock the days they settled, only forget whose signature it was.
-    locked_by_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    locked_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
 
     __table_args__ = (
         # A shift's timesheet is read in full for every report and every panel opening.
@@ -543,20 +594,24 @@ class Attendance(Base):
 class AttendanceAudit(Base):
     __tablename__ = "attendance_audit"
 
-    id = Column(Integer, primary_key=True, index=True)
-    attendance_id = Column(Integer, ForeignKey("attendances.id", ondelete="CASCADE"))
-    director_id = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    attendance_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("attendances.id", ondelete="CASCADE")
+    )
+    director_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("workers.id", ondelete="SET NULL")
     )  # Who made the change
 
-    old_is_present = Column(Boolean)
-    new_is_present = Column(Boolean)
-    old_hours = Column(Integer)
-    new_hours = Column(Integer)
-    old_reason = Column(String, nullable=True)
-    new_reason = Column(String, nullable=True)
+    old_is_present: Mapped[bool | None] = mapped_column(Boolean)
+    new_is_present: Mapped[bool | None] = mapped_column(Boolean)
+    old_hours: Mapped[int | None] = mapped_column(Integer)
+    new_hours: Mapped[int | None] = mapped_column(Integer)
+    old_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    new_reason: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    changed_at = Column(DateTime(timezone=True), server_default=func.now())
+    changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     __table_args__ = (Index("ix_attendance_audit_attendance_id", "attendance_id"),)
 
@@ -576,16 +631,20 @@ class AttendanceReset(Base):
 
     __tablename__ = "attendance_resets"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # SET NULL like attendances.worker_id (owner decision D-3): deleting the
     # worker keeps the fact a reset happened. A NULL row matches no consult
     # query, which is correct — a deleted worker gets no auto rows anyway.
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
-    work_date = Column(Date, nullable=False)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    work_date: Mapped[date] = mapped_column(Date, nullable=False)
     # Denormalized on purpose: the row must keep naming the director even
     # after their account is gone.
-    reset_by_name = Column(String, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    reset_by_name: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     __table_args__ = (
         # Doubles as the index behind every consult (WHERE worker_id AND
@@ -609,19 +668,23 @@ class AttendanceHistory(Base):
 
     __tablename__ = "attendance_history"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # SET NULL, like the tombstone: deleting the worker keeps the record of
     # what management did that day.
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
-    work_date = Column(Date, nullable=False)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    work_date: Mapped[date] = mapped_column(Date, nullable=False)
     # Denormalized: the entry must keep naming its actor after the account is gone.
-    actor_name = Column(String, nullable=False)
-    action = Column(String, nullable=False)
+    actor_name: Mapped[str] = mapped_column(String, nullable=False)
+    action: Mapped[str] = mapped_column(String, nullable=False)
     # Ready-to-render Ukrainian summary, e.g. «перезаписав явку всіх бригадирів».
     # Composed at write time so the dossier never re-derives wording from
     # data that may since have changed.
-    details = Column(String, nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    details: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     __table_args__ = (
         # The dossier reads one worker's entries newest-first.
@@ -638,24 +701,30 @@ class AttendanceHistory(Base):
 
 class WorkLog(Base):
     __tablename__ = "work_logs"
-    id = Column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
 
     # ondelete="CASCADE": without it, deleting a shift died with a ForeignKeyViolation,
     # and the nightly cleanup of old shifts rolled back every time.
-    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="CASCADE"))
+    shift_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("shifts.id", ondelete="CASCADE")
+    )
 
     # There used to be no foreign key at all, and workers are deleted permanently
     # (admin_service.remove_worker). So output rows were left pointing nowhere, and
     # an inner join with the reports silently hid them.
     # SET NULL keeps the fact of the output even with no person attached to it.
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
 
     # The foreman panel sent 0 here -- a reference to an order that does not exist.
-    order_id = Column(
+    order_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("production_orders.id", ondelete="SET NULL"), nullable=True
     )
 
-    battery_name = Column(String, default="Невідомо", server_default="Невідомо", nullable=False)
+    battery_name: Mapped[str] = mapped_column(
+        String, default="Невідомо", server_default="Невідомо", nullable=False
+    )
     # No value CHECK here, unlike shifts.status and tx_type. Today every writer
     # passes TaskType.value, but this column has years of history written by code
     # that did not, and I cannot see the plant's data. A constraint whose repair
@@ -663,12 +732,16 @@ class WorkLog(Base):
     # the guess is silent and the migration failing is the factory not starting.
     # An unrecognised phase shows up in a report as its own column heading, which
     # is visible and harmless.
-    task_type = Column(String, nullable=False)
+    task_type: Mapped[str] = mapped_column(String, nullable=False)
     # A negative amount would subtract from the shop's output and from the
     # material charged against it.
-    amount = Column(Integer, nullable=False)
-    time_period = Column(String, default="MORNING", server_default="MORNING", nullable=False)
-    is_defect = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    time_period: Mapped[str] = mapped_column(
+        String, default="MORNING", server_default="MORNING", nullable=False
+    )
+    is_defect: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
 
     # What went wrong and where it was caught. Both optional by owner decision
     # (18.08.2026): the amount is the figure the plant is judged on, and a
@@ -678,8 +751,8 @@ class WorkLog(Base):
     # No foreign key to defect_reasons on purpose. The reason is stored as the
     # text that was chosen, so retiring or renaming a dictionary entry cannot
     # reach back and alter what a past record says happened.
-    defect_reason = Column(String(64), nullable=True)
-    defect_stage = Column(String(32), nullable=True)
+    defect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    defect_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         # A shift's output: WHERE shift_id IN (...) -- in every report.
@@ -700,21 +773,25 @@ class WorkLog(Base):
 class PrintLog(Base):
     __tablename__ = "print_logs"
 
-    id = Column(Integer, primary_key=True, index=True)
-    worker_id = Column(Integer, ForeignKey("workers.id", ondelete="CASCADE"))
-    printed_by_id = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="CASCADE")
+    )
+    printed_by_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
     )  # 🔥 Who pressed the button
-    role = Column(String)
+    role: Mapped[str | None] = mapped_column(String)
     # Which trainee the labels were for, zero-padded like a worker's code («021»).
     # A trainee has no worker card -- a trial day is not a hire -- so such a row
     # carries worker_id NULL and would otherwise read as «Видалений/Невідомий»
     # in the director's journal. printed_by_id still names who pressed print.
-    trainee_code = Column(String(8), nullable=True)
+    trainee_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # get_today_prints sums this to work out where the label counter should start,
     # so a NULL or a negative here mis-numbers the next batch of labels.
-    amount = Column(Integer, server_default="0", nullable=False)
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+    amount: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
+    timestamp: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     __table_args__ = (
         # The fastest-growing table: one row per printed label.
@@ -760,12 +837,16 @@ QUANTITY = Numeric(18, 4)
 # 🔥 ENTITY 1: warehouse materials
 class Material(Base):
     __tablename__ = "materials"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False)  # "18650 cells"
-    unit = Column(String, nullable=False)  # "pcs", "metres", "kg"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(
+        String, unique=True, index=True, nullable=False
+    )  # "18650 cells"
+    unit: Mapped[str] = mapped_column(String, nullable=False)  # "pcs", "metres", "kg"
     # NOT NULL is not cosmetic here: a NULL reached `material.current_stock -= delta`
     # as `None - Decimal`, a TypeError inside the request that closes a shift.
-    current_stock = Column(QUANTITY, default=0, server_default="0", nullable=False)
+    current_stock: Mapped[Decimal] = mapped_column(
+        QUANTITY, default=0, server_default="0", nullable=False
+    )
 
     __table_args__ = (
         # The stock of a physical material cannot be less than nothing. The
@@ -779,15 +860,19 @@ class Material(Base):
 # 🔥 ENTITY 2: movement history (receipts / issues)
 class MaterialTransaction(Base):
     __tablename__ = "material_transactions"
-    id = Column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # RESTRICT: warehouse movement history is a financial record. A material with
     # transactions against it must not be deleted quietly.
-    material_id = Column(Integer, ForeignKey("materials.id", ondelete="RESTRICT"))
-    amount = Column(QUANTITY, nullable=False)  # Can be + (receipt) or - (issue/write-off)
-    tx_type = Column(
+    material_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("materials.id", ondelete="RESTRICT")
+    )
+    amount: Mapped[Decimal] = mapped_column(
+        QUANTITY, nullable=False
+    )  # Can be + (receipt) or - (issue/write-off)
+    tx_type: Mapped[str] = mapped_column(
         String, nullable=False
     )  # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
-    comment = Column(
+    comment: Mapped[str | None] = mapped_column(
         String, nullable=True
     )  # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
     # Which shift's output caused this movement. Set on AUTO_SPEND only; manual
@@ -801,10 +886,14 @@ class MaterialTransaction(Base):
     #
     # SET NULL rather than CASCADE: cleanup_old_shifts deletes shifts over 90 days
     # old, and the ledger is a financial record that has to outlive them.
-    shift_id = Column(Integer, ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True)
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+    shift_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("shifts.id", ondelete="SET NULL"), nullable=True
+    )
+    timestamp: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
-    material = relationship("Material")
+    material: Mapped["Material | None"] = relationship("Material")
 
     __table_args__ = (
         # The daily stock forecast computes 7 days of consumption per material.
@@ -829,17 +918,19 @@ class MaterialTransaction(Base):
 # 🔥 ENTITY 3: bills of material (how much goes into one battery)
 class BatterySpec(Base):
     __tablename__ = "battery_specs"
-    id = Column(Integer, primary_key=True, index=True)
-    battery_name = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    battery_name: Mapped[str] = mapped_column(
         String, index=True, nullable=False
     )  # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
     # CASCADE: a bill of material without its material is meaningless.
-    material_id = Column(Integer, ForeignKey("materials.id", ondelete="CASCADE"))
-    quantity_per_unit = Column(
+    material_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("materials.id", ondelete="CASCADE")
+    )
+    quantity_per_unit: Mapped[Decimal] = mapped_column(
         QUANTITY, nullable=False
     )  # How much material one battery of this kind takes
 
-    material = relationship("Material")
+    material: Mapped["Material | None"] = relationship("Material")
 
     __table_args__ = (
         # One line per material in a battery's bill of materials.
@@ -858,11 +949,15 @@ class BatterySpec(Base):
 # 🔥 ENTITY 4: battery configuration (master data)
 class BatteryConfig(Base):
     __tablename__ = "battery_configs"
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False)  # e.g. PRO-6S3P-21700-EVE50E-01
-    norm = Column(Integer, nullable=False, default=1)  # Target per shift
-    weight = Column(String, nullable=True)  # Weight, if the labels need it
-    is_active = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(
+        String, unique=True, index=True, nullable=False
+    )  # e.g. PRO-6S3P-21700-EVE50E-01
+    norm: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # Target per shift
+    weight: Mapped[str | None] = mapped_column(
+        String, nullable=True
+    )  # Weight, if the labels need it
+    is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_text("true"), nullable=False
     )  # If False, foremen do not see it
 
@@ -870,10 +965,10 @@ class BatteryConfig(Base):
     # the box-label form then asks -- which is different from 0, a value that
     # would divide an order into infinitely many boxes. The number on the card is
     # a default the person printing may override for one run.
-    units_per_box = Column(Integer, nullable=True)
+    units_per_box: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # Ordered, so the label prints the lines in the order they were arranged.
-    label_lines = relationship(
+    label_lines: Mapped[list["BatteryLabelLine"]] = relationship(
         "BatteryLabelLine",
         back_populates="battery",
         cascade="all, delete-orphan",
@@ -905,16 +1000,16 @@ class BatteryLabelLine(Base):
 
     __tablename__ = "battery_label_lines"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     # CASCADE: a label line without its battery is meaningless.
-    battery_id = Column(
+    battery_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("battery_configs.id", ondelete="CASCADE"), nullable=False
     )
-    position = Column(Integer, nullable=False)
-    label = Column(String, nullable=False)
-    value = Column(String, nullable=False, server_default=sa_text("''"))
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    label: Mapped[str] = mapped_column(String, nullable=False)
+    value: Mapped[str] = mapped_column(String, nullable=False, server_default=sa_text("''"))
 
-    battery = relationship("BatteryConfig", back_populates="label_lines")
+    battery: Mapped["BatteryConfig"] = relationship("BatteryConfig", back_populates="label_lines")
 
     __table_args__ = (
         # One line per slot, so a reorder cannot leave two rows claiming the
@@ -934,11 +1029,13 @@ class BatteryLabelLine(Base):
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):
     __tablename__ = "admin_action_logs"
-    id = Column(Integer, primary_key=True, index=True)
-    admin_name = Column(String, nullable=False)  # Who made the change
-    action_type = Column(String, nullable=False)  # "Edit", "Delete"
-    description = Column(String, nullable=False)  # What exactly was changed
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    admin_name: Mapped[str] = mapped_column(String, nullable=False)  # Who made the change
+    action_type: Mapped[str] = mapped_column(String, nullable=False)  # "Edit", "Delete"
+    description: Mapped[str] = mapped_column(String, nullable=False)  # What exactly was changed
+    timestamp: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
     __table_args__ = (
         # The log is always read as ORDER BY timestamp DESC LIMIT n.
@@ -963,20 +1060,22 @@ class DayExport(Base):
 
     __tablename__ = "day_exports"
 
-    id = Column(Integer, primary_key=True, index=True)
-    work_date = Column(Date, nullable=False, index=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    work_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     # 1 is the ordinary evening export; 2 and up are corrections.
-    revision = Column(Integer, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    file_name = Column(String, nullable=True)
-    drive_link = Column(String, nullable=True)
-    drive_file_id = Column(String, nullable=True)
+    file_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    drive_link: Mapped[str | None] = mapped_column(String, nullable=True)
+    drive_file_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    worklog_file_name = Column(String, nullable=True)
-    worklog_link = Column(String, nullable=True)
-    worklog_file_id = Column(String, nullable=True)
+    worklog_file_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    worklog_link: Mapped[str | None] = mapped_column(String, nullable=True)
+    worklog_file_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
 
     __table_args__ = (
         # The revision number is computed as MAX(revision) + 1 for the date and
@@ -1013,27 +1112,33 @@ class Printer(Base):
 
     __tablename__ = "printers"
 
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(String, index=True, nullable=False)
-    label_uk = Column(String, nullable=False)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String, index=True, nullable=False)
+    label_uk: Mapped[str] = mapped_column(String, nullable=False)
 
-    usb_serial = Column(String, nullable=False)
-    device_fallback = Column(String, nullable=False, server_default=sa_text("'MOCK'"))
+    usb_serial: Mapped[str] = mapped_column(String, nullable=False)
+    device_fallback: Mapped[str] = mapped_column(
+        String, nullable=False, server_default=sa_text("'MOCK'")
+    )
 
-    width_mm = Column(Integer, nullable=False)
-    height_mm = Column(Integer, nullable=False)
-    gap_mm = Column(Integer, nullable=False)
-    darkness = Column(Integer, nullable=False)
-    speed = Column(Integer, nullable=False)
+    width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    height_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    gap_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    darkness: Mapped[int] = mapped_column(Integer, nullable=False)
+    speed: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    is_active = Column(Boolean, default=True, server_default=sa_text("true"), nullable=False)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
 
     # The big labels are sent as a bitmap (services/label_render.py), and Godex
     # firmware lines disagree about whether a set bit in a `GW` row means black
     # or white. Nobody can settle that from a development machine, so it is a
     # checkbox on the card: a first test print that comes out as a solid
     # rectangle costs one label rather than a release.
-    graphic_invert = Column(Boolean, default=False, server_default=sa_text("false"), nullable=False)
+    graphic_invert: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
 
     __table_args__ = (
         # Named, because label_kinds.printer_code points at it and because a
@@ -1067,18 +1172,18 @@ class LabelKind(Base):
 
     __tablename__ = "label_kinds"
 
-    id = Column(Integer, primary_key=True, index=True)
-    code = Column(String, index=True, nullable=False)
-    label_uk = Column(String, nullable=False)
-    printer_code = Column(
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String, index=True, nullable=False)
+    label_uk: Mapped[str] = mapped_column(String, nullable=False)
+    printer_code: Mapped[str] = mapped_column(
         String,
         ForeignKey("printers.code", ondelete="RESTRICT", name="fk_label_kinds_printer_code"),
         nullable=False,
     )
     # The order the print screen lists them in -- the same idea as
     # specializations.position, so the foreman's cards do not shuffle.
-    position = Column(Integer, nullable=False, server_default=sa_text("0"))
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
 
-    printer = relationship("Printer")
+    printer: Mapped["Printer"] = relationship("Printer")
 
     __table_args__ = (UniqueConstraint("code", name="uq_label_kinds_code"),)

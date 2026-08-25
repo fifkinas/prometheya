@@ -13,14 +13,15 @@ Both refuse a day that has already gone to Drive: that is
 """
 
 from datetime import date
+from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import CursorResult, delete, desc, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.role_registry import management_roles
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -30,7 +31,7 @@ from database.models import (
     Shift,
     Worker,
 )
-from services.director_common import assert_day_not_exported, to_kyiv_time
+from services.director_common import assert_day_not_exported
 
 # What the dossier history calls each absence reason. The export builds its
 # own copy inside admin_service._attendance_sheet_rows; Phase 6 (comments)
@@ -191,7 +192,7 @@ async def get_worker_attendance_history(
             "actor_name": h.actor_name,
             "action": h.action,
             "details": h.details,
-            "created_at": to_kyiv_time(h.created_at).isoformat() if h.created_at else None,
+            "created_at": to_kyiv(h.created_at).isoformat() if h.created_at else None,
         }
         for h in res.scalars().all()
     ]
@@ -300,7 +301,9 @@ async def reset_worker_attendance(
         )
         .execution_options(synchronize_session=False)
     )
-    removed = result.rowcount or 0
+    # A DELETE always comes back as a CursorResult; the base `Result` the
+    # session is declared to return is the one that has no rowcount.
+    removed = cast("CursorResult[Any]", result).rowcount or 0
 
     stmt = pg_insert(AttendanceReset).values(
         worker_id=worker_id, work_date=work_date, reset_by_name=director.full_name
@@ -355,7 +358,9 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
         )
         .distinct()
     )
-    marked_ids = set(marked_res.scalars().all())
+    # The query already excludes a NULL worker_id (SET NULL on a deleted
+    # worker); the comprehension is what says so to the type checker.
+    marked_ids = {wid for wid in marked_res.scalars().all() if wid is not None}
     if not marked_ids:
         raise HTTPException(status_code=409, detail="За цю дату немає жодної відмітки")
 
@@ -372,7 +377,9 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
         .where(Attendance.shift_id.in_(select(Shift.id).where(Shift.date == work_date)))
         .execution_options(synchronize_session=False)
     )
-    removed = result.rowcount or 0
+    # A DELETE always comes back as a CursorResult; the base `Result` the
+    # session is declared to return is the one that has no rowcount.
+    removed = cast("CursorResult[Any]", result).rowcount or 0
 
     stmt = pg_insert(AttendanceReset).values(
         [

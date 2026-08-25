@@ -77,7 +77,23 @@ COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() in ("1", "true", "ye
 COOKIE_SAMESITE = cast(Literal["lax", "strict", "none"], os.getenv("COOKIE_SAMESITE", "lax"))
 
 
-class CookieParams(TypedDict):
+class CookieDeleteParams(TypedDict):
+    """Every flag a session cookie carries except its name.
+
+    Deleting a cookie means sending the same flags it was set with, or the
+    browser does not recognise it as the same cookie and leaves it in place.
+    Splitting the shape in two rather than dropping "key" from a copy is what
+    makes that a rule the type checker holds: add a flag above and the delete
+    side stops compiling until it carries it too.
+    """
+
+    httponly: bool
+    secure: bool
+    samesite: Literal["lax", "strict", "none"]
+    path: str
+
+
+class CookieParams(CookieDeleteParams):
     """The flags every session cookie is set with, unpacked at five call sites.
 
     One shape, one definition. The four login routes and the sliding renewal in
@@ -87,10 +103,6 @@ class CookieParams(TypedDict):
     """
 
     key: str
-    httponly: bool
-    secure: bool
-    samesite: Literal["lax", "strict", "none"]
-    path: str
 
 
 COOKIE_PARAMS: CookieParams = {
@@ -99,6 +111,13 @@ COOKIE_PARAMS: CookieParams = {
     "secure": COOKIE_SECURE,
     "samesite": COOKIE_SAMESITE,
     "path": "/",
+}
+
+COOKIE_DELETE_PARAMS: CookieDeleteParams = {
+    "httponly": COOKIE_PARAMS["httponly"],
+    "secure": COOKIE_PARAMS["secure"],
+    "samesite": COOKIE_PARAMS["samesite"],
+    "path": COOKIE_PARAMS["path"],
 }
 
 # The kiosk cookie. The LAN gate keeps the internet out of the QR flow, but
@@ -197,6 +216,28 @@ def session_expire_minutes(system_role: str) -> int:
     return ACCESS_TOKEN_EXPIRE_MINUTES
 
 
+def payroll_number(user: "Worker") -> str:
+    """The person's payroll number, refusing a card that has none.
+
+    `workers.unique_code` is nullable in the schema and every caller here needs
+    a string: it goes into a Redis key, onto the tablet over the socket, and
+    into the print log. Whatever it is passed, it must never be NULL --
+    `Worker.unique_code == None` renders as IS NULL, so a card with no number
+    silently matches whichever other card also has none.
+
+    Signed-in users cannot trip this: `get_current_user` resolves the row BY
+    the number in the cookie. The paths that find somebody by phone or e-mail
+    can, and for them a card with no number is a card nobody can be signed in
+    as, which is what this says out loud.
+    """
+    if user.unique_code is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Картка співробітника без табельного номера. Зверніться до керівника.",
+        )
+    return user.unique_code
+
+
 def permissions_for(user: "Worker") -> list[Permission]:
     """The single place effective permissions are computed.
 
@@ -209,9 +250,7 @@ def permissions_for(user: "Worker") -> list[Permission]:
     session. It reads the registry cache, which the API refreshes after every
     edit and on a 60 s timer.
     """
-    # cast: database.models still declares plain `Column()` without `Mapped[]`,
-    # so a type checker reads the loaded attribute as the column, not its value.
-    perms = list(permissions_for_role(cast(str, user.system_role)))
+    perms = list(permissions_for_role(user.system_role))
     if getattr(user, "is_elite", False) and Permission.ACCESS_CONTROL_PANEL not in perms:
         perms.append(Permission.ACCESS_CONTROL_PANEL)
     return perms
@@ -270,9 +309,9 @@ def session_renewal(worker: "Worker", token: str) -> tuple[str, int] | None:
     first time its holder does anything, instead of outliving the decision by
     three weeks.
     """
-    if cast(str, worker.system_role) not in password_2fa_roles():
+    if worker.system_role not in password_2fa_roles():
         return None
-    minutes = session_expire_minutes(cast(str, worker.system_role))
+    minutes = session_expire_minutes(worker.system_role)
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])

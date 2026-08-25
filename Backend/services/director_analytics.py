@@ -7,6 +7,7 @@ and in the file, which agreed with each other and were both wrong.
 """
 
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -154,7 +155,9 @@ async def get_phases_analytics(db: AsyncSession) -> list[dict]:
         name = task_type.value if hasattr(task_type, "value") else str(task_type or "—")
         totals[name] = totals.get(name, 0) + merged["net"]
 
-    data = [{"name": name, "Кількість": total} for name, total in totals.items()]
+    data: list[dict[str, Any]] = [
+        {"name": name, "Кількість": total} for name, total in totals.items()
+    ]
     data.sort(key=lambda x: x["Кількість"], reverse=True)
     return data
 

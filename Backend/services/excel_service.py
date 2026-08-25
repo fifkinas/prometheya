@@ -191,7 +191,7 @@ def generate_shift_report_buffer(
             )
 
             # Totals block: present headcount per specialization
-            spec_counts = {}
+            spec_counts: dict[str, int] = {}
             for row in att_data:
                 # Count only those marked "Так" (i.e. present)
                 if row.get("Явка") == "Так":

@@ -104,52 +104,47 @@ module = [
     "gtts.*",
     "apscheduler.*",
     "pandas.*",
+    "xlsxwriter.*",
 ]
 ignore_missing_imports = true
 
-# Legacy carve-out. database/models.py still uses old-declarative Column()
-# without Mapped[] annotations, so mypy sees `Column[str]` descriptors instead
-# of instance attributes and floods every consumer with false arg-type errors.
-# The real fix is the SQLAlchemy 2.0 Mapped[] conversion (ledger: Phase C);
-# until then these modules are ignored rather than drowned. Shrink this list,
-# never grow it — new modules must type-check.
+# What is left of the old models.py carve-out. `ignore_errors` is gone: every
+# module below is type-checked in full, and the only rule relaxed is the one
+# asking each function to declare what it returns. The 230 signatures that
+# still do not are debt from before the rule existed, annotated as their
+# functions are next touched; nothing new may join this list.
 [[tool.mypy.overrides]]
 module = [
+    "api.routers.admin",
+    "api.routers.auth",
+    "api.routers.director",
+    "api.routers.foreman",
+    "api.routers.print",
+    "api.routers.public",
+    "api.routers.stats",
+    "api.routers.warehouse",
+    "api.routers.websocket",
     "auth_bot",
-    "services.scheduler_service",
-    "services.export_job",
-    "services.conflict_watch",
-    "services.shift_cleanup",
-    "services.stock_prediction",
-    "services.backup_job",
-    # director_service and admin_service, cut into topic modules (4.3). Not
-    # new exemptions and not new code: the same lines under new names. The two
-    # façades themselves type-check and are deliberately not listed.
-    "services.director_analytics",
-    "services.director_attendance",
-    "services.director_batteries",
-    "services.director_common",
-    "services.director_day_export",
-    "services.director_journal",
-    "services.director_live",
-    "services.director_salary",
-    "services.admin_archive",
-    "services.admin_authority",
     "services.admin_leaderboard",
     "services.admin_people",
     "services.admin_posts",
     "services.admin_reports",
-    "services.admin_roles",
-    "services.foreman_service",
-    "services.excel_service",
-    "services.printer_service",
-    "services.auth_service",
-    "services.warehouse_service",
-    "services.stats_service",
-    "services.telegram_service",
+    "services.backup_job",
     "services.broadcast_service",
+    "services.conflict_watch",
+    "services.director_attendance",
+    "services.director_batteries",
+    "services.director_live",
+    "services.director_salary",
+    "services.excel_service",
+    "services.export_job",
+    "services.foreman_service",
+    "services.printer_service",
+    "services.scheduler_service",
+    "services.shift_cleanup",
+    "services.stock_prediction",
+    "services.telegram_service",
+    "services.warehouse_service",
     "services.ws_manager",
-    "api.routers.*",
 ]
-ignore_errors = true
 disallow_untyped_defs = false

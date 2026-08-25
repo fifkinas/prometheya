@@ -74,7 +74,7 @@ async def test_the_verification_refuses_to_touch_the_live_database(monkeypatch):
     parsed = urlparse("postgresql://admin:secret@db:5432/factory_db")
 
     with pytest.raises(RuntimeError, match="не може збігатися"):
-        await sched._verify_backup_restores(parsed, {}, "/tmp/nothing.enc")
+        await sched._verify_backup_restores(parsed, {}, "/tmp/nothing.enc", "passphrase")
 
 
 async def test_verification_is_on_by_default():

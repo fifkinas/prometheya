@@ -174,7 +174,7 @@ async def list_specializations_for_management(
         .where(Worker.specialization.isnot(None))
         .group_by(Worker.specialization)
     )
-    holders = dict(holders_res.all())
+    holders = dict(holders_res.tuples().all())
     return {
         "status": "success",
         "data": [

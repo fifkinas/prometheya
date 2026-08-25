@@ -7,7 +7,7 @@ the only place that number is computed. The subjects were already marked out
 in banner comments; they are modules now, and this file re-exports them so
 every caller and every test keeps the import it had.
 
-    director_common       to_kyiv_time, and "this day is already on Drive"
+    director_common       the rule that a day already on Drive is closed
     director_live         who is on shift and who is on the floor, right now
     director_analytics    what was made today, by phase and by person
     director_attendance   overriding a day, and resetting one

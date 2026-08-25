@@ -13,6 +13,7 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core import http
@@ -163,7 +164,7 @@ async def _consolidate_shift_attendance(db, shift_ids):
     return consolidated_att, conflict_flag
 
 
-async def consolidate_shift_logs(db, shift_ids):
+async def consolidate_shift_logs(db: AsyncSession, shift_ids: list[int]) -> list[dict]:
     """Merge the day's output per (worker, order, task) into report rows.
 
     The merge rule is core/output.py and nothing here: rows add up inside a
