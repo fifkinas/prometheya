@@ -2,20 +2,33 @@ import { Archive, FileText, Save, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow, ShiftLiveStatus } from '@/api/director.api';
-import { BlockingOverlay, Button, Input, Modal, Select } from '@/components/ui';
+import {
+    BlockingOverlay,
+    Button,
+    Input,
+    Modal,
+    Select,
+    TabPanel,
+    Tabs,
+    type TabItem,
+} from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
+import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
+import { usePersistentState } from '@/hooks/usePersistentState';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
     /** Whether the viewer holds manage_system — only they may flip the elite switch. */
     canGrantElite: boolean;
+    /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
+    canEditContacts: boolean;
     /**
      * Whether the viewer holds `override_attendance`.
      *
@@ -37,6 +50,8 @@ interface WorkerDossierModalProps {
     attDate: string;
 }
 
+type DossierTabId = 'data' | 'attendance' | 'rights';
+
 /**
  * One person, over a full-screen blur.
  *
@@ -44,10 +59,16 @@ interface WorkerDossierModalProps {
  * and every block is a component from `dossier/`. «Люди» draws the same subject
  * as a page instead of a dialog, from the same hook — which is the point of the
  * hook, and the reason nothing here decides anything.
+ *
+ * Three tabs, the same three «Люди» opens with, because the dossier had grown
+ * into one column a reader had to scroll past finances and stealth to reach the
+ * attendance correction they came for. The tabs are also what made room for the
+ * contacts the owner could not find (25.08.2026).
  */
 export default function WorkerDossierModal({
     worker,
     canGrantElite,
+    canEditContacts,
     canOverrideAttendance,
     viewerCode,
     viewerRole,
@@ -59,6 +80,7 @@ export default function WorkerDossierModal({
     const d = useWorkerDossier({
         worker,
         canGrantElite,
+        canEditContacts,
         viewerCode,
         viewerRole,
         liveAttendance,
@@ -67,12 +89,29 @@ export default function WorkerDossierModal({
         onClose,
     });
 
+    // Remembered across people, and not per person: a director going down a
+    // list does the same thing to each of them, and a tab that reset on every
+    // open would be one extra click per person. The same reasoning — and the
+    // same fallback below — as «Люди».
+    const [storedTab, setTab] = usePersistentState<DossierTabId>('director_dossier_tab', 'data');
+
+    const tabs: TabItem[] = [
+        { id: 'data', label: 'Дані' },
+        { id: 'attendance', label: 'Явка' },
+        ...(canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
+    ];
+    // The remembered tab may be one this viewer cannot see — «Права» is behind
+    // manage_system — so fall back rather than open on an empty dialog.
+    const activeTab: DossierTabId = tabs.some((t) => t.id === storedTab) ? storedTab : 'data';
+
     // Three buttons rather than two, because «прибрати людину» is two different
     // acts and the owner asked for the choice at the moment of pressing
     // (20.08.2026). The archive is the calm one and sits in the middle; the
-    // irreversible one keeps its red and its place at the edge.
-    const footer = (
-        <div className="flex w-full gap-3">
+    // irreversible one keeps its red and its place at the edge. They cover
+    // «Дані» and only «Дані»: the rights are immediate mutations, and there is
+    // nothing on that tab waiting to be saved.
+    const actions = (
+        <div className="flex w-full flex-wrap gap-3 border-t border-line pt-4">
             <Button
                 variant="primary"
                 className="flex-[2]"
@@ -148,7 +187,6 @@ export default function WorkerDossierModal({
                     <span className="text-accent-text">{shortenName(d.worker.full_name)}</span>
                 </span>
             }
-            footer={footer}
         >
             {d.modalError && (
                 <div
@@ -159,81 +197,102 @@ export default function WorkerDossierModal({
                 </div>
             )}
 
-            <div className="grid grid-cols-2 gap-4 mb-6">
-                <Input
-                    label="ID-код"
-                    inputSize="sm"
-                    className="font-semibold"
-                    value={d.editData.unique_code}
-                    onChange={(e) => d.patchEdit({ unique_code: e.target.value })}
-                />
-                <Select
-                    label="Посада"
-                    selectSize="sm"
-                    className="font-semibold"
-                    options={d.specOptions}
-                    // Answers the question the label used to raise instead of
-                    // settle: the post is not broken, it is a management one,
-                    // and management is granted below — not from this list.
-                    // Spread, not `hint={... : undefined}` — the tsconfig sets
-                    // exactOptionalPropertyTypes, so an explicit undefined is
-                    // not the same as an absent prop.
-                    {...(d.currentIsManagement && {
-                        hint: 'Керівну посаду призначає системна роль, а не довідник',
-                    })}
-                    value={d.editData.specialization || ''}
-                    onChange={(e) => d.patchEdit({ specialization: e.target.value })}
-                />
-            </div>
-
-            <DossierAttendance
-                record={d.activeAttRecord}
-                history={d.attHistory}
-                attDate={attDate}
-                canOverride={canOverrideAttendance}
-                onRefresh={d.refreshMarks}
-                onReset={() => void d.handleResetAttendance()}
-                isResetting={d.isResetting}
-                draft={d.overrideData}
-                setDraft={d.setOverrideData}
-                onSubmitOverride={d.handleOverrideSubmit}
-                isSubmitting={d.isOverriding}
+            <Tabs
+                tabs={tabs}
+                active={activeTab}
+                onChange={(id) => setTab(id as DossierTabId)}
+                className="mb-4"
             />
 
-            {d.canSeeRates && <DossierFinances form={d.editData} onChange={d.patchEdit} />}
+            <TabPanel id="data" active={activeTab}>
+                <div className="flex flex-col gap-4">
+                    <div className="grid grid-cols-2 gap-4">
+                        <Input
+                            label="ID-код"
+                            inputSize="sm"
+                            className="font-semibold"
+                            value={d.editData.unique_code}
+                            onChange={(e) => d.patchEdit({ unique_code: e.target.value })}
+                        />
+                        <Select
+                            label="Посада"
+                            selectSize="sm"
+                            className="font-semibold"
+                            options={d.specOptions}
+                            // Answers the question the label used to raise
+                            // instead of settle: the post is not broken, it is
+                            // a management one, and management is granted on
+                            // «Права» — not from this list. Spread, not
+                            // `hint={... : undefined}` — the tsconfig sets
+                            // exactOptionalPropertyTypes, so an explicit
+                            // undefined is not the same as an absent prop.
+                            {...(d.currentIsManagement && {
+                                hint: 'Керівну посаду призначає системна роль, а не довідник',
+                            })}
+                            value={d.editData.specialization || ''}
+                            onChange={(e) => d.patchEdit({ specialization: e.target.value })}
+                        />
+                    </div>
 
-            {canGrantElite && <DossierVisibility form={d.editData} onChange={d.patchEdit} />}
+                    {canEditContacts && <DossierContacts {...d.contacts} />}
+
+                    {d.canSeeRates && <DossierFinances form={d.editData} onChange={d.patchEdit} />}
+
+                    {canGrantElite && (
+                        <DossierVisibility form={d.editData} onChange={d.patchEdit} />
+                    )}
+
+                    {actions}
+                </div>
+            </TabPanel>
+
+            <TabPanel id="attendance" active={activeTab}>
+                <DossierAttendance
+                    record={d.activeAttRecord}
+                    history={d.attHistory}
+                    attDate={attDate}
+                    canOverride={canOverrideAttendance}
+                    onRefresh={d.refreshMarks}
+                    onReset={() => void d.handleResetAttendance()}
+                    isResetting={d.isResetting}
+                    draft={d.overrideData}
+                    setDraft={d.setOverrideData}
+                    onSubmitOverride={d.handleOverrideSubmit}
+                    isSubmitting={d.isOverriding}
+                />
+            </TabPanel>
 
             {canGrantElite && (
-                <DossierRights
-                    roleCode={d.worker.system_role}
-                    formSpecialization={d.editData.specialization}
-                    isSelf={d.isSelf}
-                    canChangeRole={d.canChangeRole}
-                    postBundleCode={d.postBundleCode}
-                    rightsMatchPost={d.rightsMatchPost}
-                    canApplyPostBundle={d.canApplyPostBundle}
-                    roleLabelOf={d.roleLabelOf}
-                    roleOptions={d.roleOptions}
-                    showOtherRights={d.showOtherRights}
-                    onToggleOtherRights={d.toggleOtherRights}
-                    onRoleChange={(code) => void d.handleRoleChange(code)}
-                    isRoleChanging={d.isChangingRole}
-                    signsInWithPassword={d.signsInWithPassword}
-                    onIssuePassword={() => void d.handleIssuePassword()}
-                    isIssuingPassword={d.isIssuingPassword}
-                />
-            )}
-
-            {canGrantElite && (
-                <DossierPanelAccess
-                    roleCode={d.worker.system_role}
-                    roleLabel={d.roleLabelOf(d.worker.system_role)}
-                    isElite={Boolean(d.worker.is_elite)}
-                    panelAccessFromRole={d.panelAccessFromRole}
-                    onChange={d.setElite}
-                    isPending={d.isSettingElite}
-                />
+                <TabPanel id="rights" active={activeTab}>
+                    <div className="flex flex-col gap-4">
+                        <DossierRights
+                            roleCode={d.worker.system_role}
+                            formSpecialization={d.editData.specialization}
+                            isSelf={d.isSelf}
+                            canChangeRole={d.canChangeRole}
+                            postBundleCode={d.postBundleCode}
+                            rightsMatchPost={d.rightsMatchPost}
+                            canApplyPostBundle={d.canApplyPostBundle}
+                            roleLabelOf={d.roleLabelOf}
+                            roleOptions={d.roleOptions}
+                            showOtherRights={d.showOtherRights}
+                            onToggleOtherRights={d.toggleOtherRights}
+                            onRoleChange={(code) => void d.handleRoleChange(code)}
+                            isRoleChanging={d.isChangingRole}
+                            signsInWithPassword={d.signsInWithPassword}
+                            onIssuePassword={() => void d.handleIssuePassword()}
+                            isIssuingPassword={d.isIssuingPassword}
+                        />
+                        <DossierPanelAccess
+                            roleCode={d.worker.system_role}
+                            roleLabel={d.roleLabelOf(d.worker.system_role)}
+                            isElite={Boolean(d.worker.is_elite)}
+                            panelAccessFromRole={d.panelAccessFromRole}
+                            onChange={d.setElite}
+                            isPending={d.isSettingElite}
+                        />
+                    </div>
+                </TabPanel>
             )}
         </Modal>
     );

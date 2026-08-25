@@ -97,6 +97,7 @@ export default function PeopleTab({
                         worker={selected}
                         canGrantElite={canGrantElite}
                         canOverrideAttendance={canOverrideAttendance}
+                        canEditContacts={canRegister}
                         viewerCode={viewerCode}
                         viewerRole={viewerRole}
                         liveAttendance={liveAttendance}

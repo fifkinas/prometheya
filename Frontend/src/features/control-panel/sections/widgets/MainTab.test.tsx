@@ -40,6 +40,7 @@ vi.mock('@/api/admin.api', () => ({
         setWorkerElite: vi.fn(),
         updateWorkerRole: vi.fn(),
         updateWorkerProfile: vi.fn(),
+        getWorkerContacts: vi.fn(),
     },
 }));
 vi.mock('@/api/director.api', () => ({
@@ -94,6 +95,7 @@ function renderMainTab(data: DashboardData) {
             live={false}
             canGrantElite
             canOverrideAttendance
+            canEditContacts
             viewerCode={null}
             viewerRole="director"
             loadData={vi.fn()}
@@ -114,7 +116,11 @@ function renderMainTab(data: DashboardData) {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // The dossier remembers its tab in localStorage, so a test that left
+    // «Права» open would otherwise decide what the next one renders.
+    window.localStorage.clear();
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
 });
@@ -140,6 +146,8 @@ describe('MainTab dossier subject', () => {
         await userEvent.click(
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         );
+        // The switch lives on the dossier's «Права» tab since batch 21.
+        await userEvent.click(await screen.findByRole('tab', { name: 'Права' }));
         const eliteSwitch = () =>
             screen.getByRole('switch', { name: /Доступ до Панелі керування/ });
         expect(

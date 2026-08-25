@@ -24,6 +24,7 @@ vi.mock('@/api/admin.api', () => ({
         updateWorkerRole: vi.fn(),
         updateWorkerProfile: vi.fn(),
         issueTempPassword: vi.fn(),
+        getWorkerContacts: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', () => ({
@@ -78,6 +79,7 @@ function renderDossier(
     overrides: {
         worker?: StaffMember;
         canGrantElite?: boolean;
+        canEditContacts?: boolean;
         canOverrideAttendance?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
@@ -98,6 +100,7 @@ function renderDossier(
         <WorkerDossierModal
             worker={overrides.worker ?? worker}
             canGrantElite={overrides.canGrantElite ?? false}
+            canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'director'}
@@ -109,6 +112,18 @@ function renderDossier(
         />,
         { wrapper },
     );
+}
+
+/**
+ * Moves to one of the dossier's tabs.
+ *
+ * It opens on «Дані», so everything the other two carry is one click away.
+ * Which tab is open is remembered in localStorage — hence the clear in
+ * `beforeEach`: without it the tab one test left open would decide what the
+ * next one renders.
+ */
+async function showTab(name: 'Дані' | 'Явка' | 'Права') {
+    await userEvent.click(await screen.findByRole('tab', { name }));
 }
 
 /** One «набір прав» as GET /admin/roles ships it. */
@@ -172,7 +187,9 @@ const SERVER_ROLES: SystemRolesPayload = {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue(SERVER_ROLES);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
         {
@@ -211,6 +228,7 @@ describe('WorkerDossierModal change log', () => {
             },
         ]);
         renderDossier();
+        await showTab('Явка');
 
         expect(await screen.findByText('Історія змін явки')).toBeInTheDocument();
         expect(
@@ -221,6 +239,7 @@ describe('WorkerDossierModal change log', () => {
 
     it('hides the section entirely for a worker nobody has rewritten', async () => {
         renderDossier();
+        await showTab('Явка');
 
         // The marks block renders — the change log must not.
         expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
@@ -242,6 +261,7 @@ describe('WorkerDossierModal role ladder', () => {
 
     it('lets a director change a peer director and offers the whole top tier', async () => {
         renderDossier({ worker: peerDirector, canGrantElite: true });
+        await showTab('Права');
 
         // The ladder lives behind «Інші права…» since batch 10: the post gives
         // the rights, and the full list is for the case where it does not.
@@ -262,6 +282,7 @@ describe('WorkerDossierModal role ladder', () => {
     it('still locks the section for a foreman looking at a peer foreman', async () => {
         const peerForeman = { ...worker, id: 11, system_role: 'sub_admin' };
         renderDossier({ worker: peerForeman, canGrantElite: true, viewerRole: 'sub_admin' });
+        await showTab('Права');
 
         expect(await screen.findByText(/Права доступу/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Інші права…' })).not.toBeInTheDocument();
@@ -321,6 +342,7 @@ describe('WorkerDossierModal post field', () => {
 describe('WorkerDossierModal rights follow the post', () => {
     it('says the rights come from the post when they do', async () => {
         renderDossier({ canGrantElite: true });
+        await showTab('Права');
 
         expect(await screen.findByText('Права: за посадою — Працівник')).toBeInTheDocument();
         expect(
@@ -337,6 +359,7 @@ describe('WorkerDossierModal rights follow the post', () => {
         });
         // A solderer wearing a foreman's rights: the post says «Працівник».
         renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
+        await showTab('Права');
 
         expect(await screen.findByText('Права: Бригадир')).toBeInTheDocument();
         // findBy, not getBy: the post's bundle arrives with its own query, and
@@ -370,6 +393,7 @@ describe('WorkerDossierModal control-panel access', () => {
     it('sends the grant and says out loud that it landed', async () => {
         vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
         renderDossier({ worker: foreman, canGrantElite: true });
+        await showTab('Права');
 
         await userEvent.click(await eliteSwitch());
 
@@ -382,6 +406,7 @@ describe('WorkerDossierModal control-panel access', () => {
     it('revoking reports itself in its own words, not as a success either way', async () => {
         vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
         renderDossier({ worker: { ...foreman, is_elite: true }, canGrantElite: true });
+        await showTab('Права');
 
         await userEvent.click(await eliteSwitch());
 
@@ -395,6 +420,7 @@ describe('WorkerDossierModal control-panel access', () => {
         // Never settles: the switch has to stay unusable until the server answers.
         vi.mocked(adminApi.setWorkerElite).mockReturnValue(new Promise(() => undefined));
         renderDossier({ worker: foreman, canGrantElite: true });
+        await showTab('Права');
 
         await userEvent.click(await eliteSwitch());
 
@@ -414,6 +440,7 @@ describe('WorkerDossierModal control-panel access', () => {
             worker: { ...worker, id: 22, system_role: 'super_admin' },
             canGrantElite: true,
         });
+        await showTab('Права');
 
         expect(
             await screen.findByText('Доступ до Панелі керування — за роллю «Керівник»'),
@@ -427,6 +454,7 @@ describe('WorkerDossierModal control-panel access', () => {
     // handed the panel by name. That one is a real override and stays live.
     it('keeps the live switch for a role that opens nothing on its own', async () => {
         renderDossier({ worker: foreman, canGrantElite: true });
+        await showTab('Права');
 
         expect(await eliteSwitch()).toBeEnabled();
         expect(screen.queryByText(/за роллю/)).not.toBeInTheDocument();
@@ -459,6 +487,7 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
     }
 
     async function openOtherRights() {
+        await showTab('Права');
         await userEvent.click(await screen.findByRole('button', { name: 'Інші права…' }));
     }
 
@@ -660,6 +689,7 @@ describe('WorkerDossierModal override-all correction', () => {
             message: 'Явку перезаписано в усіх бригадирів (змін: 2)',
         });
         renderDossier();
+        await showTab('Явка');
 
         await userEvent.click(
             await screen.findByRole('button', { name: 'Перезаписати явку в усіх бригадирів' }),
@@ -686,6 +716,7 @@ describe('WorkerDossierModal override-all correction', () => {
  */
 describe('WorkerDossierModal temporary password', () => {
     async function openOtherRights() {
+        await showTab('Права');
         await userEvent.click(await screen.findByRole('button', { name: 'Інші права…' }));
     }
 
@@ -740,6 +771,7 @@ describe('WorkerDossierModal temporary password', () => {
         // A temporary password is shown once and stored as bcrypt, so a
         // forgotten one has no recovery — only a replacement.
         renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
+        await showTab('Права');
 
         expect(
             await screen.findByRole('button', { name: /Видати тимчасовий пароль/ }),
@@ -748,6 +780,7 @@ describe('WorkerDossierModal temporary password', () => {
 
     it('offers nothing to a worker who signs in by scanning a QR code', async () => {
         renderDossier({ canGrantElite: true });
+        await showTab('Права');
 
         await screen.findByText('Права: за посадою — Працівник');
         expect(
@@ -856,6 +889,7 @@ describe('WorkerDossierModal personal finances', () => {
 describe('WorkerDossierModal attendance corrections', () => {
     it('offers both controls to whoever may use them', async () => {
         renderDossier({ canOverrideAttendance: true });
+        await showTab('Явка');
 
         expect(await screen.findByRole('button', { name: /Скинути явку/ })).toBeInTheDocument();
         expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
@@ -863,11 +897,151 @@ describe('WorkerDossierModal attendance corrections', () => {
 
     it('offers neither without the right', async () => {
         renderDossier({ canOverrideAttendance: false });
+        await showTab('Явка');
 
         // The dossier itself still opens, and the marks are still readable —
         // that is the read right, and taking it away would blind the foreman.
         expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Скинути явку/ })).not.toBeInTheDocument();
         expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «нужно досье на вкладки поделить что бы было все интуитивно понятно» — the
+ * owner, 25.08.2026.
+ *
+ * The dossier was one column: to correct somebody's day a director scrolled
+ * past the pay rates and the stealth paperwork to reach it. The three tabs are
+ * the ones «Люди» already opens with, so the two frames read alike.
+ */
+describe('WorkerDossierModal tabs', () => {
+    it('opens on «Дані», with the marks a click away rather than below', async () => {
+        renderDossier();
+
+        expect(await screen.findByRole('tab', { name: 'Дані' })).toHaveAttribute(
+            'aria-selected',
+            'true',
+        );
+        expect(screen.queryByText('Історія відміток (Сьогодні)')).not.toBeInTheDocument();
+
+        await showTab('Явка');
+        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+    });
+
+    it('offers no «Права» tab to a viewer who cannot hand any out', () => {
+        renderDossier({ canGrantElite: false });
+
+        expect(screen.getByRole('tab', { name: 'Дані' })).toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
+    });
+
+    it('falls back to «Дані» when the remembered tab is one this viewer cannot see', async () => {
+        // A director's own browser, opened next by a foreman standing at it.
+        window.localStorage.setItem('director_dossier_tab', JSON.stringify('rights'));
+        renderDossier({ canGrantElite: false });
+
+        expect(await screen.findByRole('tab', { name: 'Дані' })).toHaveAttribute(
+            'aria-selected',
+            'true',
+        );
+        expect(screen.getByLabelText('ID-код')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «почему сейчас в панели директора нету номера телефона человека и почта» —
+ * the owner, 25.08.2026.
+ *
+ * The data was never missing: /admin/leaderboard keeps personal contacts out of
+ * the roster on purpose, and until now only the HR manager's own card asked the
+ * endpoint for them. The dossier asks too — behind the same right.
+ */
+describe('WorkerDossierModal contacts', () => {
+    it('shows what the server holds, once it answers', async () => {
+        vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({
+            phone: '+380671112233',
+            email: 'ivan@example.com',
+        });
+        renderDossier({ canEditContacts: true });
+
+        expect(await screen.findByDisplayValue('+380671112233')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('ivan@example.com')).toBeInTheDocument();
+    });
+
+    it('draws nothing, and asks for nothing, without register_workers', async () => {
+        renderDossier({ canEditContacts: false });
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Телефон')).not.toBeInTheDocument();
+        expect(adminApi.getWorkerContacts).not.toHaveBeenCalled();
+    });
+
+    it('leaves untouched contacts out of the save, so a rates edit cannot erase a phone', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({
+            phone: '+380671112233',
+            email: null,
+        });
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByDisplayValue('+380671112233');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).not.toHaveProperty('phone');
+        expect(payload).not.toHaveProperty('email');
+    });
+
+    it('sends an emptied phone as null, which is how the server is told to erase it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({
+            phone: '+380671112233',
+            email: null,
+        });
+        renderDossier({ canEditContacts: true });
+
+        await userEvent.clear(await screen.findByDisplayValue('+380671112233'));
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ phone: null });
+        // The one the director did not touch stays absent all the same.
+        expect(payload).not.toHaveProperty('email');
+    });
+
+    it('sends a new number, and only it', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canEditContacts: true });
+
+        // Enabled, not merely present: the field is disabled until the GET
+        // answers, and typing into a disabled input does nothing at all.
+        const phone = await screen.findByLabelText('Телефон');
+        await waitFor(() => expect(phone).toBeEnabled());
+        await userEvent.type(phone, '+380990001122');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).toMatchObject({ phone: '+380990001122' });
+        expect(payload).not.toHaveProperty('email');
+    });
+
+    it('sends neither while the contacts are still on their way', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        // Never answers: the two fields are empty because nothing is known yet,
+        // not because anybody cleared them.
+        vi.mocked(adminApi.getWorkerContacts).mockReturnValue(new Promise(() => undefined));
+        renderDossier({ canEditContacts: true });
+
+        expect(await screen.findByLabelText('Телефон')).toBeDisabled();
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
+        expect(payload).not.toHaveProperty('phone');
+        expect(payload).not.toHaveProperty('email');
     });
 });

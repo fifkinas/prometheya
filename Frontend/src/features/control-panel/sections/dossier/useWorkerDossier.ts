@@ -29,6 +29,12 @@ export interface WorkerDossierParams {
     worker: StaffMember;
     /** Whether the viewer holds manage_system: rights, stealth and the bundles. */
     canGrantElite: boolean;
+    /**
+     * Whether the viewer holds `register_workers` — the right the contacts
+     * endpoint is itself gated on. Without it the block is not drawn: a control
+     * that is absent before the click beats a 403 after it.
+     */
+    canEditContacts: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles may be handed out. */
@@ -61,6 +67,7 @@ export interface WorkerDossierParams {
 export function useWorkerDossier({
     worker: liveWorker,
     canGrantElite,
+    canEditContacts,
     viewerCode,
     viewerRole,
     liveAttendance,
@@ -127,6 +134,31 @@ export function useWorkerDossier({
         enabled: canGrantElite,
         staleTime: 1000 * 60,
     });
+    // `null` means «ще не чіпали», so the field shows whatever the query last
+    // answered. Seeding these from an effect instead would be a setState inside
+    // an effect — a cascading render, and a half-typed number thrown away the
+    // moment a refetch landed.
+    const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+    const [emailDraft, setEmailDraft] = useState<string | null>(null);
+
+    // Read per dossier rather than off the roster, and not cached at all:
+    // /admin/leaderboard is refetched every two minutes on every management
+    // screen and the server keeps personal contacts out of it on purpose.
+    const { data: contacts, isLoading: contactsLoading } = useQuery({
+        queryKey: staffKeys.workerContacts(worker.id),
+        queryFn: () => adminApi.getWorkerContacts(worker.id),
+        enabled: canEditContacts,
+        staleTime: 0,
+        gcTime: 0,
+    });
+
+    const storedPhone = contacts?.phone ?? null;
+    const storedEmail = contacts?.email ?? null;
+    const phone = phoneDraft ?? storedPhone ?? '';
+    const email = emailDraft ?? storedEmail ?? '';
+    const nextPhone = phone.trim() || null;
+    const nextEmail = email.trim().toLowerCase() || null;
+
     // Whether the post this person holds is a management code rather than a
     // trade — the case the owner asked about, «що означає тут директор».
     const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
@@ -467,8 +499,19 @@ export function useWorkerDossier({
                     stealth_reason: editData.stealth_reason ?? '',
                     stealth_until: editData.stealth_until ?? null,
                 }),
+                // The one pair here that must NOT be sent the way the rates
+                // are. An absent key means «не чіпати» and null means «стерти»
+                // — the server tells them apart by pydantic's model_fields_set
+                // — so a rates-only save by a second director would wipe the
+                // phone the HR manager entered that morning. The comparison is
+                // against what the SERVER said, which also covers the save sent
+                // before the GET has answered: the field is empty, the stored
+                // value is unknown, the two agree, and nothing goes.
+                ...(nextPhone !== storedPhone && { phone: nextPhone }),
+                ...(nextEmail !== storedEmail && { email: nextEmail }),
             }),
         onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
             onClose();
             loadData();
         },
@@ -585,6 +628,14 @@ export function useWorkerDossier({
         closePasswordStep,
         specOptions,
         currentIsManagement,
+        /** «Контакти», ready to spread into DossierContacts. */
+        contacts: {
+            phone,
+            email,
+            isLoading: contactsLoading,
+            onPhoneChange: setPhoneDraft,
+            onEmailChange: setEmailDraft,
+        },
 
         activeAttRecord,
         attHistory,

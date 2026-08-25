@@ -31,6 +31,8 @@ interface MainTabProps {
     canGrantElite: boolean;
     /** Passed to the dossier: who may rewrite and erase somebody else's day. */
     canOverrideAttendance: boolean;
+    /** Passed to the dossier: who may read and change a person's contacts. */
+    canEditContacts: boolean;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
     /** The viewer's own payroll number, so the dossier knows when it is theirs. */
@@ -52,6 +54,7 @@ export default function MainTab({
     live,
     canGrantElite,
     canOverrideAttendance,
+    canEditContacts,
     viewerRole,
     viewerCode,
     loadData,
@@ -119,6 +122,7 @@ export default function MainTab({
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
                     canOverrideAttendance={canOverrideAttendance}
+                    canEditContacts={canEditContacts}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}
                     onClose={() => setSelectedWorkerId(null)}

@@ -13,6 +13,7 @@ import {
     type TabItem,
 } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
+import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
@@ -29,6 +30,8 @@ interface PersonCardProps {
     worker: StaffMember;
     canGrantElite: boolean;
     canOverrideAttendance: boolean;
+    /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
+    canEditContacts: boolean;
     viewerCode: string | null;
     viewerRole: string;
     liveAttendance: LiveAttendanceRow[];
@@ -57,6 +60,7 @@ export default function PersonCard({
     worker,
     canGrantElite,
     canOverrideAttendance,
+    canEditContacts,
     viewerCode,
     viewerRole,
     liveAttendance,
@@ -67,6 +71,7 @@ export default function PersonCard({
     const d = useWorkerDossier({
         worker,
         canGrantElite,
+        canEditContacts,
         viewerCode,
         viewerRole,
         liveAttendance,
@@ -163,6 +168,7 @@ export default function PersonCard({
                         />
                     </div>
 
+                    {canEditContacts && <DossierContacts {...d.contacts} />}
                     {d.canSeeRates && <DossierFinances form={d.editData} onChange={d.patchEdit} />}
                     {canGrantElite && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
