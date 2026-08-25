@@ -60,6 +60,7 @@ INFRA_FILES = [
     ".gitattributes",
     ".gitignore",
     "docker-compose.yml",
+    "docker-compose.staging.yml",
     "deploy.sh",
     ".github/workflows/deploy.yml",
     "Backend/.gitignore",

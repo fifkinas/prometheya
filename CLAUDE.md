@@ -22,6 +22,7 @@ All paths relative to the repo root (the directory holding `docker-compose.yml`)
 docker-compose up -d --build           # full stack (db, redis, backend, bot, frontend)
 docker-compose logs -f backend
 ./deploy.sh                            # PROD: copies .env.prod over .env, rebuilds, restarts
+python scripts/staging_migrate.py --down   # rehearse a migration on a copy of the live data
 
 cd Frontend
 npm run dev                            # port 5173
@@ -55,6 +56,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Touching | Read first |
 |---|---|
 | Migrations, `alembic/`, schema, constraints, indexes, timezones | `docs/database.md` |
+| Rehearsing a migration on real data, `docker-compose.staging.yml` | `docs/staging.md` |
 | Backup job, restore, `core/backup_crypto.py`, pg_dump | `docs/backups.md` |
 | Auth, QR login, `ws_manager.py`, 2FA, rate limits, permissions | `docs/auth.md` |
 | Shift close/export/merge, timesheets, scheduler jobs, reports | `docs/shifts-and-exports.md` |

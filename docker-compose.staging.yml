@@ -1,0 +1,100 @@
+# =============================================================================
+# The staging stack: one Postgres, and deliberately nothing else.
+#
+# What it is for (C-9). Every migration's first contact with the plant's real
+# data is `alembic upgrade head` inside prestart.sh, at the moment the backend
+# starts — that is, during a deploy, with the factory waiting. CI does a great
+# deal before that: `scripts/check_migration_repairs.py` builds a database at
+# the revision before the constraints, damages it on purpose, and migrates it.
+# What that cannot tell anyone is how many REAL rows a "repair, then constrain"
+# migration is about to change, because it has never seen the real rows. Only
+# the plant's own database can answer that, and it gets asked in production.
+#
+# So this stack takes a dump of the live database, restores it here, and runs
+# the migration against the copy first. It lives on the same machine as the
+# plant's database, so nothing leaves the box.
+#
+#     python scripts/staging_migrate.py          # dump -> restore -> upgrade
+#     docker compose -f docker-compose.staging.yml down -v   # and put it away
+#
+# The `-v` is not optional housekeeping: the volume below holds a full copy of
+# every wage, every name and every attendance mark in the plant.
+#
+# What is deliberately NOT here, and must never be added:
+#
+#   backend — the API image starts APScheduler inside the process (see the
+#             "NO --workers here, ever" comment in docker-compose.yml). A
+#             second one would run the 17:40 export and the 04:00 backup a
+#             second time, reading a stale copy of the database and writing to
+#             the real Google Drive and the real Telegram chat.
+#   bot     — invariant 12: two pollers on one token steal each other's
+#             Telegram updates, and the plant's logins would start failing.
+#   redis   — nothing in a migration rehearsal needs sessions or rate limits.
+#
+# The migration runner below is a one-shot container that exits, not a service.
+# `Backend/tests/test_staging_stack.py` fails if any of this stops being true.
+# =============================================================================
+
+# Its own compose project, and this line is not cosmetic. Without it the
+# project name comes from the directory, which is the same directory
+# docker-compose.yml lives in -- so compose treats the plant's own containers
+# as orphans of this stack and says so on every command. One
+# `down --remove-orphans` typed at that warning takes the factory offline.
+name: prometheya-staging
+
+services:
+  staging-db:
+    # Must stay on production's major version. A dump taken by pg_dump 15 and
+    # replayed into 17 is the same class of mismatch that made the nightly
+    # backup unrestorable (see PG_DUMP_FLAGS in services/backup_job.py).
+    image: postgres:15-alpine
+    container_name: prometheya_staging_postgres
+    # No `restart:` on purpose. This stack is brought up for a rehearsal and
+    # taken down again; one that came back after a reboot would be a second
+    # Postgres quietly competing for RAM with the one running the plant.
+    environment:
+      POSTGRES_USER: staging
+      POSTGRES_PASSWORD: staging
+      POSTGRES_DB: prometheya_staging
+    # Loopback only, and a different port from production's 5432. The
+    # credentials above are throwaway and sit in a committed file, which is
+    # fine only because nothing off this machine can reach the socket — the
+    # data behind it is as sensitive as production's, because it IS
+    # production's.
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - staging-pgdata:/var/lib/postgresql/data
+    networks:
+      - prometeya-staging
+
+  migrate:
+    # `profiles` keeps this out of `up`: starting it by accident is the one
+    # thing this file must not allow, so it takes an explicit
+    # `run --rm migrate`. scripts/staging_migrate.py does exactly that.
+    profiles: ["migrate"]
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+    # The image's ENTRYPOINT is prestart.sh, which upgrades the database and
+    # then execs uvicorn — and uvicorn is precisely what must not start here,
+    # for the APScheduler reason above. So the entrypoint is replaced outright
+    # and alembic is called directly. What runs is still the shipping image,
+    # with the shipping migrations in it, which is the point.
+    entrypoint: ["alembic"]
+    command: ["upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://staging:staging@staging-db:5432/prometheya_staging
+    depends_on:
+      - staging-db
+    networks:
+      - prometeya-staging
+
+networks:
+  prometeya-staging:
+    driver: bridge
+
+volumes:
+  # Never `pgdata`. A shared name would put the rehearsal on top of the
+  # plant's data directory, with two Postgres processes in it.
+  staging-pgdata:
