@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
@@ -29,6 +30,7 @@ from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
 from core.printer_registry import refresh_printers
+from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.security import kiosk_password_is_set, session_security_warnings
 from database.config import AsyncSessionLocal
@@ -281,4 +283,86 @@ app.include_router(warehouse.router, prefix="/api/v1/director")
 
 @app.get("/")
 def health_check() -> dict[str, str]:
+    """
+    Liveness only: the process is up and answering HTTP.
+
+    Deliberately touches nothing. Something has to answer while the database
+    is still starting, and nginx needs a cheap target. What is actually
+    WORKING is `/health` below — that is what the deploy gate and the outside
+    watchdog ask.
+    """
     return {"status": "online"}
+
+
+# Each probe gets its own deadline, because the failure worth catching is the
+# one that hangs, not the one that raises. On 24.08.2026 the plant looked at a
+# spinner all morning: every container was healthy, the server had simply moved
+# off its address, and nothing that hung ever came back to say so. Three
+# seconds is longer than any of these take when they work and shorter than any
+# watchdog's patience when they do not.
+HEALTH_PROBE_TIMEOUT_S = 3.0
+
+
+async def _database_answers() -> bool:
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("SELECT 1"))
+    return True
+
+
+async def _redis_answers() -> bool:
+    return bool(await redis_client.ping())
+
+
+async def _scheduler_answers() -> bool:
+    # Not a round trip -- APScheduler holds the flag in this process. It is
+    # here because a backend that came up without its scheduler looks perfect
+    # from outside and silently never runs the 17:40 export.
+    return bool(scheduler.running)
+
+
+async def _probe(name: str, work: Awaitable[bool]) -> tuple[str, bool]:
+    try:
+        return name, bool(await asyncio.wait_for(work, HEALTH_PROBE_TIMEOUT_S))
+    except TimeoutError:
+        logger.error("[HEALTH] %s did not answer within %ss", name, HEALTH_PROBE_TIMEOUT_S)
+        return name, False
+    except Exception as exc:
+        logger.error("[HEALTH] %s failed: %s", name, exc)
+        return name, False
+
+
+@app.get("/health")
+async def health() -> Response:
+    """
+    What is actually up: the database, Redis, and the scheduler.
+
+    `GET /` answers {"status": "online"} without touching any of them, which
+    made it useless as a gate — a deploy would count itself successful against
+    a dead database just as happily as against a live one, and did not notice
+    that the whole plant was offline on 24.08.2026.
+
+    All three are load-bearing, so any one of them failing is 503:
+      - the database is the work;
+      - Redis holds the login sessions, so without it no QR pairs and nobody
+        signs in, even though the rate limiter deliberately fails open;
+      - the scheduler is the 17:40 export.
+
+    The body names components and says ok or fail, never why. This is
+    reachable from the internet, and a driver's error text describes the
+    inside of the machine to a stranger. The reason goes to the log.
+    """
+    checks = dict(
+        await asyncio.gather(
+            _probe("database", _database_answers()),
+            _probe("redis", _redis_answers()),
+            _probe("scheduler", _scheduler_answers()),
+        )
+    )
+    healthy = all(checks.values())
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={
+            "status": "ok" if healthy else "fail",
+            "checks": {name: "ok" if passed else "fail" for name, passed in checks.items()},
+        },
+    )

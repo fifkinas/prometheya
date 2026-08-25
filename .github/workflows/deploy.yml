@@ -365,15 +365,64 @@ jobs:
           rm -f ./Backend/token.json ./Backend/credentials.json
 
 
-      - name: 🔄 Build & Deploy (Stable approach)
+      # --- Deploy -----------------------------------------------------------
+      #
+      # This used to be `docker compose down --remove-orphans` followed by
+      # `up -d --build`: every container stopped, Postgres included, and only
+      # THEN did the build start. The plant stood in front of a dead site for
+      # however long the build took — around three and a half minutes on a good
+      # day, unbounded on a bad one — and if the build failed there was nothing
+      # to go back to, because the thing that had been working was already gone.
+      #
+      # Now the build happens while the old containers keep serving, the new
+      # image is searched for secrets before anything runs it, and only then do
+      # containers swap. db and redis are never named and never recreated:
+      # their images are pinned and their configuration is unchanged, so
+      # compose leaves them running and the database never takes a shutdown it
+      # did not need.
+
+      - name: 📌 Tag what is running now, so there is something to go back to
+        run: |
+          # Runs BEFORE the build, because the build moves the :latest tag off
+          # the image that is currently working.
+          #
+          # It gets its own :previous tag rather than being remembered by id.
+          # A rehearsal of exactly this on 25.08.2026 failed at the moment it
+          # mattered — «No such image: sha256:3f010d58» — because an image that
+          # has lost its tag is garbage, and Docker's own housekeeping is
+          # entitled to collect it between the build and the rollback. A tagged
+          # image is not garbage. `docker image prune -f` at the end of a
+          # successful deploy leaves it alone for the same reason, so exactly
+          # one version back is always on disk.
+          #
+          # The repository name is read off the image rather than assumed: the
+          # prefix is the compose project name, which is the directory this
+          # checkout happens to sit in, and hardcoding it would break the
+          # rollback silently on the one day it is needed.
+          for svc in backend frontend bot; do
+            NAME=$(echo "$svc" | tr a-z A-Z)
+            id=$(docker compose images -q "$svc" 2>/dev/null | head -1)
+            repo=""
+            if [ -n "$id" ]; then
+              tag=$(docker image inspect --format '{{index .RepoTags 0}}' "$id" 2>/dev/null || echo "")
+              repo="${tag%%:*}"
+            fi
+            if [ -n "$repo" ]; then
+              docker tag "$id" "${repo}:previous"
+              echo "PREVIOUS_${NAME}=${repo}" >> "$GITHUB_ENV"
+              echo "ℹ️  $svc: ${repo}:previous закріплено"
+            else
+              echo "PREVIOUS_${NAME}=" >> "$GITHUB_ENV"
+              echo "ℹ️  $svc: перший деплой, відкочуватись нікуди"
+            fi
+          done
+
+      - name: 🏗️ Build new images (the plant keeps working)
         run: |
           echo "================================================="
-          echo "Очищення старих контейнерів та запуск нових..."
+          echo "Збираємо образи. Старі контейнери продовжують працювати."
           echo "================================================="
-          
-          docker compose down --remove-orphans
-          docker rm -f prometheya_postgres prometheya_backend prometheya_bot prometheya_frontend prometheya_redis 2>/dev/null || true
-          docker compose up -d --build
+          docker compose build
 
       - name: 🔍 Verify no secrets baked into the image
         run: |
@@ -382,6 +431,10 @@ jobs:
           # The IMAGE is what gets checked, not the container: .env and secrets/
           # arrive in the container through env_file and a volume, and there
           # they are supposed to be.
+          #
+          # Runs between the build and the swap, not after it: this used to be
+          # checked once the leaking image was already serving the plant, which
+          # is a report rather than a guard.
           image=$(docker compose images -q backend | head -1)
           leaked=""
           # /app/secrets/ is where the Google keys actually live now — the
@@ -405,36 +458,100 @@ jobs:
           fi
           echo "✅ Секретів в образі немає"
 
-      - name: 🩺 Health Check
+      - name: 🔄 Swap to the new images
         run: |
-          # Check that the backend ANSWERS, not merely that the container is up:
-          # on an import error the container keeps running while the API is dead.
-          echo "Чекаємо, поки бекенд почне відповідати..."
+          echo "================================================="
+          echo "Підміняємо контейнери на нові образи..."
+          echo "================================================="
+          # Compose recreates only what actually changed. The retry with
+          # --force-recreate is the one thing the old `docker rm -f` line was
+          # really for: a container left behind by an interrupted deploy holds
+          # its fixed container_name and an ordinary `up` refuses it. That is
+          # worth one retry; it was never worth stopping the database over.
+          docker compose up -d --remove-orphans \
+            || docker compose up -d --remove-orphans --force-recreate
+
+      - name: 🩺 Health Check (rolls back if the new build is not healthy)
+        env:
+          TG_TOKEN: ${{ secrets.AUTH_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.OWNER_TG_CHAT_ID }}
+        run: |
+          # `/health`, not `/`. `/` answers {"status":"online"} without touching
+          # anything, so this gate counted a deploy successful against a dead
+          # database exactly as happily as against a live one. `/health` asks
+          # Postgres, Redis and the scheduler, and answers 503 if any is gone.
+          notify() {
+            if [ -z "$TG_TOKEN" ] || [ -z "$TG_CHAT" ]; then
+              echo "::warning::OWNER_TG_CHAT_ID не заданий у секретах GitHub — про відкат нікому не повідомлено. Додайте секрет, інакше про невдалий деплой буде відомо лише з логів."
+              return 0
+            fi
+            curl -s --max-time 10 -X POST "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" \
+              -d "chat_id=${TG_CHAT}" --data-urlencode "text=$1" >/dev/null || true
+          }
+
+          healthy() {
+            curl -fsS --max-time 5 http://localhost:8000/health 2>/dev/null | grep -q '"status":"ok"'
+          }
+
+          echo "Чекаємо, поки бекенд стане справді здоровим..."
           ok=false
           for i in $(seq 1 30); do
-            if curl -fsS --max-time 3 http://localhost:8000/ | grep -q '"status":"online"'; then
-              echo "✅ Backend відповідає (спроба $i)"
+            if healthy; then
+              echo "✅ Backend здоровий (спроба $i)"
               ok=true
               break
             fi
             sleep 2
           done
 
-          if [ "$ok" != "true" ]; then
-            echo "❌ ФАТАЛЬНО: Backend не відповідає на / після 60 секунд!"
-            echo "Останні 80 рядків логів:"
-            docker logs prometheya_backend --tail 80
+          if [ "$ok" = "true" ]; then
+            # Checkpoint: the routes really are registered.
+            routes=$(curl -fsS --max-time 5 http://localhost:8000/openapi.json | grep -o '"/api/v1/[^"]*"' | wc -l)
+            echo "ℹ️  Зареєстровано маршрутів API: $routes"
+            if [ "$routes" -ge 20 ]; then
+              exit 0
+            fi
+            echo "❌ Замало маршрутів — схоже, частина роутерів не піднялася."
+            ok=false
+          fi
+
+          echo "❌ Нова збірка не здорова. Останній стан /health:"
+          curl -s --max-time 5 http://localhost:8000/health || echo "(не відповідає зовсім)"
+          docker logs prometheya_backend --tail 80 || true
+
+          if [ -z "$PREVIOUS_BACKEND" ]; then
+            notify "🔴 Prometheya: деплой ${GITHUB_SHA:0:7} не піднявся, і відкотитись нікуди — попереднього образу немає. Сайт може бути недоступний."
+            echo "❌ Відкочуватись нікуди (перший деплой)."
             exit 1
           fi
 
-          # Checkpoint: the routes really are registered.
-          routes=$(curl -fsS --max-time 5 http://localhost:8000/openapi.json | grep -o '"/api/v1/[^"]*"' | wc -l)
-          echo "ℹ️  Зареєстровано маршрутів API: $routes"
-          if [ "$routes" -lt 20 ]; then
-            echo "❌ Замало маршрутів — схоже, частина роутерів не піднялася."
-            docker logs prometheya_backend --tail 80
-            exit 1
+          echo "↩️  Повертаємо попередні образи..."
+          # --no-deps so the rollback cannot drag db and redis down with it:
+          # they were never part of what broke, and stopping them is the very
+          # thing this whole rewrite exists to avoid.
+          for pair in "backend:$PREVIOUS_BACKEND" "frontend:$PREVIOUS_FRONTEND" "bot:$PREVIOUS_BOT"; do
+            repo="${pair#*:}"
+            [ -n "$repo" ] && docker tag "${repo}:previous" "${repo}:latest"
+          done
+          docker compose up -d --no-deps --force-recreate backend frontend bot
+
+          back=false
+          for i in $(seq 1 30); do
+            if healthy; then
+              back=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$back" = "true" ]; then
+            notify "🟠 Prometheya: деплой ${GITHUB_SHA:0:7} не пройшов перевірку здоровя — повернувся попередній робочий образ. Завод працює на старій версії, зміни не виїхали."
+            echo "✅ Відкат вдався — працює попередня версія."
+          else
+            notify "🔴 Prometheya: деплой ${GITHUB_SHA:0:7} не піднявся, і відкат не допоміг. Потрібні руки — сайт недоступний."
+            echo "❌ Відкат не допоміг."
           fi
+          exit 1
 
       - name: 🧹 Clean up Docker space
         run: |
