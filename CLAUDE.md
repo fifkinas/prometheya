@@ -62,6 +62,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Printers, EZPL, label layouts, the print queue | `docs/printing.md` |
 | Frontend styling, state, API layer, dashboards, PWA | `docs/frontend.md` |
 | CI, tsconfigs, Node version, `deploy.yml`, Dockerfiles, secrets | `docs/ci.md` |
+| Health checks, the deploy swap and rollback, the outside watchdog, UPS | `docs/monitoring.md` |
 | Test fixtures, concurrency tests, structural checks | `docs/testing.md` |
 
 ## Architecture map

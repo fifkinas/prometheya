@@ -15,6 +15,24 @@ Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution 
 - `quality-control` — `tsc -b --force`, eslint at `--max-warnings=0`, the comment language guard (`scripts/check_comment_language.py`), vitest, production build.
 - `backend-tests` — postgres + redis service containers, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), and `scripts/check_backup_restore.py` (restoring the nightly backup, which needs a Postgres client whose major matches the service container's).
 
+## Deploying without taking the plant down
+
+The deploy job runs on the self-hosted runner **at the factory**, and its order matters:
+
+1. **tag** the running images as `<repo>:previous`;
+2. **build** the new ones — the old containers are still serving the shop floor;
+3. **check the new image for baked-in secrets** — before anything runs it;
+4. **swap** (`docker compose up -d --remove-orphans`, which recreates only what changed);
+5. **gate on `/health`**, and on failure retag `:previous` back to `:latest`, bring the previous containers up, and say so in Telegram.
+
+Three things about this are load-bearing and easy to undo by accident:
+
+- **Never `docker compose down` here.** That is what this replaced. It stopped every container, Postgres included, and only then began to build — so a slow build meant the plant stared at a dead site for however long it took (~3.5 minutes on a good day), and a failed one left nothing to go back to. `db` and `redis` are never named and never recreated.
+- **The rollback point is a tag, not an image id.** A rehearsal of the id version failed at the one moment it mattered — `No such image: sha256:…` — because an image that has lost its tag is garbage and Docker's housekeeping may collect it between the build and the rollback. `docker image prune -f` at the end of a successful deploy leaves `:previous` alone, so exactly one version back is always on disk.
+- **The gate asks `/health`, not `/`.** `GET /` answers `{"status":"online"}` without touching anything, so the old gate counted a deploy successful against a dead database. `/health` asks Postgres, Redis and the scheduler, each with its own three-second deadline, and answers 503 naming whichever is missing. See `docs/monitoring.md`.
+
+Changing any of these? Rehearse it against a deliberately broken build first, the way this one was: the site must keep answering through the build, the bad image must fail the gate, the rollback must restore health, and `db` and `redis` must come out with the container ids they went in with.
+
 ## Node version
 
 **`Frontend/.nvmrc` is the one place that says it, and `Frontend/.npmrc` sets `engine-strict=true` so a wrong one fails at install.** CI reads `.nvmrc` through `node-version-file`, and `Frontend/Dockerfile` pins the same major. The workflow used to hardcode `20` while `package.json` requires Node 22+: `npm ci` installed jsdom 30 and undici 8 anyway — an engine mismatch is only a warning by default — and the run then died eight times over with
