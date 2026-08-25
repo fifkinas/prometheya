@@ -48,6 +48,17 @@ JOB_TYPE_TO_LABEL_KIND = {
 # Where the kernel publishes USB printer serials, and where it puts the nodes.
 # Constants rather than literals so a test can point the scan at a fake tree —
 # the alternative is a probe no test can exercise on any development machine.
+#
+# The layout, because getting it wrong is silent. `usbmisc/lpN/device` is a
+# symlink to the USB *interface* (`.../usb1/1-1/1-1:1.0`), and an interface has
+# no serial: `bInterfaceClass`, `ep_01`, `driver` and so on live there. The
+# serial belongs to the device one level up (`.../usb1/1-1`), next to
+# `idVendor`, `product` and `manufacturer`. Reading `device/serial` therefore
+# found nothing on any real machine, on any of the three printers, ever — the
+# scan below has never once matched in production and every job has quietly
+# taken the `device_fallback` path instead. Found 25.08.2026 by reading
+# /sys on the server; the fake tree in the tests had been built to match the
+# code rather than the kernel, so it agreed.
 USB_SYS_ROOT = Path("/sys/class/usbmisc")
 USB_DEV_ROOT = Path("/dev/usb")
 
@@ -71,7 +82,10 @@ def get_printer_port_by_serial(target_serial: str, default_mock: str) -> str:
     but only when no matching printer is actually attached.
     """
     for i in range(10):
-        sys_path = USB_SYS_ROOT / f"lp{i}" / "device" / "serial"
+        # Up one from the interface to the device that owns the serial; see the
+        # note on USB_SYS_ROOT. The kernel resolves `..` after following
+        # `device`, so this lands on `.../usb1/1-1`, not on `usbmisc/lpN`.
+        sys_path = USB_SYS_ROOT / f"lp{i}" / "device" / ".." / "serial"
         lp_path = USB_DEV_ROOT / f"lp{i}"
         if sys_path.exists() and lp_path.exists():
             try:

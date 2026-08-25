@@ -303,8 +303,8 @@ jobs:
           # localhost development list (audit F-8).
           echo "APP_ENV=production" >> ./Backend/.env
 
-          echo "PRINTER_DEVICE=/dev/godex" >> ./Backend/.env
-          echo "PRINTER_BATTERIES=/dev/godex_bat" >> ./Backend/.env
+          echo "PRINTER_DEVICE=/dev/godex_people" >> ./Backend/.env
+          echo "PRINTER_BATTERIES=/dev/godex_batteries" >> ./Backend/.env
 
           # Error monitoring. These variables may be absent -- then Sentry is
           # simply off and the application runs exactly as before.

@@ -216,7 +216,7 @@ Diagnosing from the server, in order:
 ```bash
 docker compose exec -T db psql -U prometeya -d prometeya \
   -c "SELECT code, usb_serial, device_fallback, is_active FROM printers ORDER BY code;"
-ls -l /dev/godex /dev/godex_bat /dev/godex_spec
+ls -l /dev/godex_people /dev/godex_batteries /dev/godex_spec
 docker compose exec backend printenv | grep PRINTER_
 ```
 

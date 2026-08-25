@@ -115,8 +115,16 @@ services:
       # Each name is a udev symlink on the server -- a missing one raises, which
       # is the point: MOCK here would mean the panel says «Готово» and no label
       # comes out. /dev/godex_spec is the third printer (USB S/N 254607F6).
-      - PRINTER_DEVICE=/dev/godex
-      - PRINTER_BATTERIES=/dev/godex_bat
+      #
+      # Two of these three were wrong until 25.08.2026: /dev/godex and
+      # /dev/godex_bat are not names any udev rule has ever created. The live
+      # plant did not notice, because the rows were corrected by hand on the
+      # «Принтери та формати» screen and the column is what printing reads --
+      # but a fresh install seeds the column from here, so a rebuilt server
+      # would have come up with two of its three printers pointing at nothing.
+      # The names below are the ones in 99-godex.rules on the server.
+      - PRINTER_DEVICE=/dev/godex_people
+      - PRINTER_BATTERIES=/dev/godex_batteries
       - PRINTER_SPEC=/dev/godex_spec
       - PULSE_SERVER=unix:/run/pulse/native
       - PULSE_COOKIE=/root/.config/pulse/cookie

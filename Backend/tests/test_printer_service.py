@@ -122,16 +122,28 @@ def test_ezpl_output_is_strict_cp1251():
 
 
 def _fake_usb_bus(monkeypatch, tmp_path, slots: dict[int, str]):
-    """A stand-in /sys and /dev/usb holding the given lpN → serial pairs."""
+    """A stand-in /sys and /dev/usb holding the given lpN → serial pairs.
+
+    Laid out the way the kernel lays it out, which is the entire reason this
+    helper is allowed to exist. `usbmisc/lpN/device` is the USB *interface*,
+    and an interface carries no serial — that belongs to the device above it.
+    So `serial` goes next to `device` here, not inside it, and the scan has to
+    walk up one to reach it. The first version of this fixture wrote
+    `device/serial`, matching what the code did rather than what the kernel
+    does, and the two were wrong together in a way no test could see.
+    """
     import services.printer_service as ps
 
     sys_root = tmp_path / "sys"
     dev_root = tmp_path / "dev"
     dev_root.mkdir()
     for index, serial in slots.items():
-        device = sys_root / f"lp{index}" / "device"
-        device.mkdir(parents=True)
-        (device / "serial").write_text(serial + "\n")
+        slot = sys_root / f"lp{index}"
+        # The interface directory. A real one holds bInterfaceClass, ep_01,
+        # driver — and nothing that answers to the name «serial».
+        (slot / "device").mkdir(parents=True)
+        (slot / "device" / "bInterfaceClass").write_text("07\n")
+        (slot / "serial").write_text(serial + "\n")
         (dev_root / f"lp{index}").write_bytes(b"")
     monkeypatch.setattr(ps, "USB_SYS_ROOT", sys_root)
     monkeypatch.setattr(ps, "USB_DEV_ROOT", dev_root)
@@ -159,6 +171,24 @@ def test_the_configured_path_is_the_fallback_when_the_serial_is_absent(monkeypat
     _fake_usb_bus(monkeypatch, tmp_path, {})
 
     assert get_printer_port_by_serial("250207F4", "/dev/godex") == "/dev/godex"
+
+
+def test_the_serial_is_read_from_the_device_and_not_from_the_interface(monkeypatch, tmp_path):
+    # Found by reading /sys on the factory server, 25.08.2026. The scan looked
+    # at `usbmisc/lpN/device/serial`, and `device` is the USB interface, which
+    # has no serial — so the scan had never matched, on any of the three
+    # printers, since the day it was written. Everything printed anyway,
+    # through `device_fallback`, which is why nobody noticed that the safety
+    # net was not there. It is needed the day a printer is moved to another
+    # port and its row and the machine disagree: noticing that is the scan is
+    # the whole job.
+    dev_root = _fake_usb_bus(monkeypatch, tmp_path, {0: "254607F6"})
+    # A serial inside the interface directory is precisely the shape the old
+    # code reached for. It must not be the one that answers.
+    (tmp_path / "sys" / "lp0" / "device" / "serial").write_text("WRONG-LEVEL\n")
+
+    assert get_printer_port_by_serial("254607F6", "MOCK") == str(dev_root / "lp0")
+    assert get_printer_port_by_serial("WRONG-LEVEL", "MOCK") == "MOCK"
 
 
 def test_send_to_hardware_mock_never_opens_a_device(monkeypatch):
