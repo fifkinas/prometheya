@@ -21,6 +21,7 @@ import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
 import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
+import ChangeFeed from '@/features/control-panel/sections/widgets/ChangeFeed';
 
 interface MainTabProps {
     data: DashboardData;
@@ -163,6 +164,11 @@ export default function MainTab({
                 is a question somebody comes here to ask, not a thing they need
                 in front of them, so it folds below. */}
             <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
+
+            {/* Directly under the live picture, because it answers the other
+                half of the same question: that panel is «що зараз», this one
+                is «що сталося, поки мене не було» (C-14). */}
+            <ChangeFeed />
 
             {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
                 parks the card's title underneath it. */}
