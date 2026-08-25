@@ -339,7 +339,7 @@ describe('AttendanceTab says which emptiness this is', () => {
  * It sits INSIDE the card button that was already there, not beside it. The
  * five zones this row carries need about 330px of the ~366px a 360px phone
  * gives them, so a sixth would take the width from the name — the only reason
- * the screen exists (docs/frontend.md, «Ряд явки»).
+ * the screen exists (docs/frontend.md, «Responsive contract»).
  */
 describe('AttendanceTab shows who is who', () => {
     const withPhoto: WorkerInfo = { ...worker, id: 5, photo_version: 2 };
