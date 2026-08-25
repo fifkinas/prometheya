@@ -60,7 +60,7 @@ export default function AudioStatusPanel() {
     const allGood = checks.length > 0 && checks.every((c) => c.ok);
 
     return (
-        <Card padding="lg" className="mt-6">
+        <Card padding="lg">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h3 className="m-0 flex min-w-0 items-center gap-2 text-lg font-semibold tracking-tight text-ink">
                     <Volume2 size={18} aria-hidden="true" className="shrink-0" />

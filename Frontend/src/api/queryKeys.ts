@@ -112,6 +112,24 @@ export const directorKeys = {
     archivedWorkers: () => ['director', 'archived-workers'] as const,
 };
 
+export const audioKeys = {
+    /** Everything on the «Звук» tab, for prefix invalidation after a save. */
+    all: ['audio'] as const,
+    /**
+     * MPD's state and the station list in one answer.
+     *
+     * Polled while the tab is open, unlike everything else here: the radio is
+     * a device somebody else can also change — the watchdog on the server
+     * restarts the stream every minute — so a screen that only refreshed on a
+     * click would show a station that stopped playing ten minutes ago.
+     */
+    radioStatus: () => ['audio', 'radio-status'] as const,
+    slots: () => ['audio', 'slots'] as const,
+    /** The ElevenLabs voice list, which costs an outbound call to read. */
+    voices: () => ['audio', 'voices'] as const,
+    settings: () => ['audio', 'settings'] as const,
+};
+
 export const publicKeys = {
     leaderboard: () => ['tv', 'leaderboard'] as const,
     liveShifts: () => ['tv', 'live_shifts'] as const,

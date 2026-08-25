@@ -189,10 +189,25 @@ async def test_a_recording_that_no_longer_matches_its_text_is_marked_stale(db, s
     slot.audio = MP3
     slot.voice_id = "voice-7"
     slot.audio_hash = ann.audio_hash(slot.text, "voice-7")
-    assert ann.is_stale(slot) is False
+    assert ann.is_stale(slot, "voice-7") is False
 
     slot.text = "Щось інше"
-    assert ann.is_stale(slot) is True
+    assert ann.is_stale(slot, "voice-7") is True
+
+
+@pytest.mark.asyncio
+async def test_changing_the_house_voice_marks_the_old_recordings(db, slot):
+    """Otherwise the panel offers no clue that half the day is in another voice.
+
+    Nothing is re-recorded on a voice change — seventeen slots is seventeen
+    paid calls — so the only thing standing between the owner and a workshop
+    that announces lunch in two different voices is this flag.
+    """
+    slot.audio = MP3
+    slot.voice_id = "voice-7"
+    slot.audio_hash = ann.audio_hash(slot.text, "voice-7")
+
+    assert ann.is_stale(slot, "voice-9") is True
 
 
 @pytest.mark.asyncio

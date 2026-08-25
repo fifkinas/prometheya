@@ -72,12 +72,12 @@ class VolumeIn(BaseModel):
 # ==========================================
 
 
-def _slot_out(slot: AnnouncementSlot) -> dict:
+def _slot_out(slot: AnnouncementSlot, house_voice: str | None) -> dict:
     """A slot as the panel needs it — the audio itself is a separate request.
 
     `has_audio` and `stale` are the two things the row's badge is drawn from:
-    nothing recorded yet, or a recording that no longer matches the text beside
-    it because somebody edited the words and the synthesiser was unreachable.
+    nothing recorded yet, or a recording that no longer matches what the row
+    now says — different wording, or a different house voice.
     """
     return {
         "id": slot.id,
@@ -86,7 +86,7 @@ def _slot_out(slot: AnnouncementSlot) -> dict:
         "enabled": slot.enabled,
         "chime": slot.chime,
         "has_audio": slot.audio is not None,
-        "stale": announce_service.is_stale(slot),
+        "stale": announce_service.is_stale(slot, house_voice),
         "voice_id": slot.voice_id,
     }
 
@@ -285,10 +285,15 @@ async def list_slots(
     _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
     """The day, in the order it happens."""
+    settings = await announce_service.get_settings(db)
+    await db.commit()
     result = await db.execute(
         select(AnnouncementSlot).order_by(AnnouncementSlot.time, AnnouncementSlot.id)
     )
-    return {"status": "success", "data": [_slot_out(s) for s in result.scalars().all()]}
+    return {
+        "status": "success",
+        "data": [_slot_out(s, settings.voice_id) for s in result.scalars().all()],
+    }
 
 
 async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot) -> dict:
@@ -303,6 +308,8 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot) -> dict:
     await db.commit()
     await db.refresh(slot)
 
+    settings = await announce_service.get_settings(db)
+    house_voice = settings.voice_id
     warning: str | None = None
     try:
         await announce_service.regenerate_slot(db, slot)
@@ -314,7 +321,7 @@ async def _save_and_voice(db: AsyncSession, slot: AnnouncementSlot) -> dict:
         await db.refresh(slot)
         warning = f"Слот збережено, але не озвучено: {exc}"
 
-    return {"status": "success", "data": _slot_out(slot), "warning": warning}
+    return {"status": "success", "data": _slot_out(slot, house_voice), "warning": warning}
 
 
 @router.post("/slots")
@@ -371,9 +378,10 @@ async def edit_slot(
     )
 
     if not text_changed:
+        settings = await announce_service.get_settings(db)
         await db.commit()
         await db.refresh(slot)
-        return {"status": "success", "data": _slot_out(slot), "warning": None}
+        return {"status": "success", "data": _slot_out(slot, settings.voice_id), "warning": None}
 
     return await _save_and_voice(db, slot)
 
@@ -417,19 +425,16 @@ async def voice_slot(
     if slot is None:
         raise HTTPException(status_code=404, detail="Оголошення не знайдено")
 
-    # The voice comes from the settings on this path, so choosing a new one and
-    # pressing «Озвучити» actually changes the voice rather than re-recording
-    # in the old one.
-    slot.voice_id = None
     try:
         await announce_service.regenerate_slot(db, slot)
     except audio_pipeline.SynthesisError as exc:
         await db.rollback()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    settings = await announce_service.get_settings(db)
     await db.commit()
     await db.refresh(slot)
-    return {"status": "success", "data": _slot_out(slot)}
+    return {"status": "success", "data": _slot_out(slot, settings.voice_id)}
 
 
 @router.get("/slots/{slot_id}/audio")

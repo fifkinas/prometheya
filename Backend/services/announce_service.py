@@ -80,19 +80,30 @@ async def regenerate_slot(db: AsyncSession, slot: AnnouncementSlot) -> None:
     something a machine can make again.
     """
     settings = await get_settings(db)
-    voice_id = slot.voice_id or settings.voice_id
+    voice_id = settings.voice_id
     if not voice_id:
         raise audio_pipeline.SynthesisError("Не обрано голос — оберіть його у налаштуваннях звуку.")
 
     slot.audio = await audio_pipeline.synthesize(slot.text, voice_id)
     slot.audio_hash = audio_hash(slot.text, voice_id)
+    # Which voice this recording is in, not which voice it wants: there is one
+    # house voice and it lives in the settings. Storing it here is what lets
+    # the panel say «записано іншим голосом» after somebody changes it.
     slot.voice_id = voice_id
     logger.info(f"[ОГОЛОШЕННЯ] Озвучено слот {slot.time:%H:%M} ({len(slot.audio)} байт)")
 
 
-def is_stale(slot: AnnouncementSlot) -> bool:
-    """Whether the stored audio still matches the text beside it."""
+def is_stale(slot: AnnouncementSlot, house_voice: str | None) -> bool:
+    """Whether the stored audio still matches the text and the chosen voice.
+
+    Three ways to be out of date, and the panel draws the same badge for all
+    of them because the repair is the same button: never recorded, recorded
+    from wording that has since been edited, or recorded in the voice that was
+    the house voice before somebody changed it.
+    """
     if slot.audio is None:
+        return True
+    if slot.voice_id != house_voice:
         return True
     return slot.audio_hash != audio_hash(slot.text, slot.voice_id)
 

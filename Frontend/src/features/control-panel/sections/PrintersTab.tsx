@@ -22,7 +22,6 @@ import {
     useToast,
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
-import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioStatusPanel';
 
 /**
  * «Принтери та формати» — the machines, their rolls, and what prints on each.
@@ -314,11 +313,6 @@ export default function PrintersTab() {
                     </div>
                 </Card>
             )}
-
-            {/* Same screen, same question: «чому нічого не виходить». The
-                speaker is the one output device on this panel that is not a
-                printer, and its failure was equally invisible. */}
-            <AudioStatusPanel />
 
             <Modal
                 isOpen={modalOpen}

@@ -2,6 +2,7 @@ import {
     AlertTriangle,
     BatteryCharging,
     CalendarDays,
+    Headphones,
     LayoutDashboard,
     Package,
     Printer,
@@ -34,6 +35,7 @@ export const NAV = [
     { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
     { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
+    { id: 'audio', label: 'Звук', icon: Headphones, permission: 'manage_system' },
     { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
 ] as const satisfies readonly NavItem[];
 

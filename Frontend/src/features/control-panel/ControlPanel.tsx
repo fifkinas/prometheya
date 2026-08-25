@@ -28,6 +28,7 @@ import HRTab from '@/features/control-panel/sections/HRTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
+import AudioTab from '@/features/control-panel/sections/AudioTab';
 import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
@@ -339,6 +340,9 @@ export default function ControlPanel() {
             </TabPanel>
             <TabPanel id="printers" active={activeTab}>
                 <PrintersTab />
+            </TabPanel>
+            <TabPanel id="audio" active={activeTab}>
+                <AudioTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
                 <AuditTab />

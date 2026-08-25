@@ -3,7 +3,14 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { directorKeys, foremanKeys, publicKeys, staffKeys, statsKeys } from './queryKeys';
+import {
+    audioKeys,
+    directorKeys,
+    foremanKeys,
+    publicKeys,
+    staffKeys,
+    statsKeys,
+} from './queryKeys';
 
 /** Whether `invalidateQueries({ queryKey: prefix })` clears the cache under `key`. */
 function invalidates(prefix: readonly unknown[], key: readonly unknown[]) {
@@ -92,12 +99,29 @@ describe('namespaces do not overlap', () => {
             staffKeys.roster()[0],
             publicKeys.leaderboard()[0],
             statsKeys.worker('001')[0],
+            audioKeys.all[0],
         ];
         expect(new Set(roots).size).toBe(roots.length);
     });
 
     it('stats are partitioned per worker', () => {
         expect(statsKeys.worker('001')).not.toEqual(statsKeys.worker('002'));
+    });
+});
+
+describe('audioKeys', () => {
+    it('the `audio` prefix reaches every part of the «Звук» tab', () => {
+        // Saving the house voice invalidates the settings AND the slot list:
+        // the badge saying a recording is out of date is computed against the
+        // voice, so half the tab would go on claiming to be current.
+        for (const key of [
+            audioKeys.radioStatus(),
+            audioKeys.slots(),
+            audioKeys.voices(),
+            audioKeys.settings(),
+        ]) {
+            expect(invalidates(audioKeys.all, key)).toBe(true);
+        }
     });
 });
 

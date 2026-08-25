@@ -1,0 +1,299 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import AudioTab from './AudioTab';
+import {
+    audioApi,
+    type AnnouncementSlot,
+    type AudioSettings,
+    type RadioStatus,
+} from '@/api/audio.api';
+import { directorApi } from '@/api/director.api';
+
+vi.mock('@/api/audio.api', async (importOriginal) => {
+    // `slotAudioUrl` is left real: the preview test below asserts the URL it
+    // builds, and a mocked builder would assert nothing.
+    const actual = await importOriginal<typeof import('@/api/audio.api')>();
+    return {
+        ...actual,
+        audioApi: {
+            getRadioStatus: vi.fn(),
+            playStation: vi.fn(),
+            setRadioVolume: vi.fn(),
+            addStation: vi.fn(),
+            editStation: vi.fn(),
+            deleteStation: vi.fn(),
+            getSlots: vi.fn(),
+            addSlot: vi.fn(),
+            editSlot: vi.fn(),
+            deleteSlot: vi.fn(),
+            voiceSlot: vi.fn(),
+            playSlot: vi.fn(),
+            getVoices: vi.fn(),
+            getSettings: vi.fn(),
+            updateSettings: vi.fn(),
+        },
+    };
+});
+
+vi.mock('@/api/director.api', () => ({
+    directorApi: { getAudioStatus: vi.fn(), testAudio: vi.fn() },
+}));
+
+const STATIONS = [
+    { id: 1, name: 'Radio ROKS', stream_url: 'http://roks/hd', sort_order: 0 },
+    { id: 2, name: 'Хіт FM', stream_url: 'http://hit/stream', sort_order: 1 },
+];
+
+const RADIO_UP: RadioStatus = {
+    available: true,
+    state: 'play',
+    volume: 100,
+    stream_url: 'http://roks/hd',
+    station_id: 1,
+    now_playing: 'Океан Ельзи — Обійми',
+    stations: STATIONS,
+};
+
+/** What the plant answers today: MPD is on the host, behind a closed port. */
+const RADIO_DOWN: RadioStatus = {
+    available: false,
+    reason: 'Радіосервер недоступний з контейнера. Потрібне правило фаєрвола на сервері.',
+    stations: STATIONS,
+};
+
+const SLOTS: AnnouncementSlot[] = [
+    {
+        id: 10,
+        time: '10:20',
+        text: "Увага! Перерва п'ять хвилин.",
+        enabled: true,
+        chime: true,
+        has_audio: true,
+        stale: false,
+        voice_id: 'voice-7',
+    },
+    {
+        id: 11,
+        time: '12:30',
+        text: 'Обідня перерва.',
+        enabled: false,
+        chime: false,
+        has_audio: false,
+        stale: true,
+        voice_id: null,
+    },
+];
+
+const SETTINGS: AudioSettings = {
+    voice_id: 'voice-7',
+    duck_percent: 10,
+    elevenlabs_configured: true,
+};
+
+/** One row of either list, found by something written on it. */
+async function row(text: string | RegExp) {
+    await screen.findAllByRole('listitem');
+    const found = screen
+        .getAllByRole('listitem')
+        .find((item) =>
+            typeof text === 'string'
+                ? item.textContent?.includes(text)
+                : text.test(item.textContent ?? ''),
+        );
+    if (!found) throw new Error(`No row containing ${String(text)}`);
+    return found;
+}
+
+function renderTab() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<AudioTab />, { wrapper });
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(audioApi.getRadioStatus).mockResolvedValue(RADIO_UP);
+    vi.mocked(audioApi.getSlots).mockResolvedValue(SLOTS);
+    vi.mocked(audioApi.getSettings).mockResolvedValue(SETTINGS);
+    vi.mocked(audioApi.getVoices).mockResolvedValue([{ voice_id: 'voice-7', name: 'Оксана' }]);
+    vi.mocked(audioApi.playStation).mockResolvedValue({ status: 'success', message: 'Увімкнено' });
+    vi.mocked(audioApi.playSlot).mockResolvedValue({ status: 'success', message: 'Відтворено' });
+    vi.mocked(audioApi.voiceSlot).mockResolvedValue({ status: 'success' });
+    vi.mocked(audioApi.editSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
+    vi.mocked(audioApi.addSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
+    vi.mocked(audioApi.updateSettings).mockResolvedValue({ status: 'success' });
+    vi.mocked(directorApi.getAudioStatus).mockResolvedValue([]);
+});
+
+describe('the radio card', () => {
+    it('says which station is on air and offers the other one', async () => {
+        renderTab();
+
+        expect(within(await row('Radio ROKS')).getByText('В ефірі')).toBeInTheDocument();
+        expect(screen.getByText(/Океан Ельзи/)).toBeInTheDocument();
+    });
+
+    it('switches the workshop to another station', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(within(await row('Хіт FM')).getByRole('button', { name: /Грати/ }));
+
+        await waitFor(() => expect(audioApi.playStation).toHaveBeenCalledWith(2));
+    });
+
+    it('an unreachable music server explains itself and leaves the rest working', async () => {
+        // The real state of the plant until the owner adds the ufw rule. The
+        // announcements do not go through MPD, so the schedule below has to
+        // keep working — a blank screen here would be a lie about the sound.
+        vi.mocked(audioApi.getRadioStatus).mockResolvedValue(RADIO_DOWN);
+        renderTab();
+
+        expect(await screen.findByText(/Потрібне правило фаєрвола/)).toBeInTheDocument();
+        expect(await screen.findByText("Увага! Перерва п'ять хвилин.")).toBeInTheDocument();
+
+        expect(
+            within(await row('Radio ROKS')).getByRole('button', { name: /Грати/ }),
+        ).toBeDisabled();
+    });
+});
+
+describe('the schedule card', () => {
+    it('shows the day in order, with the state of each recording', async () => {
+        renderTab();
+
+        expect(await screen.findByText('10:20')).toBeInTheDocument();
+        expect(screen.getByText('Озвучено')).toBeInTheDocument();
+        expect(screen.getByText('Немає запису')).toBeInTheDocument();
+        expect(screen.getByText('З гонгом')).toBeInTheDocument();
+    });
+
+    it('offers «Озвучити» only where the recording is missing or out of date', async () => {
+        renderTab();
+
+        await screen.findByText('10:20');
+        // One button, not two: the 10:20 slot is recorded and current.
+        expect(screen.getAllByRole('button', { name: 'Озвучити' })).toHaveLength(1);
+    });
+
+    it('records a slot again on request', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Озвучити' }));
+
+        await waitFor(() => expect(audioApi.voiceSlot).toHaveBeenCalledWith(11));
+    });
+
+    it('previews a recording from a same-origin path, so the cookie goes with it', async () => {
+        // A cross-origin <audio src> sends no cookie and the route answers 401;
+        // an object URL would be refused outright once the plant is on HTTPS,
+        // because the CSP has no `media-src` and blob: is not in `default-src`.
+        const play = vi.fn().mockResolvedValue(undefined);
+        const created: string[] = [];
+        // A class, not `vi.fn()`: the component says `new Audio(...)`, and a
+        // mock function is not a constructor.
+        class FakeAudio {
+            play = play;
+            constructor(src: string) {
+                created.push(src);
+            }
+        }
+        vi.stubGlobal('Audio', FakeAudio);
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(
+            await screen.findByRole('button', { name: /Прослухати оголошення о 10:20/ }),
+        );
+
+        expect(created).toEqual(['/api/v1/audio/slots/10/audio']);
+        expect(play).toHaveBeenCalled();
+        vi.unstubAllGlobals();
+    });
+
+    it('will not play a slot that has no recording', async () => {
+        renderTab();
+
+        expect(
+            within(await row('Обідня перерва.')).getByRole('button', { name: /Прослухати/ }),
+        ).toBeDisabled();
+    });
+
+    it('switching a slot on does not touch its text', async () => {
+        // The common edit by far, and it must not spend an ElevenLabs call:
+        // the server only re-records when the words changed.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(within(await row('Обідня перерва.')).getByRole('switch'));
+
+        await waitFor(() =>
+            expect(audioApi.editSlot).toHaveBeenCalledWith(11, {
+                time: '12:30',
+                text: 'Обідня перерва.',
+                enabled: true,
+                chime: false,
+            }),
+        );
+    });
+
+    it('says so when the words saved and the recording did not', async () => {
+        // invariant 29, the other way round: this write DID happen, and the
+        // panel must not report a fully saved announcement that will be silent.
+        vi.mocked(audioApi.addSlot).mockResolvedValue({
+            data: SLOTS[1]!,
+            warning: 'Слот збережено, але не озвучено: сервіс синтезу недоступний.',
+        });
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        await user.type(screen.getByLabelText('Текст'), 'Перекур');
+        // Scoped to the dialog: «Налаштування звуку» has a «Зберегти» too.
+        await user.click(
+            within(screen.getByRole('dialog')).getByRole('button', { name: 'Зберегти' }),
+        );
+
+        expect(await screen.findByText(/не озвучено/)).toBeInTheDocument();
+    });
+});
+
+describe('the settings card', () => {
+    it('saves the voice and the ducking together', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        // The card's header is drawn while the settings are still loading;
+        // the field is what says they have arrived.
+        await screen.findByLabelText('Голос оголошень');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10));
+    });
+
+    it('says plainly when the server has no ElevenLabs key', async () => {
+        vi.mocked(audioApi.getSettings).mockResolvedValue({
+            ...SETTINGS,
+            elevenlabs_configured: false,
+        });
+        renderTab();
+
+        expect(await screen.findByText(/немає ключа ElevenLabs/)).toBeInTheDocument();
+        // No key, no point asking the account for its voices.
+        expect(audioApi.getVoices).not.toHaveBeenCalled();
+    });
+});
