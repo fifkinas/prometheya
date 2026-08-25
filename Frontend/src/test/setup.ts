@@ -38,6 +38,15 @@ if (typeof window !== 'undefined') {
         };
     }
 
+    // jsdom implements no scrolling at all, so Element.scrollIntoView does not
+    // exist and any code that keeps something in view throws instead. Two
+    // screens do that on purpose — the roster jump on «Огляд» and the keyboard
+    // cursor in the global search — and neither is asking anything of the DOM
+    // that a test could check anyway.
+    if (typeof Element.prototype.scrollIntoView !== 'function') {
+        Element.prototype.scrollIntoView = () => {};
+    }
+
     // Modal moves focus inward through requestAnimationFrame; jsdom provides it
     // but guarantees no frame, so we call back immediately and keep the tests
     // independent of timing.

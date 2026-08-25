@@ -21,6 +21,13 @@ interface PeopleTabProps {
     viewerRole: string;
     attDate: string;
     loadData: () => void;
+    /**
+     * A person the global search asked for, opened as if they had been tapped.
+     *
+     * The panel puts it back to null every time the palette opens, so asking
+     * for the same person twice still registers as a change here.
+     */
+    focusWorkerId?: number | null;
 }
 
 /**
@@ -47,12 +54,27 @@ export default function PeopleTab({
     viewerRole,
     attDate,
     loadData,
+    focusWorkerId = null,
 }: PeopleTabProps) {
     const [selectedId, setSelectedId] = useState<number | null>(null);
     // Looked up rather than stored: the roster refetches every couple of
     // minutes, and holding the object would pin a copy from before the last
     // save. Somebody archived while selected simply falls out of the list.
     const selected = workers.find((w) => w.id === selectedId) ?? null;
+
+    // Adjusted during the render that brings the request in, not from an
+    // effect: an effect would draw «Оберіть людину» once and replace it on the
+    // next frame, which on a tablet reads as the panel opening and then
+    // changing its mind.
+    // Starts at null rather than at the incoming value: the section mounts
+    // when the panel switches to it, which is AFTER the palette has already
+    // named the person, so a request that arrives with the mount is the normal
+    // case and has to be honoured too.
+    const [lastFocus, setLastFocus] = useState<number | null>(null);
+    if (focusWorkerId !== lastFocus) {
+        setLastFocus(focusWorkerId);
+        if (focusWorkerId !== null) setSelectedId(focusWorkerId);
+    }
 
     return (
         <div className="flex flex-col gap-6">

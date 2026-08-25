@@ -66,7 +66,7 @@ const WORKERS = [
     person({ id: 3, full_name: 'Петренко Петро', unique_code: '027', spec_order: 50 }),
 ];
 
-function renderTab(over: { canGrantElite?: boolean } = {}) {
+function renderTab(over: { canGrantElite?: boolean; focusWorkerId?: number } = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -89,6 +89,7 @@ function renderTab(over: { canGrantElite?: boolean } = {}) {
             viewerRole="director"
             attDate="2026-08-14"
             loadData={vi.fn()}
+            {...(over.focusWorkerId === undefined ? {} : { focusWorkerId: over.focusWorkerId })}
         />,
         { wrapper },
     );
@@ -179,6 +180,15 @@ describe('PeopleTab', () => {
 
         expect(screen.getByRole('heading', { name: 'Яременко Юрій' })).toBeInTheDocument();
         expect(screen.queryByRole('heading', { name: 'Петренко Петро' })).not.toBeInTheDocument();
+    });
+
+    it('opens the person the global search asked for, without a tap', () => {
+        // C-13: the palette answers «де шукати» by going there. Landing on
+        // «Оберіть людину» after picking a name out of the search would be
+        // asking the question back.
+        renderTab({ focusWorkerId: 3 });
+
+        expect(screen.getByRole('heading', { name: 'Петренко Петро' })).toBeInTheDocument();
     });
 
     it('asks for a person before it shows one', () => {

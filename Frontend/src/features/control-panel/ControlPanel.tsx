@@ -1,16 +1,5 @@
-import { useState } from 'react';
-import {
-    AlertTriangle,
-    Banknote,
-    BatteryCharging,
-    CalendarDays,
-    LayoutDashboard,
-    Package,
-    Printer,
-    Settings,
-    ShieldCheck,
-    Users,
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Banknote, Search } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { directorApi } from '@/api/director.api';
@@ -29,7 +18,9 @@ import {
     TabPanel,
 } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
-import type { NavItem } from '@/components/layout/types';
+
+import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
+import { NAV, type TabId } from '@/features/control-panel/nav';
 
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
@@ -43,30 +34,6 @@ import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
-
-// One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
-// The permission on each item only hides the section from the chrome — the
-// server still enforces on every request behind it.
-//
-// `as const satisfies` rather than a plain annotation: TabId is derived from
-// this list below, and the two used to be written out separately. They drifted
-// — «Принтери» was in the list and not in the type, so the type that
-// usePersistentState<TabId> is parameterised by named a set of sections that
-// did not match the sections that exist.
-const NAV = [
-    { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
-    { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
-    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
-    { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
-    { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
-    { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
-    { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
-    { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
-    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
-] as const satisfies readonly NavItem[];
-
-/** Exactly the sections that exist, because it is read off the list of them. */
-type TabId = (typeof NAV)[number]['id'];
 
 export default function ControlPanel() {
     // Gate on the permission, not a role list: re-listing roles here is the
@@ -108,6 +75,39 @@ export default function ControlPanel() {
 
     const userName =
         dashboardData?.workers.find((w) => w.unique_code === adminCode)?.full_name ?? '';
+
+    // Nine sections and, until now, a search box inside exactly one of them.
+    // Finding a battery, a material, a post or a printer meant knowing which
+    // section holds it — knowledge about how this panel is built rather than
+    // about the plant (C-13).
+    const [searchOpen, setSearchOpen] = useState(false);
+    // A person the palette asked «Люди» to open. Put back to null every time
+    // the palette opens, so asking for the same person twice still reads as a
+    // change down in the section.
+    const [focusWorkerId, setFocusWorkerId] = useState<number | null>(null);
+    const openSearch = () => {
+        setFocusWorkerId(null);
+        setSearchOpen(true);
+    };
+
+    // Ctrl+K on the desktop panel, ⌘K on a Mac. The button beside the search
+    // is not a nicety: this screen is also opened on a tablet, where there is
+    // no shortcut to press and no way to discover that one exists.
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key.toLowerCase() !== 'k' || !(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault();
+            setFocusWorkerId(null);
+            setSearchOpen(true);
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
+    const goToHit = (target: SearchTarget) => {
+        setActiveTab(target.section);
+        setFocusWorkerId(target.workerId ?? null);
+    };
 
     const [showSalaryModal, setShowSalaryModal] = useState(false);
     const [salaryStart, setSalaryStart] = useState<string>('');
@@ -167,6 +167,14 @@ export default function ControlPanel() {
             title={NAV.find((n) => n.id === activeTab)?.label ?? 'Панель керування'}
             actions={
                 <>
+                    <Button variant="secondary" size="sm" onClick={openSearch}>
+                        <Search size={16} aria-hidden="true" />
+                        Пошук
+                        {/* The hint, not the control: a tablet has no Ctrl. */}
+                        <span className="ml-1 hidden rounded border border-line px-1.5 text-xs font-semibold text-ink-muted md:inline">
+                            Ctrl+K
+                        </span>
+                    </Button>
                     <ConnectionBadge isLive={isLive} isError={isError} updatedAt={dataUpdatedAt} />
                     {activeTab === 'main' && permissions.includes('download_excel') && (
                         <Button
@@ -185,6 +193,15 @@ export default function ControlPanel() {
             onLogout={() => void logout()}
             permissions={permissions}
         >
+            <GlobalSearch
+                isOpen={searchOpen}
+                onClose={() => setSearchOpen(false)}
+                workers={dashboardData.workers}
+                materials={dashboardData.materials}
+                permissions={permissions}
+                onGo={goToHit}
+            />
+
             {/* This used to be its own portal with a backdrop: no Escape, no focus
                 trap and no role="dialog". The primitive gives all of that for free. */}
             <Modal
@@ -310,6 +327,7 @@ export default function ControlPanel() {
                         viewerRole={role || ''}
                         attDate={attDate}
                         loadData={loadData}
+                        focusWorkerId={focusWorkerId}
                     />
                 )}
             </TabPanel>

@@ -1,0 +1,45 @@
+import {
+    AlertTriangle,
+    BatteryCharging,
+    CalendarDays,
+    LayoutDashboard,
+    Package,
+    Printer,
+    Settings,
+    ShieldCheck,
+    Users,
+} from 'lucide-react';
+
+import type { NavItem } from '@/components/layout/types';
+
+// One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
+// The permission on each item only hides the section from the chrome — the
+// server still enforces on every request behind it.
+//
+// `as const satisfies` rather than a plain annotation: TabId is derived from
+// this list below, and the two used to be written out separately. They drifted
+// — «Принтери» was in the list and not in the type, so the type that
+// usePersistentState<TabId> is parameterised by named a set of sections that
+// did not match the sections that exist.
+//
+// Its own module because the global search needs the same list: a result has
+// to say which section holds it, and the palette is what ControlPanel renders,
+// so reading it back out of ControlPanel would be a cycle.
+export const NAV = [
+    { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
+    { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
+    { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
+    { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
+    { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
+    { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
+    { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
+    { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
+    { id: 'audit', label: 'Журнал', icon: ShieldCheck, permission: 'manage_system' },
+] as const satisfies readonly NavItem[];
+
+/** Exactly the sections that exist, because it is read off the list of them. */
+export type TabId = (typeof NAV)[number]['id'];
+
+/** The Ukrainian name of a section, for saying where a search hit lives. */
+export const sectionLabel = (id: TabId): string =>
+    NAV.find((item) => item.id === id)?.label ?? 'Панель керування';
