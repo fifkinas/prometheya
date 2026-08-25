@@ -17,7 +17,7 @@ import WorkLogHistoryModal from '@/TabletApp/components/modals/WorkLogHistoryMod
 import WorkerPicker from '@/TabletApp/components/tabs/worklogs/WorkerPicker';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import HistoryList, { type AggregatedLog } from '@/TabletApp/components/tabs/worklogs/HistoryList';
-import { Button, useConfirm, useToast } from '@/components/ui';
+import { Button, useToast } from '@/components/ui';
 
 const PERIODS = [
     { id: 'MORNING', label: 'Ранок' },
@@ -27,7 +27,6 @@ const PERIODS = [
 
 export default function WorkLogsTab() {
     const toast = useToast();
-    const confirm = useConfirm();
     const { workerCode: foremanCode } = useAuthStore();
 
     // STRICT READS FROM REACT QUERY
@@ -218,19 +217,60 @@ export default function WorkLogsTab() {
         );
     };
 
-    const handleDelete = async (logId: number) => {
-        const ok = await confirm({
-            title: 'Видалити цей запис виробітку?',
-            danger: true,
-            confirmLabel: 'Видалити',
-        });
-        if (!ok) return;
+    /**
+     * Delete the entry, then offer the way back — no confirm first.
+     *
+     * A foreman clearing up a shift taps «Так» dozens of times and stops
+     * reading the question by the fourth one, so the dialog cost a tap on
+     * every deletion and protected on none of them. It had become a reflex,
+     * which is the opposite of a safeguard (C-12).
+     *
+     * Undo re-adds the row rather than resurrecting it: the server has no
+     * un-delete and the entry gets a new id. Nothing downstream cares — the
+     * history groups by worker, battery and task, and the merge in
+     * core/output.py works on those, not on ids.
+     *
+     * The values come off the entry that was deleted, not off the form. The
+     * form holds whatever the foreman has typed since, and the phase in
+     * particular is a tab he may well have switched.
+     */
+    const handleDelete = (logId: number) => {
+        const deleted = selectedAggLog?.history.find((entry) => entry.id === logId);
+
         deleteWorkLogMut.mutate(logId, {
             // The modal closes on success only: on a refusal the row is still
             // there, and closing the list it lives in would say otherwise.
             onSuccess: () => {
                 setSelectedAggLog(null);
-                toast.success('Запис видалено');
+                if (!currentShiftId || !deleted) {
+                    // Nothing to rebuild it from. Better to say plainly that it
+                    // is gone than to show a button that would do nothing.
+                    toast.success('Запис видалено');
+                    return;
+                }
+                toast.undo('Запис видалено', () => {
+                    addWorkLogMut.mutate(
+                        {
+                            shiftId: currentShiftId,
+                            workerId: deleted.worker_id,
+                            orderId: deleted.order_id ?? null,
+                            batteryName: deleted.battery_name,
+                            taskType: deleted.task_type,
+                            amount: deleted.amount,
+                            timePeriod: deleted.time_period,
+                            isDefect: deleted.is_defect ?? false,
+                            defectReason: deleted.defect_reason ?? null,
+                            defectStage: deleted.defect_stage ?? null,
+                        },
+                        {
+                            onSuccess: () => toast.success('Запис повернуто'),
+                            // A failed undo is the one case where the foreman
+                            // has to be told: he thinks the row is back.
+                            onError: (error: Error) =>
+                                toast.error(error.message || 'Не вдалося повернути запис', 6000),
+                        },
+                    );
+                });
             },
             onError: (error: Error) =>
                 toast.error(error.message || 'Не вдалося видалити запис', 6000),

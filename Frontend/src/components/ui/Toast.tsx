@@ -4,12 +4,19 @@ import { X } from 'lucide-react';
 
 export type ToastKind = 'success' | 'error' | 'info' | 'warning';
 
+export interface ToastAction {
+    label: string;
+    onClick: () => void;
+}
+
 export interface ToastItem {
     id: number;
     kind: ToastKind;
     message: string;
     /** 0 -- do not auto-hide (for errors that have to be read). */
     duration: number;
+    /** «Скасувати», and what it undoes. See `undo` below. */
+    action?: ToastAction;
 }
 
 interface ToastApi {
@@ -18,6 +25,25 @@ interface ToastApi {
     error: (message: string, duration?: number) => void;
     info: (message: string, duration?: number) => void;
     warning: (message: string, duration?: number) => void;
+    /**
+     * «Запис видалено · Скасувати» — do it, then offer the way back.
+     *
+     * The alternative is a confirm dialog, and on a reversible action a
+     * confirm is worse than nothing. A foreman deleting output entries taps
+     * «Так» dozens of times in a shift and stops reading the question by the
+     * fourth one, so the dialog costs a tap every time and protects on none of
+     * them: it has become a reflex, which is the opposite of a safeguard. Undo
+     * asks nothing, and the one time in fifty that the wrong row went is the
+     * one time the foreman actually looks at this toast.
+     *
+     * Seven seconds rather than the usual three: long enough to notice the
+     * mistake and reach the button on a tablet held in one hand.
+     *
+     * Reversible only. A confirm is still right where there is no way back --
+     * the final export to Drive, deleting a person outright, pulling back a
+     * report that has already been uploaded.
+     */
+    undo: (message: string, onUndo: () => void, duration?: number) => void;
     dismiss: (id: number) => void;
 }
 
@@ -52,12 +78,17 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setItems((prev) => prev.filter((t) => t.id !== id));
     }, []);
 
-    const show = useCallback(
-        (message: string, kind: ToastKind = 'info', duration = 4000) => {
+    const push = useCallback(
+        (message: string, kind: ToastKind, duration: number, action?: ToastAction) => {
             const id = nextId.current++;
             setItems((prev) => {
                 // More than five on screen is pointless: nobody will read the bottom ones in time.
-                const next = [...prev, { id, kind, message, duration }];
+                // Spread rather than `action` outright: exactOptionalPropertyTypes
+                // treats an explicit undefined as a different thing from absent.
+                const next: ToastItem[] = [
+                    ...prev,
+                    { id, kind, message, duration, ...(action ? { action } : {}) },
+                ];
                 return next.slice(-5);
             });
 
@@ -71,6 +102,15 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         [dismiss],
     );
 
+    // `show` keeps its three-argument shape, and the action is reachable only
+    // through `undo`: no call site gets to invent its own wording for the way
+    // back, and none gets to hang an arbitrary button off a notification.
+    const show = useCallback(
+        (message: string, kind: ToastKind = 'info', duration = 4000) =>
+            push(message, kind, duration),
+        [push],
+    );
+
     const api = useMemo<ToastApi>(
         () => ({
             show,
@@ -79,9 +119,11 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             success: (m, d = 3000) => show(m, 'success', d),
             info: (m, d = 4000) => show(m, 'info', d),
             warning: (m, d = 6000) => show(m, 'warning', d),
+            undo: (m, onUndo, d = 7000) =>
+                push(m, 'success', d, { label: 'Скасувати', onClick: onUndo }),
             dismiss,
         }),
-        [show, dismiss],
+        [show, push, dismiss],
     );
 
     return (
@@ -117,6 +159,23 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                                             {t.message}
                                         </p>
                                     </div>
+
+                                    {t.action && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                t.action?.onClick();
+                                                dismiss(t.id);
+                                            }}
+                                            // Full tap height, like the close button
+                                            // beside it. This is pressed on a tablet,
+                                            // in a hurry, by somebody who has just
+                                            // realised the wrong row went.
+                                            className="-my-1 flex h-11 shrink-0 items-center rounded-md px-3 text-sm font-semibold text-accent-text transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                        >
+                                            {t.action.label}
+                                        </button>
+                                    )}
 
                                     <button
                                         type="button"
