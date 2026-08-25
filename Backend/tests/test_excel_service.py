@@ -13,7 +13,10 @@ import re
 import zipfile
 
 import pandas as pd
+import pytest
 
+from database.models import PrintLog
+from services.admin_service import get_stats_dataframe, get_workers_dataframe
 from services.excel_service import (
     _generate_excel_response,
     generate_shift_report_buffer,
@@ -134,3 +137,114 @@ def test_no_russian_letters_anywhere_in_the_workbook_strings():
                 assert not RUSSIAN_ONLY_LETTERS.search(zf.read(member).decode("utf-8")), (
                     f"російські літери у {member}"
                 )
+
+
+# ---------------------------------------------------------------------------
+# The two downloads nothing had ever asked for.
+#
+# `/export/workers` and `/export/stats` are one line of router each, so they
+# read as too small to test -- and they were the only two Excel routes no test
+# had ever requested. Both build their sheet from a real query, and the stats
+# one carries the fix that stopped it reading every row of print_logs into
+# pandas before grouping. A download the bookkeeper takes once a month is
+# exactly the kind that breaks unnoticed.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.db
+class TestStaffDownload:
+    async def test_the_sheet_names_a_person_in_the_columns_the_bookkeeper_expects(
+        self, db, make_worker
+    ):
+        await make_worker(
+            "worker",
+            full_name="Іваненко Іван",
+            phone="+380501234567",
+            email="ivan@example.com",
+        )
+
+        df = await get_workers_dataframe(db)
+
+        assert list(df.columns) == [
+            "Унікальний код",
+            "ПІБ",
+            "Email",
+            "Телефон",
+            "Роль в системі",
+            "Спеціалізація",
+        ]
+        row = df[df["ПІБ"] == "Іваненко Іван"].iloc[0]
+        assert row["Телефон"] == "+380501234567"
+        # Codes are for the database; the sheet is read by a person.
+        assert row["Роль в системі"] != "worker"
+
+    async def test_a_person_with_no_post_reads_as_a_dash_not_as_nothing(self, db, make_worker):
+        await make_worker("worker", full_name="Безпосадовий Петро", specialization=None)
+
+        df = await get_workers_dataframe(db)
+
+        row = df[df["ПІБ"] == "Безпосадовий Петро"].iloc[0]
+        assert row["Спеціалізація"] == "-"
+
+    async def test_the_route_answers_with_a_workbook(self, client, make_worker, auth_cookie):
+        director = await make_worker("super_admin")
+
+        res = await client.get("/api/v1/admin/export/workers", headers=auth_cookie(director))
+
+        assert res.status_code == 200, res.text
+        assert _sheet_names(io.BytesIO(res.content)) == ["Звіт"]
+
+
+@pytest.mark.db
+class TestPrintStatsDownload:
+    async def test_totals_are_added_up_per_person_and_role(self, db, make_worker):
+        worker = await make_worker("worker", full_name="Коваленко Сергій")
+        db.add_all(
+            [
+                PrintLog(worker_id=worker.id, role="solderer", amount=30),
+                PrintLog(worker_id=worker.id, role="solderer", amount=12),
+                PrintLog(worker_id=worker.id, role="welder", amount=5),
+            ]
+        )
+        await db.flush()
+
+        df = await get_stats_dataframe(db)
+
+        mine = df[df["Співробітник"] == "Коваленко Сергій"]
+        totals = dict(zip(mine["Роль"], mine["Всього надруковано (шт)"], strict=True))
+        assert sorted(totals.values(), reverse=True) == [42, 5], (
+            "the two solderer rows were not summed in SQL"
+        )
+
+    async def test_a_deleted_worker_keeps_their_labels_under_a_name(self, db):
+        """outerjoin, not join (invariant 3): print_logs outlive the row that
+        made them, and dropping those labels would understate the plant."""
+        db.add(PrintLog(worker_id=None, role="solderer", amount=7))
+        await db.flush()
+
+        df = await get_stats_dataframe(db)
+
+        orphaned = df[df["Співробітник"] == "Видалений/Невідомий"]
+        assert not orphaned.empty
+        assert int(orphaned["Всього надруковано (шт)"].sum()) >= 7
+
+    async def test_an_empty_log_still_produces_the_columns(self, db):
+        """A month with nothing printed must open, not raise: the bookkeeper
+        gets an empty sheet with headers, which is an answer."""
+        from sqlalchemy import delete
+
+        await db.execute(delete(PrintLog))
+        await db.flush()
+
+        df = await get_stats_dataframe(db)
+
+        assert list(df.columns) == ["Співробітник", "Роль", "Всього надруковано (шт)"]
+        assert df.empty
+
+    async def test_the_route_answers_with_a_workbook(self, client, make_worker, auth_cookie):
+        director = await make_worker("super_admin")
+
+        res = await client.get("/api/v1/admin/export/stats", headers=auth_cookie(director))
+
+        assert res.status_code == 200, res.text
+        assert _sheet_names(io.BytesIO(res.content)) == ["Звіт"]

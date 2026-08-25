@@ -162,3 +162,62 @@ async def test_the_board_is_still_ranked_by_what_was_printed(db, make_worker, ma
     board = [r["full_name"] for r in await admin_service.get_public_leaderboard(db)]
 
     assert board.index("Яяя Друкує Багато") < board.index("Ааа Друкує Мало")
+
+
+async def test_the_totals_the_roster_reads_are_the_same_ones_the_export_writes(
+    db, make_worker, make_shift
+):
+    """
+    `worker_output_totals` is not a second way of adding the day up -- it is
+    `get_worker_output` keyed by person. That is the whole reason it exists:
+    the plant already reads two different counts of one day as if they were
+    one number, and a third summation would make it worse. Pinned by comparing
+    the two, so the day either function starts doing its own arithmetic, this
+    fails.
+    """
+    foreman = await make_worker("sub_admin")
+    other = await make_worker("sub_admin")
+    worker = await make_worker("worker", full_name="Мельник Олег")
+    first = await make_shift(foreman, status="draft")
+    second = await make_shift(other, status="draft")
+
+    await _recorded(db, first, worker, 40)
+    await _recorded(db, second, worker, 40)
+    await _recorded(db, first, worker, 3, defect=True)
+
+    totals = await director_service.worker_output_totals(db, first.date)
+    listed = next(
+        r
+        for r in await director_service.get_worker_output(db, first.date)
+        if r["worker_id"] == worker.id
+    )
+
+    assert totals[worker.id] == {"good": listed["good"], "defect": listed["defect"]}
+    # Forty built and three scrapped, written up by two foremen who both watched
+    # it: one day, not two. And «good» here is NET — what is left after the
+    # scrap comes out — which is the figure the export writes and therefore the
+    # figure the roster must show, whatever the key is called.
+    assert totals[worker.id] == {"good": 37, "defect": 3}
+
+
+async def test_a_deleted_worker_has_no_roster_row_to_put_their_output_on(
+    db, make_worker, make_shift
+):
+    """The pooled «deleted» bucket belongs in the export, not in a dict keyed
+    by worker id -- a roster row belongs to somebody who still has an id."""
+    foreman = await make_worker("sub_admin")
+    shift = await make_shift(foreman, status="draft")
+    db.add(
+        WorkLog(
+            shift_id=shift.id,
+            worker_id=None,
+            battery_name="6СТ-190",
+            task_type="Паяння",
+            amount=17,
+        )
+    )
+    await db.flush()
+
+    totals = await director_service.worker_output_totals(db, shift.date)
+
+    assert None not in totals

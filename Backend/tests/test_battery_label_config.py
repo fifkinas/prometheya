@@ -283,3 +283,92 @@ async def test_deleting_a_card_that_is_already_gone_is_a_404(db, make_worker):
         await director_service.delete_battery_config(db, 999_999, director)
 
     assert excinfo.value.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Reading the catalogue back.
+#
+# Every test above writes a card; none had ever read the list, which is the
+# call the print screen makes on open and the only one a foreman's tablet ever
+# sees. It also carries a quiet performance decision -- one query for all the
+# label lines rather than one per battery -- and a decision like that is only
+# as durable as the test that names it.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_list_carries_each_card_with_its_own_lines(db, make_worker):
+    director = await make_worker(role="director")
+    await director_service.create_battery_config(
+        db,
+        Payload(name="ALPHA-1", label_lines=[Line("Ємність", "50 А·год"), Line("Напруга", "48 В")]),
+        director,
+    )
+    await director_service.create_battery_config(db, Payload(name="BETA-2"), director)
+
+    listed = {row["name"]: row for row in await director_service.list_battery_configs(db)}
+
+    assert [ln["label"] for ln in listed["ALPHA-1"]["label_lines"]] == ["Ємність", "Напруга"]
+    assert listed["ALPHA-1"]["label_lines"][0]["value"] == "50 А·год"
+    assert listed["BETA-2"]["label_lines"] == [], "lines belonging to another card leaked across"
+
+
+@pytest.mark.asyncio
+async def test_the_lines_come_back_in_the_order_they_are_printed(db, make_worker):
+    """Position, not insertion order by id: the label is read top to bottom."""
+    director = await make_worker(role="director")
+    created = await director_service.create_battery_config(
+        db,
+        Payload(
+            name="GAMMA-3",
+            label_lines=[Line("Перший", "1"), Line("Другий", "2"), Line("Третій", "3")],
+        ),
+        director,
+    )
+
+    listed = next(
+        row for row in await director_service.list_battery_configs(db) if row["id"] == created["id"]
+    )
+
+    assert [ln["label"] for ln in listed["label_lines"]] == ["Перший", "Другий", "Третій"]
+
+
+@pytest.mark.asyncio
+async def test_retired_cards_stay_in_the_list_and_say_so(db, make_worker):
+    """The catalogue is the director's screen, not the foreman's picker: a card
+    taken out of use is still there to be put back."""
+    director = await make_worker(role="director")
+    created = await director_service.create_battery_config(
+        db, Payload(name="DELTA-4", is_active=False), director
+    )
+
+    listed = {row["id"]: row for row in await director_service.list_battery_configs(db)}
+
+    assert listed[created["id"]]["is_active"] is False
+
+
+@pytest.mark.asyncio
+async def test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are(db, make_worker):
+    """One query for the cards and one for every card's lines. The print screen
+    loads this on open, and a query per battery is how that page got slow."""
+    director = await make_worker(role="director")
+    for n in range(4):
+        await director_service.create_battery_config(
+            db, Payload(name=f"EPS-{n}", label_lines=[Line("Ємність", "50")]), director
+        )
+
+    seen = []
+    original = db.execute
+
+    async def counting(statement, *args, **kwargs):
+        seen.append(str(statement))
+        return await original(statement, *args, **kwargs)
+
+    db.execute = counting
+    try:
+        rows = await director_service.list_battery_configs(db)
+    finally:
+        db.execute = original
+
+    assert len(rows) >= 4
+    assert len(seen) == 2, f"expected two queries, ran {len(seen)}"

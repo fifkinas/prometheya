@@ -170,3 +170,104 @@ class TestDefectRate:
 
     def test_an_empty_day_does_not_divide_by_zero(self):
         assert defect_rate(0, 0) == 0.0
+
+
+@pytest.mark.db
+class TestThePhaseChartUsesTheSameArithmetic:
+    """
+    The director's «Виробіток по етапах» donut, on the real tables.
+
+    The rule above is pinned on `consolidate_output` in isolation, which proves
+    the arithmetic and not the caller. This chart is the caller that used to
+    carry its own `+=` -- a SUM in SQL that counted one welder's day once per
+    foreman who had watched it -- so the screen and the evening export inflated
+    together and agreed with each other, which is why nobody caught it. These
+    go through `get_phases_analytics` itself.
+    """
+
+    @staticmethod
+    async def _log(db, shift, worker, task, amount, defect=False):
+        from database.models import WorkLog
+
+        db.add(
+            WorkLog(
+                shift_id=shift.id,
+                worker_id=worker.id,
+                battery_name="6СТ-190",
+                task_type=task,
+                amount=amount,
+                is_defect=defect,
+                **({"defect_reason": "Погана пайка"} if defect else {}),
+            )
+        )
+        await db.flush()
+
+    async def test_two_foremen_watching_one_welder_do_not_double_the_phase(
+        self, db, make_worker, make_shift
+    ):
+        from services.director_service import get_phases_analytics
+
+        first = await make_worker("sub_admin")
+        second = await make_worker("sub_admin")
+        welder = await make_worker("worker", specialization="welder")
+        await self._log(db, await make_shift(first), welder, "Зварювання", 40)
+        await self._log(db, await make_shift(second), welder, "Зварювання", 40)
+
+        totals = {row["name"]: row["Кількість"] for row in await get_phases_analytics(db)}
+
+        assert totals["Зварювання"] == 40, "the chart counted the same day twice"
+
+    async def test_one_foreman_writing_it_up_twice_adds_up(self, db, make_worker, make_shift):
+        """Ten before lunch and fifteen after is twenty-five, not ten."""
+        from services.director_service import get_phases_analytics
+
+        foreman = await make_worker("sub_admin")
+        solderer = await make_worker("worker")
+        shift = await make_shift(foreman)
+        await self._log(db, shift, solderer, "Паяння", 10)
+        await self._log(db, shift, solderer, "Паяння", 15)
+
+        totals = {row["name"]: row["Кількість"] for row in await get_phases_analytics(db)}
+
+        assert totals["Паяння"] == 25
+
+    async def test_scrap_comes_out_of_the_phase_it_was_made_in(self, db, make_worker, make_shift):
+        from services.director_service import get_phases_analytics
+
+        foreman = await make_worker("sub_admin")
+        assembler = await make_worker("worker", specialization="assembler")
+        shift = await make_shift(foreman)
+        await self._log(db, shift, assembler, "Збірка", 40)
+        await self._log(db, shift, assembler, "Збірка", 3, defect=True)
+
+        totals = {row["name"]: row["Кількість"] for row in await get_phases_analytics(db)}
+
+        assert totals["Збірка"] == 37
+
+    async def test_the_biggest_phase_is_drawn_first(self, db, make_worker, make_shift):
+        from services.director_service import get_phases_analytics
+
+        foreman = await make_worker("sub_admin")
+        worker = await make_worker("worker")
+        shift = await make_shift(foreman)
+        await self._log(db, shift, worker, "Паяння", 5)
+        await self._log(db, shift, worker, "Зварювання", 50)
+
+        names = [row["name"] for row in await get_phases_analytics(db)]
+
+        assert names.index("Зварювання") < names.index("Паяння")
+
+    async def test_yesterdays_work_is_not_on_todays_chart(self, db, make_worker, make_shift):
+        from datetime import timedelta
+
+        from core.timeutils import today_kyiv
+        from services.director_service import get_phases_analytics
+
+        foreman = await make_worker("sub_admin")
+        worker = await make_worker("worker")
+        yesterday = await make_shift(foreman, date=today_kyiv() - timedelta(days=1))
+        await self._log(db, yesterday, worker, "Паяння", 99)
+
+        totals = {row["name"]: row["Кількість"] for row in await get_phases_analytics(db)}
+
+        assert totals.get("Паяння", 0) == 0
