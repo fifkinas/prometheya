@@ -19,6 +19,7 @@ from api.routers import (
     stats,
     warehouse,
     websocket,
+    workers,
 )
 from api.routers import (
     print as print_router,
@@ -287,6 +288,7 @@ app.include_router(foreman.router)
 app.include_router(director.router)
 app.include_router(stats.router)
 app.include_router(public.router)
+app.include_router(workers.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
 
 

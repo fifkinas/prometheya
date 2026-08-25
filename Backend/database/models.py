@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     UniqueConstraint,
 )
@@ -261,6 +262,58 @@ class Worker(Base):
         # delays it, and AdminActionLog records who hid whom and when whether a
         # reason was typed or not. The column stays nullable and every reader
         # already treats NULL as "no reason given".
+    )
+
+
+class WorkerPhoto(Base):
+    """One person's face, in the two sizes every screen asks for.
+
+    A table of its own rather than two columns on `workers`, and the reason is
+    the roster: `select(Worker)` runs every two minutes on every management
+    screen and on every foreman tablet, and a blob column would be dragged
+    across the wire each time by every one of those queries. Nothing here is
+    read unless a browser asks for the image itself.
+
+    In Postgres rather than on a disk, which is the other half of the same
+    decision. The only writable mount the backend has is `./Backend/logs`;
+    the database has a nightly encrypted backup whose restore is verified in
+    CI (docs/backups.md). A hundred people at ~44 KB each is a few megabytes —
+    the plant will not notice it, and a photo that survives a rebuild of the
+    machine is worth more than the bytes.
+
+    `version` is what makes the URL cacheable. The image is served with a long
+    `Cache-Control`, so a replacement would otherwise stay invisible behind a
+    browser cache; every reader ships `?v=` from this counter, and a new photo
+    bumps it, which is a new URL. It is also why the roster carries
+    `photo_version` and nothing else about the picture.
+
+    `bg_removed` records what actually happened rather than what was asked
+    for: the cut-out is decoration, a photo the model could not read is stored
+    as it came in (owner decision, 25.08.2026), and this column is the only way
+    to tell the two apart afterwards.
+    """
+
+    __tablename__ = "worker_photos"
+
+    # The worker id IS the key: one person, one photo. A surrogate id would
+    # allow two rows for one person and leave "which is current" to be decided
+    # by whoever reads them.
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", ondelete="CASCADE", name="fk_worker_photos_worker_id"),
+        primary_key=True,
+    )
+    # 480px, what a dossier or a card shows.
+    full: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    # 96px, what an attendance row shows — a hundred of them on one screen, so
+    # the size the tablet downloads matters more than the detail it keeps.
+    thumb: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("1"))
+    bg_removed: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("false")
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )
 
 

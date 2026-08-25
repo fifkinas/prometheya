@@ -50,6 +50,23 @@ ENV PYTHONPATH=/app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The background-removal weights, downloaded ONCE, here, into the image.
+#
+# rembg fetches its model on first use and caches it under $U2NET_HOME. Left to
+# do that at runtime it would mean the first photograph an HR manager uploads
+# hangs for a minute while a container on factory Wi-Fi pulls 176 MB — and
+# fails outright the day the plant's uplink is down, which is a day the rest of
+# the system keeps working. Baked in, the cut-out is offline: a worker's
+# photograph never leaves the building and neither does a request about it.
+#
+# U2NET_HOME is set rather than left to default to ~/.u2net so the path does
+# not move if this image ever stops running as root.
+#
+# `u2net_human_seg` and not the general `u2net`: it is trained on people, and
+# the subject here is always a person against a workshop wall.
+ENV U2NET_HOME=/opt/u2net
+RUN python -c "from rembg import new_session; new_session('u2net_human_seg')"
+
 # Then the backend source
 COPY . .
 

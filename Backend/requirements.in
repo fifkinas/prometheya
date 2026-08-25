@@ -48,3 +48,16 @@ sentry-sdk[fastapi]>=2.0.0
 # measurement instead of a guess, and the same call renders the browser
 # preview, so what the owner approves is what comes off the roll.
 Pillow>=10.0.0
+
+# --- Worker photos ---
+# python-multipart is what lets FastAPI read an UploadFile at all; without it
+# the app does not merely reject the upload, it raises on import of the route.
+python-multipart>=0.0.9
+
+# The background cut-out, run locally on the CPU. MIT, no API key, no network
+# at runtime: the u2net_human_seg weights are baked into the image at build
+# time (see the Dockerfile), so a worker's photograph never leaves the plant.
+# It is the expensive line in this file — onnxruntime and its friends add
+# ~400 MB to the backend image — and it buys the one thing the owner asked for
+# that nothing else in the stack can do (25.08.2026).
+rembg[cpu]>=2.0.57

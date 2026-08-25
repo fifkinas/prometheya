@@ -19,6 +19,7 @@ from database.models import (
     Worker,
 )
 from services.director_analytics import worker_output_totals
+from services.photo_service import photo_versions
 from services.role_service import (
     is_management_worker,
 )
@@ -126,6 +127,11 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
         # «Яременко». worker_sort_key reuses the map already fetched above.
         workers = sorted(workers, key=lambda w: worker_sort_key(spec_priority, w))
 
+        # Which of them have a face, and which version of it. Versions only —
+        # the images live in their own table precisely so this query, refetched
+        # every two minutes on every management screen, does not carry them.
+        photos = await photo_versions(db, [w.id for w in workers])
+
         leaderboard = [
             {
                 "id": w.id,
@@ -162,6 +168,10 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 # attendance row reads as a warning or as the normal state
                 # («Не потребує відмітки»), and every screen must agree.
                 "is_management": is_management_worker(w),
+                # None means «no photograph», which is what draws the initials
+                # instead. Any number is also the cache key: the avatar's URL
+                # carries it, so a replaced photo is a different URL.
+                "photo_version": photos.get(w.id),
                 # Omitted entirely rather than zeroed: a zero rate is a lie the
                 # frontend would draw as a rate, and the zod schema now reads
                 # these four as optional for exactly this case.

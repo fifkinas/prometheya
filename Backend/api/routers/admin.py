@@ -2,7 +2,7 @@ import asyncio
 from datetime import date, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -28,7 +28,13 @@ from core.security import (
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
-from services import admin_service, printer_admin_service, printer_service, role_service
+from services import (
+    admin_service,
+    photo_service,
+    printer_admin_service,
+    printer_service,
+    role_service,
+)
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 
@@ -718,3 +724,54 @@ async def export_daily_shift(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers=headers,
     )
+
+
+# One number, in one place, and the two other limits are built around it:
+# nginx allows 15 MB of request body so a 10 MB file plus its multipart
+# envelope fits, and the browser refuses the file before the upload starts so
+# the person on a tablet learns about it in a second rather than a minute.
+MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+
+@router.post(
+    "/workers/{worker_id}/photo",
+    dependencies=[Depends(RateLimit("worker_photo", limit=30, window=600))],
+)
+async def upload_worker_photo(
+    worker_id: int,
+    photo: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Put a face on somebody's card, replacing whatever was there.
+
+    Rate-limited because of what happens behind it: every accepted upload runs
+    a segmentation model for a couple of seconds, and thirty of those arriving
+    together would be the whole backend doing nothing else. The right itself is
+    `register_workers` — the same one that gates the contacts and the payroll
+    number — and the rank ladder inside the service decides whose card, so a
+    foreman cannot put a photograph on the director's.
+
+    The body is read with a cap rather than in full. `UploadFile` spools to
+    disk past a megabyte, so an unbounded read is not a memory problem — it is
+    a way to fill the server's disk with one long request.
+    """
+    raw = await photo.read(MAX_PHOTO_BYTES + 1)
+    if len(raw) > MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=413, detail="Файл завеликий — оберіть фото до 10 МБ")
+    if not raw:
+        raise HTTPException(status_code=422, detail="Файл порожній")
+
+    data = await photo_service.save_worker_photo(db, worker_id, raw, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.delete("/workers/{worker_id}/photo")
+async def delete_worker_photo(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Take the photograph off a card. The initials come back in its place."""
+    await photo_service.delete_worker_photo(db, worker_id, current_user)
+    return {"status": "success"}

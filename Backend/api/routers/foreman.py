@@ -28,6 +28,7 @@ from database.models import (
     Worker,
 )
 from services import auth_service, defect_service, foreman_service
+from services.photo_service import photo_versions
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
@@ -75,6 +76,9 @@ class WorkerResponse(BaseModel):
     # ticks the director in, so the tablet must not paint him as a problem —
     # and it must not decide that from a list of its own (services/role_service).
     is_management: bool = False
+    # None means «no photograph» — the row draws initials. A number is the
+    # cache key the avatar's URL carries, so replacing a photo replaces the URL.
+    photo_version: int | None = None
     model_config = {"from_attributes": True}
 
 
@@ -218,11 +222,15 @@ async def get_foreman_workers(
     # with their unique_code (which was the "password").
     workers = await foreman_service.get_allowed_workers(db, current_user)
     spec_priority = await spec_priority_map(db)
+    # One query for the whole list rather than one per person: this route is
+    # the foreman tablet's roster and it is read on every screen it opens.
+    photos = await photo_versions(db, [w.id for w in workers])
     out = []
     for w in workers:
         item = WorkerResponse.model_validate(w)
         item.spec_order = spec_rank(spec_priority, w)
         item.is_management = is_management_worker(w)
+        item.photo_version = photos.get(w.id)
         out.append(item)
     return out
 
