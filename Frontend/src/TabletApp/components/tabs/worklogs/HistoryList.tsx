@@ -24,7 +24,10 @@ export default function HistoryList({ logs, onOpen }: HistoryListProps) {
         <Card padding="lg">
             <CardHeader title="Історія (Сьогодні)" />
             {logs.length === 0 ? (
-                <EmptyState title="Записів ще немає" />
+                <EmptyState
+                    title="Записів ще немає"
+                    description="Тут збирається все, що записано за сьогодні — по працівнику, батареї та процесу. Заповніть форму вище і натисніть «Додати»."
+                />
             ) : (
                 <div className="flex flex-col gap-3">
                     {logs.map((aggLog) => (

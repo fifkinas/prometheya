@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
+import { BatteryCharging } from 'lucide-react';
 import type { BatteryOption } from '@/types';
-import { Button } from '@/components/ui';
+import { Button, EmptyState } from '@/components/ui';
 
 // Brand tags. `needle` is what the battery name is matched against — kept
 // apart from the label so «УСІ» could stop shouting without breaking the
@@ -47,18 +48,46 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
                     </Button>
                 ))}
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
-                {filteredBatteries.map((b) => (
-                    <Button
-                        key={b.id}
-                        variant={selectedId === b.id ? 'primary' : 'secondary'}
-                        onClick={() => onSelect(b.id)}
-                        className="h-auto py-3 text-sm leading-tight"
-                    >
-                        {b.name}
-                    </Button>
-                ))}
-            </div>
+            {/* Step 2 of three used to be a row of tags above nothing at
+                all. A tag that matches no active model and a plant with no
+                active models look identical that way, and neither of them
+                tells the foreman that the «Додати» button is never going to
+                light up or what to do about it (C-15). */}
+            {filteredBatteries.length === 0 ? (
+                <EmptyState
+                    icon={<BatteryCharging size={20} aria-hidden="true" />}
+                    title={batteries.length === 0 ? 'Активних моделей немає' : 'За тегом порожньо'}
+                    description={
+                        batteries.length === 0
+                            ? 'Моделі вмикає керівництво у панелі керування, розділ «Батареї». Поки немає жодної активної, виробіток записати не вийде.'
+                            : `Серед активних моделей немає жодної з тегом «${activeTag}».`
+                    }
+                    action={
+                        batteries.length > 0 ? (
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setActiveTag(ALL_TAG)}
+                            >
+                                Показати всі
+                            </Button>
+                        ) : undefined
+                    }
+                />
+            ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
+                    {filteredBatteries.map((b) => (
+                        <Button
+                            key={b.id}
+                            variant={selectedId === b.id ? 'primary' : 'secondary'}
+                            onClick={() => onSelect(b.id)}
+                            className="h-auto py-3 text-sm leading-tight"
+                        >
+                            {b.name}
+                        </Button>
+                    ))}
+                </div>
+            )}
         </div>
     );
 }

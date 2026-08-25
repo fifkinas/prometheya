@@ -270,3 +270,65 @@ describe('AttendanceTab confirms the row that was just marked', () => {
         expect(screen.getByRole('tab', { name: /Відсутні/ })).toHaveTextContent('3');
     });
 });
+
+describe('AttendanceTab says which emptiness this is', () => {
+    /**
+     * One line, «Співробітників не знайдено», was shown to three unrelated
+     * situations: a filter is holding people back, everybody is on the other
+     * presence tab, or nobody has been registered at all. The next step is
+     * different in each, so the words are too (C-15).
+     */
+    const noFilters = () =>
+        useForemanStore.setState({
+            activeFilters: {},
+            searchQuery: '',
+            showPresent: true,
+            showAbsent: true,
+        });
+
+    it('blames the filter when the filter is what is hiding people', () => {
+        useForemanStore.setState({
+            activeFilters: { welder: false },
+            searchQuery: 'Мельник',
+            showPresent: true,
+        });
+        renderTab({ workers: [], rosterInTab: 12, tabCounts: { present: 12, absent: 0 } });
+
+        expect(screen.getByText('Нікого не знайдено')).toBeInTheDocument();
+        // One «Показати всіх», not two: the strip above the list already has it.
+        expect(screen.getAllByRole('button', { name: 'Показати всіх' })).toHaveLength(1);
+    });
+
+    it('sends a foreman to «Штат» when nobody has been registered yet', () => {
+        noFilters();
+        renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 0, absent: 0 } });
+
+        expect(screen.getByText('Бригади ще немає')).toBeInTheDocument();
+        expect(screen.getByText(/вкладку «Штат»/)).toBeInTheDocument();
+    });
+
+    it('points at the other tab when that is where everybody is', async () => {
+        noFilters();
+        renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 0, absent: 3 } });
+
+        expect(screen.getByText('Присутніх поки немає')).toBeInTheDocument();
+        expect(screen.getByText(/Усі 3 у вкладці «Відсутні»/)).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Відкрити «Відсутні»' }));
+        expect(useForemanStore.getState().showPresent).toBe(false);
+        expect(useForemanStore.getState().showAbsent).toBe(true);
+    });
+
+    it('has nothing to point at when the absent tab is the empty one', () => {
+        useForemanStore.setState({
+            activeFilters: {},
+            searchQuery: '',
+            showPresent: false,
+            showAbsent: true,
+        });
+        renderTab({ workers: [], rosterInTab: 0, tabCounts: { present: 4, absent: 0 } });
+
+        expect(screen.getByText('Відсутніх немає')).toBeInTheDocument();
+        expect(screen.getByText('Усі 4 відмічені як присутні.')).toBeInTheDocument();
+    });
+});

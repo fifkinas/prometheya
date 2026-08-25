@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
+import { Users } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
-import { Button, Input } from '@/components/ui';
+import { Button, EmptyState, Input } from '@/components/ui';
 import { compareWorkers, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 
 /** The «show everything» tag, and the initial selection. */
@@ -103,20 +104,34 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                 )}
             </div>
 
+            {/* «Нікого не знайдено» with a reset button underneath is the
+                wrong thing to say when there is nobody to find: on a panel
+                opened before anyone has been registered it offers to clear a
+                search that is already empty (C-15). */}
             {filteredWorkers.length === 0 ? (
-                <div className="mt-2 flex flex-col items-center gap-3 rounded-lg border border-dashed border-surface-hover bg-canvas p-6">
-                    <span className="text-sm font-semibold text-ink-muted">Нікого не знайдено</span>
-                    <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                            setQuery('');
-                            setActiveTag(ALL_TAG);
-                        }}
-                    >
-                        Скинути пошук
-                    </Button>
-                </div>
+                <EmptyState
+                    icon={<Users size={20} aria-hidden="true" />}
+                    title={workers.length === 0 ? 'Бригади ще немає' : 'Нікого не знайдено'}
+                    description={
+                        workers.length === 0
+                            ? 'За зміною ще нікого не закріплено. Додайте працівника у вкладці «Штат» — він одразу з’явиться тут.'
+                            : 'Ні прізвище, ні табельний номер не збіглися з пошуком — або людину ховає тег зверху.'
+                    }
+                    action={
+                        workers.length > 0 ? (
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                    setQuery('');
+                                    setActiveTag(ALL_TAG);
+                                }}
+                            >
+                                Скинути пошук
+                            </Button>
+                        ) : undefined
+                    }
+                />
             ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mt-2">
                     {filteredWorkers.map((w: WorkerInfo) => {

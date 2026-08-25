@@ -195,3 +195,24 @@ describe('WorkerPicker day totals', () => {
         expect(screen.queryByText('Коваль Марія')).not.toBeInTheDocument();
     });
 });
+
+describe('WorkerPicker with nobody to pick', () => {
+    /**
+     * A panel opened before anybody has been registered showed the words
+     * «Нікого не знайдено» over a button offering to clear a search that was
+     * never typed. The two emptinesses need different words because they need
+     * different next steps (C-15).
+     */
+    it('names the missing roster instead of blaming the search', () => {
+        render(<WorkerPicker workers={[]} selectedId="" onSelect={vi.fn()} />);
+
+        expect(screen.getByText('Бригади ще немає')).toBeInTheDocument();
+        expect(screen.getByText(/вкладці «Штат»/)).toBeInTheDocument();
+    });
+
+    it('offers no reset when there is nothing a reset would bring back', () => {
+        render(<WorkerPicker workers={[]} selectedId="" onSelect={vi.fn()} />);
+
+        expect(screen.queryByRole('button', { name: 'Скинути пошук' })).not.toBeInTheDocument();
+    });
+});

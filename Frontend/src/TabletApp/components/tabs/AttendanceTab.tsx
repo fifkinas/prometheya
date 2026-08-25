@@ -3,7 +3,7 @@ import { Info, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Button, Input, Modal, Select, Switch, TabPanel, Tabs } from '@/components/ui';
+import { Button, EmptyState, Input, Modal, Select, Switch, TabPanel, Tabs } from '@/components/ui';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
@@ -206,6 +206,14 @@ export default function AttendanceTab({
     // following the reference landed nowhere.
     const presenceFilter = showPresent ? 'present' : 'absent';
 
+    // An empty list means one of three different things, and each one has a
+    // different next step: a filter is holding people back, everybody is on
+    // the other tab, or nobody has been registered at all. One line —
+    // «Співробітників не знайдено» — was said to all three of them and
+    // answered none (C-15).
+    const rosterTotal = tabCounts.present + tabCounts.absent;
+    const onTheOtherTab = showPresent ? tabCounts.absent : tabCounts.present;
+
     // The counters live on the tabs rather than beside them: «Присутні 12»
     // answers the question the tab is asking, and the line below the search box
     // is already spoken for by the filter warning.
@@ -382,11 +390,44 @@ export default function AttendanceTab({
                 {/* LIST */}
                 <TabPanel id={presenceFilter} active={presenceFilter}>
                     <div className="flex flex-col gap-2.5 pb-12">
-                        {filteredWorkers.length === 0 && (
-                            <div className="text-center py-10 text-ink-subtle font-semibold text-sm bg-surface rounded-md border border-dashed border-line">
-                                Співробітників не знайдено
-                            </div>
-                        )}
+                        {filteredWorkers.length === 0 &&
+                            (isNarrowed ? (
+                                // No button of its own: «Показати всіх» is
+                                // already directly above, and two identical
+                                // controls a centimetre apart is worse than one.
+                                <EmptyState
+                                    title="Нікого не знайдено"
+                                    description="Пошук і фільтр посад разом не залишили жодного працівника — поверніть їх кнопкою «Показати всіх» вище."
+                                />
+                            ) : rosterTotal === 0 ? (
+                                <EmptyState
+                                    title="Бригади ще немає"
+                                    description="Жодного працівника не зареєстровано. Відкрийте вкладку «Штат» і додайте першого — він одразу з’явиться тут."
+                                />
+                            ) : (
+                                <EmptyState
+                                    title={showPresent ? 'Присутніх поки немає' : 'Відсутніх немає'}
+                                    description={
+                                        showPresent
+                                            ? `Усі ${onTheOtherTab} у вкладці «Відсутні». Перемикач біля прізвища відмічає людину, і вона переходить сюди.`
+                                            : `Усі ${onTheOtherTab} відмічені як присутні.`
+                                    }
+                                    action={
+                                        showPresent ? (
+                                            <Button
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => {
+                                                    setShowPresent(false);
+                                                    setShowAbsent(true);
+                                                }}
+                                            >
+                                                Відкрити «Відсутні»
+                                            </Button>
+                                        ) : undefined
+                                    }
+                                />
+                            ))}
 
                         {filteredWorkers.map((w: WorkerInfo) => {
                             if (!w?.id) return null;
