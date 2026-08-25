@@ -24,6 +24,7 @@ import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
 
 const TABS = [
     {
@@ -174,6 +175,12 @@ export default function ForemanDashboard({
                     }
                 />
 
+                {/* Where the shift is, in words, at every width. The sticky
+                    bar below carries the actions and nothing else now — its
+                    status label was `hidden sm:flex`, so on a phone the only
+                    clue was which of two words the save button had chosen. */}
+                <ShiftStatusBar status={state.shiftStatus} />
+
                 <Tabs
                     tabs={TABS}
                     active={foremanStep}
@@ -224,21 +231,10 @@ export default function ForemanDashboard({
                     items in this bar, and on a 360px phone they used to overflow it
                     sideways with no way to reach the last one. */}
                 <div className="mx-auto flex min-h-16 w-full max-w-[900px] lg:max-w-[1200px] flex-wrap items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-6">
-                    {/* The label only restates what the button already says, so on a
-                        phone the button wins the room. */}
-                    <span className="hidden items-center gap-1.5 text-sm font-semibold text-ink-muted sm:flex">
-                        <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${isSubmitted ? 'bg-success' : 'bg-accent'}`}
-                        />
-                        {isExported
-                            ? 'Зміна: вивантажена'
-                            : state.shiftStatus === 'closed'
-                              ? 'Зміна: закрита'
-                              : 'Зміна: чернетка'}
-                    </span>
-                    {/* ml-auto keeps the actions on the right once the label above
-                        is gone — justify-between alone would slide them left. */}
+                    {/* The state used to be repeated here as a coloured dot and
+                        eleven grey characters, and only from `sm` up. It is now
+                        said properly at the top of the panel, so this bar is
+                        the actions and nothing else. */}
                     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         {isSubmitted && (
                             <Button
