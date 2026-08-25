@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { adminApi } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
@@ -370,15 +370,17 @@ function renderHR(
     const result = render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <HRTab
-                    data={over.data ?? HR_DATA}
-                    showDrafts={over.showDrafts ?? false}
-                    attDate="2026-08-20"
-                    viewerCode={over.viewerCode ?? null}
-                    setAttDate={setAttDate}
-                    canDownload={over.canDownload ?? true}
-                    viewerRole={over.viewerRole ?? 'hr'}
-                />
+                <ConfirmProvider>
+                    <HRTab
+                        data={over.data ?? HR_DATA}
+                        showDrafts={over.showDrafts ?? false}
+                        attDate="2026-08-20"
+                        viewerCode={over.viewerCode ?? null}
+                        setAttDate={setAttDate}
+                        canDownload={over.canDownload ?? true}
+                        viewerRole={over.viewerRole ?? 'hr'}
+                    />
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
     );

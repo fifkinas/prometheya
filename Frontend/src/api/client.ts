@@ -352,6 +352,88 @@ async function postBlob(
     }
 }
 
+/**
+ * The largest file this plumbing will carry, in bytes.
+ *
+ * One number, checked in three places on the way to the disk: here, in nginx
+ * (`client_max_body_size 15m` — the file plus its multipart envelope), and in
+ * the backend route, which is the only one of the three an attacker cannot
+ * skip. The check on this side exists purely so a person on a tablet learns
+ * about a 40 MB photo in a second instead of after uploading it over factory
+ * Wi-Fi.
+ */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+/** Said by the browser and by nginx alike, so it is written once. */
+const TOO_LARGE = 'Файл завеликий — оберіть фото до 10 МБ';
+
+export type UploadOptions = FetchOptions & {
+    /** The multipart field name the route reads. */
+    field?: string;
+};
+
+/**
+ * A POST that carries a file instead of a JSON document.
+ *
+ * `Content-Type` is deliberately absent. Every other helper here hard-codes
+ * `application/json`, and a multipart body needs a header the browser can only
+ * write itself — it ends in a boundary token generated with the FormData, so
+ * setting the header by hand produces a request the server cannot parse.
+ *
+ * The error path is the reason this is not three lines. A body over the limit
+ * is refused by **nginx**, not by the application, and nginx answers with an
+ * HTML error page: `response.json()` throws on it, and the caller would get
+ * «Помилка з'єднання» for a file that arrived perfectly well. So the body is
+ * parsed defensively and 413 gets its own sentence regardless of what came
+ * back in it.
+ */
+async function upload<T>(endpoint: string, file: File, options: UploadOptions = {}): Promise<T> {
+    const { field = 'file', headers, timeoutMs, signal, ...customOptions } = options;
+    const cleanEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+        throw new ApiError(413, { detail: TOO_LARGE });
+    }
+
+    const form = new FormData();
+    form.append(field, file, file.name);
+
+    // The transfer budget: 8 MB over factory Wi-Fi, and then a couple of
+    // seconds of segmentation before the answer comes back.
+    const deadline = withDeadline(timeoutMs ?? TRANSFER_TIMEOUT_MS, signal);
+
+    try {
+        const response = await fetch(`${API_BASE_URL}${cleanEndpoint}`, {
+            method: 'POST',
+            credentials: 'include',
+            ...(headers ? { headers } : {}),
+            body: form,
+            ...customOptions,
+            signal: deadline.signal,
+        });
+
+        const data: unknown = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            if (isSessionDeath(endpoint, response.status)) sessionExpiredHandler?.();
+            const detail = (data as { detail?: unknown }).detail;
+            const explained =
+                response.status === 413 && typeof detail !== 'string'
+                    ? { detail: TOO_LARGE }
+                    : data;
+            throw new ApiError(response.status, explained);
+        }
+
+        return data as T;
+    } catch (error) {
+        if (error instanceof ApiError) throw error;
+
+        throw networkFailure(error, deadline.expired(), 'upload');
+    } finally {
+        deadline.release();
+    }
+}
+
 // STAGE 5: type `body` as `unknown` so bugs are not waved through
 export const api = {
     get: <T>(url: string, options?: FetchOptions) =>
@@ -376,4 +458,5 @@ export const api = {
 
     download: downloadFile,
     postBlob,
+    upload,
 };

@@ -75,6 +75,11 @@ export const StaffMemberSchema = z.object({
     // runs on: the mark is written when the shift is submitted, so a row for
     // yourself is a row nobody ever taps.
     can_mark_self: z.boolean().optional(),
+    // Which photograph is current, or null when the person has none. The
+    // number, never the image: this roster is refetched every two minutes on
+    // every management screen. It goes into the <img> URL, and that is what
+    // makes a replaced photograph win against a month-long immutable cache.
+    photo_version: z.number().nullable().optional(),
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
@@ -145,6 +150,19 @@ export const WorkerContactsSchema = z.object({
 });
 export type WorkerContacts = z.infer<typeof WorkerContactsSchema>;
 
+/**
+ * What the server says after it has stored a photograph.
+ *
+ * `bg_removed` false is not a failure — the upload succeeded and the picture
+ * is on the card with whatever was behind the person still behind them (owner
+ * decision, 25.08.2026). The screens say so quietly rather than as an error.
+ */
+export const WorkerPhotoResultSchema = z.object({
+    version: z.number(),
+    bg_removed: z.boolean(),
+});
+export type WorkerPhotoResult = z.infer<typeof WorkerPhotoResultSchema>;
+
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/admin/leaderboard');
@@ -161,6 +179,27 @@ export const adminApi = {
         );
         return validate(WorkerContactsSchema, res.data, 'admin/worker/contacts');
     },
+
+    /**
+     * Puts a photograph on somebody's card, replacing whatever was there.
+     *
+     * The `photo` field name is the route's, and the browser writes the
+     * multipart header itself — see `api.upload`. The returned version is what
+     * the caller stitches into the `<img>` URL so the new face appears without
+     * waiting for a roster refetch.
+     */
+    uploadWorkerPhoto: async (workerId: number, file: File): Promise<WorkerPhotoResult> => {
+        const res = await api.upload<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${workerId}/photo`,
+            file,
+            { field: 'photo' },
+        );
+        return validate(WorkerPhotoResultSchema, res.data, 'admin/worker/photo');
+    },
+
+    /** Takes the photograph off a card; the initials come back in its place. */
+    deleteWorkerPhoto: (workerId: number) =>
+        api.delete<{ status: string }>(`/api/v1/admin/workers/${workerId}/photo`),
 
     /** Grants or revokes the per-person Control Panel access («елітний бригадир»). */
     setWorkerElite: (workerId: number, isElite: boolean) =>

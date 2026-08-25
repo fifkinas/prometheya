@@ -1,0 +1,110 @@
+import React, { useState } from 'react';
+
+export type AvatarSize = 'sm' | 'md' | 'lg';
+
+export interface AvatarProps {
+    /** The person's full name. The initials come from it, and so does the tint. */
+    name: string;
+    /**
+     * The photograph, or undefined when there is none — which is the normal
+     * state for most of the plant and not a failure to report. Build it with
+     * `workerPhotoUrl`, never by hand: the `?v=` it appends is what lets the
+     * image be cached for a month and still change the moment HR replaces it.
+     */
+    src?: string | undefined;
+    size?: AvatarSize;
+    className?: string;
+}
+
+// Tailwind's scale, not `w-[Npx]` — a hard pixel width is what pushed the «+»
+// off the kiosk on a 360px phone (see test/responsive.test.ts).
+const sizes: Record<AvatarSize, string> = {
+    sm: 'h-8 w-8 text-xs',
+    md: 'h-12 w-12 text-sm',
+    lg: 'h-16 w-16 text-lg',
+};
+
+/**
+ * The tints an initials circle may take.
+ *
+ * Accent and info only, at two strengths. Success and danger are deliberately
+ * absent: the busiest place these are drawn is the foreman's attendance list,
+ * where green and red already mean «відмічений» and «не відмічений», and a
+ * circle that borrows one of them would be a status nobody set. Semantic
+ * tokens throughout (invariant 17) — no hex outside index.css.
+ */
+const tints: readonly [string, string, string, string] = [
+    'bg-accent/15 text-accent-text',
+    'bg-accent/25 text-accent-text',
+    'bg-info/15 text-info',
+    'bg-info/25 text-info',
+];
+
+/**
+ * The same name always gets the same circle.
+ *
+ * A worker's tint must not move when a roster is re-sorted or refetched, so it
+ * is computed from the name rather than from the index in a list. Not a
+ * security hash and not trying to be one — the only property that matters is
+ * that it is stable.
+ */
+function tintOf(name: string): string {
+    let sum = 0;
+    for (let i = 0; i < name.length; i += 1) sum = (sum + name.charCodeAt(i)) % 9973;
+    // `?? tints[0]` only to satisfy noUncheckedIndexedAccess — a modulo of
+    // the length cannot fall outside the tuple.
+    return tints[sum % tints.length] ?? tints[0];
+}
+
+/** «Бражник Станіслав» → «БС». One letter for a single-word name. */
+function initialsOf(name: string): string {
+    const words = name.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return '?';
+    return words
+        .slice(0, 2)
+        .map((word) => word.charAt(0).toUpperCase())
+        .join('');
+}
+
+/**
+ * A worker's face, or their initials when there is no photograph.
+ *
+ * `aria-hidden` throughout, and the `alt` is empty on purpose: this is only
+ * ever drawn beside the person's name in text, so a screen reader announcing
+ * «Бражник Станіслав» twice would be noise rather than help.
+ *
+ * A broken image falls back to the initials instead of the browser's own
+ * torn-page glyph. That path is not hypothetical: the photo route answers 404
+ * for a person whose picture was deleted from another screen, and a roster
+ * that is a couple of minutes stale still carries the old `photo_version`.
+ */
+export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'sm', className = '' }) => {
+    // The src that failed, rather than a plain boolean: HR replacing a photo
+    // hands us a new URL, and a boolean would keep showing initials for the
+    // new picture because nothing ever reset it.
+    const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+    const shape = `shrink-0 overflow-hidden rounded-full ${sizes[size]} ${className}`;
+
+    if (src && brokenSrc !== src) {
+        return (
+            <img
+                src={src}
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                onError={() => setBrokenSrc(src)}
+                className={`${shape} bg-surface-raised object-cover`}
+            />
+        );
+    }
+
+    return (
+        <span
+            aria-hidden="true"
+            className={`${shape} inline-flex items-center justify-center font-semibold ${tintOf(name)}`}
+        >
+            {initialsOf(name)}
+        </span>
+    );
+};

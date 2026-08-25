@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import HRDashboardDirect from './HRDashboardDirect';
 
 /**
@@ -128,9 +128,11 @@ function renderDashboard() {
     return render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <MemoryRouter>
-                    <HRDashboardDirect />
-                </MemoryRouter>
+                <ConfirmProvider>
+                    <MemoryRouter>
+                        <HRDashboardDirect />
+                    </MemoryRouter>
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
     );

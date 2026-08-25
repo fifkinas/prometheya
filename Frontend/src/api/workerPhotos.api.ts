@@ -1,0 +1,34 @@
+/**
+ * Where a worker's photograph lives.
+ *
+ * A URL builder and nothing else — there is no `fetch` here, because the thing
+ * that reads this route is an `<img>` tag. Components must not write the path
+ * by hand: the `?v=` is load-bearing, and one screen forgetting it is a screen
+ * that shows yesterday's face for a month.
+ */
+
+export type WorkerPhotoSize = 'thumb' | 'full';
+
+/**
+ * The `<img src>` for one person, or undefined when they have no photograph.
+ *
+ * Relative on purpose, while every JSON call goes through `VITE_API_BASE_URL`.
+ * In development that variable is `http://localhost:8000`, a different origin
+ * from the dev server — and a cross-origin `<img>` sends no cookie, so the
+ * route would answer 401 and every face in development would be initials. A
+ * relative path rides the vite proxy in development and nginx in production,
+ * same-origin both times, which is also what `img-src 'self'` in the CSP
+ * allows.
+ *
+ * `version` comes from the roster (`photo_version`). Undefined or null means
+ * «no photograph», which is the ordinary state and not an error: the caller
+ * hands the undefined straight to `Avatar`, which draws initials.
+ */
+export function workerPhotoUrl(
+    workerId: number,
+    size: WorkerPhotoSize,
+    version: number | null | undefined,
+): string | undefined {
+    if (version == null) return undefined;
+    return `/api/v1/workers/${workerId}/photo?size=${size}&v=${version}`;
+}

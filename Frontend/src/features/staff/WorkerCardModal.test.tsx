@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerCardModal from './WorkerCardModal';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
@@ -13,6 +13,8 @@ vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getWorkerContacts: vi.fn(),
         updateWorkerProfile: vi.fn(),
+        uploadWorkerPhoto: vi.fn(),
+        deleteWorkerPhoto: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', () => ({
@@ -36,16 +38,18 @@ const worker = {
 
 const onClose = vi.fn();
 
-function renderCard() {
+function renderCard(subject: StaffMember = worker) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
-            <ToastProvider>{children}</ToastProvider>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<WorkerCardModal worker={worker} onClose={onClose} />, { wrapper });
+    return render(<WorkerCardModal worker={subject} onClose={onClose} />, { wrapper });
 }
 
 /** Wait for the contacts request to land, so the fields stop being disabled. */
@@ -64,6 +68,8 @@ beforeEach(() => {
         email: 'old@example.com',
     });
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 1, bg_removed: true });
+    vi.mocked(adminApi.deleteWorkerPhoto).mockResolvedValue({ status: 'success' });
 });
 
 describe('WorkerCardModal', () => {
@@ -138,19 +144,7 @@ describe('WorkerCardModal', () => {
 
     it('offers the stored start date back for cancelling', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockClear();
-        const queryClient = new QueryClient({
-            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-        });
-        render(
-            <QueryClientProvider client={queryClient}>
-                <ToastProvider>
-                    <WorkerCardModal
-                        worker={{ ...worker, starts_on: '2026-09-01' }}
-                        onClose={onClose}
-                    />
-                </ToastProvider>
-            </QueryClientProvider>,
-        );
+        renderCard({ ...worker, starts_on: '2026-09-01' });
         await contactsLoaded();
 
         expect(screen.getByLabelText('Дата виходу')).toHaveValue('2026-09-01');
@@ -186,6 +180,91 @@ describe('WorkerCardModal', () => {
         expect(await screen.findByRole('alert')).toHaveTextContent(
             'Цей номер телефону вже використовує: Іван Петренко',
         );
+        expect(onClose).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * The face on the card.
+ *
+ * The picture is NOT part of «Зберегти»: it is stored the moment it is chosen,
+ * because a photograph and a payroll number have nothing to do with each other
+ * and a half-filled form must not hold a face hostage.
+ */
+describe('WorkerCardModal and the photograph', () => {
+    const aPhotograph = () => new File([new Uint8Array(8)], 'face.png', { type: 'image/png' });
+    const withPhoto = { ...worker, photo_version: 2 } as StaffMember;
+    // The modal renders through a portal, so nothing lands in render()'s own
+    // container — the document is the only place to look.
+    const face = () => document.body.querySelector('img');
+
+    it('draws initials for somebody who has no photograph', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        expect(face()).toBeNull();
+        expect(screen.getByText('ТП')).toBeInTheDocument();
+        // Nothing to take off, so nothing offers to.
+        expect(screen.queryByRole('button', { name: /Видалити фото/ })).not.toBeInTheDocument();
+    });
+
+    it('asks the stored photograph for the version the roster knows about', async () => {
+        renderCard(withPhoto);
+        await contactsLoaded();
+
+        expect(face()).toHaveAttribute('src', '/api/v1/workers/7/photo?size=full&v=2');
+    });
+
+    it('uploads a chosen file at once and shows the new face without a refetch', async () => {
+        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 3, bg_removed: true });
+        renderCard(withPhoto);
+        await contactsLoaded();
+
+        await userEvent.upload(screen.getByLabelText('Фото працівника'), aPhotograph());
+
+        await waitFor(() => expect(adminApi.uploadWorkerPhoto).toHaveBeenCalledTimes(1));
+        // v=3, straight away: the roster this card was opened from refetches on
+        // its own schedule, and a face appearing two minutes late reads as an
+        // upload that failed.
+        await waitFor(() =>
+            expect(face()).toHaveAttribute('src', '/api/v1/workers/7/photo?size=full&v=3'),
+        );
+        expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
+    });
+
+    it('asks before taking a photograph off, and does nothing when refused', async () => {
+        renderCard(withPhoto);
+        await contactsLoaded();
+
+        await userEvent.click(screen.getByRole('button', { name: /Видалити фото/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(adminApi.deleteWorkerPhoto).not.toHaveBeenCalled();
+        expect(face()).not.toBeNull();
+    });
+
+    it('puts the initials back once the photograph is deleted', async () => {
+        renderCard(withPhoto);
+        await contactsLoaded();
+
+        await userEvent.click(screen.getByRole('button', { name: /Видалити фото/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Так, видалити' }));
+
+        await waitFor(() => expect(adminApi.deleteWorkerPhoto).toHaveBeenCalledWith(7));
+        await waitFor(() => expect(face()).toBeNull());
+        expect(screen.getByText('ТП')).toBeInTheDocument();
+    });
+
+    it('reports a refused upload without pretending the card was saved', async () => {
+        vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValue(
+            new Error('Файл завеликий — оберіть фото до 10 МБ'),
+        );
+        renderCard(withPhoto);
+        await contactsLoaded();
+
+        await userEvent.upload(screen.getByLabelText('Фото працівника'), aPhotograph());
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Файл завеликий');
         expect(onClose).not.toHaveBeenCalled();
     });
 });

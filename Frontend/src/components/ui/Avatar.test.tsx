@@ -1,0 +1,75 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { Avatar } from './Avatar';
+
+/**
+ * The initials circle is not a placeholder for a missing feature — it is the
+ * normal state for most of the plant, and it has to be as legible as a face.
+ * Everything here guards the moment it takes over.
+ */
+describe('Avatar', () => {
+    it('draws the photograph when the person has one', () => {
+        const { container } = render(
+            <Avatar name="Бражник Станіслав" src="/api/v1/workers/7/photo?size=thumb&v=3" />,
+        );
+
+        const img = container.querySelector('img');
+        expect(img).toHaveAttribute('src', '/api/v1/workers/7/photo?size=thumb&v=3');
+        // Empty alt and aria-hidden: the name is always written beside it, and
+        // a screen reader saying it twice is noise, not help.
+        expect(img).toHaveAttribute('alt', '');
+        expect(img).toHaveAttribute('aria-hidden', 'true');
+    });
+
+    it('draws initials when the person has none', () => {
+        const { container } = render(<Avatar name="Бражник Станіслав" />);
+
+        expect(container.querySelector('img')).toBeNull();
+        expect(screen.getByText('БС')).toBeInTheDocument();
+    });
+
+    it('uses one letter for a name of one word', () => {
+        render(<Avatar name="Петренко" />);
+
+        expect(screen.getByText('П')).toBeInTheDocument();
+    });
+
+    /**
+     * Not hypothetical: the photo route answers 404 for somebody whose picture
+     * was deleted on another screen, and a roster two minutes stale still
+     * carries the old `photo_version`. Without this the row shows the
+     * browser's torn-page glyph.
+     */
+    it('falls back to initials when the image cannot be loaded', () => {
+        const { container } = render(<Avatar name="Бражник Станіслав" src="/gone.jpg" />);
+
+        fireEvent.error(container.querySelector('img')!);
+
+        expect(container.querySelector('img')).toBeNull();
+        expect(screen.getByText('БС')).toBeInTheDocument();
+    });
+
+    it('tries again when a new photograph replaces the broken one', () => {
+        const { container, rerender } = render(<Avatar name="Бражник Станіслав" src="/gone.jpg" />);
+        fireEvent.error(container.querySelector('img')!);
+
+        rerender(<Avatar name="Бражник Станіслав" src="/api/v1/workers/7/photo?size=full&v=4" />);
+
+        // A boolean «broken» flag would have kept the initials here forever,
+        // which is what HR sees straight after replacing a photograph.
+        expect(container.querySelector('img')).toHaveAttribute(
+            'src',
+            '/api/v1/workers/7/photo?size=full&v=4',
+        );
+    });
+
+    it('gives the same person the same circle every time it is drawn', () => {
+        const first = render(<Avatar name="Бражник Станіслав" />).container.firstElementChild;
+        const again = render(<Avatar name="Бражник Станіслав" />).container.firstElementChild;
+
+        // A tint derived from the position in a list would change on every
+        // re-sort and every refetch of the roster.
+        expect(again!.className).toBe(first!.className);
+    });
+});

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Button, Input, Modal, Select, useToast } from '@/components/ui';
+import { AvatarPicker, Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { adminApi, type StaffMember, type WorkerProfileUpdate } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
-import { directorKeys, staffKeys } from '@/api/queryKeys';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
 
@@ -35,6 +36,7 @@ export default function WorkerCardModal({
     onClose: () => void;
 }) {
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const [worker] = useState(liveWorker);
@@ -50,6 +52,12 @@ export default function WorkerCardModal({
     const [emailDraft, setEmailDraft] = useState<string | null>(null);
     const [startsOn, setStartsOn] = useState(worker.starts_on ?? '');
     const [error, setError] = useState<string | null>(null);
+    // Held locally, not read from the roster, for the same reason the rest of
+    // this card is a snapshot: the roster refetches on its own schedule, and a
+    // face that only appears two minutes after it was uploaded reads as an
+    // upload that did not work. The invalidations below still fire, for every
+    // other screen.
+    const [photoVersion, setPhotoVersion] = useState<number | null>(worker.photo_version ?? null);
 
     const { data: specs = [] } = useQuery({
         queryKey: staffKeys.specializations(),
@@ -89,6 +97,47 @@ export default function WorkerCardModal({
         codeChanged ||
         startChanged ||
         contactsChanged;
+
+    /** Every screen that draws this face, after it changes. */
+    const refreshFaces = () => {
+        void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+        void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+    };
+
+    const photoUpload = useMutation({
+        mutationFn: (file: File) => adminApi.uploadWorkerPhoto(worker.id, file),
+        onSuccess: (result) => {
+            setPhotoVersion(result.version);
+            setError(null);
+            refreshFaces();
+            toast.success(
+                result.bg_removed ? 'Фото оновлено' : 'Фото збережено, але фон прибрати не вдалося',
+            );
+        },
+        onError: (e: Error) => setError(e.message),
+    });
+
+    const photoRemoval = useMutation({
+        mutationFn: () => adminApi.deleteWorkerPhoto(worker.id),
+        onSuccess: () => {
+            setPhotoVersion(null);
+            setError(null);
+            refreshFaces();
+            toast.success('Фото видалено');
+        },
+        onError: (e: Error) => setError(e.message),
+    });
+
+    const removePhoto = async () => {
+        const ok = await confirm({
+            title: 'Видалити фото?',
+            message: `Замість обличчя ${worker.full_name} скрізь будуть ініціали. Можна завантажити нове будь-коли.`,
+            confirmLabel: 'Так, видалити',
+            danger: true,
+        });
+        if (ok) photoRemoval.mutate();
+    };
 
     const save = useMutation({
         mutationFn: () => {
@@ -144,6 +193,16 @@ export default function WorkerCardModal({
             }
         >
             <div className="flex flex-col gap-4">
+                <AvatarPicker
+                    name={worker.full_name}
+                    src={workerPhotoUrl(worker.id, 'full', photoVersion)}
+                    size="lg"
+                    isBusy={photoUpload.isPending || photoRemoval.isPending}
+                    onPick={(file) => photoUpload.mutate(file)}
+                    {...(photoVersion !== null ? { onRemove: () => void removePhoto() } : {})}
+                    hint="Фон система прибере сама"
+                />
+
                 <p className="m-0 text-sm text-ink-muted">
                     <b className="text-ink">{worker.full_name}</b> · зараз:{' '}
                     <b className="text-ink">{getRoleLabel(worker.specialization)}</b>

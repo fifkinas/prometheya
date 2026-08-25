@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import { ApiError, api, setSessionExpiredHandler } from './client';
+import { ApiError, MAX_UPLOAD_BYTES, api, setSessionExpiredHandler } from './client';
 
 /**
  * The global 401 handler.
@@ -218,5 +218,68 @@ describe('request deadline', () => {
         await expect(api.get('/api/v1/admin/workers')).rejects.toBeInstanceOf(ApiError);
 
         expect(vi.getTimerCount()).toBe(0);
+    });
+});
+
+/**
+ * Carrying a file, which is the one thing every other helper here cannot do.
+ *
+ * Two failure modes are worth a test each, and both bit before: a hand-written
+ * `Content-Type` (which loses the multipart boundary and makes the server
+ * refuse a perfectly good photograph), and nginx's HTML 413 (which
+ * `response.json()` cannot parse, so the person is told the connection failed).
+ */
+describe('uploading a file', () => {
+    const aFile = (size = 10) =>
+        new File([new Uint8Array(size)], 'face.png', { type: 'image/png' });
+
+    it('lets the browser write the multipart header itself', async () => {
+        const fetchMock = answer(200, { status: 'success', data: { version: 1 } });
+        vi.stubGlobal('fetch', fetchMock);
+
+        await api.upload('/api/v1/admin/workers/7/photo', aFile(), { field: 'photo' });
+
+        const init = fetchMock.mock.calls[0]![1] as RequestInit;
+        // Not «no Content-Type header at all» by accident — the boundary token
+        // is generated with the FormData and only fetch knows it.
+        expect(init.headers).toBeUndefined();
+        expect(init.body).toBeInstanceOf(FormData);
+        expect((init.body as FormData).get('photo')).toBeInstanceOf(File);
+    });
+
+    it('refuses an oversized file before it goes anywhere near the network', async () => {
+        const fetchMock = answer(200, {});
+        vi.stubGlobal('fetch', fetchMock);
+
+        await expect(
+            api.upload('/api/v1/admin/workers/7/photo', aFile(MAX_UPLOAD_BYTES + 1)),
+        ).rejects.toThrow('до 10 МБ');
+
+        // The point of checking on this side: a tablet on factory Wi-Fi would
+        // otherwise spend a minute uploading something already doomed.
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('explains a 413 that arrived as an nginx error page rather than JSON', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn().mockResolvedValue({
+                ok: false,
+                status: 413,
+                json: () => Promise.reject(new SyntaxError('Unexpected token <')),
+            }),
+        );
+
+        await expect(api.upload('/api/v1/admin/workers/7/photo', aFile())).rejects.toThrow(
+            'до 10 МБ',
+        );
+    });
+
+    it('keeps the server’s own sentence when there is one', async () => {
+        vi.stubGlobal('fetch', answer(422, { detail: 'Файл не є зображенням' }));
+
+        await expect(api.upload('/api/v1/admin/workers/7/photo', aFile())).rejects.toThrow(
+            'Файл не є зображенням',
+        );
     });
 });

@@ -1,8 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { Badge, Button, Card, Input, Select, useConfirm, useToast } from '@/components/ui';
+import {
+    AvatarPicker,
+    Badge,
+    Button,
+    Card,
+    Input,
+    Select,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { ApiError } from '@/api/client';
+import { adminApi } from '@/api/admin.api';
 import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
@@ -43,6 +53,69 @@ export default function RegisterWorkerPanel() {
     // write these numbers down, and a toast disappears too fast for that.
     const [justAdded, setJustAdded] = useState<CreatedWorker[]>([]);
 
+    // The photograph waits here until the person exists. It cannot ride along
+    // in the create request: a namesake is answered with 409 and the form
+    // resends the whole payload after the «це інша людина» question, which
+    // would push the file over factory Wi-Fi twice.
+    const [photo, setPhoto] = useState<File | null>(null);
+    const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+    // Written from the handler and the unmount cleanup, never during a render
+    // — the same shape `useLabelPreview` uses for the same reason.
+    const previewUrlRef = useRef<string | null>(null);
+
+    /**
+     * Take a file (or drop the one that was there), and keep the preview URL
+     * in step.
+     *
+     * An object URL lives as long as the document unless it is revoked, and
+     * this screen stays open all morning while HR enters a dozen people. Doing
+     * it here rather than in an effect keeps the creation and the revocation
+     * one line apart, and keeps React from re-rendering to learn about it.
+     */
+    const choosePhoto = (file: File | null) => {
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = file ? URL.createObjectURL(file) : null;
+        setPhoto(file);
+        setPhotoPreview(previewUrlRef.current);
+    };
+
+    useEffect(
+        () => () => {
+            if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+            previewUrlRef.current = null;
+        },
+        [],
+    );
+
+    /**
+     * The photograph, sent once the person has an id.
+     *
+     * Its failure is not the create's failure (invariant 29): the worker IS in
+     * the system, and saying otherwise would send HR to add them a second
+     * time. The message says exactly that, and where to finish the job.
+     */
+    const photoMut = useMutation({
+        mutationFn: ({ id, file }: { id: number; file: File }) =>
+            adminApi.uploadWorkerPhoto(id, file),
+        onSuccess: (result) => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            if (!result.bg_removed) {
+                // Not an error. The owner: a photo the model could not read is
+                // kept as it came in, background and all.
+                toast.info('Фото збережено, але фон прибрати не вдалося', 5000);
+            }
+        },
+        onError: (err: Error) => {
+            toast.error(
+                `Працівника додано, але фото не завантажено: ${err.message}. ` +
+                    'Додайте його у картці працівника',
+                8000,
+            );
+        },
+    });
+
     const { data: specs = [], isLoading: specsLoading } = useQuery({
         queryKey: staffKeys.specializations(),
         queryFn: staffApi.getSpecializations,
@@ -61,6 +134,10 @@ export default function RegisterWorkerPanel() {
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
         onSuccess: (worker) => {
+            // Second request, and only now: until this answered there was no
+            // id to hang a photograph on.
+            if (photo) photoMut.mutate({ id: worker.id, file: photo });
+            choosePhoto(null);
             setJustAdded((prev) => [worker, ...prev]);
             setFullName('');
             setUniqueCode('');
@@ -256,6 +333,16 @@ export default function RegisterWorkerPanel() {
                             + Додати телефон і пошту
                         </button>
                     )}
+
+                    <AvatarPicker
+                        name={fullName || '?'}
+                        src={photoPreview ?? undefined}
+                        size="lg"
+                        disabled={createMut.isPending}
+                        onPick={choosePhoto}
+                        {...(photo ? { onRemove: () => choosePhoto(null) } : {})}
+                        hint="Необов’язково. Фон система прибере сама"
+                    />
 
                     <Button type="submit" size="lg" isLoading={createMut.isPending}>
                         Додати до штату
