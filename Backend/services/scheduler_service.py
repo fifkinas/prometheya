@@ -17,14 +17,11 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy.future import select
 
 from core.log_context import log_context
 from core.logger import logger
 from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
-from database.config import AsyncSessionLocal
-from database.models import Worker
 from services.backup_job import auto_backup_database
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
 from services.export_job import (
@@ -32,11 +29,12 @@ from services.export_job import (
     draft_reminder_to_foremen,
     scheduled_daily_export,
 )
+from services.heartbeat import pulse
 from services.role_service import reload_role_registry
 from services.shift_cleanup import cleanup_old_shifts
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
-from services.telegram_service import notify_chats
+from services.telegram_service import management_chat_ids, notify_chats
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -46,15 +44,7 @@ scheduler = AsyncIOScheduler(timezone=KYIV_TZ)
 async def _alert_admins_job_failed(job_name: str, error: Exception):
     """Tell management that a nightly job did not run."""
     try:
-        async with AsyncSessionLocal() as db:
-            res = await db.execute(
-                select(Worker).where(
-                    Worker.system_role.in_(["super_admin", "director"]),
-                    Worker.tg_chat_id.isnot(None),
-                )
-            )
-            chat_ids = {a.tg_chat_id for a in res.scalars().all()}
-
+        chat_ids = await management_chat_ids()
         if not chat_ids:
             return
 
@@ -150,6 +140,12 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45)
     )
+    # A pulse out of the plant, once a minute. Everything else here reports a
+    # failure it can see; this one exists for the failures nobody inside can
+    # see, because the machine that would report them is the machine that is
+    # gone. The watchdog outside alarms on the pings stopping. Does nothing
+    # until HEARTBEAT_URL is set — see services/heartbeat.py.
+    scheduler.add_job(job_guard("Пульс і самоперевірка")(pulse), IntervalTrigger(seconds=60))
     scheduler.add_job(
         job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0)
     )

@@ -3,6 +3,14 @@ services:
     image: postgres:15-alpine
     container_name: prometheya_postgres
     restart: unless-stopped
+    # Docker gives a container ten seconds to stop and then SIGKILLs it. The
+    # image already stops Postgres with SIGINT, which is a clean fast shutdown
+    # — but a fast shutdown still has to finish its checkpoint, and being
+    # killed halfway through one is how a database comes back needing
+    # recovery. Ten seconds is enough on an idle evening and not enough on the
+    # one occasion it matters: the UPS running out mid-shift, when every
+    # container is stopped at once.
+    stop_grace_period: 60s
     # Docker reads the user, password and database name from this file.
     env_file:
       - ./Backend/.env

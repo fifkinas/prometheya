@@ -1,0 +1,141 @@
+"""A pulse sent out of the plant, and an alarm when a part of it goes quiet.
+
+Sentry catches exceptions raised inside this process. A server that has lost
+its network, lost its power, or been moved off the address the router forwards
+to raises nothing at all — it simply stops, and on 24.08.2026 that is exactly
+what happened: every container reported healthy, the plant could not reach any
+of them, and the outage was found by people arriving at work.
+
+Nothing inside the factory can notice that, because everything inside the
+factory is on the wrong side of the failure. So the direction is reversed: the
+backend pings an outside watchdog once a minute, and the watchdog raises the
+alarm when the pings stop. A dead man's switch — the missing ping is the
+signal, which is the one signal a dead machine can still send.
+
+The other half is the failure that is quiet without being fatal. The rate
+limiter deliberately fails open when Redis is unreachable, so the plant keeps
+working and nothing tells anybody that the protection against password
+guessing has switched itself off; the only trace is a line in a log file
+inside a container. Since this job already knows what is up every minute, it
+is also what says so out loud.
+
+Setting the watchdog up is one owner action, written down in docs/monitoring.md:
+create a free check with a one-minute period, point its notifications at
+Telegram, and put the ping URL into the GitHub secret HEARTBEAT_URL. Until
+that secret exists the ping half does nothing; the alarm half works regardless.
+"""
+
+import html
+import os
+
+import httpx
+
+from core import http
+from core.logger import logger
+from services.health_service import health_snapshot
+from services.telegram_service import management_chat_ids, notify_chats
+
+# Shorter than the job's own minute, so a slow ping can never pile up behind
+# the next one.
+HEARTBEAT_TIMEOUT_S = 10.0
+
+# What each component means to somebody who is not a programmer. A message
+# saying «redis» tells the owner nothing he can act on.
+COMPONENT_NAMES = {
+    "database": "база даних",
+    "redis": "Redis — сесії входу та захист від підбору пароля",
+    "scheduler": "планувальник — експорт о 17:40 і нічні копії",
+}
+
+# What was wrong last time this ran. `None` means «this process has not looked
+# yet», which is different from «nothing was wrong»: after a restart the first
+# look must be able to report a component that is already down, and must not
+# announce a recovery that nobody was told about.
+_previously_down: frozenset[str] | None = None
+
+
+def _reset_component_watch() -> None:
+    """For tests: forget what this process has already reported."""
+    global _previously_down
+    _previously_down = None
+
+
+async def report_component_changes(checks: dict[str, bool]) -> None:
+    """
+    Tell management when a component goes down, and when it comes back.
+
+    On transitions only. This runs every minute, and a message every minute is
+    a message nobody reads — which would leave the plant exactly where finding
+    C-8 found it, except louder.
+    """
+    global _previously_down
+
+    down = frozenset(name for name, ok in checks.items() if not ok)
+    if down == _previously_down:
+        return
+
+    first_look = _previously_down is None
+    _previously_down = down
+
+    if first_look and not down:
+        # A healthy start is not news.
+        return
+
+    if down:
+        listed = "\n".join(f"• {COMPONENT_NAMES.get(name, name)}" for name in sorted(down))
+        message = (
+            "🔴 <b>ЧАСТИНА СИСТЕМИ НЕ ВІДПОВІДАЄ</b>\n\n"
+            f"{html.escape(listed)}\n\n"
+            "<i>Сайт може працювати далі, але ця частина — ні.</i>"
+        )
+    else:
+        message = "🟢 <b>Все відновилося</b> — усі частини системи знову відповідають."
+
+    logger.warning("[HEALTH] components changed: down=%s", sorted(down) or "none")
+    chat_ids = await management_chat_ids()
+    if chat_ids:
+        await notify_chats(chat_ids, message)
+
+
+async def send_heartbeat(checks: dict[str, bool]) -> None:
+    url = os.getenv("HEARTBEAT_URL", "").strip()
+    if not url:
+        # Silently. This runs every minute, and a log line each time would bury
+        # the log of a plant that has simply chosen not to use a watchdog. The
+        # one-off warning at boot (main.py) is where an unset URL is said out
+        # loud.
+        return
+
+    if not all(checks.values()):
+        # Deliberately do NOT ping. The whole value of a dead man's switch is
+        # that a pulse means everything is well; a backend that cannot reach
+        # its own database, reporting in as healthy, would keep the watchdog
+        # quiet through exactly the failure it exists to catch.
+        down = ", ".join(name for name, ok in checks.items() if not ok)
+        logger.warning("[HEARTBEAT] not pinging the watchdog: %s down", down)
+        return
+
+    try:
+        resp = await http.get_client().get(url, timeout=HEARTBEAT_TIMEOUT_S)
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        # Not re-raised, and this is the documented exception to invariant 22.
+        # That invariant exists so a silent failure reaches Telegram; here the
+        # silence IS the alarm — a ping that does not arrive is precisely what
+        # the watchdog is waiting for. Re-raising would instead send management
+        # a Telegram message every minute the plant uplink flickers, and that
+        # is how people learn to ignore the channel.
+        logger.warning("[HEARTBEAT] could not reach the watchdog: %s", exc)
+
+
+async def pulse() -> None:
+    """
+    The minute job: look once, then both things that follow from the answer.
+
+    One snapshot for both, because two would mean two round trips to Postgres
+    and Redis every minute for the same question, and could report two
+    different answers in the same breath.
+    """
+    checks = await health_snapshot()
+    await report_component_changes(checks)
+    await send_heartbeat(checks)

@@ -35,6 +35,34 @@ from database.models import Worker
 from main import app
 
 
+@pytest.fixture(scope="session", autouse=True)
+def a_fresh_rate_limit_budget():
+    """
+    The database is rolled back between tests. Redis is not.
+
+    Rate-limit counters therefore survive the whole suite and the next run of
+    it: run the suite three times inside ten minutes and the login tests start
+    failing with a 429 that belongs to nobody, which reads like a broken
+    change and is not one. `kiosk_budget` in test_network_policy.py has always
+    cleared its own prefix for exactly this reason; this clears the rest, once,
+    before the first test.
+
+    Synchronous on purpose. A session-scoped async fixture would want a
+    session-scoped event loop, and every async fixture here is function-scoped
+    — the module-level redis client pools per loop and this is precisely the
+    kind of entanglement that produces «Event loop is closed» a hundred tests
+    later.
+    """
+    import redis as redis_sync
+
+    client = redis_sync.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    try:
+        for key in client.scan_iter("rl:*"):
+            client.delete(key)
+    finally:
+        client.close()
+
+
 @pytest.fixture(autouse=True)
 def no_outbound_telegram(request, monkeypatch):
     """

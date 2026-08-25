@@ -17,8 +17,8 @@ import pytest
 import pytest_asyncio
 from apscheduler.schedulers.base import STATE_RUNNING
 
-import main
 from core.redis_client import redis_client
+from services import health_service
 from services.scheduler_service import scheduler
 
 pytestmark = pytest.mark.db
@@ -72,7 +72,7 @@ async def test_a_refused_database_is_503_and_says_which_one(client, scheduler_ru
     async def refused() -> bool:
         raise OSError("connection refused")
 
-    monkeypatch.setattr(main, "_database_answers", refused)
+    monkeypatch.setattr(health_service, "_database_answers", refused)
 
     resp = await client.get("/health")
 
@@ -90,7 +90,7 @@ async def test_a_refused_redis_is_503(client, scheduler_running, monkeypatch):
     async def refused() -> bool:
         raise OSError("connection refused")
 
-    monkeypatch.setattr(main, "_redis_answers", refused)
+    monkeypatch.setattr(health_service, "_redis_answers", refused)
 
     resp = await client.get("/health")
 
@@ -117,13 +117,13 @@ async def test_a_dependency_that_hangs_is_reported_rather_than_waited_for(
     A check that hangs with its dependency is not a check — it is a second
     spinner. The budget is shortened here so the suite does not pay for it.
     """
-    monkeypatch.setattr(main, "HEALTH_PROBE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(health_service, "HEALTH_PROBE_TIMEOUT_S", 0.05)
 
     async def never_answers() -> bool:
         await asyncio.sleep(30)
         return True
 
-    monkeypatch.setattr(main, "_database_answers", never_answers)
+    monkeypatch.setattr(health_service, "_database_answers", never_answers)
 
     resp = await asyncio.wait_for(client.get("/health"), timeout=5)
 
@@ -141,7 +141,7 @@ async def test_the_body_never_says_why(client, scheduler_running, monkeypatch):
     async def refused() -> bool:
         raise OSError("could not connect to server at db:5432, user admin")
 
-    monkeypatch.setattr(main, "_database_answers", refused)
+    monkeypatch.setattr(health_service, "_database_answers", refused)
 
     resp = await client.get("/health")
 

@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
@@ -30,11 +29,11 @@ from core.log_context import log_context
 from core.logger import logger
 from core.observability import init_sentry
 from core.printer_registry import refresh_printers
-from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.security import kiosk_password_is_set, session_security_warnings
 from database.config import AsyncSessionLocal
 from services import telegram_service
+from services.health_service import health_snapshot
 from services.printer_service import print_worker
 from services.scheduler_service import scheduler, start_scheduler
 
@@ -262,6 +261,16 @@ if not kiosk_password_is_set():
         "в мережі заводу. Задайте пароль у секреті GitHub TABLET_KIOSK_PASSWORD."
     )
 
+# Said once at boot rather than once a minute by the job itself. Without this
+# URL nothing outside the factory is watching, and the way that is discovered
+# is an outage nobody hears about — which is the whole of finding C-3.
+if not os.getenv("HEARTBEAT_URL", "").strip():
+    logger.warning(
+        "[HEARTBEAT] HEARTBEAT_URL не задано — ззовні за сервером ніхто не стежить. "
+        "Якщо завод втратить мережу або живлення, про це ніхто не дізнається. "
+        "Налаштування: docs/monitoring.md"
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -294,43 +303,6 @@ def health_check() -> dict[str, str]:
     return {"status": "online"}
 
 
-# Each probe gets its own deadline, because the failure worth catching is the
-# one that hangs, not the one that raises. On 24.08.2026 the plant looked at a
-# spinner all morning: every container was healthy, the server had simply moved
-# off its address, and nothing that hung ever came back to say so. Three
-# seconds is longer than any of these take when they work and shorter than any
-# watchdog's patience when they do not.
-HEALTH_PROBE_TIMEOUT_S = 3.0
-
-
-async def _database_answers() -> bool:
-    async with AsyncSessionLocal() as db:
-        await db.execute(text("SELECT 1"))
-    return True
-
-
-async def _redis_answers() -> bool:
-    return bool(await redis_client.ping())
-
-
-async def _scheduler_answers() -> bool:
-    # Not a round trip -- APScheduler holds the flag in this process. It is
-    # here because a backend that came up without its scheduler looks perfect
-    # from outside and silently never runs the 17:40 export.
-    return bool(scheduler.running)
-
-
-async def _probe(name: str, work: Awaitable[bool]) -> tuple[str, bool]:
-    try:
-        return name, bool(await asyncio.wait_for(work, HEALTH_PROBE_TIMEOUT_S))
-    except TimeoutError:
-        logger.error("[HEALTH] %s did not answer within %ss", name, HEALTH_PROBE_TIMEOUT_S)
-        return name, False
-    except Exception as exc:
-        logger.error("[HEALTH] %s failed: %s", name, exc)
-        return name, False
-
-
 @app.get("/health")
 async def health() -> Response:
     """
@@ -351,13 +323,7 @@ async def health() -> Response:
     reachable from the internet, and a driver's error text describes the
     inside of the machine to a stranger. The reason goes to the log.
     """
-    checks = dict(
-        await asyncio.gather(
-            _probe("database", _database_answers()),
-            _probe("redis", _redis_answers()),
-            _probe("scheduler", _scheduler_answers()),
-        )
-    )
+    checks = await health_snapshot()
     healthy = all(checks.values())
     return JSONResponse(
         status_code=200 if healthy else 503,

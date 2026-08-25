@@ -308,6 +308,12 @@ jobs:
           echo "SENTRY_DSN=${{ secrets.SENTRY_DSN }}" >> ./Backend/.env
           echo "SENTRY_ENVIRONMENT=${{ vars.SENTRY_ENVIRONMENT || 'production' }}" >> ./Backend/.env
 
+          # The outside watchdog's ping URL. Absent means nothing outside the
+          # factory is watching, and the backend says so once at boot rather
+          # than refusing to start — the plant working matters more than the
+          # plant being watched. Setting it up: docs/monitoring.md
+          echo "HEARTBEAT_URL=${{ secrets.HEARTBEAT_URL }}" >> ./Backend/.env
+
           chmod 600 ./Backend/.env
 
       - name: ✅ Verify required secrets are present

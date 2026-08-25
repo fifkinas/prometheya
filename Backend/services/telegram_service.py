@@ -307,6 +307,28 @@ async def send_warehouse_confirmation(chat_id: str, tx_id: int, material_name: s
     )
 
 
+async def management_chat_ids() -> set[str]:
+    """
+    Who hears about the machine being unwell.
+
+    One definition, because there are now two callers — a scheduler job that
+    crashed, and a component that went down between jobs — and two copies of
+    a recipient list is how one of them quietly stops including somebody.
+
+    Opens its own session on purpose: every caller is a background job with no
+    request session of its own, and one of them is reporting that the database
+    might be the problem, so it must not borrow a session from anywhere.
+    """
+    async with AsyncSessionLocal() as db:
+        res = await db.execute(
+            select(Worker).where(
+                Worker.system_role.in_(["super_admin", "director"]),
+                Worker.tg_chat_id.isnot(None),
+            )
+        )
+        return {w.tg_chat_id for w in res.scalars().all() if w.tg_chat_id}
+
+
 async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
     """
     Fan a scheduled notification out to a set of chats.
