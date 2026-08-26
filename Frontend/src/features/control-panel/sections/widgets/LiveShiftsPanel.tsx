@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Eye, RotateCcw } from 'lucide-react';
+import { Eye, RotateCcw, Send } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
@@ -55,8 +55,16 @@ function StatusChip({ shift }: { shift: ShiftLiveStatus }) {
 
 export default function LiveShiftsPanel({
     visibleLiveShifts,
+    canSubmitForForeman,
 }: {
     visibleLiveShifts: ShiftLiveStatus[];
+    /**
+     * `override_attendance` — who may write into another person's day. An
+     * elite foreman reaches this panel with `access_control_panel` and
+     * without that right, and the server refuses him; the button must not be
+     * there to tease a 403.
+     */
+    canSubmitForForeman: boolean;
 }) {
     const navigate = useNavigate();
     const confirm = useConfirm();
@@ -70,6 +78,37 @@ export default function LiveShiftsPanel({
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося відкликати звіт', 6000),
     });
+
+    // «Здати за бригадира». Same endpoint the tablet uses; the server lets a
+    // supervisor through for anybody's shift and records who submitted for
+    // whom. Exists because a tablet dies mid-shift, or a foreman leaves with
+    // the day entered and unsent, and the 17:40 export does not wait.
+    const closeMutation = useMutation({
+        mutationFn: (shiftId: number) => directorApi.closeShift(shiftId),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+        },
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося здати зміну', 6000),
+    });
+
+    const handleCloseForForeman = async (shift: ShiftLiveStatus) => {
+        if (!shift.shift_id) return;
+        const ok = await confirm({
+            title: `Здати зміну за ${shortenName(shift.foreman_name)}?`,
+            message:
+                'Зміну буде здано в тому вигляді, в якому бригадир залишив її зараз — ' +
+                'явка і виробіток підуть у зведення о 17:40. Бригадир отримає ' +
+                'сповіщення в Telegram, що звіт здали за нього, і зможе його відкликати.',
+            confirmLabel: 'Здати',
+        });
+        if (!ok) return;
+        try {
+            await closeMutation.mutateAsync(shift.shift_id);
+            toast.success(`Зміну здано за ${shortenName(shift.foreman_name)}`);
+        } catch {
+            // onError already said what the server refused, in its own words.
+        }
+    };
 
     const handleReopen = async (shift: ShiftLiveStatus) => {
         if (!shift.shift_id) return;
@@ -169,6 +208,20 @@ export default function LiveShiftsPanel({
                                 frozen and the file half-true. The whole-day
                                 unlock in «Зведення та вивантаження» is the way,
                                 or its own foreman recalls it from the tablet. */}
+                            {/* A draft is the only thing there is to submit:
+                                «Не починав» has no shift row yet, and a closed
+                                or exported one is already in. */}
+                            {canSubmitForForeman && shift.shift_id && shift.status === 'draft' && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Здати зміну за бригадира: ${shift.foreman_name}`}
+                                    onClick={() => void handleCloseForForeman(shift)}
+                                    disabled={closeMutation.isPending}
+                                >
+                                    <Send size={20} aria-hidden="true" />
+                                </Button>
+                            )}
                             {shift.shift_id && shift.status === 'closed' && (
                                 <Button
                                     variant="ghost"

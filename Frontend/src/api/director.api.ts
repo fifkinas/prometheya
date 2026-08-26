@@ -396,6 +396,15 @@ export const directorApi = {
     reopenShift: (shiftId: number) =>
         api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/reopen`),
 
+    /**
+     * «Здати за бригадира»: draft → closed for somebody else's shift. Same
+     * endpoint the tablet submits with — assert_can_edit_shift lets a
+     * supervisor through for any shift, and the server records who submitted
+     * for whom and tells the foreman in Telegram.
+     */
+    closeShift: (shiftId: number) =>
+        api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/close`),
+
     broadcast: (text: string, target: 'telegram' | 'audio') =>
         api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
 

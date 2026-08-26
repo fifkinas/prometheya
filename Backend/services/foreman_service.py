@@ -602,7 +602,23 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     return await _shift_state(db, shift)
 
 
-async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tasks):
+async def close_shift_and_notify(
+    shift_id: int, db: AsyncSession, background_tasks, actor: Worker | None = None
+) -> None:
+    """
+    Submits a shift: draft -> closed, then tells everyone who needs to know.
+
+    `actor` is whoever pressed the button. It is None on the foreman's own
+    path (the tablet submits its own day), and the supervisor's Worker row
+    when the shift is submitted for him from the control panel -- a dead
+    tablet, or a foreman who went home with the day half-entered.
+
+    That second case is not the same action as a foreman handing in his own
+    shift: it is management writing into another person's timesheet, and that
+    timesheet feeds payroll. So it is named in the journal, and the foreman is
+    told in Telegram that his day went in and who sent it -- his one chance to
+    catch a mistake before the 17:40 export.
+    """
     res = await db.execute(select(Shift).where(Shift.id == shift_id))
     shift = res.scalar_one_or_none()
     if not shift:
@@ -627,6 +643,23 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             await db.commit()
             return
 
+    # Placed after the 30-second guard above on purpose: a double tap is one
+    # submission and must not become two lines in the journal.
+    on_behalf_of: str | None = None
+    if actor is not None and actor.id != shift.foreman_id:
+        res_o = await db.execute(select(Worker.full_name).where(Worker.id == shift.foreman_id))
+        on_behalf_of = res_o.scalar_one_or_none() or f"#{shift.foreman_id}"
+        db.add(
+            AdminActionLog(
+                admin_name=actor.full_name,
+                action_type="Зміна",
+                description=(
+                    f"Здано зміну #{shift.id} за бригадира {on_behalf_of} "
+                    f"({shift.date.strftime('%d.%m.%Y')})"
+                ),
+            )
+        )
+
     # Same rule as /sync-shift: submitting is the foreman's attendance.
     await _ensure_self_attendance(db, shift)
 
@@ -644,6 +677,19 @@ async def close_shift_and_notify(shift_id: int, db: AsyncSession, background_tas
             f"[ЗМІНА] Зміну {shift.id} закрито, але бригадира {shift.foreman_id} не знайдено — сповіщення пропущено"
         )
         return
+
+    # The foreman pressed nothing: his day has just gone into the timesheet
+    # without him, and he is the only person who can tell whether it is right.
+    if on_behalf_of is not None and foreman.tg_chat_id:
+        background_tasks.add_task(
+            telegram_service.send_message,
+            foreman.tg_chat_id,
+            f"📋 <b>ВАШУ ЗМІНУ ЗДАНО</b>\n\n"
+            f"Керівництво (<b>{actor.full_name if actor else ''}</b>) здало ваш звіт за "
+            f"{shift.date.strftime('%d.%m.%Y')} замість вас.\n"
+            "Якщо в даних є помилка — відкрийте Панель Бригадира, натисніть "
+            "«Відкликати звіти», виправте та здайте повторно.",
+        )
 
     # Whoever may see everybody's attendance and output — which is exactly who
     # a submitted shift concerns. It used to be the literal list

@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -301,8 +301,25 @@ async def close_shift(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
-    await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
-    await foreman_service.close_shift_and_notify(shift_id, db, background_tasks)
+    """
+    Hands the shift in. Normally the foreman's own tablet; a supervisor passes
+    assert_can_edit_shift for anybody's shift, and does so deliberately -- the
+    control panel offers «Здати за бригадира» for a tablet that died mid-shift.
+    current_user travels on so that case can be told apart from the ordinary
+    one in the journal and in Telegram.
+    """
+    shift = await foreman_service.assert_can_edit_shift(db, shift_id, current_user)
+    # Handing in somebody else's day is writing into their timesheet, and that
+    # is what OVERRIDE_ATTENDANCE names. assert_can_edit_shift waves every
+    # supervisor through by rank alone, and a bundle built at runtime can sit
+    # at supervisor rank without holding the right -- the panel offers the
+    # button to exactly the people who do, so the two must agree.
+    if (
+        shift.foreman_id != current_user.id
+        and Permission.OVERRIDE_ATTENDANCE not in permissions_for(current_user)
+    ):
+        raise HTTPException(status_code=403, detail="Немає права здавати зміну за іншого бригадира")
+    await foreman_service.close_shift_and_notify(shift_id, db, background_tasks, actor=current_user)
     await manager.notify_dashboard("shift_closed")
     return {"status": "success"}
 

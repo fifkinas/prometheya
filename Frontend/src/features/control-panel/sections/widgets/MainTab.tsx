@@ -167,7 +167,10 @@ export default function MainTab({
                 shift, and who is on the floor. Everything else on this screen
                 is a question somebody comes here to ask, not a thing they need
                 in front of them, so it folds below. */}
-            <LiveShiftsPanel visibleLiveShifts={visibleLiveShifts} />
+            <LiveShiftsPanel
+                visibleLiveShifts={visibleLiveShifts}
+                canSubmitForForeman={canOverrideAttendance}
+            />
 
             {/* Directly under the live picture, because it answers the other
                 half of the same question: that panel is «що зараз», this one
