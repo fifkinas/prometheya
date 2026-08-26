@@ -115,10 +115,17 @@ const FOREMAN_ROLES = new Set(['sub_admin']);
  */
 export interface WorkerProfileUpdate {
     specialization: string;
-    hourly_rate: number;
-    rate_solder: number;
-    rate_weld: number;
-    rate_assemble: number;
+    /**
+     * The four rates follow the flags' rule as of 26.08.2026 (audit L-2): an
+     * absent key means «не чіпати». They were required here because the
+     * backend defaulted them to 0.0, so omitting one asked for a zero — the
+     * type was carrying a server bug. They stay listed rather than dropped
+     * because the dossier genuinely edits them.
+     */
+    hourly_rate?: number;
+    rate_solder?: number;
+    rate_weld?: number;
+    rate_assemble?: number;
     is_hidden?: boolean;
     is_hidden_from_status?: boolean;
     show_in_status_when_hidden?: boolean;

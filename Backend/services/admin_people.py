@@ -346,12 +346,22 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         setattr(worker, field, value)
 
     if has_full_authority(current_user):
-        if worker.hourly_rate != data.hourly_rate or worker.rate_solder != data.rate_solder:
+        # Only the rates the caller actually sent. None is «leave unchanged»,
+        # so a save about posts or contacts no longer zeroes somebody's pay by
+        # omission (audit 26.08.2026, L-2).
+        #
+        # The journal line used to be decided by comparing two of the four, so
+        # raising only the welding rate changed pay and left no trace of it.
+        # All four are compared now.
+        sent = {
+            field: getattr(data, field)
+            for field in ("hourly_rate", "rate_solder", "rate_weld", "rate_assemble")
+            if getattr(data, field) is not None
+        }
+        if any(getattr(worker, field) != value for field, value in sent.items()):
             changes.append("фінансові ставки")
-        worker.hourly_rate = data.hourly_rate
-        worker.rate_solder = data.rate_solder
-        worker.rate_weld = data.rate_weld
-        worker.rate_assemble = data.rate_assemble
+        for field, value in sent.items():
+            setattr(worker, field, value)
 
     # «Може відмічати себе» is a workflow switch, not a stealth level, so it is
     # deliberately NOT behind the director-only gate below: whoever may edit

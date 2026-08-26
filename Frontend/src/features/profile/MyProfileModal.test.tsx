@@ -68,7 +68,7 @@ function renderModal(onClose = vi.fn()) {
 /** The confirm dialog's own buttons — the modal behind it has buttons too. */
 async function confirmDialog() {
     const dialogs = await screen.findAllByRole('dialog');
-    return within(dialogs[dialogs.length - 1] as HTMLElement);
+    return within(dialogs[dialogs.length - 1]!);
 }
 
 async function openDevicesTab(user: ReturnType<typeof userEvent.setup>) {
@@ -159,7 +159,7 @@ describe('MyProfileModal', () => {
         await openDevicesTab(user);
 
         const rows = await screen.findAllByRole('listitem');
-        await user.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Завершити' }));
+        await user.click(within(rows[1]!).getByRole('button', { name: 'Завершити' }));
         await user.click((await confirmDialog()).getByRole('button', { name: 'Завершити' }));
 
         await waitFor(() => expect(authApi.endDevice).toHaveBeenCalledWith(2));

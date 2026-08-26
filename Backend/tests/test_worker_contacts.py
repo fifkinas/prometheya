@@ -171,3 +171,109 @@ async def test_a_stranger_cannot_read_somebody_elses_contacts(client, make_worke
     )
 
     assert response.status_code == 403, response.text
+
+
+# --------------------------------------------------------------------------
+# Pay rates and the partial save (audit 26.08.2026, finding L-2)
+#
+# The four rate fields were `float = 0.0` on the payload model, so a save
+# that did not mention pay -- which is what a card edit about a phone number
+# or a post looks like -- asked for four zeroes, and the service wrote them.
+# Nothing hit it in production because both clients carry the rates back
+# untouched, and one of them says in a comment that it does so for exactly
+# this reason. A rule every caller has to remember is a rule the contract
+# should be keeping, and the card above is the very screen that would have
+# fired it the day somebody wrote a third client.
+# --------------------------------------------------------------------------
+
+
+async def _rates(db, worker_id: int) -> tuple:
+    from database.models import Worker
+
+    fresh = await db.get(Worker, worker_id)
+    await db.refresh(fresh)
+    return (fresh.hourly_rate, fresh.rate_solder, fresh.rate_weld, fresh.rate_assemble)
+
+
+async def test_a_save_that_never_mentions_pay_leaves_pay_alone(
+    db, client, make_worker, auth_cookie
+):
+    boss = await make_worker("super_admin")
+    worker = await make_worker(
+        "worker", hourly_rate=90, rate_solder=12, rate_weld=15, rate_assemble=8
+    )
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json=_card(phone="+380509998877"),
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _rates(db, worker.id) == (90, 12, 15, 8)
+
+
+async def test_zero_is_still_a_rate_somebody_can_be_given(db, client, make_worker, auth_cookie):
+    """«Leave unchanged» must not swallow a deliberate nil. A worker moved off
+    piece rate is set to zero, and the save has to reach the column."""
+    boss = await make_worker("super_admin")
+    worker = await make_worker("worker", hourly_rate=90, rate_solder=12)
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json=_card(rate_solder=0),
+    )
+
+    assert response.status_code == 200, response.text
+    hourly, solder, _, _ = await _rates(db, worker.id)
+    assert solder == 0, "нуль надіслано — нуль і записано"
+    assert hourly == 90, "а те, чого не надсилали, не зачеплено"
+
+
+async def test_raising_one_rate_alone_still_reaches_the_journal(
+    db, client, make_worker, auth_cookie
+):
+    """The journal line was decided by comparing two of the four columns, so
+    raising only the welding rate changed somebody's pay and left no trace."""
+    from sqlalchemy import select
+
+    from database.models import AdminActionLog
+
+    boss = await make_worker("super_admin")
+    worker = await make_worker("worker", hourly_rate=90, rate_solder=12, rate_weld=15)
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json=_card(rate_weld=40),
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await _rates(db, worker.id))[2] == 40
+
+    rows = await db.execute(
+        select(AdminActionLog.description).where(
+            AdminActionLog.description.contains(worker.full_name)
+        )
+    )
+    written = "\n".join(rows.scalars().all())
+    assert "фінансові ставки" in written
+
+
+async def test_an_hr_manager_cannot_set_a_rate_through_the_same_card(
+    db, client, make_worker, auth_cookie
+):
+    """Unchanged by L-2, and worth pinning beside it: the gate on writing pay
+    is full authority, and loosening the payload contract must not loosen it."""
+    hr = await make_worker("hr")
+    worker = await make_worker("worker", hourly_rate=90)
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(hr),
+        json=_card(hourly_rate=999),
+    )
+
+    assert response.status_code == 200, response.text
+    assert (await _rates(db, worker.id))[0] == 90

@@ -60,10 +60,18 @@ class SpecUpdate(BaseModel):
     # apart, the same way it does for the stealth pair.
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=120)
-    hourly_rate: float = 0.0
-    rate_solder: float = 0.0
-    rate_weld: float = 0.0
-    rate_assemble: float = 0.0
+    # None means «leave unchanged», the same rule the flags below follow.
+    # The old `= 0.0` defaults meant a payload that simply did not mention pay
+    # -- which is what every partial save looks like -- asked for four zeroes,
+    # and the service wrote them without noticing (audit 26.08.2026, L-2).
+    # Both clients carry the rates back untouched to work around exactly that,
+    # and one of them says so in a comment; a rule that every caller has to
+    # remember is a rule the contract should be keeping. Zero stays reachable,
+    # because zero is sent as zero and only an ABSENT key reads as «не чіпати».
+    hourly_rate: float | None = None
+    rate_solder: float | None = None
+    rate_weld: float | None = None
+    rate_assemble: float | None = None
     # None means "leave unchanged" -- the old `= False` default silently
     # un-hid a worker on any partial payload that omitted the field.
     is_hidden: bool | None = None
