@@ -20,6 +20,13 @@ code: dump with `build_pg_dump_command`, encrypt with `core.backup_crypto`, then
 call `_verify_backup_restores` -- the function the job itself calls -- so what
 CI proves is the shipping path, not a copy of it that could drift from it.
 
+Calling the real function stops the *behaviour* drifting; it does not stop the
+call itself from going stale, and once it did: the key became a parameter and
+this file kept passing three arguments. `scripts/` sits above Backend/, where
+mypy's `files = ["."]` is rooted, so nothing typed the call and CI was the
+first thing to notice. Which it did, on the first run -- but locally, only
+running this script catches an argument list that no longer matches.
+
     DATABASE_URL=postgresql+psycopg://... python scripts/check_backup_restore.py
 
 Run from the repo root or inside the backend container. Needs pg_dump, psql,
@@ -119,6 +126,11 @@ async def main() -> int:
     counts = await sched._table_counts(parsed, env, source_db)
     check(sum(counts.values()) > 0, f"the source database has rows to lose ({sum(counts.values())})")
 
+    # One passphrase, read once, handed to both halves of the chain. Encrypting
+    # with one and decrypting with another is the sort of thing a check like
+    # this is supposed to catch, not commit.
+    key = os.environ["BACKUP_ENCRYPTION_KEY"]
+
     dump_path, enc_path = "/tmp/restore_check.sql", "/tmp/restore_check.sql.enc"
     try:
         code, _, err = await sched._run(sched.build_pg_dump_command(parsed, dump_path), env)
@@ -128,13 +140,13 @@ async def main() -> int:
 
         size = os.path.getsize(dump_path)
         await asyncio.to_thread(
-            encrypt_file, dump_path, enc_path, os.environ["BACKUP_ENCRYPTION_KEY"]
+            encrypt_file, dump_path, enc_path, key
         )
         print(f"        dump {size} B -> ciphertext {os.path.getsize(enc_path)} B")
 
         # The job's own verification, called the way the job calls it.
         try:
-            note = await sched._verify_backup_restores(parsed, env, enc_path)
+            note = await sched._verify_backup_restores(parsed, env, enc_path, key)
             check(True, f"the encrypted backup restores into an empty database — {note}")
         except Exception as exc:
             check(False, f"the encrypted backup restores into an empty database: {exc}")
@@ -146,7 +158,7 @@ async def main() -> int:
         with open(enc_path, "rb") as src, open(broken, "wb") as dst:
             dst.write(src.read()[: size // 2])
         try:
-            await sched._verify_backup_restores(parsed, env, broken)
+            await sched._verify_backup_restores(parsed, env, broken, key)
             check(False, "a truncated backup is rejected")
         except Exception:
             check(True, "a truncated backup is rejected")
