@@ -31,6 +31,16 @@ Effort is my own estimate of unhurried work including a test and the gates.
    the source (below), which finds the classes and the tokens but cannot see a
    rendered pixel. **Contrast ratios under factory lighting and real tablet
    layout remain unverified.**
+
+   *Closed on 26.08.2026, later the same day:* the pass ran with Playwright
+   (headless Chromium) against the local stack at 768/1280/390 with a
+   management session — computed-style WCAG contrast of every visible text
+   run, and the rendered box of every interactive element. It found
+   `--p-ink-subtle` under AA in **both** themes (4.47 light, 3.51 dark on the
+   raised surface — the dark half is exactly what a source sweep cannot see),
+   34px filter chips on the foreman roster, and a 40/42px tab bar and toggle.
+   All fixed and re-measured clean; commit `7b05025`. Factory *lighting*
+   remains the one thing a headless browser cannot judge.
 2. **The CI run for `6bea461`.** `gh` is not installed on this machine (neither
    shell), so the GitHub Actions result was not read. Every gate was instead run
    locally, plus `check_migration_repairs.py` and `check_backup_restore.py` in
