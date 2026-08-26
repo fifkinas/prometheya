@@ -1,4 +1,4 @@
-import { AlertTriangle, Eraser, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Eraser, Lock, MessageSquare, RefreshCw } from 'lucide-react';
 
 import type { AttendanceHistoryEntry, LiveAttendanceRow } from '@/api/director.api';
 import { Button, Input, Select } from '@/components/ui';
@@ -113,8 +113,13 @@ export default function DossierAttendance({
                                         </span>
                                     </div>
                                     {m.comment && (
-                                        <div className="mt-1 text-xs text-ink-muted">
-                                            💬 {m.comment}
+                                        <div className="mt-1 flex items-start gap-1 text-xs text-ink-muted">
+                                            <MessageSquare
+                                                size={12}
+                                                aria-hidden="true"
+                                                className="mt-0.5 shrink-0"
+                                            />
+                                            <span>{m.comment}</span>
                                         </div>
                                     )}
                                     {/* «Перезаписати явку» used to look like it
@@ -124,10 +129,17 @@ export default function DossierAttendance({
                                         mark is now immune, and this is where
                                         that is visible. */}
                                     {m.locked_at && (
-                                        <div className="mt-1 text-xs font-semibold text-accent-text">
-                                            🔒 Закріплено керівництвом{' '}
-                                            {formatHistoryStamp(m.locked_at)} — бригадири більше не
-                                            перезапишуть
+                                        <div className="mt-1 flex items-start gap-1 text-xs font-semibold text-accent-text">
+                                            <Lock
+                                                size={12}
+                                                aria-hidden="true"
+                                                className="mt-0.5 shrink-0"
+                                            />
+                                            <span>
+                                                Закріплено керівництвом{' '}
+                                                {formatHistoryStamp(m.locked_at)} — бригадири більше
+                                                не перезапишуть
+                                            </span>
                                         </div>
                                     )}
                                 </div>

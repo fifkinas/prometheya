@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
+import { Lock, MessageSquare, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, WorkerInfo } from '@/types';
 import { getWorkerSpec, TRADE_GROUPS, tradeGroupOf } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
@@ -392,7 +392,7 @@ export default function AttendanceTab({
                         {isNarrowed && ' · увімкнено фільтр'}
                     </span>
                     {isNarrowed && (
-                        <Button variant="secondary" size="sm" onClick={clearRosterFilters}>
+                        <Button variant="secondary" size="md" onClick={clearRosterFilters}>
                             Показати всіх
                         </Button>
                     )}
@@ -427,7 +427,7 @@ export default function AttendanceTab({
                                         showPresent ? (
                                             <Button
                                                 variant="secondary"
-                                                size="sm"
+                                                size="md"
                                                 onClick={() => {
                                                     setShowPresent(false);
                                                     setShowAbsent(true);
@@ -541,8 +541,9 @@ export default function AttendanceTab({
                                                 does not spend the shift tapping
                                                 a control that will not move. */}
                                             {isLocked && (
-                                                <span className="w-fit shrink-0 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
-                                                    🔒 Закріплено керівництвом
+                                                <span className="flex w-fit shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
+                                                    <Lock size={12} aria-hidden="true" />
+                                                    Закріплено керівництвом
                                                 </span>
                                             )}
                                         </div>

@@ -160,7 +160,7 @@ export default function ForemanDashboard({
                             {permissions.includes('access_control_panel') && (
                                 <Button
                                     variant="ghost"
-                                    size="sm"
+                                    size="md"
                                     onClick={() => navigate('/control-panel')}
                                 >
                                     <SlidersHorizontal size={16} aria-hidden="true" />
@@ -266,7 +266,7 @@ export default function ForemanDashboard({
                     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         <Button
                             variant={isSubmitted ? 'danger' : 'primary'}
-                            size="sm"
+                            size="md"
                             className="px-6"
                             // An exported shift refuses a re-close on the server
                             // («повторне закриття неможливе»), so offering the

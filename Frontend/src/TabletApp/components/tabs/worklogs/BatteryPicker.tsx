@@ -39,7 +39,7 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
                 {BAT_TAGS.map(({ label }) => (
                     <Button
                         key={label}
-                        size="sm"
+                        size="md"
                         aria-pressed={activeTag === label}
                         variant={activeTag === label ? 'primary' : 'secondary'}
                         onClick={() => setActiveTag(label)}
@@ -65,7 +65,7 @@ export default function BatteryPicker({ batteries, selectedId, onSelect }: Batte
                     action={
                         batteries.length > 0 ? (
                             <Button
-                                size="sm"
+                                size="md"
                                 variant="secondary"
                                 onClick={() => setActiveTag(ALL_TAG)}
                             >

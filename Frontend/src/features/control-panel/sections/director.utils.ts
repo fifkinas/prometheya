@@ -211,7 +211,7 @@ export const matchesStatusFilter = (
     }
 };
 
-/** Every foreman's note on this person, for the 💬 tooltip on the card. */
+/** Every foreman's note on this person, for the comment icon on the card. */
 function collectComments(record: LiveAttendanceRow | undefined): string | null {
     if (!record) return null;
     const comments = record.marks

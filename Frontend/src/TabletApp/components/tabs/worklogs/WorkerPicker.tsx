@@ -93,7 +93,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                     (label) => (
                         <Button
                             key={label}
-                            size="sm"
+                            size="md"
                             aria-pressed={activeTag === label}
                             variant={activeTag === label ? 'primary' : 'secondary'}
                             onClick={() => setActiveTag(label)}
@@ -120,7 +120,7 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                     action={
                         workers.length > 0 ? (
                             <Button
-                                size="sm"
+                                size="md"
                                 variant="secondary"
                                 onClick={() => {
                                     setQuery('');

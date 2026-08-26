@@ -111,7 +111,7 @@ export default function WorkLogHistoryModal({
                         </div>
                         <Button
                             variant="outline"
-                            size="sm"
+                            size="md"
                             disabled={isPending}
                             onClick={() => log.id !== undefined && onDelete(log.id)}
                         >

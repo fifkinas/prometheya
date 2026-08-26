@@ -118,7 +118,7 @@ export function ShiftStatusBar({
             {submitted && onRecall && (
                 <Button
                     variant="ghost"
-                    size="sm"
+                    size="md"
                     className="shrink-0"
                     onClick={onRecall}
                     isLoading={recallPending ?? false}

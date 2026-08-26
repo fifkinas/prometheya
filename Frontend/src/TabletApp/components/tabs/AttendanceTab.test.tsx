@@ -102,7 +102,7 @@ describe('AttendanceTab locked marks', () => {
             },
         });
 
-        expect(screen.getByText('🔒 Закріплено керівництвом')).toBeInTheDocument();
+        expect(screen.getByText('Закріплено керівництвом')).toBeInTheDocument();
         expect(screen.getByLabelText('Годин: Іван Коментований')).toBeDisabled();
         expect(screen.getByLabelText('Хвилин: Іван Коментований')).toBeDisabled();
         expect(
@@ -113,7 +113,7 @@ describe('AttendanceTab locked marks', () => {
     it('leaves an ordinary mark editable', () => {
         renderTab({ attendance: { 5: markedRecord } });
 
-        expect(screen.queryByText('🔒 Закріплено керівництвом')).not.toBeInTheDocument();
+        expect(screen.queryByText('Закріплено керівництвом')).not.toBeInTheDocument();
         expect(screen.getByLabelText('Годин: Іван Коментований')).toBeEnabled();
         expect(
             screen.getByRole('switch', { name: 'Присутність: Іван Коментований' }),
