@@ -7,11 +7,13 @@ import {
     Printer,
     Save,
     SlidersHorizontal,
+    UserRound,
     Users,
 } from 'lucide-react';
 import type { WorkerInfo } from '@/types';
 import { Button, TabPanel, Tabs, useConfirm, useToast } from '@/components/ui';
 import PageHeader from '@/components/layout/PageHeader';
+import MyProfileModal from '@/features/profile/MyProfileModal';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
@@ -88,6 +90,7 @@ export default function ForemanDashboard({
     const reopenShiftMut = useReopenShiftMutation();
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
+    const [profileOpen, setProfileOpen] = useState(false);
     const [selectedWorkerForAbsence, setSelectedWorkerForAbsence] = useState<WorkerInfo | null>(
         null,
     );
@@ -146,6 +149,8 @@ export default function ForemanDashboard({
                     onSelect={handleAbsenceReasonSelect}
                 />
 
+                {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+
                 <PageHeader
                     title="Панель бригадира"
                     actions={
@@ -162,6 +167,19 @@ export default function ForemanDashboard({
                                     Панель керування
                                 </Button>
                             )}
+                            {/* The wall tablet is the device most likely to
+                                be left signed in by whoever used it last, so
+                                the list of open sessions has to be reachable
+                                from it and not only from a desktop panel the
+                                foreman never opens. */}
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label="Мій профіль"
+                                onClick={() => setProfileOpen(true)}
+                            >
+                                <UserRound size={20} aria-hidden="true" />
+                            </Button>
                             <Button
                                 variant="ghost"
                                 size="icon"

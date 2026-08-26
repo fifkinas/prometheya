@@ -13,6 +13,7 @@ import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
+import MyProfileModal from '@/features/profile/MyProfileModal';
 
 // A single-screen shell: one section, so the sidebar shows where the user is
 // rather than offering navigation.
@@ -41,6 +42,7 @@ export default function WarehouseApp() {
         closeModal,
     } = useWarehouseStore();
 
+    const [profileOpen, setProfileOpen] = useState(false);
     const [amount, setAmount] = useState<string>('');
     const [comment, setComment] = useState<string>('');
     const [targetForemanId, setTargetForemanId] = useState<string>('');
@@ -119,8 +121,11 @@ export default function WarehouseApp() {
             userName=""
             roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
+            onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
         >
+            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+
             {/* A filter that matches nothing, or a warehouse with no materials
                 yet, used to render an empty grid — a blank page with a search
                 box, and no way to tell which of the two had happened. */}

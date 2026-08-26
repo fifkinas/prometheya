@@ -1,0 +1,104 @@
+"""What a person may change about their own account, and what they may not.
+
+The rule the owner set on 26.08.2026, on the name, the surname and the payroll
+number: «нужно ему не давать возможность менять». Phone and email are the
+person's own to correct at any time. Those three are not, and never through
+this module -- they are what everything else identifies a person by, and the
+payroll number is the JWT subject.
+
+That rule is enforced by shape rather than by a check: `ProfileEdit` in the auth
+router has two fields on it, so there is nothing here for a name to arrive in.
+A guard can be forgotten; a field that does not exist cannot be sent.
+"""
+
+from typing import Protocol
+
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.logger import logger
+from database.models import AdminActionLog, Worker
+from services.admin_people import contact_conflict_detail
+
+
+class ContactEdit(Protocol):
+    """The shape `update_own_contacts` needs, and nothing more.
+
+    A protocol rather than the router's `ProfileEdit` itself: the pydantic
+    models live with the routes in this codebase, and `services/` importing
+    from `api/` would close a loop -- the router already imports this module.
+
+    `model_fields_set` is declared read-only because on a pydantic model it is
+    a property; the two fields are ordinary attributes there.
+    """
+
+    phone: str | None
+    email: str | None
+
+    @property
+    def model_fields_set(self) -> set[str]: ...
+
+
+def own_profile(worker: Worker) -> dict[str, object]:
+    """Everything «Мій профіль» shows, said plainly enough to render.
+
+    `editable` travels with the data instead of being reimplemented on the
+    screen. The list is short and unlikely to grow, but a frontend deciding for
+    itself which fields are its to write is how a form ends up offering an edit
+    the server will refuse.
+    """
+    return {
+        "full_name": worker.full_name,
+        "unique_code": worker.unique_code,
+        "specialization": worker.specialization,
+        "phone": worker.phone,
+        "email": worker.email,
+        "editable": ["phone", "email"],
+    }
+
+
+async def update_own_contacts(
+    db: AsyncSession, worker: Worker, data: ContactEdit
+) -> dict[str, object]:
+    """Change your own phone or email. Omitted means unchanged, null means clear.
+
+    The same `model_fields_set` contract the dossier uses, and for the same
+    reason: an empty phone is a state to reach deliberately -- somebody has
+    discovered the number on their card is not theirs -- and never something a
+    save that only meant to touch the email should do by omission.
+
+    Written to the journal because a contact is a credential here. `/auth/identify`
+    finds a management account by phone number and then offers it a password
+    field; a phone quietly moved from one card to another moves who can start
+    that login. Nobody would go looking for that in the journal, which is
+    exactly why it has to be in there when they do.
+    """
+    changes: list[str] = []
+
+    for field, label in (("phone", "телефон"), ("email", "пошту")):
+        if field not in data.model_fields_set:
+            continue
+        raw = (getattr(data, field) or "").strip()
+        value = (raw.lower() if field == "email" else raw) or None
+        if value == getattr(worker, field):
+            continue
+        if value is not None:
+            conflict = await contact_conflict_detail(db, field, value, worker.id)
+            if conflict:
+                raise HTTPException(status_code=409, detail=conflict)
+        changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
+        setattr(worker, field, value)
+
+    if changes:
+        db.add(
+            AdminActionLog(
+                admin_name=worker.full_name,
+                action_type="Профіль",
+                description=f"Змінив(ла) власні контакти (№{worker.unique_code}): "
+                + "; ".join(changes),
+            )
+        )
+        await db.commit()
+        logger.info("[ПРОФІЛЬ] %s: %s", worker.full_name, "; ".join(changes))
+
+    return {**own_profile(worker), "changed": bool(changes)}

@@ -7,6 +7,7 @@ import HRTab from '@/features/control-panel/sections/HRTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
+import MyProfileModal from '@/features/profile/MyProfileModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
@@ -63,6 +64,7 @@ export default function HRDashboardDirect() {
     // telling the reader to go and open the calendar instead — a screen
     // pointing at another screen for the one thing it is about.
     const [editingId, setEditingId] = useState<number | null>(null);
+    const [profileOpen, setProfileOpen] = useState(false);
 
     // Was read-only, so this screen was permanently nailed to today. The
     // calendar owns the control now; the state stays here because the
@@ -113,8 +115,11 @@ export default function HRDashboardDirect() {
             userName={userName}
             roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
+            onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
         >
+            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+
             {isError && (
                 <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
                     <AlertTriangle size={16} aria-hidden="true" />

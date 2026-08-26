@@ -64,6 +64,48 @@ export const IdentifySchema = z.object({
 });
 export type IdentifyResult = z.infer<typeof IdentifySchema>;
 
+/**
+ * «Мій профіль». `editable` comes from the server rather than being decided
+ * again here: a form that works out for itself which fields are its to write
+ * is how an edit the server will refuse ends up on screen.
+ */
+export const ProfileSchema = z.object({
+    full_name: z.string(),
+    unique_code: z.string(),
+    specialization: z.string().nullable(),
+    phone: z.string().nullable(),
+    email: z.string().nullable(),
+    editable: z.array(z.string()),
+    /** Only on the answer to a save — whether anything actually moved. */
+    changed: z.boolean().optional(),
+});
+export type MyProfile = z.infer<typeof ProfileSchema>;
+
+/**
+ * One signed-in device.
+ *
+ * Revoked and expired rows are in the list on purpose, which is why `is_live`
+ * exists as a field rather than being inferred from a date: «вийшов о 14:20»
+ * is the line somebody asking about a strange login needs to read, and the
+ * server is the one holding the clock that decides it.
+ */
+export const DeviceSchema = z.object({
+    id: z.number(),
+    device: z.string(),
+    ip: z.string().nullable(),
+    created_at: z.string().nullable(),
+    last_seen_at: z.string().nullable(),
+    is_live: z.boolean(),
+    /** The browser this list is being read in. Exactly one row, or none. */
+    is_current: z.boolean(),
+    ended_at: z.string().nullable(),
+    ended_reason: z.string().nullable(),
+});
+export type Device = z.infer<typeof DeviceSchema>;
+
+const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema });
+const DevicesEnvelope = z.object({ status: z.string(), sessions: z.array(DeviceSchema) });
+
 export const authApi = {
     checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
@@ -119,6 +161,44 @@ export const authApi = {
 
     ackRoleNotice: async () => {
         return api.post<{ status: string }>('/api/v1/auth/role-notice/ack');
+    },
+
+    /** The caller's own card: name, payroll number, post, phone, email. */
+    getProfile: async (): Promise<MyProfile> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile');
+        return validate(ProfileEnvelope, data, 'auth/profile').profile;
+    },
+
+    /**
+     * Change your own phone or email.
+     *
+     * Only the keys present are sent, and `null` clears — the server tells an
+     * omitted field from one sent as null and treats them differently, so the
+     * caller must never pad the payload out with the fields it did not touch.
+     */
+    updateProfile: async (patch: { phone?: string | null; email?: string | null }) => {
+        const data = await api.patch<unknown>('/api/v1/auth/profile', patch);
+        return validate(ProfileEnvelope, data, 'auth/profile PATCH').profile;
+    },
+
+    /** Every device this account has signed in on, the current one first. */
+    getDevices: async (): Promise<Device[]> => {
+        const data = await api.get<unknown>('/api/v1/auth/sessions');
+        return validate(DevicesEnvelope, data, 'auth/sessions').sessions;
+    },
+
+    /**
+     * Sign one device out. `ended_self` means it was this browser, and the
+     * cookie is already gone from the same response — the screen has to leave
+     * rather than re-render a list it can no longer read.
+     */
+    endDevice: async (id: number) => {
+        return api.delete<{ status: string; ended_self: boolean }>(`/api/v1/auth/sessions/${id}`);
+    },
+
+    /** «Вийти з усіх інших пристроїв». This browser is re-minted in the answer. */
+    endOtherDevices: async () => {
+        return api.delete<{ status: string; ended: number }>('/api/v1/auth/sessions');
     },
 
     /**

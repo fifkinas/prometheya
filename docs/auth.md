@@ -474,3 +474,36 @@ the victim's devices (`revoke_others`), issuing a temp password ends all of
 theirs (`revoke_all`), a bundle edit ends every holder's (`revoke_for_role`) —
 each sparing the actor's own device when the actor is the subject. Tests:
 `test_worker_sessions.py`.
+
+## «Мій профіль» — the two fields a person owns
+
+`GET`/`PATCH /auth/profile` (`services/self_profile.py`) is the only route on
+which somebody edits their own account, and it takes a body with **two keys**:
+`phone` and `email`. Name, surname and payroll number are absent by design and
+not guarded away — a guard is forgotten the next time the model grows a field,
+and a field that does not exist cannot be sent. Those three go through whoever
+holds `register_workers`, in the dossier, where the payroll number takes an
+advisory lock. The owner's rule, 26.08.2026.
+
+- Omitted means unchanged, `null` means clear — `model_fields_set`, the same
+  contract the dossier uses. Saving an email must not wipe a phone, and an
+  emptied phone is a state to reach deliberately.
+- A taken number is refused with 409 **naming the holder**: a contact is nearly
+  always typed onto the wrong card, not invented.
+- Every change lands in «Журнал дій» as `action_type="Профіль"`. A phone is a
+  credential here — `/auth/identify` finds a management account by number and
+  offers it a password field — so moving one between cards moves who can start
+  that login.
+- `editable` travels down with the profile instead of being decided again on
+  the screen. Tests: `test_own_profile.py`.
+
+On screen it is one dialog, `features/profile/MyProfileModal.tsx`, with the
+device list above as its second tab: «звідки я заходив» is asked in the same
+breath as «який у мене номер». It is reachable from the sidebar footer and the
+phone top bar (`AppShell` raises `onOpenProfile`; the three shells that mount
+it own the dialog, because `components/` does not import from `features/`),
+from the foreman panel's header, and from the worker's own phone beside «Вийти
+з акаунта» — the only screen most of the plant ever sees. No permission gate
+anywhere: it is the caller's own account, and a worker with no rights at all
+must still be able to see that their number was used from a phone they do not
+own.

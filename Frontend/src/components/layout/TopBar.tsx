@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ClipboardCheck, LogOut } from 'lucide-react';
+import { ClipboardCheck, LogOut, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { Tabs, ThemeToggleButton } from '@/components/ui';
@@ -17,6 +17,8 @@ interface TopBarProps {
     userName?: string;
     roleLabel?: string;
     onLogout?: () => void;
+    /** Open «Мій профіль». Absent — the control is not drawn at all. */
+    onOpenProfile?: () => void;
 }
 
 const ICON_BUTTON =
@@ -32,6 +34,7 @@ export default function TopBar({
     userName,
     roleLabel,
     onLogout,
+    onOpenProfile,
 }: TopBarProps) {
     const navigate = useNavigate();
     const visible = (nav ?? []).filter(
@@ -73,6 +76,17 @@ export default function TopBar({
                             </button>
                         )}
                         <ThemeToggleButton />
+                        {onOpenProfile && (
+                            <button
+                                type="button"
+                                title="Мій профіль"
+                                aria-label="Мій профіль"
+                                onClick={onOpenProfile}
+                                className={ICON_BUTTON}
+                            >
+                                <UserRound size={20} aria-hidden="true" />
+                            </button>
+                        )}
                         {onLogout && (
                             <button
                                 type="button"

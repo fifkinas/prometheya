@@ -13,6 +13,15 @@ interface AppShellProps {
     userName: string;
     roleLabel: string;
     onLogout: () => void;
+    /**
+     * Open «Мій профіль» — contacts and the list of signed-in devices.
+     *
+     * A callback rather than the dialog itself: `components/` does not import
+     * from `features/`, and the three screens that mount this shell each own
+     * their own copy of the modal. Optional so a shell rendered without one
+     * simply has no profile control, which is what the tests do.
+     */
+    onOpenProfile?: () => void;
     permissions: string[];
     children: ReactNode;
 }
@@ -27,6 +36,7 @@ export default function AppShell(props: AppShellProps) {
         userName,
         roleLabel,
         onLogout,
+        onOpenProfile,
         permissions,
         children,
     } = props;
@@ -39,6 +49,10 @@ export default function AppShell(props: AppShellProps) {
                 userName={userName}
                 roleLabel={roleLabel}
                 onLogout={onLogout}
+                // Spread, not `onOpenProfile={onOpenProfile}`:
+                // exactOptionalPropertyTypes is on, so an explicit `undefined`
+                // is not the same thing as an absent optional prop.
+                {...(onOpenProfile && { onOpenProfile })}
                 permissions={permissions}
             />
             <div className="flex min-w-0 flex-1 flex-col">
@@ -52,6 +66,7 @@ export default function AppShell(props: AppShellProps) {
                     userName={userName}
                     roleLabel={roleLabel}
                     onLogout={onLogout}
+                    {...(onOpenProfile && { onOpenProfile })}
                 />
                 {/* A <div>, not <main>: App.tsx already renders the single <main>
                     landmark around every route, and a second one fails

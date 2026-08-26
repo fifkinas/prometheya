@@ -453,6 +453,25 @@ export const api = {
             ...(body ? { body: JSON.stringify(body) } : {}),
         }),
 
+    /**
+     * Send only the fields that changed.
+     *
+     * `body ?? {}` rather than the `body ? …` the verbs above use, and the
+     * difference is the no-argument call: those send no body at all, which a
+     * route declaring a pydantic model answers with a 422. `{}` is a legal
+     * PATCH meaning «change nothing», and that is the honest thing to send.
+     *
+     * The point of the verb is that an omitted key and a key sent as `null`
+     * are different instructions — «не чіпати» and «стерти» — so a caller
+     * must never pad the payload out with the fields it did not touch.
+     */
+    patch: <T>(url: string, body?: unknown, options?: FetchOptions) =>
+        fetchClient<T>(url, {
+            ...options,
+            method: 'PATCH',
+            body: JSON.stringify(body ?? {}),
+        }),
+
     delete: <T>(url: string, options?: FetchOptions) =>
         fetchClient<T>(url, { ...options, method: 'DELETE' }),
 

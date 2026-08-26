@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { Printer, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { useLogout } from '@/features/auth/hooks/useLogout';
+import MyProfileModal from '@/features/profile/MyProfileModal';
 import type { WorkerStats } from '@/api/stats.api';
 import { Badge, Button, StatCard, ThemeToggleButton } from '@/components/ui';
 import { ShiftToday } from './ShiftToday';
@@ -51,6 +53,7 @@ const displayCount = (value: number | string | undefined): number | string =>
 
 export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
     const logout = useLogout();
+    const [profileOpen, setProfileOpen] = useState(false);
 
     // Was a two-tap button that silently re-armed itself after 3 seconds:
     // tapping once and looking away left no trace of what had happened.
@@ -105,10 +108,21 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
                     <Printer size={20} aria-hidden="true" />
                     Друк етикетки
                 </Button>
+                {/* Beside «Вийти», because the two are asked in one breath:
+                    somebody who suspects their number was used from a phone
+                    they do not own reaches for the way out first. This is the
+                    only screen a worker with no rights ever sees, so if the
+                    device list is not here, it is nowhere for most of the
+                    plant. */}
+                <Button variant="ghost" size="sm" onClick={() => setProfileOpen(true)}>
+                    Мій профіль
+                </Button>
                 <Button variant="ghost" size="sm" onClick={handleLogout}>
                     Вийти з акаунта
                 </Button>
             </div>
+
+            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
         </div>
     );
 }

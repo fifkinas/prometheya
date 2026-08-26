@@ -15,6 +15,35 @@ const DEFAULT_PROMPT: ConfirmOptions = {
 };
 
 /**
+ * Everything leaving does to THIS browser, with no server call in it.
+ *
+ * Split out because signing out is no longer the only way a session ends here:
+ * «Пристрої» lets a person end the very device they are reading the list on,
+ * and the server has already cleared the cookie in that same response. Calling
+ * `/auth/logout` afterwards would be asking the server to end a session that
+ * no longer exists — but the local half has to happen all the same, and it is
+ * the half that is easy to get wrong.
+ *
+ * The cache matters as much as the cookie: it holds the last person's
+ * surnames, rates and attendance, and on a shared wall tablet the next person
+ * to sign in would be handed them.
+ */
+export function useLeaveSession() {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const clearAuth = useAuthStore((state) => state.clearAuth);
+
+    return useCallback(() => {
+        clearAuth();
+        // Navigate before clearing the cache: the screens below are all gated
+        // on data this throws away, and clearing first would flash their
+        // «не вдалося завантажити» state on the way out.
+        void navigate('/', { replace: true });
+        queryClient.clear();
+    }, [clearAuth, navigate, queryClient]);
+}
+
+/**
  * The one way out of the application.
  *
  * It has to do four things, and three screens did only one of them: the control
@@ -25,10 +54,7 @@ const DEFAULT_PROMPT: ConfirmOptions = {
  * which is exactly how the owner described it: «в пустоту нажимать её или нет»
  * (19.08.2026).
  *
- * So: ask, kill the cookie, drop the local session, empty the query cache, and
- * leave. The cache matters as much as the cookie — it holds the last person's
- * surnames, rates and attendance, and on a shared wall tablet the next person
- * to sign in would be handed them.
+ * So: ask, kill the cookie, then everything `useLeaveSession` does above.
  *
  * The server call is wrapped: a network blip must not be able to keep somebody
  * signed in. If `/auth/logout` never answers, the local half still happens and
@@ -36,9 +62,7 @@ const DEFAULT_PROMPT: ConfirmOptions = {
  */
 export function useLogout() {
     const confirm = useConfirm();
-    const navigate = useNavigate();
-    const queryClient = useQueryClient();
-    const clearAuth = useAuthStore((state) => state.clearAuth);
+    const leave = useLeaveSession();
 
     return useCallback(
         async (prompt?: ConfirmOptions): Promise<boolean> => {
@@ -53,14 +77,9 @@ export function useLogout() {
                 // network blip must not be able to keep somebody signed in.
             }
 
-            clearAuth();
-            // Navigate before clearing the cache: the screens below are all
-            // gated on data this throws away, and clearing first would flash
-            // their «не вдалося завантажити» state on the way out.
-            void navigate('/', { replace: true });
-            queryClient.clear();
+            leave();
             return true;
         },
-        [confirm, clearAuth, navigate, queryClient],
+        [confirm, leave],
     );
 }

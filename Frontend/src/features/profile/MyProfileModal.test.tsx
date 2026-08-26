@@ -1,0 +1,198 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import MyProfileModal from './MyProfileModal';
+import { authApi, type Device, type MyProfile } from '@/api/authService';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+
+vi.mock('@/api/authService', () => ({
+    authApi: {
+        getProfile: vi.fn(),
+        updateProfile: vi.fn(),
+        getDevices: vi.fn(),
+        endDevice: vi.fn(),
+        endOtherDevices: vi.fn(),
+        logout: vi.fn(),
+    },
+}));
+
+const PROFILE: MyProfile = {
+    full_name: 'Погорєлов Сергій',
+    unique_code: '027',
+    specialization: 'solderer',
+    phone: '0501112200',
+    email: 'serhii@example.com',
+    editable: ['phone', 'email'],
+};
+
+const device = (over: Partial<Device>): Device => ({
+    id: 1,
+    device: 'Chrome на Windows',
+    ip: '192.168.0.55',
+    created_at: '2026-08-26T07:02:00+03:00',
+    last_seen_at: '2026-08-26T14:20:00+03:00',
+    is_live: true,
+    is_current: false,
+    ended_at: null,
+    ended_reason: null,
+    ...over,
+});
+
+function renderModal(onClose = vi.fn()) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <MemoryRouter initialEntries={['/control-panel']}>
+                        <Routes>
+                            <Route
+                                path="/control-panel"
+                                element={<MyProfileModal onClose={onClose} />}
+                            />
+                            <Route path="/" element={<div>login-page</div>} />
+                        </Routes>
+                    </MemoryRouter>
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+    return { onClose };
+}
+
+/** The confirm dialog's own buttons — the modal behind it has buttons too. */
+async function confirmDialog() {
+    const dialogs = await screen.findAllByRole('dialog');
+    return within(dialogs[dialogs.length - 1] as HTMLElement);
+}
+
+async function openDevicesTab(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('tab', { name: 'Пристрої' }));
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(authApi.getProfile).mockResolvedValue(PROFILE);
+    vi.mocked(authApi.getDevices).mockResolvedValue([]);
+});
+
+describe('MyProfileModal', () => {
+    it('shows the name and payroll number as text, with no field to change them', async () => {
+        renderModal();
+
+        expect(await screen.findByText('Погорєлов Сергій')).toBeInTheDocument();
+        expect(screen.getByText('№ 027')).toBeInTheDocument();
+        // The whole point of the screen: two editable fields and no third one.
+        expect(screen.queryByLabelText(/Прізвище/)).not.toBeInTheDocument();
+        expect(screen.queryByLabelText(/Табельний номер/)).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Телефон')).toBeInTheDocument();
+    });
+
+    it('sends only the field that changed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.updateProfile).mockResolvedValue({ ...PROFILE, phone: '0509998877' });
+        renderModal();
+
+        const phone = await screen.findByLabelText('Телефон');
+        await user.clear(phone);
+        await user.type(phone, '0509998877');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        // Omitting the email is the whole contract: the server reads
+        // model_fields_set, so a key sent as null would CLEAR the address.
+        await waitFor(() =>
+            expect(authApi.updateProfile).toHaveBeenCalledWith({ phone: '0509998877' }),
+        );
+    });
+
+    it('keeps the dialog open and names the reason when the server refuses', async () => {
+        const user = userEvent.setup();
+        const { onClose } = renderModal();
+        vi.mocked(authApi.updateProfile).mockRejectedValue(
+            new Error('Цей телефон вже вказано у Петренко Іван'),
+        );
+
+        const phone = await screen.findByLabelText('Телефон');
+        await user.clear(phone);
+        await user.type(phone, '0507654321');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Петренко Іван');
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('marks the device the list is being read on, and says when a dead one ended', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([
+            device({ id: 1, is_current: true, device: 'Chrome на Windows' }),
+            device({
+                id: 2,
+                device: 'Safari на iPhone',
+                is_live: false,
+                ended_at: '2026-08-25T14:20:00+03:00',
+                ended_reason: 'Ви вийшли з цього пристрою',
+            }),
+        ]);
+        renderModal();
+        await openDevicesTab(user);
+
+        expect(await screen.findByText('Цей пристрій')).toBeInTheDocument();
+        expect(screen.getByText('Сеанс завершено')).toBeInTheDocument();
+        expect(screen.getByText(/Ви вийшли з цього пристрою/)).toBeInTheDocument();
+        // A dead row has nothing to end.
+        expect(screen.getAllByRole('button', { name: /Завершити|Вийти тут/ })).toHaveLength(1);
+    });
+
+    it('asks before ending another device, then refetches the list', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([
+            device({ id: 1, is_current: true }),
+            device({ id: 2, device: 'Safari на iPhone' }),
+        ]);
+        vi.mocked(authApi.endDevice).mockResolvedValue({ status: 'success', ended_self: false });
+        renderModal();
+        await openDevicesTab(user);
+
+        const rows = await screen.findAllByRole('listitem');
+        await user.click(within(rows[1] as HTMLElement).getByRole('button', { name: 'Завершити' }));
+        await user.click((await confirmDialog()).getByRole('button', { name: 'Завершити' }));
+
+        await waitFor(() => expect(authApi.endDevice).toHaveBeenCalledWith(2));
+        await waitFor(() => expect(authApi.getDevices).toHaveBeenCalledTimes(2));
+    });
+
+    it('leaves the application when the device ended is the one being used', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([device({ id: 1, is_current: true })]);
+        // The server clears the cookie in this same response, so there is no
+        // list left to re-render — staying on the screen would be a lie.
+        vi.mocked(authApi.endDevice).mockResolvedValue({ status: 'success', ended_self: true });
+        renderModal();
+        await openDevicesTab(user);
+
+        await user.click(await screen.findByRole('button', { name: 'Вийти тут' }));
+        await user.click((await confirmDialog()).getByRole('button', { name: 'Завершити' }));
+
+        expect(await screen.findByText('login-page')).toBeInTheDocument();
+    });
+
+    it('offers «вийти з усіх інших» only when there is another live device', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockResolvedValue([
+            device({ id: 1, is_current: true }),
+            device({ id: 2, is_live: false, ended_at: '2026-08-25T14:20:00+03:00' }),
+        ]);
+        renderModal();
+        await openDevicesTab(user);
+
+        await screen.findByText('Цей пристрій');
+        expect(
+            screen.queryByRole('button', { name: 'Вийти з усіх інших пристроїв' }),
+        ).not.toBeInTheDocument();
+    });
+});

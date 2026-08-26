@@ -31,6 +31,17 @@ export const authKeys = {
      * setting for every panel in the product.
      */
     managementSession: () => ['auth', 'management-session'] as const,
+    /** «Мій профіль»: the caller's own card (GET /auth/profile). */
+    myProfile: () => ['auth', 'my-profile'] as const,
+    /**
+     * The devices this account is signed in on (GET /auth/sessions).
+     *
+     * No worker id in the key, and there must never be one: the route answers
+     * from the cookie and knows nothing about ids. Keying by the person would
+     * invite a screen to ask for somebody else's devices and get its own back
+     * under their name.
+     */
+    myDevices: () => ['auth', 'my-devices'] as const,
 };
 
 export const foremanKeys = {

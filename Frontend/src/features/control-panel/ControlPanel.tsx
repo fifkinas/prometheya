@@ -20,6 +20,7 @@ import {
 import AppShell from '@/components/layout/AppShell';
 
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
+import MyProfileModal from '@/features/profile/MyProfileModal';
 import { NAV, type TabId } from '@/features/control-panel/nav';
 
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
@@ -82,6 +83,7 @@ export default function ControlPanel() {
     // section holds it — knowledge about how this panel is built rather than
     // about the plant (C-13).
     const [searchOpen, setSearchOpen] = useState(false);
+    const [profileOpen, setProfileOpen] = useState(false);
     // A person the palette asked «Люди» to open. Put back to null every time
     // the palette opens, so asking for the same person twice still reads as a
     // change down in the section.
@@ -192,8 +194,13 @@ export default function ControlPanel() {
             userName={userName}
             roleLabel={systemRoleLabel(role)}
             onLogout={() => void logout()}
+            onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
         >
+            {/* Owned here rather than by the shell: `components/` does not
+                import from `features/`, so the shell only raises the event. */}
+            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+
             <GlobalSearch
                 isOpen={searchOpen}
                 onClose={() => setSearchOpen(false)}

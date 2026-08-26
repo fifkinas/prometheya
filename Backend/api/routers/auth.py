@@ -40,6 +40,7 @@ from core.sessions import (
 )
 from database.config import get_db
 from database.models import AdminActionLog, Worker
+from services import self_profile
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -460,6 +461,49 @@ async def logout(
         await db.commit()
     response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
     return {"status": "success", "message": "Вихід виконано"}
+
+
+# --------------------------------------------------------------------------
+# «Мій профіль»: what a person may change about their own account
+# --------------------------------------------------------------------------
+
+
+class ProfileEdit(BaseModel):
+    """The two fields a person owns.
+
+    Name, surname and payroll number are absent by design, not guarded away:
+    a guard can be forgotten the next time this model grows a field, and a
+    field that does not exist cannot be sent at all. Those three are changed
+    by whoever holds `register_workers`, in the dossier, where the payroll
+    number takes an advisory lock and the change lands in the journal.
+
+    Null clears; an omitted field is unchanged. The service reads
+    `model_fields_set` to tell them apart -- the same contract the dossier
+    uses, and for the same reason: clearing a phone that turns out to be
+    somebody else's is a thing to do deliberately.
+    """
+
+    phone: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, max_length=120)
+
+
+@router.get("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
+async def my_profile(current_user: Worker = Depends(get_current_user)):
+    """Name, payroll number, post, phone, email -- and which of those are yours."""
+    return {"status": "success", "profile": self_profile.own_profile(current_user)}
+
+
+@router.patch("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
+async def edit_my_profile(
+    data: ProfileEdit,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Change your own phone or email. Nothing else is on this route."""
+    return {
+        "status": "success",
+        "profile": await self_profile.update_own_contacts(db, current_user, data),
+    }
 
 
 # --------------------------------------------------------------------------

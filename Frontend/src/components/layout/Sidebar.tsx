@@ -1,4 +1,4 @@
-import { ClipboardCheck, LogOut } from 'lucide-react';
+import { ClipboardCheck, LogOut, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { ThemeToggleButton } from '@/components/ui';
@@ -11,6 +11,8 @@ interface SidebarProps {
     userName: string;
     roleLabel: string;
     onLogout: () => void;
+    /** Open «Мій профіль». Absent — the control is not drawn at all. */
+    onOpenProfile?: () => void;
     permissions: string[];
 }
 
@@ -40,6 +42,7 @@ export default function Sidebar({
     userName,
     roleLabel,
     onLogout,
+    onOpenProfile,
     permissions,
 }: SidebarProps) {
     const navigate = useNavigate();
@@ -120,6 +123,23 @@ export default function Sidebar({
                 <div className="flex justify-center py-1 lg:hidden">
                     <ThemeToggleButton />
                 </div>
+                {/* Directly above «Вийти», because the two questions arrive
+                    together: «а звідки я ще залогінений?» is asked by the
+                    person who was about to sign out and thought better of it.
+                    No permission gate — this is the caller's own account, and
+                    a worker with no rights at all must still be able to see
+                    that their number was used from a phone they do not own. */}
+                {onOpenProfile && (
+                    <button
+                        title="Мій профіль"
+                        aria-label="Мій профіль"
+                        onClick={onOpenProfile}
+                        className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
+                    >
+                        <UserRound size={20} aria-hidden="true" className="shrink-0" />
+                        <span className="hidden lg:inline">Мій профіль</span>
+                    </button>
+                )}
                 <button
                     title="Вийти"
                     aria-label="Вийти"
