@@ -21,6 +21,7 @@ from core.role_registry import (
     role_label,
 )
 from core.schemas import ROLE_TRANSLATIONS
+from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -296,6 +297,20 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
                 raise HTTPException(status_code=409, detail=conflict)
             changes.append(f"ID-код з '{worker.unique_code}' на '{new_code}'")
             worker.unique_code = new_code
+            # The number IS the identity in the cookie: `sub` holds it, and
+            # get_current_user resolves the person with
+            # `WHERE unique_code == claims.code`. So changing it kills every
+            # cookie the person holds whether or not anybody says so — and
+            # until this line nobody did. What they saw was every request
+            # answering 401 mid-shift while «Пристрої» went on listing the
+            # device as live, which is a bug report reading «сайт зламався».
+            #
+            # Revoked rather than merely bumped, and both rather than either:
+            # the bump is what the cookies actually die of, the revoke is what
+            # makes the device list agree, and the reason is what the person
+            # reads there instead of guessing.
+            worker.token_version = (worker.token_version or 0) + 1
+            await revoke_all(db, worker.id, "Змінено табельний номер")
 
     # The start date, on the same authority again -- if a start slipped by a
     # week that is not a reason to enter the person a second time. A date in

@@ -211,7 +211,17 @@ async def process_auth_request(
     # the shift supervisor could not sign in at all -- even though the system
     # describes permissions for them. Seniors joined later: same password +
     # Telegram flow, worker rights everywhere else.
-    if not foreman or foreman.system_role not in password_2fa_roles():
+    # `archived_at` joins the same condition rather than getting a line of its
+    # own, and for the reason the paragraph above gives: three distinguishable
+    # replies turn payroll numbers into a directory, and the most interesting
+    # entry such a directory could hold is «цей керівник більше тут не працює».
+    # Management works from anywhere (the geo-split in get_current_user), so
+    # this door is the one an ex-manager would knock on.
+    if (
+        not foreman
+        or foreman.system_role not in password_2fa_roles()
+        or foreman.archived_at is not None
+    ):
         raise HTTPException(status_code=404, detail="Невірний номер або пароль")
 
     # BEFORE the Telegram check, and the order is the whole point. Somebody

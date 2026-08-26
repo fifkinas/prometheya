@@ -119,6 +119,13 @@ async def identify_contact(contact: str, db: AsyncSession) -> tuple[IdentifyOutc
     worker = await _find_by_contact(contact, db)
     if worker is None:
         return "unknown", None
+    # Archived is `unknown` here for the same reason `worker` is: this outcome
+    # decides whether the screen offers the Telegram bot link, and that link
+    # binds a chat to an account and greets it by name and payroll number.
+    # Somebody who has left the plant must not be reachable through it, and the
+    # answer must not differ from a stranger's — see the note on IdentifyOutcome.
+    if worker.archived_at is not None:
+        return "unknown", None
     if worker.system_role not in password_2fa_roles():
         return "worker", worker
     if not worker.password_hash and not worker.pin_code:
@@ -242,6 +249,16 @@ async def process_login(
     worker = await _find_by_contact(contact_info, db)
 
     if not worker:
+        raise HTTPException(status_code=404, detail="Користувача не знайдено")
+
+    # An archived account gets the answer a stranger gets, and the sameness is
+    # the point: /auth/identify already refuses to tell a worker apart from a
+    # stranger so the login form cannot be asked «does this person work here»,
+    # and «цей номер був, але він в архіві» would answer exactly that question
+    # about everybody who has ever left. Somebody archived by mistake goes to
+    # the HR manager, who has «Повернути з архіву» on the same screen that put
+    # them there.
+    if worker.archived_at is not None:
         raise HTTPException(status_code=404, detail="Користувача не знайдено")
 
     # A QR scan plus a phone number is the WORKER credential, and the router

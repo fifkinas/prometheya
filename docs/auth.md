@@ -370,6 +370,26 @@ Every surface where a person can be picked, marked or counted filters `Worker.ar
 
 Both refusals over a taken number name the holder, because the number is on no roster anybody can open: «Табельний номер 101 вже зайнятий: Іван Петренко», or, for an archived one, «закріплений за: … — працівника переведено в архів 20.08.2026. Номер не звільняється.» `code_conflict_detail` writes both. `tests/test_worker_archive.py`.
 
+### Archiving ends access, and for a long time it did not
+
+This is finding H-1 of the full-site audit of 26.08.2026 (`docs/site-audit-2026-08-26.md`). Everything in the paragraph above was true and complete as a *roster* rule, and that was the whole of it: `archived_at` was read by nine files, not one of which was on an authentication path. `get_current_user` resolved the cookie, checked `token_version`, checked the session row, checked the Telegram link, checked the LAN policy — and never asked whether this person still worked here. Because the geo-split lets management work from anywhere, **an archived manager's password and Telegram went on opening the door over the internet, indefinitely.**
+
+Three things now stand in the way, and each covers what the others cannot:
+
+1. **`archive_worker` bumps `token_version` and calls `revoke_all(db, worker.id, "Переведено в архів")`.** The same pair `admin_roles.py` already uses for a role change and a password reset, for the same reason: only the bump reaches cookies minted before `sid` existed, and only the rows make «Пристрої» stop insisting four phones are signed in.
+2. **`get_current_user` refuses `archived_at` outright**, with `ARCHIVED_ACCOUNT_DETAIL` — «Обліковий запис переведено в архів. Зверніться до кадровика.» This is what makes the column mean something to authentication rather than being a filter somebody has to remember, and it is what catches a row archived by hand in the database.
+3. **Both login doors answer an archived account exactly as they answer an unknown one.** `process_login` and `identify_contact` return the stranger's answer; `process_auth_request` folds `archived_at` into its existing one-answer condition. A login screen that can tell «цей номер був, але він в архіві» from «такого немає» is a directory of everybody who has ever left — the same reasoning that already governs those three routes.
+
+The asymmetry is deliberate: the doors say nothing, the cookie says everything. Somebody holding a signed cookie has already proved who they are, so there is nothing left to disclose and every reason to say what happened.
+
+**`restore_worker` un-revokes nothing, and should not.** Coming back means logging in again — one QR scan for a worker, the ordinary password plus Telegram for a manager. `tests/test_archived_access.py`.
+
+### Changing a payroll number ends the sessions it named
+
+Finding M-1 of the same audit. The number is the cookie's `sub`, so `update_worker_profile` changing `unique_code` killed every cookie the person held whether or not anybody said so. What they experienced was 401 on every request mid-shift while the device list went on calling the session live; what the person who made the edit saw was a successful save.
+
+Same pair, same reasons: `worker.token_version += 1` and `revoke_all(db, worker.id, "Змінено табельний номер")`, inside the `if new_code != worker.unique_code` branch so that a rates-only or posts-only save signs nobody out.
+
 `set_worker_elite` goes through `_assert_can_manage` too. It changes nothing today — `MANAGE_SYSTEM` is held only by «Керівник» — but the moment a bundle carrying it can exist lower down, handing a peer the control panel is exactly the sideways promotion the ladder refuses.
 
 **The order roles are LISTED in is `display_order`, not rank.** Two bundles can share a rank — «Директор» and «Керівник» did until `e5b2c8a41f36` retired the first — and sorting by rank then left the tie to whatever order the role map happened to be written in, which put «Керівник» above «Директор» in three separate places. The tie is gone and the column stays: rank is a coarse ladder for «who may edit whom», and the plant can seat two bundles on one step from the panel. The server ships `display_order` on `GET /admin/roles` (ascending, in tens, so a role can be slotted between two without renumbering); `Frontend/src/lib/roles.ts` mirrors it as `SYSTEM_ROLE_ORDER` for the dossier's Select. An unlisted role sorts to the BOTTOM (`UNORDERED_ROLE = 999`) — defaulting to 0 would park an unknown role above «Керівник».

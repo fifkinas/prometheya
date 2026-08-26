@@ -555,6 +555,17 @@ def kiosk_device_id(token: str | None) -> str | None:
     return "legacy-" + hashlib.sha256(token.encode()).hexdigest()[:16]
 
 
+# Said to somebody holding a cookie for an account that has been archived.
+#
+# Deliberately NOT reused by the two login doors. Both of those answer an
+# archived account exactly as they answer an unknown one, because a login
+# screen that can tell «цей номер був, але він в архіві» from «такого немає» is
+# a directory of who left. Here the person has already proved who they are
+# with a signed cookie, so there is nothing left to disclose and every reason
+# to say what happened.
+ARCHIVED_ACCOUNT_DETAIL = "Обліковий запис переведено в архів. Зверніться до кадровика."
+
+
 async def get_current_user(
     request: Request,
     response: Response,
@@ -580,6 +591,16 @@ async def get_current_user(
 
     if not user:
         raise HTTPException(status_code=401, detail="Сесія недійсна")
+
+    # Somebody the plant has parted with is not somebody the plant is signed in
+    # as. `archive_worker` revokes the sessions and bumps `token_version`, so a
+    # live cookie is already refused two checks below — this is the belt to
+    # that braces, and it is what makes `archived_at` mean something to
+    # authentication at all. Until it was added the column was a roster filter
+    # and nothing else: every screen hid the person, and their password and
+    # Telegram went on working from anywhere.
+    if user.archived_at is not None:
+        raise HTTPException(status_code=403, detail=ARCHIVED_ACCOUNT_DETAIL)
 
     # A role change bumps token_version, so a cookie minted before the change
     # dies here — a demoted director does not keep director access for the

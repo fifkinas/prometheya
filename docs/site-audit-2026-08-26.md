@@ -38,6 +38,21 @@ Effort is my own estimate of unhurried work including a test and the gates.
 
 ---
 
+## What has been acted on since
+
+The report itself is a snapshot and keeps no statuses. This one line is the
+exception, because a document that goes on describing a fixed hole is worse
+than no document:
+
+- **H-1** and **M-1** were fixed in the batch that followed this audit — the two
+  auth-lifecycle findings, taken as their own batch as the plan's risk section
+  requires. `tests/test_archived_access.py`; the reasoning is written up in
+  `docs/auth.md` under «Leaving the plant».
+
+Everything else below stands as written.
+
+---
+
 # Findings
 
 ## H-1 — Archiving somebody ends nothing. They keep working. · **High** · ~3 h

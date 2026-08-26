@@ -4,6 +4,14 @@ Archiving and deleting are two different answers to "this person has left".
 The archive keeps the row, so their output still has a name on every report
 already printed and their payroll number never comes back round to somebody
 else. Deleting outright is for a card typed by mistake.
+
+Archiving also ENDS ACCESS, and it is worth saying out loud because for a long
+while it did not: `archived_at` filtered every roster in the plant and no
+authentication path read it, so somebody the plant had parted with kept a
+working account. Three things now stand between them and the system — the
+`token_version` bump and the session revoke below, and the refusal in
+`get_current_user` — and the two login doors answer an archived account exactly
+as they answer an unknown one.
 """
 
 from fastapi import HTTPException
@@ -15,6 +23,7 @@ from sqlalchemy.orm import aliased
 from core.role_registry import (
     management_roles,
 )
+from core.sessions import revoke_all
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -80,6 +89,16 @@ async def remove_worker(
             raise HTTPException(status_code=409, detail=f"{name} вже в архіві")
         worker.archived_at = now_kyiv()
         worker.archived_by_id = current_user.id
+        # Archiving is the end of somebody's access, and until this line it was
+        # not: the column filtered every roster in the plant and no auth path
+        # read it, so an archived manager went on signing in with their
+        # password and their Telegram — from anywhere, because the geo-split
+        # exempts management from the LAN check. Both halves are needed. The
+        # bump kills the cookies minted before `sid` existed; the revoke is
+        # what stops «Пристрої» insisting four phones are still signed in.
+        # `get_current_user` refuses `archived_at` outright as the third layer.
+        worker.token_version = (worker.token_version or 0) + 1
+        await revoke_all(db, worker.id, "Переведено в архів")
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
@@ -114,6 +133,12 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     Only `archived_at` and its author are cleared. Stealth flags are a separate
     decision and stay exactly as they were — that is the whole reason the
     archive is not another stealth level.
+
+    Nothing is un-revoked, and nothing should be. Archiving ended the person's
+    sessions and bumped their `token_version`; coming back means logging in
+    again, which is one QR scan for a worker and the ordinary password plus
+    Telegram for a manager. Reviving a cookie that has been dead for a season
+    would be the strange choice here.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
