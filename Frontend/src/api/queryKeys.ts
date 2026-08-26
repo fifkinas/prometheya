@@ -104,6 +104,8 @@ export const directorKeys = {
     dashboard: (attDate: string, showDrafts: boolean) =>
         ['director', 'dashboard', attDate, showDrafts] as const,
     actionLogs: () => ['director', 'action-logs'] as const,
+    /** What the last payroll workbooks were priced with (H-2). */
+    salaryRuns: () => ['director', 'salary-runs'] as const,
     /** The four preconditions for a spoken announcement, probed on the server. */
     audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,

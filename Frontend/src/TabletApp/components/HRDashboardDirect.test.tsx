@@ -46,8 +46,10 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
                     specialization: 'hr',
                     system_role: 'hr',
                     is_hidden: false,
-                    // Sent by /admin/leaderboard to everyone holding
-                    // `view_all_logs`, and deliberately never rendered here.
+                    // /admin/leaderboard stopped sending these on 26.08.2026
+                    // (audit M-6). The fixture keeps them anyway: this screen
+                    // hangs on a wall in the shop, and the test below is about
+                    // what it prints, not about what the server happens to send.
                     hourly_rate: 250,
                     rate_solder: 3,
                     rate_weld: 4,
@@ -162,8 +164,9 @@ describe('HRDashboardDirect', () => {
     });
 
     it('never puts a pay rate on a screen that lives in the shop', async () => {
-        // The rates arrive with the roster whether this screen wants them or
-        // not: /admin/leaderboard sends them to every `view_all_logs` holder.
+        // Belt and braces: the roster no longer carries rates at all, and a
+        // row that somehow arrived with one still must not print it here —
+        // the tablet is on a wall the whole floor walks past.
         const user = userEvent.setup();
         renderDashboard();
 

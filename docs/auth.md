@@ -315,9 +315,42 @@ A permission split is never only a permission. The same change closed two ways b
 
 Reading was left alone: a foreman still opens the calendar, the output and a person's attendance history. `WorkerDossierModal` takes `canOverrideAttendance` and simply does not draw «Скинути явку» or the correction block without it — a button that answers «Недостатньо прав» is worse than no button.
 
+### A read behind a read, twice more
+
+The full-site audit of 26.08.2026 found `VIEW_ALL_LOGS` carrying two more
+things that are not «бачить явку і виробіток усіх», and both went out from
+under it in the closing batch.
+
+**`EXPORT_SALARY` — the payroll workbook** (finding M-4). `GET
+/director/export/salary` was gated on `VIEW_ALL_LOGS`: one notch **below** the
+attendance sheet beside it in the same file, which asks for `DOWNLOAD_EXCEL`.
+Every foreman could download what every colleague earns. Swapping to
+`DOWNLOAD_EXCEL` would have changed nothing — «Бригадир» holds that too — and
+the sheet is a different kind of document from a day's attendance, not a
+heavier one, so it got a right of its own. `c3a8f1e7d420` follows the
+capability for `manage_system` and adds `hr` by code: the HR manager already
+downloads the reports and registers everybody, and taking the pay sheet off her
+was a change nobody asked for. «Бригадир» is the bundle the right exists to
+exclude. `GET /director/salary/runs` — what the last workbooks were priced with
+— sits behind the same right, because a list of payroll parameters is payroll
+information. `tests/test_export_salary_right.py`.
+
+**`MANAGE_SYSTEM` — the action journal** (finding L-1). `GET
+/director/action-logs` was on `VIEW_ALL_LOGS` as well, and it carries temporary
+passwords, role changes, archive and deletion events, stealth reasons and — as
+of 25.08.2026 — the old and new value of every edited phone number and email in
+plain text. This is not a new rule so much as the one the screens already
+assumed: «Журнал» has always been a `manage_system` section in the panel's nav.
+The two other readers now hide behind the same flag — the overview's «Останні
+зміни» and a person's «Журнал» tab — so the plant's one elite foreman is not
+shown a widget that would answer «Недостатньо прав».
+
+Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
+owner puts either back with one tick in «Системні ролі» and no deploy.
+
 ### What the roster answers with, and to whom
 
-Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`); four columns beside them were not, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.
+Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.
 
 The split is narrower than «gate the stealth fields», and deliberately so. The four **flags** (`is_hidden`, `is_hidden_from_status`, `show_in_status_when_hidden`, `is_hidden_from_rating`) stay ungated because `HRTab.tsx` filters the calendar on `is_hidden`: taking it away would silently put hidden people back onto HR's screen. Only the **paperwork** — why, by whom, when, until when — moves behind `full_authority`. All eight fields are already `.optional()` in `admin.api.ts`, so absence is a shape the client already handles. `get_leaderboard_data(db, full_authority=False)` defaults to the safe side, so a future caller that forgets the argument leaks nothing. `tests/test_leaderboard_rates.py`.
 

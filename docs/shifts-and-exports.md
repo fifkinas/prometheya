@@ -66,6 +66,48 @@ Which workers a foreman may see is decided by `foreman_service.get_allowed_worke
 - **The foreman panel does not use production orders at all.** It sends `order_id: null` and identifies work by `battery_name`; reports `outerjoin` `ProductionOrder` and prefer the battery, falling back to the order number only when there is no battery. That column used to be headed "Замовлення" and held a battery name in every row the plant has ever produced; owner decision 22.08.2026 (D-7) renamed it **"Виріб (Батарея)"** — the header now says what is in it. The join and the fallback both stay, so finishing orders later brings the old header back for discussion without a migration. (The panel used to send `0` — a reference to a non-existent order, now nulled by migration `a006a978024a` and blocked by an FK.)
 - **HTTP headers are latin-1.** Any Ukrainian filename in `Content-Disposition` raises `UnicodeEncodeError` and 500s the whole response. Use `core.timeutils.content_disposition()`, never an f-string.
 
+## The payroll workbook prices a day at the post held that day
+
+«Зарплата» multiplies each person's hours by one of two rates typed into its
+modal, and which of the two depends on whether their post is flagged «Висока
+ставка» in «Довідник посад». Three things decide every figure on the sheet, and
+until 26.08.2026 none of them was recorded anywhere (audit H-2):
+
+- **The post moved under the report.** It was read off the live
+  `workers.specialization`, so a person promoted on the 15th was priced at the
+  new post's rate for the first fourteen days as well. `attendances.spec_code`
+  now records the post held when each mark was made — every write path stamps
+  it: the foreman's live PUT, the offline replay, the auto-self row a submit
+  writes, the default rows a shift opens with, and the director's override —
+  and `_sum_worker_hours` keys hours by `(worker, post)` so each stretch is
+  priced at its own rate. A period containing a change prints both in the cells
+  that already exist («Стажер паяльщик → Паяльщик», «150 → 180») on **one row
+  per person**: a second row under one name is how a bookkeeper pays somebody
+  twice. The column is nullable and the report falls back to the live post when
+  it is NULL, so a row written by a path this missed prices the old way rather
+  than dropping out of payroll. Migration `e5c9d7a2b148` backfilled history
+  with the current post — precisely what the old report produced for those
+  rows, so no already-issued payslip moved.
+- **The two rates live in the browser.** They are `usePersistentState` values
+  in the director's own localStorage, so a second director on a second machine
+  has a second pair, and the sheet named neither.
+- **The high-rate set is read live.** Flipping «Висока ставка» on a post today
+  changed what last month's payroll would print.
+
+The last two are not bugs to remove — the rates are meant to be typed, and the
+dictionary is meant to be editable — they are facts that have to be written
+down. Every run now records them: a `salary_report_runs` row (period, both
+rates, the high-rate set as **codes** rather than labels, who pressed the
+button and when, plus the totals), and the same sentence stamped under the
+sheet's own title. `GET /director/salary/runs` reads the last ten back into the
+salary modal, so the numbers about to be typed sit next to the ones the plant
+actually paid by. The row is written **after** the workbook is built, so a run
+that failed is not recorded as one that was issued.
+
+The workbook itself is not stored. Re-running a period with the same three
+inputs reproduces it from `attendances`, which is where the hours have always
+lived. `tests/test_salary_report.py`.
+
 ## Background jobs
 
 APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.

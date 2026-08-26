@@ -16,7 +16,6 @@ import { shortenName } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
-import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
@@ -238,8 +237,6 @@ export default function WorkerDossierModal({
                     </div>
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
-
-                    {d.canSeeRates && <DossierFinances form={d.editData} onChange={d.patchEdit} />}
 
                     {canGrantElite && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />

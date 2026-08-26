@@ -45,14 +45,9 @@ export const StaffMemberSchema = z.object({
     stealth_set_by_id: z.number().nullable().optional(),
     stealth_set_at: z.string().nullable().optional(),
     is_elite: z.boolean().optional(),
-    // Optional because the server now decides whether money leaves it at all:
-    // /admin/leaderboard sends the four rates only to full authority. Below
-    // that line the keys are ABSENT, not zero — a zero would be drawn as a
-    // rate, and «0 грн/год» is a worse answer than no answer.
-    hourly_rate: z.number().optional(),
-    rate_solder: z.number().optional(),
-    rate_weld: z.number().optional(),
-    rate_assemble: z.number().optional(),
+    // No pay rates: the four columns were edited on three screens and read by
+    // no calculation anywhere, so the server stopped sending them and the
+    // screens stopped offering them (audit 26.08.2026, M-6).
     // Labels PRINTED today. The live figure: a label is printed before the
     // battery is built, so this is what moves during a shift.
     today_total: z.number(),
@@ -115,17 +110,9 @@ const FOREMAN_ROLES = new Set(['sub_admin']);
  */
 export interface WorkerProfileUpdate {
     specialization: string;
-    /**
-     * The four rates follow the flags' rule as of 26.08.2026 (audit L-2): an
-     * absent key means «не чіпати». They were required here because the
-     * backend defaulted them to 0.0, so omitting one asked for a zero — the
-     * type was carrying a server bug. They stay listed rather than dropped
-     * because the dossier genuinely edits them.
-     */
-    hourly_rate?: number;
-    rate_solder?: number;
-    rate_weld?: number;
-    rate_assemble?: number;
+    // The four pay rates are gone from this payload, and from the server's
+    // (audit M-6): nothing calculated from them. The columns keep what was
+    // already typed into them, and no screen offers to change it.
     is_hidden?: boolean;
     is_hidden_from_status?: boolean;
     show_in_status_when_hidden?: boolean;
@@ -148,6 +135,22 @@ export interface WorkerProfileUpdate {
     email?: string | null;
     /** Same absent-vs-null contract once more: null means «вже працює». */
     starts_on?: string | null;
+}
+
+/**
+ * The post's default bundle, when the person who was just moved onto that post
+ * does not hold it — and the person saving could hand it over.
+ *
+ * Both labels travel with the codes: the panel prints the sentence and must
+ * not have to resolve a bundle it may not even be offered in its own list.
+ */
+export interface RoleSuggestion {
+    spec_code: string;
+    spec_label: string;
+    role_code: string;
+    role_label: string;
+    current_role_code: string;
+    current_role_label: string;
 }
 
 /** What the worker card reads before it can offer the two fields for editing. */
@@ -176,8 +179,20 @@ export const adminApi = {
         return validateList(StaffMemberSchema, res.data ?? [], 'admin/leaderboard');
     },
 
+    /**
+     * Saves the card, and may answer with a question rather than only «ok».
+     *
+     * `role_suggestion` appears when the save CHANGED the post and the new
+     * post's default bundle is not the one the person holds — «Довідник посад»
+     * used to state that rule and apply it to new hires only (audit M-3).
+     * Nothing has been granted: the caller asks, and applies it through
+     * `updateWorkerRole` if the answer is yes.
+     */
     updateWorkerProfile: (workerId: number, payload: WorkerProfileUpdate) =>
-        api.put<{ status: string }>(`/api/v1/admin/worker/${workerId}/specialization`, payload),
+        api.put<{ status: string; data?: { role_suggestion: RoleSuggestion | null } }>(
+            `/api/v1/admin/worker/${workerId}/specialization`,
+            payload,
+        ),
 
     /** Phone and mail for one person — deliberately not part of the roster. */
     getWorkerContacts: async (workerId: number): Promise<WorkerContacts> => {

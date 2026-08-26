@@ -24,7 +24,6 @@ from core.role_registry import (
     management_roles,
     password_2fa_roles,
     role_label,
-    role_rank,
 )
 from core.sessions import revoke_all, revoke_others
 from core.timeutils import now_kyiv
@@ -39,7 +38,11 @@ from database.models import (
 # api.telegram.org with the factory's live bot token (invariant 26).
 from services import telegram_service  # isort: skip
 
-from services.admin_authority import assert_can_manage, has_full_authority
+from services.admin_authority import (
+    assert_can_manage,
+    role_grant_refusal,
+    self_role_change_refusal,
+)
 
 
 async def update_worker_role(
@@ -88,28 +91,25 @@ async def update_worker_role(
 
     if not known_role(new_role):
         raise HTTPException(status_code=422, detail="Невідома роль")
-    actor_rank = role_rank(current_user.system_role)
 
     # Before assert_can_manage: its self-edit allowance is for profile fields,
     # and the rank ladder below reads "may I hand this out", not "to whom".
     # Sideways within your own rank is the whole of what is allowed here.
-    if worker.id == current_user.id and not (
-        has_full_authority(current_user) and role_rank(new_role) == actor_rank
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="Власну роль можна змінити лише на рівну за рівнем — "
-            "знизити чи підвищити її може лише інший керівник",
-        )
+    #
+    # Both rules moved into admin_authority as predicates on 26.08.2026: the
+    # post-change prompt has to ask the same two questions to decide whether
+    # offering «застосувати» would only produce a 403 (audit M-3). The wording
+    # of every refusal is unchanged — it is the same sentence, returned from
+    # one place instead of written out in two.
+    refusal = self_role_change_refusal(current_user, worker, new_role)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
     assert_can_manage(current_user, worker)
 
-    if has_full_authority(current_user):
-        if role_rank(new_role) > actor_rank:
-            raise HTTPException(status_code=403, detail="Не можна призначити роль, вищу за вашу")
-    elif role_rank(new_role) >= actor_rank:
-        raise HTTPException(
-            status_code=403, detail="Не можна призначити роль, рівну вашій або вищу"
-        )
+    refusal = role_grant_refusal(current_user, new_role)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
 
     if new_role == worker.system_role:
         return worker

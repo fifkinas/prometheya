@@ -72,11 +72,49 @@ than no document:
 - **L-2**, **L-3** and **L-4** followed in the next batch — the payload
   contract for pay rates (`tests/test_worker_contacts.py`), the ten tablet
   buttons to 44px, and the three emoji glyphs to lucide.
+- **H-2**, **M-3**, **M-4**, **M-6** and **L-1** — the five that waited on a
+  decision — closed the batch, on the owner's instruction of 26.08.2026 to
+  finish everything outstanding. What was decided, and why:
 
-Everything still open below waits on a decision from the owner: H-2 and M-6
-(what the four rate columns are for), M-3 (may a post change move rights?),
-M-4 (should HR keep the payroll export?), L-1 (should foremen read the action
-log?). The findings themselves stand as written.
+  - **M-6**: the four per-person rate columns came off every screen rather
+    than being wired into payroll. The prod data settled it — one person in
+    the plant has a rate at all, and it is a monthly salary (20000) typed into
+    an hourly field, so wiring it would have printed a 3.6M ₴ payslip. The
+    columns and their values stay in `workers`; deleting a figure somebody
+    entered on purpose is not this batch's business. Piece rates have data
+    waiting for them (`work_logs.task_type` is exactly the three task types),
+    and that is a feature to design — starting with whether a defective piece
+    is paid, which only the owner can answer.
+  - **H-2**: both halves are real, and both are fixed. Every run now writes a
+    `salary_report_runs` row (rates, the high-rate set as codes, who, when,
+    the totals) and the sheet carries a stamp saying the same, so two copies
+    of one period can be told apart. The per-day half needed data that did not
+    exist: the post came from the live `workers.specialization`, so
+    `attendances.spec_code` now records the post held when each mark was made
+    and payroll prices each day by its own stamp. Historic rows were
+    backfilled with the current post — exactly what the old report produced
+    for them, so no already-issued payslip moves.
+  - **M-4**: the payroll workbook has its own right, `export_salary`, seeded
+    to «Керівник» and the HR manager. «Бригадир» loses it, which is the point
+    of the finding. It is an editable row like every other right, so the owner
+    can hand it back in «Системні ролі» without a deploy.
+  - **M-3**: a post change now RETURNS the question rather than applying the
+    post's default bundle or ignoring it. All three editors ask it at the
+    moment the post changes; yes goes through the ordinary role change, with
+    its ladder checks, its session revocation and its journal line.
+  - **L-1**: the journal is `MANAGE_SYSTEM`, matching the panel's own nav,
+    which has always filed «Журнал» under manage_system. The overview's change
+    feed and a person's «Журнал» tab hide behind the same flag, so the one
+    elite foreman in the plant sees no widget that would answer 403.
+
+  Tests: `test_salary_report.py`, `test_export_salary_right.py`,
+  `test_post_role_suggestion.py`, `test_worker_contacts.py`,
+  `test_leaderboard_rates.py`, and on the frontend `SalaryRunsList.test.tsx`
+  and `WorkerCardModal.test.tsx`.
+
+Nothing in this document is now open. The findings themselves stand as
+written — where the fix differs from what a finding proposed, the entry above
+says so and why.
 
 ---
 
@@ -157,6 +195,16 @@ run, the rates and the high-rate set used, and reads the post per **day**
 rather than per person. The cheap version at least stamps the report with the
 parameters so two copies can be told apart. See also M-6 — the per-person rate
 columns that exist and are ignored.
+
+> **Fixed 26.08.2026, the honest version — with one thing this finding got
+> wrong.** Reading the post «per day» was not a matter of grouping differently:
+> the post came from the joined `workers` row, so every day of the period
+> carried the same value and no regrouping could have separated them. The post
+> a person held on a given day was not recorded anywhere. `attendances.spec_code`
+> records it now — every write path stamps the mark — and payroll prices each
+> day by its own stamp, falling back to the live post for rows older than the
+> column. Alongside it, `salary_report_runs` stores what each run was priced
+> with and the sheet prints the same as a stamp under its title.
 
 ## H-3 — The leaderboard hands every foreman the stealth apparatus · **Medium-High** · ~2 h
 

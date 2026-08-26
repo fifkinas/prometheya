@@ -27,7 +27,12 @@ from database.models import (
     AdminActionLog,
     Worker,
 )
-from services.admin_authority import assert_can_manage, has_full_authority
+from services.admin_authority import (
+    assert_can_manage,
+    has_full_authority,
+    role_grant_refusal,
+    self_role_change_refusal,
+)
 from services.admin_posts import (
     assert_assignable_specialization,
     assert_usable_as_post_default,
@@ -255,7 +260,49 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     return worker
 
 
-async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_user: Worker):
+async def _default_role_suggestion(
+    db: AsyncSession, worker: Worker, actor: Worker, spec_code: str
+) -> dict | None:
+    """What the new post grants by default, when that is not what they hold.
+
+    «Довідник посад» stores a default bundle per post, and until 26.08.2026 it
+    was read in exactly one place: registration. Move somebody from
+    «Пакувальник» to «Бригадир» afterwards and the dictionary said they get a
+    foreman's rights while the account kept the old ones — the screen states a
+    rule that held for new people only (audit M-3).
+
+    Applying it silently was the other wrong answer: a post edit would become a
+    rights edit, and the two are not the same act. So the save answers with a
+    question instead, and the panel asks it out loud as a separate, named act:
+    «Посада „X“ за замовчуванням дає „Y“ — застосувати?»
+    Pressing it goes through the ordinary role change,
+    with its ladder checks, its session revocation and its journal line.
+
+    Nothing is offered that the actor could not carry out: both refusals are
+    the ones `set_worker_role` would raise, asked in advance rather than after
+    the button produces a 403.
+    """
+    default_code = await default_role_for_specialization(db, spec_code)
+    if default_code == worker.system_role:
+        return None
+    if self_role_change_refusal(actor, worker, default_code):
+        return None
+    if role_grant_refusal(actor, default_code):
+        return None
+    return {
+        "spec_code": spec_code,
+        "spec_label": ROLE_TRANSLATIONS.get(spec_code, spec_code),
+        "role_code": default_code,
+        "role_label": role_label(default_code),
+        "current_role_code": worker.system_role,
+        "current_role_label": role_label(worker.system_role),
+    }
+
+
+async def update_worker_profile(
+    db: AsyncSession, worker_id: int, data, current_user: Worker
+) -> dict | None:
+    """Save the card. Returns the post's default-role question, if there is one."""
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
     if not worker:
@@ -345,23 +392,10 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
         changes.append(f"{label}: '{getattr(worker, field) or '—'}' на '{value or '—'}'")
         setattr(worker, field, value)
 
-    if has_full_authority(current_user):
-        # Only the rates the caller actually sent. None is «leave unchanged»,
-        # so a save about posts or contacts no longer zeroes somebody's pay by
-        # omission (audit 26.08.2026, L-2).
-        #
-        # The journal line used to be decided by comparing two of the four, so
-        # raising only the welding rate changed pay and left no trace of it.
-        # All four are compared now.
-        sent = {
-            field: getattr(data, field)
-            for field in ("hourly_rate", "rate_solder", "rate_weld", "rate_assemble")
-            if getattr(data, field) is not None
-        }
-        if any(getattr(worker, field) != value for field, value in sent.items()):
-            changes.append("фінансові ставки")
-        for field, value in sent.items():
-            setattr(worker, field, value)
+    # The four pay rates used to be written here, under full authority. They
+    # are gone from the payload and from every screen: nothing read them
+    # (audit 26.08.2026, M-6), so a save that mentions one now changes nothing
+    # -- Pydantic drops the unknown key and the stored figure stays as it is.
 
     # «Може відмічати себе» is a workflow switch, not a stealth level, so it is
     # deliberately NOT behind the director-only gate below: whoever may edit
@@ -477,6 +511,15 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
 
         changes.extend(stealth_changes)
 
+    # Asked before the commit, answered after it: the post has to be the one
+    # that was actually saved, and the question must not be raised at all if
+    # the save fails on a conflict below.
+    suggestion = (
+        await _default_role_suggestion(db, worker, current_user, new_spec)
+        if old_spec != new_spec and new_spec
+        else None
+    )
+
     if changes:
         db.add(
             AdminActionLog(
@@ -486,6 +529,7 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
             )
         )
     await db.commit()
+    return suggestion
 
 
 async def code_conflict_detail(db: AsyncSession, code: str) -> str | None:

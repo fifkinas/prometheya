@@ -57,6 +57,9 @@ async def test_columns_the_application_writes_actually_exist():
         "workers": {
             "pin_code",
             "tg_chat_id",
+            # Unread since audit M-6 took the rate boxes off every screen, and
+            # pinned here on purpose: what the plant typed into it stays until
+            # somebody decides out loud to drop it.
             "hourly_rate",
             "is_hidden",
             "password_hash",

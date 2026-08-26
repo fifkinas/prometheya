@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AvatarPicker, Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
+import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import { adminApi, type StaffMember, type WorkerProfileUpdate } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
@@ -143,18 +144,6 @@ export default function WorkerCardModal({
         mutationFn: () => {
             const payload: WorkerProfileUpdate = {
                 specialization,
-                // Carried back unchanged rather than omitted. This used to be
-                // load-bearing: the payload model defaulted the four rates to
-                // 0.0, so a DIRECTOR opening this card and saving a phone
-                // number zeroed the person's pay. The server now reads an
-                // absent rate as «не чіпати» (audit 26.08.2026, L-2), so this
-                // is belt and braces — kept because sending the values the
-                // card was drawn from is also the truthful thing to send, and
-                // because from an HR manager the endpoint ignores them anyway.
-                hourly_rate: worker.hourly_rate ?? 0,
-                rate_solder: worker.rate_solder ?? 0,
-                rate_weld: worker.rate_weld ?? 0,
-                rate_assemble: worker.rate_assemble ?? 0,
                 // Spread, not `field: undefined` — the tsconfig sets
                 // exactOptionalPropertyTypes, and the server tells an absent
                 // key («не чіпати») from one sent as null («стерти контакт») by
@@ -166,11 +155,25 @@ export default function WorkerCardModal({
             };
             return adminApi.updateWorkerProfile(worker.id, payload);
         },
-        onSuccess: () => {
+        onSuccess: async (res) => {
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
             toast.success('Картку збережено');
+            // The post's default bundle, if this save moved the person onto a
+            // post that grants a different one (audit M-3). The card is saved
+            // either way — this is a second, named act.
+            const suggestion = res.data?.role_suggestion;
+            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
+                try {
+                    await adminApi.updateWorkerRole(worker.id, suggestion.role_code);
+                    void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+                    void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+                    toast.success(`Права змінено: ${suggestion.role_label}`);
+                } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Не вдалося змінити права', 6000);
+                }
+            }
             onClose();
         },
         onError: (e: Error) => setError(e.message || "Помилка з'єднання з сервером"),

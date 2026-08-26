@@ -15,7 +15,6 @@ import {
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
-import DossierFinances from '@/features/control-panel/sections/dossier/DossierFinances';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
 import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
@@ -92,7 +91,9 @@ export default function PersonCard({
         { id: 'attendance', label: 'Явка' },
         { id: 'output', label: 'Виробіток' },
         ...(canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
-        { id: 'journal', label: 'Журнал' },
+        // «Журнал» reads /director/action-logs, which asks for manage_system
+        // since the audit (L-1) — the same flag «Права» is behind.
+        ...(canGrantElite ? [{ id: 'journal', label: 'Журнал' }] : []),
     ];
     // The remembered tab may be one this viewer cannot see — «Права» is behind
     // manage_system — so fall back rather than render an empty card.
@@ -177,7 +178,6 @@ export default function PersonCard({
                     </div>
 
                     {canEditContacts && <DossierContacts {...d.contacts} />}
-                    {d.canSeeRates && <DossierFinances form={d.editData} onChange={d.patchEdit} />}
                     {canGrantElite && (
                         <DossierVisibility form={d.editData} onChange={d.patchEdit} />
                     )}

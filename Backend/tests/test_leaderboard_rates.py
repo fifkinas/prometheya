@@ -4,10 +4,14 @@
 it is gated on VIEW_ALL_LOGS — which «Бригадир» and the HR manager both hold,
 because the attendance calendar is built on the same list.
 
-It carried two things it should not have. The **pay rates** went first: no
-screen drew them below director level, so nothing looked wrong, but a field
-nobody draws is still a field in the browser — open the network tab and there
-is the payroll.
+It carried two things it should not have. The **pay rates** went first, in two
+steps. Below director level they stopped shipping when the audit found that a
+field no screen draws is still a field in the browser — open the network tab
+and there is the payroll. Then on 26.08.2026 they stopped shipping to anyone
+(finding M-6): nothing read them. Payroll prices posts, not people, and the
+only live `hourly_rate` in the plant was a monthly salary typed into an hourly
+field. The columns stay in the database, unread, so a piece-rate feature can be
+designed rather than inherited.
 
 The **stealth paperwork** was found the same way by the full-site audit of
 26.08.2026 (finding H-3) and is worse in kind: `stealth_reason` is free text
@@ -55,7 +59,9 @@ async def test_hr_reads_the_roster_and_none_of_the_pay(client, make_worker, auth
             assert field not in row, f"{field} не має покидати сервер для HR"
 
 
-async def test_a_director_still_gets_every_rate(client, make_worker, auth_cookie):
+async def test_not_even_a_director_is_sent_a_rate(client, make_worker, auth_cookie):
+    """M-6: the last reader of these four columns was a form that wrote them
+    back unchanged. The value is still in the row — it just stops here."""
     boss = await make_worker(role="super_admin")
     await make_worker(role="worker", full_name="Оплачений Олег", hourly_rate=120)
 
@@ -63,18 +69,17 @@ async def test_a_director_still_gets_every_rate(client, make_worker, auth_cookie
 
     assert res.status_code == 200
     paid = next(r for r in res.json()["data"] if r["full_name"] == "Оплачений Олег")
-    assert paid["hourly_rate"] == 120
     for field in RATE_FIELDS:
-        assert field in paid
+        assert field not in paid, f"{field} більше не покидає сервер узагалі"
 
 
 async def test_management_below_full_authority_is_below_the_line_too(
     client, make_worker, auth_cookie
 ):
-    # Rank 2: management, holds VIEW_ALL_LOGS, is not full authority. The rule
-    # is the rank ladder, not a list of role codes -- which is why this test
-    # survived «Керівник зміни» being retired by simply changing which bundle
-    # stands in the same place on it.
+    # Rank 2: management, holds VIEW_ALL_LOGS, is not full authority. Kept
+    # after M-6 took the rates off the payload for everyone: this is the row
+    # that used to be one accidental `if` away from carrying them, and it is
+    # the one a future "let management see the pay" change would touch first.
     supervisor = await make_worker(role="hr")
     await make_worker(role="worker", hourly_rate=120)
 

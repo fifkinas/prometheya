@@ -60,18 +60,19 @@ class SpecUpdate(BaseModel):
     # apart, the same way it does for the stealth pair.
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=120)
-    # None means «leave unchanged», the same rule the flags below follow.
-    # The old `= 0.0` defaults meant a payload that simply did not mention pay
-    # -- which is what every partial save looks like -- asked for four zeroes,
-    # and the service wrote them without noticing (audit 26.08.2026, L-2).
-    # Both clients carry the rates back untouched to work around exactly that,
-    # and one of them says so in a comment; a rule that every caller has to
-    # remember is a rule the contract should be keeping. Zero stays reachable,
-    # because zero is sent as zero and only an ABSENT key reads as «не чіпати».
-    hourly_rate: float | None = None
-    rate_solder: float | None = None
-    rate_weld: float | None = None
-    rate_assemble: float | None = None
+    # No pay rates here any more. `hourly_rate` and the three piece rates were
+    # editable on three screens, stored, and read by no calculation anywhere --
+    # payroll prices hours against the two rates typed into its own modal and
+    # the post's «Висока ставка» flag, and has never looked at a person's own
+    # numbers (audit 26.08.2026, M-6). Four boxes a director fills in carefully
+    # that change nothing are worse than four boxes that are not there.
+    #
+    # The columns stay in `workers` with what was typed into them: deleting a
+    # figure somebody entered on purpose is not this change's business. If the
+    # plant wants personal rates for real, the piece rates have data waiting
+    # for them (`work_logs.task_type` is exactly «Паяння/Зварювання/Збірка») and
+    # it is a feature to design -- starting with whether a defective piece is
+    # paid, which is a question only the owner can answer.
     # None means "leave unchanged" -- the old `= False` default silently
     # un-hid a worker on any partial payload that omitted the field.
     is_hidden: bool | None = None
@@ -530,8 +531,9 @@ async def get_leaderboard(
     # The rates went on leaving with it for everyone holding VIEW_ALL_LOGS —
     # HR reads this roster too, and her screen never drew them, so nobody
     # noticed they were in the payload. The stealth paperwork went with them
-    # for the same reason and was found the same way (audit 26.08.2026, H-3).
-    # Full authority only, both of them; get_leaderboard_data says which.
+    # for the same reason and was found the same way (audit 26.08.2026, H-3),
+    # and it is what `full_authority` still gates: the rates themselves are off
+    # the payload entirely since M-6, because nothing was reading them.
     full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
     data = await admin_service.get_leaderboard_data(db, full_authority=full_authority)
     return {"status": "success", "data": data}
@@ -544,8 +546,11 @@ async def update_worker_specialization(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
-    await admin_service.update_worker_profile(db, worker_id, data, current_user)
-    return {"status": "success"}
+    suggestion = await admin_service.update_worker_profile(db, worker_id, data, current_user)
+    # `role_suggestion` is a question, not a change: the post's default bundle,
+    # when the person does not already hold it and this caller could grant it.
+    # The panel asks it and applies nothing by itself (audit 26.08.2026, M-3).
+    return {"status": "success", "data": {"role_suggestion": suggestion}}
 
 
 @router.get("/worker/{worker_id}/contacts")

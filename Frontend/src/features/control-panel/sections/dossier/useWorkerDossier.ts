@@ -7,6 +7,7 @@ import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { useConfirm, useToast, type SelectOption } from '@/components/ui';
+import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import {
     draftFromRecord,
     type OverrideDraft,
@@ -14,7 +15,6 @@ import {
 import {
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
-    FULL_AUTHORITY_RANK,
     SYSTEM_ROLE_ORDER,
     SYSTEM_ROLE_RANK,
     UNORDERED_ROLE,
@@ -303,7 +303,6 @@ export function useWorkerDossier({
     // form writes rates only for full authority, and /admin/leaderboard now
     // sends them only to full authority — so below that line the block would
     // draw four empty inputs that save nothing. Better it is not there.
-    const canSeeRates = viewerRank >= FULL_AUTHORITY_RANK;
 
     // Does this person's ROLE already open the panel? If it does, `is_elite`
     // is dead weight on them — security.py only consults it when the role has
@@ -472,10 +471,6 @@ export function useWorkerDossier({
             adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
                 specialization: editData.specialization || '',
-                hourly_rate: editData.hourly_rate || 0,
-                rate_solder: editData.rate_solder || 0,
-                rate_weld: editData.rate_weld || 0,
-                rate_assemble: editData.rate_assemble || 0,
                 // Only when actually changed: an omitted flag means "leave it
                 // alone", and only super_admin/director may send one at all —
                 // an elite foreman's rates-only save must not trip the 403.
@@ -516,8 +511,18 @@ export function useWorkerDossier({
                 ...(nextPhone !== storedPhone && { phone: nextPhone }),
                 ...(nextEmail !== storedEmail && { email: nextEmail }),
             }),
-        onSuccess: () => {
+        onSuccess: async (res) => {
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
+            // Asked here, at the moment the post actually changed, and not
+            // only by the button on «Права» that nobody opens after renaming
+            // somebody's post (audit M-3). Yes goes through the ordinary role
+            // change: same ladder checks, same session revocation, same line
+            // in the journal.
+            const suggestion = res.data?.role_suggestion;
+            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
+                roleMutation.mutate(suggestion.role_code);
+                return;
+            }
             onClose();
             loadData();
         },
@@ -705,7 +710,6 @@ export function useWorkerDossier({
         handleOverrideSubmit,
         isOverriding: overrideMutation.isPending,
 
-        canSeeRates,
         isSelf,
         canChangeRole,
         postBundleCode,

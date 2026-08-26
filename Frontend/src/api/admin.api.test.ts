@@ -21,10 +21,6 @@ function staffMember(overrides: Partial<StaffMember> = {}): StaffMember {
         specialization: 'solderer',
         system_role: 'worker',
         is_hidden: false,
-        hourly_rate: 100,
-        rate_solder: 5,
-        rate_weld: 6,
-        rate_assemble: 7,
         today_total: 0,
         today_output: 0,
         ...overrides,
@@ -40,15 +36,10 @@ describe('updateWorkerProfile', () => {
     it('always sends is_hidden', async () => {
         // The mobile panel did not send this field. On the backend it defaults to
         // false, so "absent from the request" meant not "leave it alone" but
-        // "show them". Because of that, a manager who corrected the rate of
-        // someone on the hidden roster silently returned them to every foreman's
-        // list.
+        // "show them". Because of that, a manager who fixed the post of someone
+        // on the hidden roster silently returned them to every foreman's list.
         await adminApi.updateWorkerProfile(7, {
             specialization: 'welder',
-            hourly_rate: 120,
-            rate_solder: 5,
-            rate_weld: 6,
-            rate_assemble: 7,
             is_hidden: true,
         });
 
@@ -59,10 +50,6 @@ describe('updateWorkerProfile', () => {
     it('hits the worker route for that exact id', async () => {
         await adminApi.updateWorkerProfile(42, {
             specialization: 'welder',
-            hourly_rate: 0,
-            rate_solder: 0,
-            rate_weld: 0,
-            rate_assemble: 0,
             is_hidden: false,
         });
 

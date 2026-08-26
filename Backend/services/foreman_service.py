@@ -488,8 +488,12 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     # can mark him (rosters exclude is_hidden), and this auto-self row was the
     # one remaining path that leaked his surname into the exports. His crew's
     # marks still flow — exports walk shifts by date, not by who submitted.
-    hidden_res = await db.execute(select(Worker.is_hidden).where(Worker.id == shift.foreman_id))
-    if hidden_res.scalar_one_or_none():
+    foreman_row = (
+        await db.execute(
+            select(Worker.is_hidden, Worker.specialization).where(Worker.id == shift.foreman_id)
+        )
+    ).one_or_none()
+    if foreman_row is None or foreman_row.is_hidden:
         return
     # A director erased his day («Скинути явку») — submitting must not
     # quietly restore it; only a deliberate mark from someone else may.
@@ -500,6 +504,7 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
         .values(
             shift_id=shift.id,
             worker_id=shift.foreman_id,
+            spec_code=foreman_row.specialization,
             is_present=True,
             hours=9,
             minutes=0,
@@ -625,6 +630,8 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
                         {
                             "shift_id": shift.id,
                             "worker_id": w.id,
+                            # The post as of the day the row is written (H-2).
+                            "spec_code": w.specialization,
                             "is_present": True,
                             "hours": 9,
                             "minutes": 0,
@@ -1109,10 +1116,18 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
         by_worker.pop(worker_id, None)
     if not by_worker:
         return
+    # The posts as they stand NOW, which for a replay is the closest honest
+    # answer there is: the payload never carried one, and a queue drained a
+    # day late is already stamping marked_at with its own clock (H-2).
+    spec_rows = await db.execute(
+        select(Worker.id, Worker.specialization).where(Worker.id.in_(by_worker))
+    )
+    spec_by_worker: dict[int, str | None] = {row.id: row.specialization for row in spec_rows}
     rows = [
         {
             "shift_id": shift.id,
             "worker_id": a.worker_id,
+            "spec_code": spec_by_worker.get(a.worker_id),
             "is_present": a.is_present,
             "hours": a.hours if a.is_present else 0,
             "minutes": getattr(a, "minutes", 0) if a.is_present else 0,
@@ -1138,6 +1153,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances) -> Non
         stmt.on_conflict_do_update(
             constraint="uq_attendances_shift_worker",
             set_={
+                "spec_code": stmt.excluded.spec_code,
                 "is_present": stmt.excluded.is_present,
                 "hours": stmt.excluded.hours,
                 "minutes": stmt.excluded.minutes,
@@ -1351,6 +1367,11 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
     values = {
         "shift_id": shift_id,
         "worker_id": worker_id,
+        # The post held at the moment of the mark, priced as such by payroll
+        # even if the person is promoted before the report is run (H-2).
+        "spec_code": (
+            await db.execute(select(Worker.specialization).where(Worker.id == worker_id))
+        ).scalar_one_or_none(),
         "is_present": data.is_present,
         "hours": final_hours,
         "minutes": final_minutes,
@@ -1372,6 +1393,7 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
     # foremen disagreeing, and pays the lower of the two.
     stmt = pg_insert(Attendance).values(**values)
     set_ = {
+        "spec_code": stmt.excluded.spec_code,
         "is_present": stmt.excluded.is_present,
         "hours": stmt.excluded.hours,
         "minutes": stmt.excluded.minutes,

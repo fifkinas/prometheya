@@ -605,17 +605,19 @@ def verify(conn: psycopg.Connection) -> None:
           "e5b2c8a41f36 retired the two of the original seven that named nothing: a "
           "duplicate of «Керівник» and a rank the plant never staffed")
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
-    # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061, and
-    # override_attendance from a3f6b2e70c94. The number is spelled out on
-    # purpose: a bundle that silently gains a right in a migration is the one
-    # thing this file exists to catch — this check failed the day
-    # override_attendance was added, which is what it is for. The last three
+    # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061,
+    # override_attendance from a3f6b2e70c94, and export_salary from
+    # c3a8f1e7d420. The number is spelled out on purpose: a bundle that
+    # silently gains a right in a migration is the one thing this file exists
+    # to catch — this check failed the day override_attendance was added and
+    # again the day export_salary was, which is what it is for. The last four
     # are splits, not grants: the capability was already inside view_all_logs,
-    # manage_system and view_all_logs again.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 14,
+    # manage_system, view_all_logs again, and view_all_logs once more (the
+    # payroll workbook, audit M-4).
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 15,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
-          "trainee labels, the warehouse read, the posts dictionary and the attendance "
-          "correction split out of it")
+          "trainee labels, the warehouse read, the posts dictionary, the attendance "
+          "correction and the payroll export split out of it")
     check(one("SELECT count(*) FROM role_permissions "
               "WHERE role_code = 'hr' AND permission_code = 'manage_posts'") == 1,
           "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
@@ -911,6 +913,20 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM pg_constraint "
               "WHERE conname = 'ck_attendance_history_action'") == 1,
           "and the CHECK the drift dropped is back, one row wider")
+
+    print("\n the payroll workbook gets its own key")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'export_salary' "
+              "AND role_code IN ('super_admin', 'hr')") == 2,
+          "«Керівник» through manage_system, the HR manager by name — the two bundles "
+          "c3a8f1e7d420 says it seeds, and no double insert for either")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
+              "AND permission_code = 'export_salary'") == 0,
+          "«Бригадир» is the group the right exists to exclude — every foreman could "
+          "download what every colleague earns from behind VIEW_ALL_LOGS (audit M-4)")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'night_lead' "
+              "AND permission_code = 'export_salary'") == 0,
+          "a bundle the director invented without manage_system gains nothing — the "
+          "grant follows the capability, not the roster of role names")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

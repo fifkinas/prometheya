@@ -62,10 +62,6 @@ const FOREMAN = {
     is_elite: false,
     is_hidden: false,
     is_hidden_from_status: false,
-    hourly_rate: 0,
-    rate_solder: 0,
-    rate_weld: 0,
-    rate_assemble: 0,
 } as StaffMember;
 
 const dataWith = (workers: StaffMember[]): DashboardData => ({

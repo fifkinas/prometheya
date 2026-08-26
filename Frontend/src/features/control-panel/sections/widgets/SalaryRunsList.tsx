@@ -1,0 +1,72 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { directorApi, type SalaryRun } from '@/api/director.api';
+import { directorKeys } from '@/api/queryKeys';
+
+/** «01.08 — 31.08», the way the period is written on the sheet's own title. */
+const period = (run: SalaryRun) => {
+    const short = (iso: string) => {
+        const [, month, day] = iso.split('-');
+        return day && month ? `${day}.${month}` : iso;
+    };
+    return `${short(run.period_start)} — ${short(run.period_end)}`;
+};
+
+/** «26.08, 14:33» — the day and minute the workbook was made. */
+const stamp = (iso: string) => {
+    const when = new Date(iso);
+    if (Number.isNaN(when.getTime())) return iso;
+    const two = (n: number) => String(n).padStart(2, '0');
+    return `${two(when.getDate())}.${two(when.getMonth() + 1)}, ${two(when.getHours())}:${two(when.getMinutes())}`;
+};
+
+/**
+ * What the last payroll workbooks were priced with.
+ *
+ * The two rates in the modal above live in THIS browser — a second director on
+ * a second machine has a second pair, and neither sheet said which was used.
+ * The high-rate set is read off «Довідник посад» at the moment the button is
+ * pressed, so flipping «Висока ставка» today changed what last month's payroll
+ * would print (audit 26.08.2026, H-2). The server records every run; this is
+ * that record, so the numbers about to be typed can be compared with the ones
+ * the plant actually paid.
+ */
+export default function SalaryRunsList() {
+    const { data: runs = [], isLoading } = useQuery({
+        queryKey: directorKeys.salaryRuns(),
+        queryFn: () => directorApi.getSalaryRuns(),
+    });
+
+    if (isLoading) {
+        return <p className="mt-5 text-sm text-ink-muted">Завантаження попередніх розрахунків…</p>;
+    }
+
+    if (runs.length === 0) {
+        return (
+            <p className="mt-5 text-sm text-ink-muted">
+                Це буде перший записаний розрахунок. Далі тут буде видно, за якими ставками рахували
+                минулого разу.
+            </p>
+        );
+    }
+
+    return (
+        <div className="mt-6 border-t border-line pt-4">
+            <span className="overline">Попередні розрахунки</span>
+            <ul className="mt-3 flex flex-col gap-3">
+                {runs.map((run) => (
+                    <li key={run.id} className="text-sm">
+                        <p className="font-semibold text-ink">
+                            {period(run)} — {run.rate_high}₴ / {run.rate_low}₴
+                        </p>
+                        <p className="text-xs text-ink-muted">
+                            {stamp(run.generated_at)}
+                            {run.generated_by ? `, ${run.generated_by}` : ''} · людей:{' '}
+                            {run.row_count} · годин: {run.total_hours} · сума: {run.total_salary}₴
+                        </p>
+                    </li>
+                ))}
+            </ul>
+        </div>
+    );
+}

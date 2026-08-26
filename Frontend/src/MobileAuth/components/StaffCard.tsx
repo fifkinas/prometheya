@@ -1,28 +1,24 @@
-import { Printer, Wallet } from 'lucide-react';
+import { Printer } from 'lucide-react';
 
-import { Button, Card, Input, Select } from '@/components/ui';
+import { Button, Card, Select } from '@/components/ui';
 import type { StaffMember } from '@/api/admin.api';
 
-/** Editable numeric pay rates, in the order they appear on the card. */
-const RATE_FIELDS = [
-    { field: 'hourly_rate', label: 'Погодинна (1 год)' },
-    { field: 'rate_solder', label: 'Паяння (1 шт)' },
-    { field: 'rate_weld', label: 'Зварювання (1 шт)' },
-    { field: 'rate_assemble', label: 'Збірка (1 шт)' },
-] as const;
-
-export type RateField = (typeof RATE_FIELDS)[number]['field'];
-export type EditableField = RateField | 'specialization';
+/**
+ * The post, and nothing else.
+ *
+ * There were four pay-rate boxes here until 26.08.2026, saved on blur and read
+ * by no calculation in the system (audit M-6). A union of one is kept rather
+ * than replaced by a bare string so that the draft store and `valueOf` keep
+ * saying what kind of thing they hold.
+ */
+export type EditableField = 'specialization';
 
 interface StaffCardProps {
     worker: StaffMember;
-    isSuperAdmin: boolean;
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
     valueOf: (worker: StaffMember, field: EditableField) => string | number;
     setDraft: (workerId: number, field: EditableField, value: string | number) => void;
-    /** Whether this worker has an unsaved draft — rate blur only saves then. */
-    hasDraft: boolean;
-    /** A save for THIS worker is in flight — blurring the next field must wait. */
+    /** A save for THIS worker is in flight — the post picker waits for it. */
     isSaving: boolean;
     /**
      * The posts the server currently offers. Not the static list: the director
@@ -35,13 +31,11 @@ interface StaffCardProps {
     onPrint: (code: string) => void;
 }
 
-/** One worker's roster card: specialization, print, and (super admin) rates. */
+/** One worker's roster card: the post and the print button. */
 export default function StaffCard({
     worker: w,
-    isSuperAdmin,
     valueOf,
     setDraft,
-    hasDraft,
     isSaving,
     specOptions,
     onSave,
@@ -91,36 +85,6 @@ export default function StaffCard({
                     Друк
                 </Button>
             </div>
-
-            {/* Financial Block (Super Admin Only) */}
-            {isSuperAdmin && (
-                <div className="bg-canvas rounded-lg p-5 border border-line mt-2">
-                    <div className="mb-4 flex items-center gap-2">
-                        <Wallet size={16} aria-hidden="true" className="text-success" />
-                        <span className="overline text-success">Персональні ставки (грн)</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                        {RATE_FIELDS.map((item) => (
-                            <Input
-                                key={item.field}
-                                label={item.label}
-                                inputSize="sm"
-                                type="number"
-                                value={valueOf(w, item.field)}
-                                onChange={(e) => setDraft(w.id, item.field, e.target.value)}
-                                // One PUT per blur, and four rate fields in a
-                                // row meant four overlapping requests whose
-                                // order decided what was stored. The next blur
-                                // waits for the one in flight; its draft is
-                                // still there, so nothing is lost.
-                                onBlur={() => {
-                                    if (hasDraft && !isSaving) onSave(w);
-                                }}
-                            />
-                        ))}
-                    </div>
-                </div>
-            )}
         </Card>
     );
 }

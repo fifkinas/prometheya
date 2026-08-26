@@ -98,6 +98,9 @@ async def override_day_attendance(
 
     row_template = {
         "worker_id": worker_id,
+        # The post held today, stamped on the mark — payroll prices the day by
+        # it, not by whatever the dictionary says at report time (H-2).
+        "spec_code": worker.specialization,
         "is_present": data.is_present,
         "hours": new_hours,
         "minutes": new_minutes,
@@ -120,6 +123,7 @@ async def override_day_attendance(
 
     stmt = pg_insert(Attendance).values([{"shift_id": sid, **row_template} for sid in shift_ids])
     set_ = {
+        "spec_code": stmt.excluded.spec_code,
         "is_present": stmt.excluded.is_present,
         "hours": stmt.excluded.hours,
         "minutes": stmt.excluded.minutes,

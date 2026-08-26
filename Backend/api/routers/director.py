@@ -221,7 +221,12 @@ async def export_salary_report(
     rate_high: Decimal = Query(Decimal(180), gt=0),
     rate_low: Decimal = Query(Decimal(150), gt=0),
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    # EXPORT_SALARY, not VIEW_ALL_LOGS: this was the least-gated export in the
+    # file — the attendance sheet two routes down asks for more — and every
+    # foreman could read what every colleague earns (audit 26.08.2026, M-4).
+    # Its own right rather than DOWNLOAD_EXCEL, because «Бригадир» holds that
+    # one too and the swap would have changed nothing.
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
     # Typed as date, not str: FastAPI returns 422 on a malformed date by itself. The raw
     # string used to travel into strptime inside the service, where a ValueError turned
@@ -232,7 +237,7 @@ async def export_salary_report(
 
     try:
         output = await director_service.generate_salary_report(
-            db, start_date, end_date, rate_high, rate_low
+            db, start_date, end_date, rate_high, rate_low, current_user
         )
         headers = content_disposition(f"Зарплата_{start_date}_{end_date}.xlsx")
         return StreamingResponse(
@@ -241,8 +246,27 @@ async def export_salary_report(
             headers=headers,
         )
     except ValueError as e:
-        # Only "no closed shifts in this period" reaches here, with its own message.
+        # Two cases reach here, each with its own sentence: no closed shifts in
+        # the period, and closed shifts in which nobody was marked present.
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/salary/runs")
+async def list_salary_runs(
+    limit: int = Query(10, ge=1, le=50),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """What the last payroll workbooks were priced with, newest first.
+
+    The rates are typed into a modal and remembered in the director's own
+    browser, and the high-rate set is read live off the posts dictionary — so
+    before this list there was no way to answer the question of
+    «за якими ставками ми платили в липні», short of asking whoever
+    pressed the button (audit H-2).
+    """
+    data = await director_service.list_salary_runs(db, limit)
+    return {"status": "success", "data": data}
 
 
 # ==========================================
@@ -615,7 +639,19 @@ async def delete_battery(
 async def get_action_logs(
     limit: int = Query(500, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+    # MANAGE_SYSTEM, not VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal
+    # carries temporary passwords, role changes, stealth reasons and — since
+    # 25.08.2026 — the old and new value of every edited phone number and
+    # email in plain text. VIEW_ALL_LOGS is held by «Бригадир» and by the HR
+    # manager, so the plant's security journal was readable by every foreman.
+    #
+    # This is the gate the screens already assume: «Журнал» is a manage_system
+    # section in the panel's nav, and the two other readers — the overview's
+    # «Останні зміни» and a person's «Журнал» tab — now hide themselves the
+    # same way. An elite foreman keeps the panel and loses the journal, which
+    # is exactly what ACCESS_CONTROL_PANEL's own docstring promises.
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
+    """The plant's action journal — management only."""
     data = await director_service.get_action_logs(db, limit)
     return {"status": "success", "data": data}

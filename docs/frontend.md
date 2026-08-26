@@ -324,6 +324,31 @@ Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
 
 ## A refusal the person can act on
 
+### A post change asks about the rights that come with it
+
+«Довідник посад» stores a default bundle per post, and until 26.08.2026 exactly
+one caller read it: registration. Move somebody from «Пакувальник» to
+«Бригадир» afterwards and the dictionary said they get a foreman's rights while
+the account kept the packer's — the screen states a rule that held for new
+people only (audit M-3).
+
+- **Neither silently, nor not at all.** Applying the bundle on a post edit
+  would make a post edit a rights edit, and those are two decisions. So the
+  save answers with the question: `updateWorkerProfile` returns
+  `role_suggestion` when the post CHANGED and its default is not what the
+  person holds, and the client asks through `useConfirm()`. Nothing is granted
+  unless it is answered — and the card is already saved by then, which the
+  dialog says out loud («Посаду вже збережено, це окрема дія»).
+- **One builder, three screens.** `features/staff/postRolePrompt.ts` returns
+  the `ConfirmOptions`, because the dossier, the worker card and the mobile
+  roster all change posts and a rule the plant learns on one screen has to read
+  the same on the other two. The mobile roster is the sharpest case: its post
+  picker saves on change, so a post change there is a single tap.
+- **Yes goes through the ordinary role change.** `updateWorkerRole`, with its
+  ladder checks, its session revocation and its journal line — not a second
+  path that happens to write the same column. The server never offers a
+  suggestion the asker could not carry out, so the button cannot produce a 403.
+
 Some refusals are correct, useful and impossible to do anything about. The
 registration form had one: two Петренки on the floor is ordinary, the index on
 the name is deliberately not unique, and the service refused the second one

@@ -19,14 +19,10 @@ from database.models import Worker
 
 pytestmark = pytest.mark.db
 
-# The non-specialization half of the profile payload (SpecUpdate requires it).
-PROFILE = {
-    "hourly_rate": 0.0,
-    "rate_solder": 0.0,
-    "rate_weld": 0.0,
-    "rate_assemble": 0.0,
-    "is_hidden": False,
-}
+# The non-specialization half of the profile payload. It used to carry the four
+# pay rates as well, because omitting them zeroed somebody's pay; they left the
+# payload with audit M-6, and the visibility flag is what remains.
+PROFILE = {"is_hidden": False}
 
 
 async def test_the_assignable_list_is_served_from_the_dictionary(client, make_worker, auth_cookie):
@@ -101,10 +97,10 @@ async def test_retirement_blocks_new_assignment_but_never_mutates_holders(
     )
     assert refused.status_code == 422, refused.text
 
-    # ...but a rates-only edit of the worker already holding it still saves.
+    # ...but the worker already holding it can still be saved, post and all.
     kept = await client.put(
         f"/api/v1/admin/worker/{holder.id}/specialization",
-        json={"specialization": "solderer", **PROFILE, "hourly_rate": 120.0},
+        json={"specialization": "solderer", **PROFILE, "phone": "+380501112233"},
         headers=auth_cookie(director),
     )
     assert kept.status_code == 200, kept.text

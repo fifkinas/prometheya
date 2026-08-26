@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LogOut, Printer, TrendingUp } from 'lucide-react';
 
-import { Badge, Button, Card, CardHeader, Input, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import { staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
@@ -29,6 +30,7 @@ export function AdminDashboard({
 }: AdminDashboardProps) {
     const logout = useLogout();
     const toast = useToast();
+    const confirm = useConfirm();
     const queryClient = useQueryClient();
 
     const isSuperAdmin = role === 'super_admin';
@@ -68,10 +70,7 @@ export function AdminDashboard({
 
     /** Current value of a field: the unsaved edit if there is one, else the server's. */
     const valueOf = (worker: StaffMember, field: EditableField): string | number =>
-        // The rate fields are absent for anyone below full authority, and the
-        // block that draws them is hidden for those people anyway — `?? 0`
-        // only keeps the type honest for the save payload the server ignores.
-        drafts[worker.id]?.[field] ?? worker[field] ?? 0;
+        drafts[worker.id]?.[field] ?? worker[field] ?? '';
 
     const setDraft = (workerId: number, field: EditableField, value: string | number) => {
         setDrafts((prev) => ({ ...prev, [workerId]: { ...prev[workerId], [field]: value } }));
@@ -81,16 +80,12 @@ export function AdminDashboard({
         mutationFn: ({ worker }: { worker: StaffMember }) =>
             adminApi.updateWorkerProfile(worker.id, {
                 specialization: String(valueOf(worker, 'specialization') || ''),
-                hourly_rate: Number(valueOf(worker, 'hourly_rate')) || 0,
-                rate_solder: Number(valueOf(worker, 'rate_solder')) || 0,
-                rate_weld: Number(valueOf(worker, 'rate_weld')) || 0,
-                rate_assemble: Number(valueOf(worker, 'rate_assemble')) || 0,
-                // Stealth is deliberately NOT sent: the backend now treats an
+                // Stealth is deliberately NOT sent: the backend treats an
                 // omitted flag as "leave it alone", and only super_admin or a
-                // director may send it at all. This panel edits rates and
-                // posts; hiding people is the dossier's job.
+                // director may send it at all. This panel edits posts; hiding
+                // people is the dossier's job.
             }),
-        onSuccess: (_data, { worker }) => {
+        onSuccess: async (res, { worker }) => {
             // Drop the draft only once the server has it, then refetch — this
             // is what makes a failed save visible instead of silently lost.
             setDrafts((prev) => {
@@ -100,6 +95,20 @@ export function AdminDashboard({
                 return next;
             });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            // The post here is a picker that saves on change, so this is the
+            // one screen where a post change is a single tap — which is
+            // exactly why the rights question has to be asked out loud
+            // (audit M-3).
+            const suggestion = res.data?.role_suggestion;
+            if (suggestion && (await confirm(postRoleConfirm(suggestion)))) {
+                try {
+                    await adminApi.updateWorkerRole(worker.id, suggestion.role_code);
+                    void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+                    toast.success(`Права змінено: ${suggestion.role_label}`);
+                } catch (e) {
+                    toast.error(e instanceof Error ? e.message : 'Не вдалося змінити права', 6000);
+                }
+            }
         },
         onError: (error: Error) => {
             // Was `console.error` — the rate looked saved and was not.
@@ -173,10 +182,8 @@ export function AdminDashboard({
                             <StaffCard
                                 key={w.id}
                                 worker={w}
-                                isSuperAdmin={isSuperAdmin}
                                 valueOf={valueOf}
                                 setDraft={setDraft}
-                                hasDraft={Boolean(drafts[w.id])}
                                 isSaving={savingWorkerId === w.id}
                                 specOptions={specOptions}
                                 onSave={(worker) => saveMutation.mutate({ worker })}

@@ -33,6 +33,7 @@ import AudioTab from '@/features/control-panel/sections/AudioTab';
 import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
+import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
 
 import { todayLocalISO } from '@/lib/date';
 import { systemRoleLabel } from '@/lib/roles';
@@ -179,7 +180,11 @@ export default function ControlPanel() {
                         </span>
                     </Button>
                     <ConnectionBadge isLive={isLive} isError={isError} updatedAt={dataUpdatedAt} />
-                    {activeTab === 'main' && permissions.includes('download_excel') && (
+                    {/* export_salary, not download_excel: payroll is the one
+                        export with a right of its own since the audit — a
+                        foreman holds download_excel and has no business with
+                        what his colleagues earn (M-4). */}
+                    {activeTab === 'main' && permissions.includes('export_salary') && (
                         <Button
                             variant="secondary"
                             size="sm"
@@ -264,6 +269,11 @@ export default function ControlPanel() {
                         }}
                     />
                 </div>
+
+                {/* Mounted with the modal, so the list is fetched when it is
+                    opened and not on every panel load. The rates above are
+                    this browser's; these are the plant's (audit H-2). */}
+                <SalaryRunsList />
             </Modal>
 
             <TabPanel id="main" active={activeTab}>

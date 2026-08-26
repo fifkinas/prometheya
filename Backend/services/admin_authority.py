@@ -33,6 +33,48 @@ def has_full_authority(actor: Worker) -> bool:
     return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
 
 
+def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> str | None:
+    """Why the actor may not move their OWN role there — None when they may.
+
+    Sideways within your own rank, and nothing else: «Директор» and «Керівник»
+    share rank 6, so that swap gains nothing and costs nothing, while downward
+    would let the last full-authority holder strip the plant of anyone able to
+    give the authority back.
+
+    A predicate rather than a raise, because there are now two callers with two
+    different jobs: `set_worker_role` enforces it, and the post-change prompt
+    («Посада „X“ за замовчуванням дає „Y“ — застосувати?») uses it to decide
+    whether offering the button would be honest. The enforcement is still only
+    in the writer — this function decides nothing on its own.
+    """
+    if target.id != actor.id:
+        return None
+    if has_full_authority(actor) and role_rank(new_role) == role_rank(actor.system_role):
+        return None
+    return (
+        "Власну роль можна змінити лише на рівну за рівнем — "
+        "знизити чи підвищити її може лише інший керівник"
+    )
+
+
+def role_grant_refusal(actor: Worker, new_role: str) -> str | None:
+    """Why the actor may not hand this bundle to anybody — None when they may.
+
+    The same ladder as `assert_can_manage`, asked about the ROLE rather than
+    about the person: full authority may grant up to its own tier, everyone
+    below may grant strictly beneath themselves. See the docstring above for
+    why this returns a sentence instead of raising it.
+    """
+    actor_rank = role_rank(actor.system_role)
+    if has_full_authority(actor):
+        if role_rank(new_role) > actor_rank:
+            return "Не можна призначити роль, вищу за вашу"
+        return None
+    if role_rank(new_role) >= actor_rank:
+        return "Не можна призначити роль, рівну вашій або вищу"
+    return None
+
+
 def assert_can_manage(actor: Worker, target: Worker) -> None:
     """
     Forbids editing superiors, and peers for everyone below the top tier.

@@ -49,10 +49,6 @@ const worker: StaffMember = {
     is_elite: false,
     is_hidden: false,
     is_hidden_from_status: false,
-    hourly_rate: 0,
-    rate_solder: 0,
-    rate_weld: 0,
-    rate_assemble: 0,
 } as StaffMember;
 
 /** One foreman's mark, so the correction form has something to seed from. */
@@ -872,17 +868,14 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
 });
 
 describe('WorkerDossierModal personal finances', () => {
-    it('shows the rates block to «Керівник»', () => {
+    it('offers no rate inputs, not even to «Керівник»', () => {
+        // «Персональні фінанси (грн)» took four numbers per person on three
+        // screens and priced nothing: payroll pays by post, and the one live
+        // value in the plant was a monthly salary typed into an hourly field.
+        // Removed 26.08.2026 (audit M-6); the columns stay in the database so
+        // a piece-rate feature can be designed on purpose rather than
+        // inherited from inputs nobody knew were dead.
         renderDossier({ viewerRole: 'super_admin' });
-
-        expect(screen.getByText('Персональні фінанси (грн)')).toBeInTheDocument();
-    });
-
-    it('hides it from a foreman, who cannot save a rate anyway', () => {
-        // The endpoint writes rates only for full authority, and the roster
-        // no longer carries them below that line — four inputs that show
-        // nothing and save nothing are worse than no block at all.
-        renderDossier({ viewerRole: 'sub_admin' });
 
         expect(screen.queryByText('Персональні фінанси (грн)')).not.toBeInTheDocument();
     });

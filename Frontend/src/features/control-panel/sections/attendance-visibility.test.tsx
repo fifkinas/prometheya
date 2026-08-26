@@ -63,10 +63,6 @@ const worker = (id: number, name: string, over: Partial<StaffMember> = {}): Staf
     specialization: 'solderer',
     system_role: 'worker',
     is_hidden: false,
-    hourly_rate: 0,
-    rate_solder: 0,
-    rate_weld: 0,
-    rate_assemble: 0,
     today_total: 0,
     today_output: 0,
     spec_order: id,
@@ -616,17 +612,13 @@ describe('opening a worker card from the calendar', () => {
         );
     });
 
-    it('carries the pay rates back untouched rather than omitting them', async () => {
-        // The endpoint writes rates for a director and above. Omitted fields
-        // default to 0.0 on the backend model, so a director opening this same
-        // card would zero out the person's pay by saving a post.
+    it('sends the post alone, with no pay rate riding along', async () => {
+        // The four rate fields were carried back and forth by this card until
+        // 26.08.2026 to keep a save from zeroing them. They were never read by
+        // any calculation — payroll prices posts, not people — so the whole
+        // round trip went (audit M-6) and the payload is now the post itself.
         const user = userEvent.setup();
-        const paid = worker(21, 'Оплачений Остап', {
-            hourly_rate: 90,
-            rate_solder: 4,
-            rate_weld: 5,
-            rate_assemble: 6,
-        });
+        const paid = worker(21, 'Оплачений Остап');
         renderHR({ data: { ...HR_DATA, workers: [paid], liveAttendance: [] } });
 
         await user.click(
@@ -639,10 +631,6 @@ describe('opening a worker card from the calendar', () => {
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
         expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(21, {
             specialization: 'trainee',
-            hourly_rate: 90,
-            rate_solder: 4,
-            rate_weld: 5,
-            rate_assemble: 6,
         });
     });
 

@@ -174,8 +174,15 @@ export default function MainTab({
 
             {/* Directly under the live picture, because it answers the other
                 half of the same question: that panel is «що зараз», this one
-                is «що сталося, поки мене не було» (C-14). */}
-            <ChangeFeed />
+                is «що сталося, поки мене не було» (C-14).
+
+                Behind canGrantElite — which doubles as «holds manage_system»
+                here, as it does for the final merge below. The journal moved
+                to that right on 26.08.2026 (audit L-1): it carries temporary
+                passwords, stealth reasons and edited phone numbers in plain
+                text, and an elite foreman opening this panel is exactly who
+                ACCESS_CONTROL_PANEL says may see the panel and not the log. */}
+            {canGrantElite && <ChangeFeed />}
 
             {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
                 parks the card's title underneath it. */}

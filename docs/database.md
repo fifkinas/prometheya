@@ -129,6 +129,28 @@ The owner asked the HR calendar to say who marked each person **and when**. «Wh
 - **The order of the two ALTERs is the whole migration.** Since PostgreSQL 11, `ADD COLUMN` with a `DEFAULT` fills every existing row with it — here that would stamp the plant's entire attendance history with the moment of the deploy. So: add bare → backfill → `SET DEFAULT now()`. `check_migration_repairs.py` asserts all four cases, including that no historic row carries the deploy time.
 - **A server default does not survive `ON CONFLICT DO UPDATE`** — an update path takes only the columns it names. All four writers therefore set it explicitly: `_upsert_attendance` and `upsert_attendance` in `foreman_service.py`, `override_all_shifts` and `update_attendance` in `director_service.py`. A director's correction re-stamps the row on purpose: the mark that stands is the one that was made last.
 
+## The post a mark was made under (`attendances.spec_code`, `e5c9d7a2b148`)
+
+Payroll prices a day at the post's rate, and the post came from the live
+`workers.specialization` — so a promotion repriced every day already worked
+(audit H-2). The post held **at the time of the mark** was recorded nowhere;
+this column is the record, and the same four writers that set `marked_at` set
+it, plus the two insert paths that create rows without a person deciding
+anything (the auto-self row a submit writes, and the present-9h defaults a
+shift opens with).
+
+- **Nullable, and it stays nullable.** The report falls back to the live post
+  when it is NULL, which is exactly the old behaviour. A row written by some
+  path this change missed must price the old way rather than fall out of
+  payroll — a person missing from the sheet is worse than a person priced by
+  yesterday's rule.
+- **The backfill copies the current post onto every historic row**, which is
+  the figure the old report already produced for them. Repair-then-use in the
+  same migration (invariant 10); no already-issued payslip moves because of it.
+- **A server default would be wrong here, so there is none.** There is no one
+  post to default to, and `ON CONFLICT DO UPDATE` would not apply it anyway
+  (see `marked_at` above) — every writer names the column.
+
 ## A box count and a label that is a list (`a7d2e4f81c93`)
 
 `battery_configs.units_per_box` is nullable on purpose and `battery_label_lines` is seeded empty on purpose — both are the same rule as everywhere else in this file: a migration may repair, it may not invent. What the columns mean, and why an empty value is an instruction rather than a gap, is in `docs/printing.md`.

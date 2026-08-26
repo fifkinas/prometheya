@@ -101,6 +101,12 @@ class Worker(Base):
     )
     specialization: Mapped[str | None] = mapped_column(String, nullable=True)
 
+    # Historic, as of 26.08.2026: nothing writes these and nothing reads them.
+    # They were edited on three screens and priced into no calculation at all
+    # (audit M-6) — payroll works from the two rates typed into its own modal
+    # and the post's «Висока ставка» flag. The columns keep what was typed into
+    # them, because a figure a director entered deliberately is not this
+    # change's to delete; the screens that invited it are gone.
     hourly_rate: Mapped[int | None] = mapped_column(Integer, default=0)
     rate_solder: Mapped[int | None] = mapped_column(Integer, default=0)
     rate_weld: Mapped[int | None] = mapped_column(Integer, default=0)
@@ -588,6 +594,13 @@ class Attendance(Base):
     # Write convention at the API boundary: absent field = leave alone, empty
     # string = clear — so flipping a switch never eats an existing note.
     comment: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    # The post held when this mark was made. `workers.specialization` moves on
+    # promotion; payroll must not — a person promoted on the 15th was repriced
+    # for the whole month at the new post's rate (audit H-2). Every write path
+    # stamps it; the salary report prices each day by its own stamp and falls
+    # back to the live post only when the stamp is NULL.
+    spec_code: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # When this mark was last decided. Added on the owner's instruction of
     # 19.08.2026: the HR calendar has to say who marked a person AND when.
@@ -1217,6 +1230,63 @@ class DayExport(Base):
 
 
 # 🔥 ENTITY 15: the printers themselves, described rather than hardcoded
+class SalaryReportRun(Base):
+    """What the payroll workbook was priced with, each time one was made.
+
+    The sheet is generated from three things that are not in it: the two hourly
+    rates, typed into a modal, and the set of posts flagged «Висока ставка» in
+    the dictionary at that moment. None of the three was recorded anywhere, so
+    flipping the flag on a post today changed what last month's payroll printed,
+    and two copies of the same period could differ with nothing to say why
+    (audit 26.08.2026, H-2).
+
+    The rates are worse than merely untracked: they live in the director's own
+    browser (`usePersistentState('director_rate_high')`), so the same period run
+    from two machines is two different sheets, both of them plausible.
+
+    This table does not reproduce a report — the attendance it reads is still in
+    `attendances`, and re-running the same period with the same three inputs
+    gives the same numbers back. What it records is the inputs, so that the
+    question «what were we paying in July» has an answer that is not somebody's
+    memory of a modal.
+    """
+
+    __tablename__ = "salary_report_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+
+    # SET NULL, and the name stored beside it: the person who ran the payroll in
+    # March may be gone by the audit in December, and «хто це робив» must still
+    # have an answer then.
+    generated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    generated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    # Numeric, like every other money column here: these two multiply into
+    # wages, and a float that arrived as 150.10 does not stay 150.10.
+    rate_high: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    rate_low: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+    # The high-rate set as the dictionary held it, codes joined by ", " in sort
+    # order. A text column rather than JSON because the question it answers is
+    # read by a person — «які посади тоді були на високій ставці» — and because
+    # this schema has no JSON column anywhere else to be consistent with.
+    high_rate_codes: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+
+    # The sheet's own totals, so that two runs can be compared without
+    # regenerating either of them.
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    total_hours: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    total_salary: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+
 class Printer(Base):
     """One Godex on the shop floor.
 

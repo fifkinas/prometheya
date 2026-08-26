@@ -39,6 +39,13 @@ class Permission(str, Enum):
     # foreman's shift at once, which is a supervisor's job.
     OVERRIDE_ATTENDANCE = "override_attendance"
     DOWNLOAD_EXCEL = "download_excel"
+    # The payroll workbook, and only it. Split off VIEW_ALL_LOGS on 26.08.2026
+    # (audit finding M-4): «Зарплата» was the least-gated export in its own
+    # file — one notch below the attendance sheet beside it — so every foreman
+    # could download what every colleague earns. DOWNLOAD_EXCEL would not have
+    # helped: «Бригадир» holds that too, and the sheet is a different kind of
+    # document from a day's attendance, not a heavier one.
+    EXPORT_SALARY = "export_salary"
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
     SUBMIT_REPORTS = "submit_reports"
@@ -98,6 +105,7 @@ PERMISSION_LABELS = {
     Permission.VIEW_ALL_LOGS: "Бачить явку і виробіток усіх",
     Permission.OVERRIDE_ATTENDANCE: "Виправляє чужу явку, скидає день",
     Permission.DOWNLOAD_EXCEL: "Завантажує Excel-звіти",
+    Permission.EXPORT_SALARY: "Завантажує зарплатну відомість",
     Permission.REGISTER_WORKERS: "Додає нових працівників",
     Permission.DELETE_WORKERS: "Видаляє працівників",
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",

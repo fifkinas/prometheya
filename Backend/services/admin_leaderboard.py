@@ -93,15 +93,16 @@ async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
     «Бригадир» and the HR manager alike. A field the screen does not draw is
     still a field in the browser, and the network tab is one keystroke away.
 
-    Two groups travel only at full authority, and they are groups rather than
-    a list so that the next field added joins the right side by itself:
+    One group travels only at full authority, and it is a group rather than a
+    list so that the next field added joins the right side by itself: the four
+    **stealth papers** — `stealth_reason`, `stealth_set_by_id`,
+    `stealth_set_at`, `stealth_until`. The reason is free text somebody in
+    management typed about a named employee and the author is who typed it, so
+    this was every foreman reading management's private notes about their
+    colleagues and about themselves (audit 26.08.2026, finding H-3).
 
-    * the four **pay rates** — `hourly_rate` and the three piece rates;
-    * the four **stealth papers** — `stealth_reason`, `stealth_set_by_id`,
-      `stealth_set_at`, `stealth_until`. The reason is free text somebody in
-      management typed about a named employee and the author is who typed it,
-      so this was every foreman reading management's private notes about their
-      colleagues and about themselves (audit 26.08.2026, finding H-3).
+    The four **pay rates** used to travel beside them and no longer travel at
+    all: no calculation read them and no screen edits them any more (M-6).
 
     The four stealth **flags** stay for everybody, and the split is deliberate:
     `is_hidden` is what the HR calendar filters on (`HRTab.tsx`), so removing
@@ -183,17 +184,13 @@ async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
                 # instead. Any number is also the cache key: the avatar's URL
                 # carries it, so a replaced photo is a different URL.
                 "photo_version": photos.get(w.id),
-                # Omitted entirely rather than zeroed or nulled: a zero rate is
-                # a lie the frontend would draw as a rate, and a null stealth
-                # reason reads as «hidden, no paperwork» — which is a real
-                # state the dossier distinguishes. Both zod blocks already read
-                # these as optional, so absence is the honest wire answer.
+                # Omitted entirely rather than zeroed or nulled: a null
+                # stealth reason reads as «hidden, no paperwork», which is a
+                # real state the dossier distinguishes. The zod block already
+                # reads these as optional, so absence is the honest wire
+                # answer.
                 **(
                     {
-                        "hourly_rate": getattr(w, "hourly_rate", 0),
-                        "rate_solder": getattr(w, "rate_solder", 0),
-                        "rate_weld": getattr(w, "rate_weld", 0),
-                        "rate_assemble": getattr(w, "rate_assemble", 0),
                         # Dates as ISO strings, not objects: this dict is
                         # serialised by FastAPI's plain JSON encoder and read
                         # by a zod schema.

@@ -166,14 +166,18 @@ describe('PeopleTab', () => {
         ).toEqual(['Дані', 'Явка', 'Виробіток', 'Права', 'Журнал']);
     });
 
-    it('hides «Права» from a viewer who cannot hand rights out', async () => {
+    it('hides «Права» and «Журнал» from a viewer who cannot hand rights out', async () => {
+        // «Журнал» joined «Права» behind the same flag on 26.08.2026: the
+        // action journal is the plant's audit trail, and the server gates it
+        // on `manage_system` (audit L-1). A foreman opening the tab would get
+        // «Недостатньо прав» — better not to draw it.
         const user = userEvent.setup();
         renderTab({ canGrantElite: false });
 
         await user.click(screen.getByText('Петренко Петро'));
 
         expect(within(personTabs()).queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
-        expect(within(personTabs()).getByRole('tab', { name: 'Журнал' })).toBeInTheDocument();
+        expect(within(personTabs()).queryByRole('tab', { name: 'Журнал' })).not.toBeInTheDocument();
     });
 
     it('shows the chosen person and not the previous one after switching', async () => {

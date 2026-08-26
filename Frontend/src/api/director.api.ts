@@ -79,6 +79,32 @@ export const ActionLogSchema = z.object({
 });
 export type ActionLog = z.infer<typeof ActionLogSchema>;
 
+/**
+ * One payroll workbook that was actually generated, and what it was priced with.
+ *
+ * The two rates are typed into the modal below and remembered in THIS browser,
+ * and the high-rate set is whatever «Довідник посад» says at the moment the
+ * button is pressed — so two copies of the same period could differ and
+ * neither said why (audit 26.08.2026, H-2). The server records every run now,
+ * and the modal shows the last few of them.
+ */
+export const SalaryRunSchema = z.object({
+    id: z.number(),
+    period_start: z.string(),
+    period_end: z.string(),
+    generated_at: z.string(),
+    /** The name as it was then: the person may since have left. */
+    generated_by: z.string().nullable(),
+    rate_high: z.number(),
+    rate_low: z.number(),
+    /** Post CODES, as the dictionary held them — labels can be renamed. */
+    high_rate_codes: z.array(z.string()),
+    row_count: z.number(),
+    total_hours: z.number(),
+    total_salary: z.number(),
+});
+export type SalaryRun = z.infer<typeof SalaryRunSchema>;
+
 export const ShiftLiveStatusSchema = z.object({
     foreman_id: z.number(),
     foreman_name: z.string(),
@@ -429,6 +455,14 @@ export const directorApi = {
             '/api/v1/director/action-logs',
         );
         return validateList(ActionLogSchema, res.data ?? [], 'director/action-logs');
+    },
+
+    /** The last payroll runs — «за якими ставками ми платили минулого разу». */
+    getSalaryRuns: async (): Promise<SalaryRun[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/salary/runs',
+        );
+        return validateList(SalaryRunSchema, res.data ?? [], 'director/salary/runs');
     },
 
     exportSalary: (startDate: string, endDate: string, rateHigh: number, rateLow: number) =>

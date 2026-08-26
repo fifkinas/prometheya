@@ -49,7 +49,7 @@ from services.director_common import KYIV_TZ
 from services.director_day_export import get_day_export_state, reopen_exported_day
 from services.director_journal import get_action_logs
 from services.director_live import get_live_attendance_board, get_live_shifts_status
-from services.director_salary import generate_salary_report
+from services.director_salary import generate_salary_report, list_salary_runs
 
 __all__ = [
     "KYIV_TZ",
@@ -65,6 +65,7 @@ __all__ = [
     "get_worker_attendance_history",
     "get_worker_output",
     "list_battery_configs",
+    "list_salary_runs",
     "override_attendance",
     "override_day_attendance",
     "reopen_exported_day",

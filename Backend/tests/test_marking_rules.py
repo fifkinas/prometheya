@@ -107,15 +107,15 @@ async def test_the_switch_is_saved_from_the_dossier(db, client, make_worker, aut
 
 
 async def test_a_payload_without_the_flag_leaves_it_alone(db, client, make_worker, auth_cookie):
-    """The flags' contract: an absent key means «не чіпати». A rates-only save
-    from another screen must not quietly switch somebody back off."""
+    """The flags' contract: an absent key means «не чіпати». A contacts-only
+    save from another screen must not quietly switch somebody back off."""
     director = await make_worker("super_admin", specialization="director")
     foreman = await make_worker("sub_admin", specialization="sub_admin", can_mark_self=True)
 
     resp = await client.put(
         f"/api/v1/admin/worker/{foreman.id}/specialization",
         headers=auth_cookie(director),
-        json={"specialization": "sub_admin", "hourly_rate": 90.0},
+        json={"specialization": "sub_admin", "phone": "+380501112233"},
     )
 
     assert resp.status_code == 200, resp.text
