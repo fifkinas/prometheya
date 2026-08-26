@@ -5,8 +5,9 @@
  * «Лікарняні 0 · Відпустки 0 · Свій рахунок 0 · Прогули 0» in red-flanked
  * cards, which reads as a statement about the plant when it is only a
  * statement about the clock — and «Без відмітки: 66» in danger colours, every
- * single morning. Owner, 26.08.2026: «если там все по нулям тогда просто это
- * не показывать… писать что еще никто не сдал явку».
+ * single morning. Owner, 26.08.2026:
+ * «если там все по нулям тогда просто это не показывать»,
+ * «писать что еще никто не сдал явку».
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';

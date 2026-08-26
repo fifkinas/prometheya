@@ -209,8 +209,8 @@ describe('PeopleTab', () => {
 /**
  * «Архів» used to be the lower of two Collapsibles under the roster: reaching
  * it meant scrolling past the whole staff list and the registration form, and
- * it then folded a second time under the same word. Owner, 26.08.2026: «чтобы
- * добраться до архива не нужно было листать в самый низ».
+ * it then folded a second time under the same word. Owner, 26.08.2026:
+ * «чтобы добраться до архива не нужно было листать в самый низ».
  */
 describe('the three sections of «Люди»', () => {
     it('names all three at the top, before anything is scrolled', () => {

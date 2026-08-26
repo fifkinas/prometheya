@@ -254,8 +254,9 @@ export default function HRTab({
      * Before the first shift is handed in, every reason counter is a zero —
      * «Лікарняні 0», «Відпустки 0», «Свій рахунок 0», «Прогули 0» — and each
      * of those zeros reads as a fact about the plant when it is only a fact
-     * about the clock. The owner, 26.08.2026: «если там все по нулям тогда
-     * просто это не показывать… писать что еще никто не сдал явку».
+     * about the clock. The owner, 26.08.2026:
+     * «если там все по нулям тогда просто это не показывать»,
+     * «писать что еще никто не сдал явку».
      *
      * Judged on present + absent rather than on a marked-at timestamp: those
      * two are the only kinds a person can be put into deliberately, so their

@@ -112,9 +112,9 @@ export default function ArchivedWorkersPanel() {
                     />
                 )}
 
-                {/* Told apart from the empty archive on purpose: «нікого не
-                    знайдено» and «архів порожній» send the reader to two
-                    different next steps. */}
+                {/* Told apart from the empty archive on purpose:
+                    «нікого не знайдено» and «архів порожній» send the
+                    reader to two different next steps. */}
                 {!isLoading && archived.length > 0 && found.length === 0 && (
                     <EmptyState
                         title="Нікого не знайдено"

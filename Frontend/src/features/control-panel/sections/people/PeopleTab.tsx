@@ -51,9 +51,10 @@ type PeopleSectionId = 'roster' | 'register' | 'archive';
  * stacked under the roster, and «Архів» was the lower of the two — so reaching
  * it meant scrolling past the entire staff list and a registration form, and
  * it then opened into a card that folded a second time under the same word
- * (owner, 26.08.2026: «чтобы добраться до архива не нужно было листать в самый
- * низ»). A section is not a footnote to the section above it; the strip names
- * all three at the top and each costs one tap from anywhere.
+ * (owner, 26.08.2026:
+ * «чтобы добраться до архива не нужно было листать в самый низ»).
+ * A section is not a footnote to the section above it; the strip names all
+ * three at the top and each costs one tap from anywhere.
  */
 export default function PeopleTab({
     workers,
