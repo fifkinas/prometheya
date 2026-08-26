@@ -13,6 +13,14 @@ export interface TabsProps {
     active: string;
     onChange: (id: string) => void;
     className?: string;
+    /**
+     * What this row of tabs divides — «Розділи», «Про людину».
+     *
+     * Needed as soon as a screen carries two tablists: «Люди» has a section
+     * strip at the top and the person's own tabs below it, and to a screen
+     * reader two unnamed tablists are indistinguishable.
+     */
+    label?: string;
 }
 
 /**
@@ -21,7 +29,7 @@ export interface TabsProps {
  * Width/left are measured, not animated as layout properties — the element
  * moves with transform only, so the animation runs on the compositor.
  */
-export function Tabs({ tabs, active, onChange, className = '' }: TabsProps) {
+export function Tabs({ tabs, active, onChange, className = '', label }: TabsProps) {
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
@@ -63,6 +71,7 @@ export function Tabs({ tabs, active, onChange, className = '' }: TabsProps) {
         <div
             ref={listRef}
             role="tablist"
+            aria-label={label}
             onKeyDown={onKeyDown}
             className={`relative flex gap-1 overflow-x-auto scrollbar-hide rounded-md border border-line bg-surface p-1 ${className}`}
         >

@@ -1,8 +1,10 @@
 import { useState } from 'react';
+import { Archive, UserPlus, Users } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
-import { Card, Collapsible, EmptyState } from '@/components/ui';
+import { Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import { usePersistentState } from '@/hooks/usePersistentState';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import PersonCard from '@/features/control-panel/sections/people/PersonCard';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
@@ -13,7 +15,7 @@ interface PeopleTabProps {
     liveAttendance: LiveAttendanceRow[];
     canGrantElite: boolean;
     canOverrideAttendance: boolean;
-    /** Whether the viewer may add people — the form is folded away without it. */
+    /** Whether the viewer may add people — «Новий працівник» is absent without it. */
     canRegister: boolean;
     /** Whether the viewer may remove people — HR adds but does not archive. */
     canArchive: boolean;
@@ -30,6 +32,8 @@ interface PeopleTabProps {
     focusWorkerId?: number | null;
 }
 
+type PeopleSectionId = 'roster' | 'register' | 'archive';
+
 /**
  * «Люди» — one section for everything about one person.
  *
@@ -42,6 +46,14 @@ interface PeopleTabProps {
  *
  * «HR-календар» stays where it is: it answers a different question — a whole
  * day at once, not a whole person.
+ *
+ * **The three sections are tabs, not folds.** They used to be two Collapsibles
+ * stacked under the roster, and «Архів» was the lower of the two — so reaching
+ * it meant scrolling past the entire staff list and a registration form, and
+ * it then opened into a card that folded a second time under the same word
+ * (owner, 26.08.2026: «чтобы добраться до архива не нужно было листать в самый
+ * низ»). A section is not a footnote to the section above it; the strip names
+ * all three at the top and each costs one tap from anywhere.
  */
 export default function PeopleTab({
     workers,
@@ -62,6 +74,56 @@ export default function PeopleTab({
     // save. Somebody archived while selected simply falls out of the list.
     const selected = workers.find((w) => w.id === selectedId) ?? null;
 
+    const sections: TabItem[] = [
+        {
+            id: 'roster',
+            label: (
+                <>
+                    <Users size={16} aria-hidden="true" />
+                    Штат
+                </>
+            ),
+            badge: workers.length,
+        },
+        ...(canRegister
+            ? [
+                  {
+                      id: 'register',
+                      label: (
+                          <>
+                              <UserPlus size={16} aria-hidden="true" />
+                              Новий працівник
+                          </>
+                      ),
+                  },
+              ]
+            : []),
+        ...(canArchive
+            ? [
+                  {
+                      id: 'archive',
+                      label: (
+                          <>
+                              <Archive size={16} aria-hidden="true" />
+                              Архів
+                          </>
+                      ),
+                  },
+              ]
+            : []),
+    ];
+
+    const [storedSection, setSection] = usePersistentState<PeopleSectionId>(
+        'people_section',
+        'roster',
+    );
+    // The remembered section may be one this viewer cannot open — HR adds
+    // people but does not archive them — so fall back rather than paint an
+    // empty panel.
+    const section: PeopleSectionId = sections.some((s) => s.id === storedSection)
+        ? storedSection
+        : 'roster';
+
     // Adjusted during the render that brings the request in, not from an
     // effect: an effect would draw «Оберіть людину» once and replace it on the
     // next frame, which on a tablet reads as the panel opening and then
@@ -73,59 +135,70 @@ export default function PeopleTab({
     const [lastFocus, setLastFocus] = useState<number | null>(null);
     if (focusWorkerId !== lastFocus) {
         setLastFocus(focusWorkerId);
-        if (focusWorkerId !== null) setSelectedId(focusWorkerId);
+        if (focusWorkerId !== null) {
+            setSelectedId(focusWorkerId);
+            // The palette named a person, so the person is what must appear —
+            // even if this section was last left on «Архів».
+            if (section !== 'roster') setSection('roster');
+        }
     }
 
     return (
-        <div className="flex flex-col gap-6">
-            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
-                <Card padding="sm" className="lg:sticky lg:top-4">
-                    <PeopleList
-                        workers={workers}
-                        selectedId={selectedId}
-                        onSelect={setSelectedId}
-                    />
-                </Card>
+        <div className="flex flex-col gap-4">
+            <Tabs
+                label="Розділи"
+                tabs={sections}
+                active={section}
+                onChange={(id) => setSection(id as PeopleSectionId)}
+            />
 
-                {selected ? (
-                    // Remounted per person on purpose: the dossier hook
-                    // snapshots its subject and the day's marks on mount, and
-                    // carrying one person's half-typed correction over to the
-                    // next one is exactly the bug the snapshot exists to avoid.
-                    <PersonCard
-                        key={selected.id}
-                        worker={selected}
-                        canGrantElite={canGrantElite}
-                        canOverrideAttendance={canOverrideAttendance}
-                        canEditContacts={canRegister}
-                        viewerCode={viewerCode}
-                        viewerRole={viewerRole}
-                        liveAttendance={liveAttendance}
-                        attDate={attDate}
-                        loadData={loadData}
-                        onClosed={() => setSelectedId(null)}
-                    />
-                ) : (
-                    <EmptyState
-                        title="Оберіть людину"
-                        description="Знайдіть її у списку зліва — за прізвищем або за табельним номером. Праворуч відкриються дані, явка, виробіток, права та журнал."
-                    />
-                )}
-            </div>
+            <TabPanel id="roster" active={section}>
+                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+                    <Card padding="sm" className="lg:sticky lg:top-4">
+                        <PeopleList
+                            workers={workers}
+                            selectedId={selectedId}
+                            onSelect={setSelectedId}
+                        />
+                    </Card>
 
-            {/* Both fold: the roster above is what this section is for, and the
-                form that adds a person is used once a month. The archive sits
-                under it because a number refused as «закріплений за…» is
-                answered there and nowhere else. */}
+                    {selected ? (
+                        // Remounted per person on purpose: the dossier hook
+                        // snapshots its subject and the day's marks on mount, and
+                        // carrying one person's half-typed correction over to the
+                        // next one is exactly the bug the snapshot exists to avoid.
+                        <PersonCard
+                            key={selected.id}
+                            worker={selected}
+                            canGrantElite={canGrantElite}
+                            canOverrideAttendance={canOverrideAttendance}
+                            canEditContacts={canRegister}
+                            viewerCode={viewerCode}
+                            viewerRole={viewerRole}
+                            liveAttendance={liveAttendance}
+                            attDate={attDate}
+                            loadData={loadData}
+                            onClosed={() => setSelectedId(null)}
+                        />
+                    ) : (
+                        <EmptyState
+                            title="Оберіть людину"
+                            description="Знайдіть її у списку зліва — за прізвищем або за табельним номером. Праворуч відкриються дані, явка, виробіток, права та журнал."
+                        />
+                    )}
+                </div>
+            </TabPanel>
+
             {canRegister && (
-                <Collapsible title="Новий працівник" storageKey="people_fold_register">
+                <TabPanel id="register" active={section}>
                     <RegisterWorkerPanel />
-                </Collapsible>
+                </TabPanel>
             )}
+
             {canArchive && (
-                <Collapsible title="Архів" storageKey="people_fold_archive">
+                <TabPanel id="archive" active={section}>
                     <ArchivedWorkersPanel />
-                </Collapsible>
+                </TabPanel>
             )}
         </div>
     );

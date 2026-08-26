@@ -15,7 +15,7 @@ vi.mock('@/api/admin.api', () => ({
     },
 }));
 
-const leaver: ArchivedWorker = {
+const person = (over: Partial<ArchivedWorker>): ArchivedWorker => ({
     id: 12,
     unique_code: '101',
     full_name: 'Пішов Петро',
@@ -23,7 +23,15 @@ const leaver: ArchivedWorker = {
     system_role: 'worker',
     archived_at: '2026-08-20T10:15:00+03:00',
     archived_by: 'Директор Дмитро',
-};
+    ...over,
+});
+
+const leaver = person({});
+const CROWD = [
+    leaver,
+    person({ id: 13, unique_code: '102', full_name: 'Вийшла Оксана' }),
+    person({ id: 14, unique_code: '203', full_name: 'Звільнився Богдан' }),
+];
 
 function renderPanel() {
     const queryClient = new QueryClient({
@@ -39,6 +47,8 @@ function renderPanel() {
     return render(<ArchivedWorkersPanel />, { wrapper });
 }
 
+const search = () => screen.getByLabelText('Пошук в архіві');
+
 /**
  * The list exists because of a refusal elsewhere: reusing a reserved number is
  * answered with «закріплений за: Пішов Петро — в архіві», and the person named
@@ -53,17 +63,17 @@ describe('ArchivedWorkersPanel', () => {
         });
     });
 
-    it('stays folded until asked, and counts who is inside', async () => {
+    it('shows who is inside without being unfolded first', async () => {
+        // It is a tab of «Люди» now, not a footnote under one: a panel opened
+        // on purpose has no business hiding what it is for.
         renderPanel();
 
-        expect(await screen.findByRole('button', { name: /Архів \(1\)/ })).toBeInTheDocument();
-        expect(screen.queryByText('Пішов Петро')).not.toBeInTheDocument();
+        expect(await screen.findByText('Пішов Петро')).toBeInTheDocument();
+        expect(screen.getByText('В архіві: 1')).toBeInTheDocument();
     });
 
     it('names the person and the number still held by them', async () => {
         renderPanel();
-
-        await userEvent.click(await screen.findByRole('button', { name: /Архів/ }));
 
         expect(await screen.findByText('Пішов Петро')).toBeInTheDocument();
         expect(screen.getByText(/№ 101/)).toBeInTheDocument();
@@ -73,7 +83,6 @@ describe('ArchivedWorkersPanel', () => {
     it('puts somebody back under the number that stayed theirs', async () => {
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Архів/ }));
         await userEvent.click(await screen.findByRole('button', { name: /Повернути/ }));
         expect(await screen.findByText(/під своїм табельним номером 101/)).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Повернути у штат' }));
@@ -87,8 +96,43 @@ describe('ArchivedWorkersPanel', () => {
         vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([]);
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: /Архів/ }));
-
         expect(await screen.findByText('Архів порожній')).toBeInTheDocument();
+    });
+});
+
+describe('searching the archive', () => {
+    beforeEach(() => {
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue(CROWD);
+    });
+
+    it('finds a leaver by part of their surname', async () => {
+        renderPanel();
+        await screen.findByText('Пішов Петро');
+
+        await userEvent.type(search(), 'оксан');
+
+        expect(screen.getByText('Вийшла Оксана')).toBeInTheDocument();
+        expect(screen.queryByText('Пішов Петро')).not.toBeInTheDocument();
+    });
+
+    it('answers «за ким закріплений цей номер» from the number itself', async () => {
+        // The refusal that sends people here quotes the number, not the name.
+        renderPanel();
+        await screen.findByText('Пішов Петро');
+
+        await userEvent.type(search(), '203');
+
+        expect(screen.getByText('Звільнився Богдан')).toBeInTheDocument();
+        expect(screen.getByText('Знайдено 1 з 3')).toBeInTheDocument();
+    });
+
+    it('tells an empty result apart from an empty archive', async () => {
+        renderPanel();
+        await screen.findByText('Пішов Петро');
+
+        await userEvent.type(search(), 'шевченко');
+
+        expect(screen.getByText('Нікого не знайдено')).toBeInTheDocument();
+        expect(screen.queryByText('Архів порожній')).not.toBeInTheDocument();
     });
 });

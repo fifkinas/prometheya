@@ -144,7 +144,12 @@ export default function PersonCard({
                 </div>
             )}
 
-            <Tabs tabs={tabs} active={activeTab} onChange={(id) => setTab(id as PersonTabId)} />
+            <Tabs
+                label="Про людину"
+                tabs={tabs}
+                active={activeTab}
+                onChange={(id) => setTab(id as PersonTabId)}
+            />
 
             <TabPanel id="data" active={activeTab}>
                 <div className="flex flex-col gap-4">

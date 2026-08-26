@@ -35,8 +35,8 @@ vi.mock('@/api/staff.api', () => ({
     },
 }));
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { deleteWorker: vi.fn() } }));
-// The two folded panels run their own queries and are not what these tests are
-// about; the fold keeps them unmounted anyway until somebody opens it.
+// The other two sections run their own queries and are not what these tests
+// are about; TabPanel keeps them unmounted until their tab is chosen.
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
     default: () => <div>Форма реєстрації</div>,
 }));
@@ -66,7 +66,27 @@ const WORKERS = [
     person({ id: 3, full_name: 'Петренко Петро', unique_code: '027', spec_order: 50 }),
 ];
 
-function renderTab(over: { canGrantElite?: boolean; focusWorkerId?: number } = {}) {
+interface Overrides {
+    canGrantElite?: boolean;
+    canArchive?: boolean;
+    focusWorkerId?: number;
+}
+
+const baseProps = (over: Overrides = {}) => ({
+    workers: WORKERS,
+    liveAttendance: [],
+    canGrantElite: over.canGrantElite ?? false,
+    canOverrideAttendance: false,
+    canRegister: true,
+    canArchive: over.canArchive ?? true,
+    viewerCode: null,
+    viewerRole: 'director',
+    attDate: '2026-08-14',
+    loadData: vi.fn(),
+    ...(over.focusWorkerId === undefined ? {} : { focusWorkerId: over.focusWorkerId }),
+});
+
+function renderTab(over: Overrides = {}) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -77,22 +97,7 @@ function renderTab(over: { canGrantElite?: boolean; focusWorkerId?: number } = {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(
-        <PeopleTab
-            workers={WORKERS}
-            liveAttendance={[]}
-            canGrantElite={over.canGrantElite ?? false}
-            canOverrideAttendance={false}
-            canRegister
-            canArchive
-            viewerCode={null}
-            viewerRole="director"
-            attDate="2026-08-14"
-            loadData={vi.fn()}
-            {...(over.focusWorkerId === undefined ? {} : { focusWorkerId: over.focusWorkerId })}
-        />,
-        { wrapper },
-    );
+    return render(<PeopleTab {...baseProps(over)} />, { wrapper });
 }
 
 /** The list rows, in the order they are drawn. */
@@ -101,6 +106,10 @@ const listedNames = () =>
         .getAllByRole('button')
         .map((b) => b.textContent ?? '')
         .filter((t) => /\d{3}$/.test(t));
+
+/** The person's own tabs, told apart from the section strip above them. */
+const personTabs = () => screen.getByRole('tablist', { name: 'Про людину' });
+const sectionTabs = () => screen.getByRole('tablist', { name: 'Розділи' });
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -150,9 +159,8 @@ describe('PeopleTab', () => {
         await user.click(screen.getByText('Петренко Петро'));
 
         expect(screen.getByRole('heading', { name: 'Петренко Петро' })).toBeInTheDocument();
-        const tablist = screen.getByRole('tablist');
         expect(
-            within(tablist)
+            within(personTabs())
                 .getAllByRole('tab')
                 .map((t) => t.textContent),
         ).toEqual(['Дані', 'Явка', 'Виробіток', 'Права', 'Журнал']);
@@ -164,9 +172,8 @@ describe('PeopleTab', () => {
 
         await user.click(screen.getByText('Петренко Петро'));
 
-        const tablist = screen.getByRole('tablist');
-        expect(within(tablist).queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
-        expect(within(tablist).getByRole('tab', { name: 'Журнал' })).toBeInTheDocument();
+        expect(within(personTabs()).queryByRole('tab', { name: 'Права' })).not.toBeInTheDocument();
+        expect(within(personTabs()).getByRole('tab', { name: 'Журнал' })).toBeInTheDocument();
     });
 
     it('shows the chosen person and not the previous one after switching', async () => {
@@ -195,6 +202,52 @@ describe('PeopleTab', () => {
         renderTab();
 
         expect(screen.getByText('Оберіть людину')).toBeInTheDocument();
-        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+        expect(screen.queryByRole('tablist', { name: 'Про людину' })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Архів» used to be the lower of two Collapsibles under the roster: reaching
+ * it meant scrolling past the whole staff list and the registration form, and
+ * it then folded a second time under the same word. Owner, 26.08.2026: «чтобы
+ * добраться до архива не нужно было листать в самый низ».
+ */
+describe('the three sections of «Люди»', () => {
+    it('names all three at the top, before anything is scrolled', () => {
+        renderTab();
+
+        expect(
+            within(sectionTabs())
+                .getAllByRole('tab')
+                .map((t) => t.textContent),
+        ).toEqual(['Штат3', 'Новий працівник', 'Архів']);
+    });
+
+    it('reaches the archive in one tap', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.click(within(sectionTabs()).getByRole('tab', { name: /Архів/ }));
+
+        expect(screen.getByText('Архів працівників')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Пошук працівника')).not.toBeInTheDocument();
+    });
+
+    it('offers no archive to a viewer who may not archive anybody', () => {
+        renderTab({ canArchive: false });
+
+        expect(within(sectionTabs()).queryByRole('tab', { name: /Архів/ })).not.toBeInTheDocument();
+    });
+
+    it('comes back to the person the global search named, whatever section was open', async () => {
+        const user = userEvent.setup();
+        const { rerender } = renderTab();
+
+        await user.click(within(sectionTabs()).getByRole('tab', { name: /Архів/ }));
+        expect(screen.getByText('Архів працівників')).toBeInTheDocument();
+
+        rerender(<PeopleTab {...baseProps()} focusWorkerId={3} />);
+
+        expect(screen.getByRole('heading', { name: 'Петренко Петро' })).toBeInTheDocument();
     });
 });

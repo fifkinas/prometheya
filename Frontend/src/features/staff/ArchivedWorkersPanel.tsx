@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 
-import { Button, Card, EmptyState, Spinner, useConfirm, useToast } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel } from '@/lib/roles';
@@ -15,8 +15,12 @@ import { getRoleLabel } from '@/lib/roles';
  * unanswerable if the person it names appears on no screen anybody can open:
  * the archive is exactly what every roster filters out.
  *
- * Folded shut by default. On a normal day this is a list nobody needs, and the
- * staff tab's first job is adding people, not reading about the ones who left.
+ * It used to fold itself shut, inside a second fold with the same label, at
+ * the bottom of «Люди». It is now that section's own tab, so the fold is gone
+ * — a panel you navigated to on purpose has no business hiding its contents —
+ * and the thing that actually makes a list of departed staff usable took its
+ * place: a search box. The plant has been open for years; the answer to
+ * «за ким закріплений 101?» must not be «прогорніть».
  */
 function formatStamp(iso: string | null): string {
     if (!iso) return '';
@@ -35,12 +39,26 @@ export default function ArchivedWorkersPanel() {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
-    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState('');
 
     const { data: archived = [], isLoading } = useQuery({
         queryKey: directorKeys.archivedWorkers(),
         queryFn: adminApi.getArchivedWorkers,
     });
+
+    // Name, payroll number and post — the three things somebody arrives here
+    // knowing. Matched case-insensitively and anywhere in the field, because
+    // «за ким 101» and «куди дівся Петро» are the same lookup from two ends.
+    const found = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        if (!needle) return archived;
+        return archived.filter((person) =>
+            [person.full_name, person.unique_code, getRoleLabel(person.specialization)]
+                .join(' ')
+                .toLowerCase()
+                .includes(needle),
+        );
+    }, [archived, query]);
 
     const restoreMut = useMutation({
         mutationFn: (workerId: number) => adminApi.restoreWorker(workerId),
@@ -71,74 +89,75 @@ export default function ArchivedWorkersPanel() {
 
     return (
         <Card>
-            <button
-                type="button"
-                onClick={() => setOpen((prev) => !prev)}
-                aria-expanded={open}
-                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-                <span className="flex min-w-0 items-center gap-2">
-                    <Archive size={18} aria-hidden="true" className="shrink-0 text-ink-muted" />
-                    <span className="truncate text-base font-semibold tracking-tight text-ink">
-                        Архів{archived.length > 0 ? ` (${archived.length})` : ''}
-                    </span>
-                </span>
-                {open ? (
-                    <ChevronUp size={18} aria-hidden="true" className="shrink-0 text-ink-muted" />
-                ) : (
-                    <ChevronDown size={18} aria-hidden="true" className="shrink-0 text-ink-muted" />
+            <div className="flex flex-col gap-3">
+                <p className="text-sm leading-relaxed text-ink-muted">
+                    Ці люди більше не працюють, але їхні табельні номери закріплені за ними назавжди
+                    — видати такий номер новачку не можна.
+                </p>
+
+                <Input
+                    inputSize="sm"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Прізвище, табельний номер або посада"
+                    aria-label="Пошук в архіві"
+                />
+
+                {isLoading && <Spinner />}
+
+                {!isLoading && archived.length === 0 && (
+                    <EmptyState
+                        title="Архів порожній"
+                        description="Сюди потрапляють ті, кого прибрали зі штату через «В архів»."
+                    />
                 )}
-            </button>
 
-            {open && (
-                <div className="mt-4 flex flex-col gap-3">
-                    <p className="text-sm leading-relaxed text-ink-muted">
-                        Ці люди більше не працюють, але їхні табельні номери закріплені за ними
-                        назавжди — видати такий номер новачку не можна.
+                {/* Told apart from the empty archive on purpose: «нікого не
+                    знайдено» and «архів порожній» send the reader to two
+                    different next steps. */}
+                {!isLoading && archived.length > 0 && found.length === 0 && (
+                    <EmptyState
+                        title="Нікого не знайдено"
+                        description={`За запитом «${query.trim()}» в архіві немає нікого. В архіві ${String(archived.length)} — спробуйте частину прізвища або номер.`}
+                    />
+                )}
+
+                {found.length > 0 && (
+                    <p aria-live="polite" className="text-xs text-ink-subtle">
+                        {query.trim()
+                            ? `Знайдено ${String(found.length)} з ${String(archived.length)}`
+                            : `В архіві: ${String(archived.length)}`}
                     </p>
+                )}
 
-                    {isLoading && <Spinner />}
-
-                    {!isLoading && archived.length === 0 && (
-                        <EmptyState
-                            title="Архів порожній"
-                            description="Сюди потрапляють ті, кого прибрали зі штату через «В архів»."
-                        />
-                    )}
-
-                    {archived.map((person) => (
-                        <div
-                            key={person.id}
-                            className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-raised px-4 py-3"
-                        >
-                            <div className="min-w-0">
-                                <p className="truncate font-semibold text-ink">
-                                    {person.full_name}
+                {found.map((person) => (
+                    <div
+                        key={person.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-raised px-4 py-3"
+                    >
+                        <div className="min-w-0">
+                            <p className="truncate font-semibold text-ink">{person.full_name}</p>
+                            <p className="text-sm text-ink-muted">
+                                № {person.unique_code} · {getRoleLabel(person.specialization)}
+                            </p>
+                            {person.archived_at && (
+                                <p className="text-xs text-ink-muted">
+                                    В архіві з {formatStamp(person.archived_at)}
+                                    {person.archived_by ? ` · ${person.archived_by}` : ''}
                                 </p>
-                                <p className="text-sm text-ink-muted">
-                                    № {person.unique_code} · {getRoleLabel(person.specialization)}
-                                </p>
-                                {person.archived_at && (
-                                    <p className="text-xs text-ink-muted">
-                                        В архіві з {formatStamp(person.archived_at)}
-                                        {person.archived_by ? ` · ${person.archived_by}` : ''}
-                                    </p>
-                                )}
-                            </div>
-                            <Button
-                                variant="secondary"
-                                onClick={() => void restore(person)}
-                                isLoading={
-                                    restoreMut.isPending && restoreMut.variables === person.id
-                                }
-                            >
-                                <RotateCcw size={16} aria-hidden="true" />
-                                Повернути
-                            </Button>
+                            )}
                         </div>
-                    ))}
-                </div>
-            )}
+                        <Button
+                            variant="secondary"
+                            onClick={() => void restore(person)}
+                            isLoading={restoreMut.isPending && restoreMut.variables === person.id}
+                        >
+                            <RotateCcw size={16} aria-hidden="true" />
+                            Повернути
+                        </Button>
+                    </div>
+                ))}
+            </div>
         </Card>
     );
 }
