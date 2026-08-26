@@ -3,7 +3,7 @@ import hmac
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Literal, TypedDict, cast
+from typing import Literal, NamedTuple, TypedDict, cast
 
 import jwt
 from fastapi import Cookie, Depends, HTTPException, Request, Response
@@ -24,6 +24,7 @@ from core.role_registry import (
     password_2fa_roles,
     permissions_for_role,
 )
+from core.sessions import extend_session, live_session, touch_session
 from database.config import get_db
 from database.models import Worker
 
@@ -273,21 +274,47 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None) -> s
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def create_session_token(worker: "Worker", expires_delta: timedelta) -> str:
+class TokenClaims(NamedTuple):
+    """What a session cookie says about itself.
+
+    A named tuple rather than three loose returns: `session_id` was added in
+    batch 21 and every call site had to be visited anyway, so this is the last
+    time adding a claim means rewriting an unpacking somewhere.
     """
-    The session cookie payload: identity plus the revocation counter.
+
+    code: str
+    version: int
+    # The `worker_sessions` row this cookie belongs to, or None for a cookie
+    # minted before that table existed. None is not an error and must never be
+    # treated as one — see core/sessions.py.
+    session_id: str | None
+
+
+def create_session_token(
+    worker: "Worker", expires_delta: timedelta, session_id: str | None = None
+) -> str:
+    """
+    The session cookie payload: identity, the revocation counter, the device.
 
     Every login path must mint its cookie here. A call site assembling its own
     {"sub": …} would issue version-less tokens — they read as version 0 and
     die on the holder's first role change, which is correct, but they would
     also never carry a bumped version, locking the person out forever.
+
+    `session_id` is the `worker_sessions` row that lets ONE device be signed
+    out. It is optional because two callers legitimately have no new device to
+    record: re-minting a cookie after a role change keeps the device it was
+    already on, and passes the id it read off the old cookie.
     """
-    return create_access_token(
-        {"sub": worker.unique_code, "ver": worker.token_version or 0}, expires_delta
-    )
+    payload: dict[str, object] = {"sub": worker.unique_code, "ver": worker.token_version or 0}
+    if session_id:
+        payload["sid"] = session_id
+    return create_access_token(payload, expires_delta)
 
 
-def session_renewal(worker: "Worker", token: str) -> tuple[str, int] | None:
+def session_renewal(
+    worker: "Worker", token: str, session_id: str | None = None
+) -> tuple[str, int] | None:
     """
     A fresh (token, minutes) for a session worth pushing back, else None.
 
@@ -308,6 +335,11 @@ def session_renewal(worker: "Worker", token: str) -> tuple[str, int] | None:
     a cookie minted under the old thirty-day setting is trimmed to a week the
     first time its holder does anything, instead of outliving the decision by
     three weeks.
+
+    `session_id` is carried straight through. A renewal is the SAME device
+    still being used, not a new sign-in: minting a fresh row here would fill
+    the list with a line per half-week and none of them would be the phone the
+    person is holding.
     """
     if worker.system_role not in password_2fa_roles():
         return None
@@ -326,14 +358,16 @@ def session_renewal(worker: "Worker", token: str) -> tuple[str, int] | None:
     if full * (1 - SESSION_RENEW_BELOW_FRACTION) < remaining <= full:
         return None
 
-    return create_session_token(worker, full), minutes
+    return create_session_token(worker, full, session_id=session_id), minutes
 
 
-def verify_token(token: str) -> tuple[str, int]:
-    """Strict check: raises 401. Returns (unique_code, token_version).
+def verify_token(token: str) -> TokenClaims:
+    """Strict check: raises 401.
 
     A token minted before the "ver" claim existed reads as version 0 — exactly
-    the backfilled column value, so nothing breaks until a deliberate bump.
+    the backfilled column value, so nothing breaks until a deliberate bump. One
+    minted before "sid" reads as None, which is a cookie from before the device
+    list and is honoured on the strength of "ver" alone.
     """
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -345,12 +379,23 @@ def verify_token(token: str) -> tuple[str, int]:
     sub = payload.get("sub")
     if not sub or not isinstance(sub, str):
         raise HTTPException(status_code=401, detail="Недійсний токен")
-    return sub, int(payload.get("ver", 0) or 0)
+    return TokenClaims(sub, int(payload.get("ver", 0) or 0), _session_claim(payload))
 
 
-def verify_token_safe(token: str | None) -> tuple[str, int] | None:
+def _session_claim(payload: dict) -> str | None:
+    """The `sid`, if the cookie carries one that is the right shape.
+
+    Shape-checked here rather than at the query: the value goes into a WHERE
+    on an indexed column, and a claim that is a list or a number would be a
+    type error deep inside SQLAlchemy instead of an ordinary «no such session».
     """
-    Soft check: returns None instead of raising. (unique_code, token_version).
+    sid = payload.get("sid")
+    return sid if isinstance(sid, str) and sid else None
+
+
+def verify_token_safe(token: str | None) -> TokenClaims | None:
+    """
+    Soft check: returns None instead of raising.
 
     Needed where an expired or forged cookie must not lock a user out forever: the
     caller gets the chance to clear the cookie and show the login form.
@@ -364,9 +409,9 @@ def verify_token_safe(token: str | None) -> tuple[str, int] | None:
     except jwt.PyJWTError:
         return None
     sub = payload.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         return None
-    return sub, int(payload.get("ver", 0) or 0)
+    return TokenClaims(sub, int(payload.get("ver", 0) or 0), _session_claim(payload))
 
 
 def session_matches(worker: "Worker", token_version: int) -> bool:
@@ -527,9 +572,9 @@ async def get_current_user(
     if not worker_code:
         raise HTTPException(status_code=401, detail="Потрібна авторизація")
 
-    target_code, token_version = verify_token(worker_code)
+    claims = verify_token(worker_code)
 
-    stmt = select(Worker).where(Worker.unique_code == target_code)
+    stmt = select(Worker).where(Worker.unique_code == claims.code)
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
@@ -539,8 +584,28 @@ async def get_current_user(
     # A role change bumps token_version, so a cookie minted before the change
     # dies here — a demoted director does not keep director access for the
     # rest of the cookie's 12 h just because the browser still holds it.
-    if not session_matches(user, token_version):
+    if not session_matches(user, claims.version):
         raise HTTPException(status_code=401, detail="Сесія недійсна")
+
+    # The per-device half of the same question. A cookie naming a session the
+    # person has ended is refused here and nowhere else, so the «Вийти» button
+    # on one device takes effect on that device's very next request.
+    #
+    # `sid is None` is NOT a failure: every cookie the plant held before
+    # a9f4d21e6b70 has no claim, and refusing those would have signed the whole
+    # shift out on deploy morning. They are governed by `ver`, as they always
+    # were, and disappear on their own within the week.
+    device = None
+    if claims.session_id is not None:
+        device = await live_session(db, claims.session_id)
+        if device is None:
+            raise HTTPException(status_code=401, detail="Сесія недійсна")
+        if device.worker_id != user.id:
+            # The cookie is signed, so this cannot happen by tampering -- only
+            # by a session row being re-pointed, which nothing does. Refused
+            # rather than trusted, because the alternative to checking is
+            # letting one person's device stamp another person's list.
+            raise HTTPException(status_code=401, detail="Сесія недійсна")
 
     # The live bundle list, not the shipped constant: a role created this
     # morning with long_session must demand Telegram like the rest of them.
@@ -560,12 +625,48 @@ async def get_current_user(
     # happens here, after every check above has passed, so a cookie that is
     # about to be refused is never re-issued on the way out — a demoted
     # director does not leave with a fresh week of the role they just lost.
-    renewed = session_renewal(user, worker_code)
+    stamped = False
+    renewed = session_renewal(user, worker_code, claims.session_id)
     if renewed is not None:
         token, minutes = renewed
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+        if device is not None:
+            # The row has to move with the cookie, or the device list says the
+            # session died on Tuesday while the browser goes on working until
+            # Friday — and the nightly prune deletes the row out from under a
+            # live login.
+            extend_session(device, timedelta(minutes=minutes))
+            stamped = True
+
+    if device is not None:
+        stamped = touch_session(device) or stamped
+
+    # Committed here rather than left for the route, because most routes that
+    # reach this point are GETs that never commit anything and the stamp would
+    # be dropped on the floor. Rare by construction: `touch_session` writes at
+    # most once per SEEN_THROTTLE per device, and a renewal at most once per
+    # half a session. `expire_on_commit=False`, so nothing loaded above is
+    # invalidated by it.
+    if stamped:
+        await db.commit()
+
+    # Published for the two routes that re-mint a cookie for somebody already
+    # signed in (a role change, a bundle edit that reaches the actor). They
+    # must carry the SAME `sid` through, or every role change would leave a
+    # phantom device in the list and the real one dead.
+    request.state.session_id = claims.session_id
 
     return user
+
+
+def session_id_of(request: Request) -> str | None:
+    """The device this request arrived on, as `get_current_user` read it.
+
+    `getattr` with a default rather than a bare attribute: the state is only
+    set by that dependency, and a route reached another way (or a unit test
+    calling the function directly) must get None rather than AttributeError.
+    """
+    return getattr(request.state, "session_id", None)
 
 
 class RequirePermission:

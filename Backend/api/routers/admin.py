@@ -2,7 +2,16 @@ import asyncio
 from datetime import date, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -24,6 +33,7 @@ from core.security import (
     create_session_token,
     permissions_for,
     session_expire_minutes,
+    session_id_of,
 )
 from core.timeutils import content_disposition
 from database.config import get_db
@@ -282,6 +292,7 @@ async def create_system_role(
 async def update_system_role(
     code: str,
     data: RoleEdit,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
@@ -295,10 +306,19 @@ async def update_system_role(
     finds every panel empty, which is exactly the report a self role change was
     already fixed for.
     """
-    result = await role_service.update_role(db, code, data, current_user)
+    result = await role_service.update_role(
+        db, code, data, current_user, keep_session=session_id_of(request)
+    )
     if result.get("session_refreshed"):
         minutes = session_expire_minutes(current_user.system_role)
-        token = create_session_token(current_user, expires_delta=timedelta(minutes=minutes))
+        # Carrying the SAME `sid` through. The device did not change -- the
+        # rights on it did -- and minting a fresh id here would leave a dead
+        # row in the person's «Пристрої» list and a phantom beside it.
+        token = create_session_token(
+            current_user,
+            expires_delta=timedelta(minutes=minutes),
+            session_id=session_id_of(request),
+        )
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": "success", "data": result}
 
@@ -549,6 +569,7 @@ async def update_worker_elite(
 async def update_worker_role(
     worker_id: int,
     data: RoleUpdate,
+    request: Request,
     response: Response,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
@@ -582,7 +603,12 @@ async def update_worker_role(
     offers to issue one on the spot.
     """
     worker = await admin_service.update_worker_role(
-        db, worker_id, data.system_role, current_user, background_tasks
+        db,
+        worker_id,
+        data.system_role,
+        current_user,
+        background_tasks,
+        keep_session=session_id_of(request),
     )
 
     session_refreshed = worker.id == current_user.id
@@ -591,7 +617,12 @@ async def update_worker_role(
         # drops `long_session` has to shorten the cookie along with the
         # rights rather than leave the old lifetime standing.
         minutes = session_expire_minutes(worker.system_role)
-        token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+        # Same device, same `sid` -- see `update_system_role`.
+        token = create_session_token(
+            worker,
+            expires_delta=timedelta(minutes=minutes),
+            session_id=session_id_of(request),
+        )
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     return {

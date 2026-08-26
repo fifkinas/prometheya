@@ -26,8 +26,17 @@ from core.security import (
     payroll_number,
     permissions_for,
     session_expire_minutes,
+    session_id_of,
     session_matches,
     verify_token_safe,
+)
+from core.sessions import (
+    list_for_worker,
+    open_session,
+    revoke_by_jti,
+    revoke_one,
+    revoke_others,
+    session_still_open,
 )
 from database.config import get_db
 from database.models import AdminActionLog, Worker
@@ -114,7 +123,16 @@ async def login_worker(
     worker = await process_login(data.contact_info, db, data.session_id)
 
     minutes = session_expire_minutes(worker.system_role)
-    access_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+    # The device row first, because the cookie has to carry its id: a token
+    # naming a session that was never written is a token get_current_user
+    # refuses, and the person would be handed a login that does not work.
+    # Committed here rather than left to the caller — process_login has already
+    # written to this session, and get_db does not commit on the way out.
+    device = await open_session(db, worker, request, timedelta(minutes=minutes))
+    await db.commit()
+    access_token = create_session_token(
+        worker, expires_delta=timedelta(minutes=minutes), session_id=device
+    )
     response.set_cookie(value=access_token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     return {
@@ -316,15 +334,20 @@ async def check_session(
     if not decoded:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
         return {"status": "not_authorized", "qr_valid": qr_valid}
-    target_code, token_version = decoded
 
-    stmt = select(Worker).where(Worker.unique_code == target_code)
+    stmt = select(Worker).where(Worker.unique_code == decoded.code)
     result = await db.execute(stmt)
     worker = result.scalar_one_or_none()
 
     # A revoked session is treated exactly like a forged one: clear the cookie
     # so the phone falls back to the login form instead of an error screen.
-    if worker and not session_matches(worker, token_version):
+    if worker and not session_matches(worker, decoded.version):
+        worker = None
+    # And the same for a device that was signed out from the «Пристрої» list.
+    # This route does not go through get_current_user, so the per-device check
+    # has to be repeated here — it answers name, payroll number, role and the
+    # whole permission list, and with a session_id it unlocks the tablet.
+    if worker and not await session_still_open(db, decoded.session_id, worker.id):
         worker = None
 
     # The fourth place the LAN policy has to hold, and the one it was missing:
@@ -413,6 +436,115 @@ async def ack_role_notice(
 
 
 @router.post("/logout")
-async def logout(response: Response):
+async def logout(
+    response: Response,
+    worker_code: str | None = Cookie(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete the cookie, and end the device row behind it.
+
+    Deleting the cookie was enough while the only revocation was global: a copy
+    of the token went on working, but nothing recorded that the device had ever
+    existed either. Now the list says «вийшов о 14:20», and it would be lying
+    if signing out only cleared the browser.
+
+    No `get_current_user` here, on purpose. Signing out has to work from an
+    expired or half-broken session too — that is often the very reason somebody
+    presses it — so the cookie is read softly and a token that decodes to
+    nothing simply clears the browser and reports success.
+    """
+    decoded = verify_token_safe(worker_code)
+    if decoded is not None and await revoke_by_jti(
+        db, decoded.session_id, "Ви вийшли з цього пристрою"
+    ):
+        await db.commit()
     response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
     return {"status": "success", "message": "Вихід виконано"}
+
+
+# --------------------------------------------------------------------------
+# «Пристрої»: the devices this account is signed in on
+# --------------------------------------------------------------------------
+# Under /auth rather than /admin because these are the caller's OWN sessions.
+# Every route below reads `current_user` and nothing else — there is no worker
+# id in any path for anyone to change — so no permission gate is needed or
+# wanted: a worker with no rights at all must still be able to see that their
+# number was used from a phone they do not own, and end it.
+
+
+# The ceilings are generous and the reason is the NAT: the whole plant leaves
+# through one address, so "one address" here means "everybody at once" and a
+# tight limit would land its first 429 on somebody who did nothing. These are
+# authenticated, self-scoped routes -- the limiter is here to bound a runaway
+# polling loop, not to gate access.
+@router.get("/sessions", dependencies=[Depends(RateLimit("my_sessions", limit=240, window=600))])
+async def my_sessions(
+    request: Request,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Every device this account has signed in on, the current one first."""
+    return {
+        "status": "success",
+        "sessions": await list_for_worker(db, current_user.id, session_id_of(request)),
+    }
+
+
+@router.delete(
+    "/sessions/{session_row_id}",
+    dependencies=[Depends(RateLimit("end_session", limit=60, window=600))],
+)
+async def end_my_session(
+    session_row_id: int,
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sign one device out — possibly the one asking.
+
+    Ending your own device is allowed, and on a shared tablet it is the
+    ordinary case. The cookie is cleared in the same response so the browser
+    does not spend its next request discovering it has been signed out, and
+    `ended_self` tells the screen to go back to the login form rather than
+    re-render a list it can no longer read.
+    """
+    row = await revoke_one(db, current_user.id, session_row_id, "Ви завершили цей сеанс")
+    if row is None:
+        raise HTTPException(status_code=404, detail="Сеанс не знайдено")
+    ended_self = row.jti == session_id_of(request)
+    await db.commit()
+
+    if ended_self:
+        response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
+    return {"status": "success", "ended_self": ended_self}
+
+
+@router.delete("/sessions", dependencies=[Depends(RateLimit("end_session", limit=60, window=600))])
+async def end_my_other_sessions(
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """«Вийти з усіх інших пристроїв».
+
+    Both revocations fire, and they are not interchangeable. The rows are what
+    make the list say what happened; the `token_version` bump is the only thing
+    that reaches a cookie minted before the device list existed — which is
+    exactly the cookie somebody pressing this is worried about, since it is
+    invisible in the list they are reading. The current device is then
+    re-minted at the new version in the same response, so the person who signed
+    everything else out is not signed out themselves.
+    """
+    keep = session_id_of(request)
+    ended = await revoke_others(db, current_user.id, keep, "Завершено з іншого пристрою")
+    current_user.token_version = (current_user.token_version or 0) + 1
+    await db.commit()
+
+    minutes = session_expire_minutes(current_user.system_role)
+    token = create_session_token(
+        current_user, expires_delta=timedelta(minutes=minutes), session_id=keep
+    )
+    response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+    return {"status": "success", "ended": ended}

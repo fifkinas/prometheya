@@ -28,10 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
+from core.role_registry import BUILTIN_ROLES, refresh_roles
 from core.security import PASSWORD_2FA_ROLES, create_access_token, session_expire_minutes
 from core.timeutils import today_kyiv
 from database.config import engine, get_db
-from database.models import Worker
+from database.models import Role, RolePermission, Worker
 from main import app
 
 
@@ -263,6 +264,40 @@ def auth_cookie():
         return {"Cookie": f"worker_code={token}"}
 
     return _headers
+
+
+@pytest_asyncio.fixture
+async def peer_bundle(db) -> str:
+    """A second bundle standing on rank 6, beside «Керівник».
+
+    «Директор» used to be it and was retired as a duplicate (e5b2c8a41f36), so
+    the shipped map has exactly one bundle at full authority. The rules that
+    only mean something between PEERS at the top -- the sideways move, editing
+    an equal -- need a second one, and a bundle the plant invents is what they
+    will actually be applied to from now on.
+    """
+    code = "deputy_director"
+    db.add(
+        Role(
+            code=code,
+            label_uk="Заступник керівника",
+            rank=6,
+            display_order=15,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+        )
+    )
+    # The same rights «Керівник» carries. Rank alone decides who may edit whom,
+    # but a peer at the top with an empty rights list is not a peer -- anyone
+    # moved onto it is holding a cookie that opens nothing, and the tests that
+    # follow the cookie afterwards would be measuring the empty bundle rather
+    # than the move.
+    for permission in BUILTIN_ROLES["super_admin"].permissions:
+        db.add(RolePermission(role_code=code, permission_code=permission.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
 
 
 @pytest_asyncio.fixture

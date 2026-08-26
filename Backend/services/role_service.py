@@ -51,6 +51,7 @@ from core.role_registry import (
     roles_with,
 )
 from core.security import permissions_for
+from core.sessions import revoke_for_role
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 
@@ -172,8 +173,18 @@ async def _load_role(db: AsyncSession, code: str) -> Role:
     return row
 
 
-async def _bump_holders(db: AsyncSession, code: str) -> int:
-    """Kill every live session wearing this bundle. Returns how many."""
+async def _bump_holders(db: AsyncSession, code: str, keep_session: str | None) -> int:
+    """Kill every live session wearing this bundle. Returns how many.
+
+    Two revocations, and both are needed. The counter is what actually locks
+    the cookies out. The device rows are what the person reads afterwards, and
+    a list still calling four dead phones «активний» is a list that lies.
+
+    `keep_session` is the actor's own device, spared for the same reason the
+    route mints them a replacement cookie: they are the party that changed the
+    rules, and logging them out of the panel mid-edit protects nobody.
+    """
+    await revoke_for_role(db, code, keep_session, "Змінено набір прав")
     result = await db.execute(
         update(Worker)
         .where(Worker.system_role == code)
@@ -348,7 +359,11 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
 
 
 async def update_role(
-    db: AsyncSession, code: str, data: RoleEditDraft, current_user: Worker
+    db: AsyncSession,
+    code: str,
+    data: RoleEditDraft,
+    current_user: Worker,
+    keep_session: str | None = None,
 ) -> dict:
     """Rename a bundle, move it on the ladder, or re-tick its rights.
 
@@ -422,7 +437,7 @@ async def update_role(
     if not changes:
         return {"code": code, "changed": False, "sessions_ended": 0, "session_refreshed": False}
 
-    ended = await _bump_holders(db, code) if revoked else 0
+    ended = await _bump_holders(db, code, keep_session) if revoked else 0
     # Editing the bundle on your own back is legal now, and `_bump_holders`
     # does not know to spare you. Nothing is being protected by logging the
     # actor out: this request arrived signed by a live cookie a moment ago and

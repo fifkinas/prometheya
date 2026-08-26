@@ -414,9 +414,63 @@ equally to a promoted manager (`/foreman/check-session`) and a demoted worker
 readers. Anybody who already has a linked chat also gets a Telegram message on
 the spot; the column is for everybody else.
 
-The other revocation path, a permission-bundle edit (`_bump_holders` in
-`role_service.py`), needs no such exception and has none: `_assert_rank_below_actor`
-refuses a bundle at or above the actor's own rank, and one's own role may only
-move sideways within that rank, so nobody can ever edit the bundle they are
-wearing. `test_a_bundle_edit_can_never_reach_the_actors_own_session` fails if
-that stops holding.
+The other revocation path is a permission-bundle edit (`_bump_holders` in
+`role_service.py`), and since 21.08.2026 it *can* reach the actor: full
+authority manages its own step, so a «Керівник» may untick a right on the
+bundle they are wearing. It gets the same repair for the same reason —
+`update_role` answers `session_refreshed: true` and the route sets a
+replacement cookie — and `_bump_holders` spares the actor's own device row
+(`keep_session`) so the replacement does not point at a session that was just
+ended.
+
+## The devices somebody is signed in on
+
+`token_version` is revocation with one setting: everything, everywhere, at
+once. It is the right answer to a demotion and the wrong answer to «я заходив
+з чужого телефона» — ending that one phone should not sign the foreman out of
+the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
+`sid`, and `worker_sessions` holds one row per signed-in device:
+`core/sessions.py` is the whole of it.
+
+| Where | What happens |
+|---|---|
+| `POST /auth/login`, `GET /foreman/auth-status/{token}` | `open_session()` writes the row **before** the token is minted — a cookie naming a session that does not exist is one `get_current_user` refuses |
+| `get_current_user` | refuses a token whose row is missing or revoked, stamps `last_seen_at` (throttled to `SEEN_THROTTLE`, 5 min), and extends `expires_at` when the sliding renewal re-mints the cookie |
+| `GET /auth/sessions` | the person's own list, current device first |
+| `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |
+| `DELETE /auth/sessions` | ends the others **and** bumps `token_version`, then re-mints this device at the new version |
+| `POST /auth/logout` | ends the row behind the cookie. Reads the cookie softly, with no `get_current_user`: signing out has to work from a broken session, which is often why somebody is pressing it |
+| 03:10 nightly | `cleanup_old_sessions` deletes rows whose cookie died more than 90 days ago |
+
+Three rules the rest of the code depends on.
+
+**A token with no `sid` is still valid.** Every cookie in the plant on deploy
+morning was minted before the claim existed, and refusing those would have
+signed the whole shift out at 06:00 — which is not a security improvement.
+They are governed by `token_version` exactly as before, they are invisible in
+anybody's list (there is nothing honest to say about a device nobody recorded),
+and they age out within the week. `session_still_open()` answers `True` for
+`None` for this reason, and the three routes that read the cookie without
+`get_current_user` — `/auth/check`, `/foreman/check-session` and the WebSocket
+dashboard handshake — all call it.
+
+**A row is never deleted to end a session.** `revoked_at` and `revoked_reason`
+are stamped instead, because «вийшов о 14:20» beside a device is the answer
+somebody asking about a strange login actually needs. Revoked and expired rows
+stay in the list for the same reason.
+
+**The label is computed once, at login.** `device_label_from()` is a crude
+User-Agent read — «Chrome на Android» — because its whole job is to let
+somebody pick their own phone out of a list of two. It is stored rather than
+re-derived so it cannot change under them because the parser improved, and it
+says «Невідомий пристрій» rather than guessing confidently and wrongly. The raw
+header is kept beside it: the label is a guess, and when somebody says «це не
+я» the evidence should not have been prettified away.
+
+Both revocations fire wherever a session is being killed on purpose, and they
+are not interchangeable: the rows are what make the list honest, the counter is
+the only thing that reaches a cookie from before the list. A role change ends
+the victim's devices (`revoke_others`), issuing a temp password ends all of
+theirs (`revoke_all`), a bundle edit ends every holder's (`revoke_for_role`) —
+each sparing the actor's own device when the actor is the subject. Tests:
+`test_worker_sessions.py`.

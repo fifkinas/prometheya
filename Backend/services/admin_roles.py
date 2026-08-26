@@ -26,6 +26,7 @@ from core.role_registry import (
     role_label,
     role_rank,
 )
+from core.sessions import revoke_all, revoke_others
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -47,6 +48,7 @@ async def update_worker_role(
     new_role: str,
     current_user: Worker,
     background_tasks: BackgroundTasks | None = None,
+    keep_session: str | None = None,
 ) -> Worker:
     """
     The ONLY writer of workers.system_role.
@@ -117,6 +119,16 @@ async def update_worker_role(
     # Revocation: the victim's cookie carries the old version and 401s on its
     # next request — a demoted director does not coast on a 12 h cookie.
     worker.token_version = (worker.token_version or 0) + 1
+    # And the device rows behind those cookies, so «Пристрої» stops calling
+    # them active. `keep_session` is set only when somebody is changing their
+    # OWN role, where the route hands back a working cookie for this very
+    # device — ending the row under it would undo that in the same response.
+    await revoke_others(
+        db,
+        worker.id,
+        keep_session if worker.id == current_user.id else None,
+        "Змінено роль",
+    )
 
     # The notice the person will see when they next sign in. Not for the actor:
     # they are the one who just did it. It has to be a column rather than a
@@ -228,8 +240,11 @@ async def issue_temp_password(
     worker.must_change_password = True
     # Issuing a password is a credential reset, so it revokes like one: whoever
     # is holding a live cookie for this account loses it, which is the point if
-    # the reason for the reset was that somebody else had got in.
+    # the reason for the reset was that somebody else had got in. Nothing is
+    # spared here, for that same reason — including whatever device the person
+    # themselves left signed in.
     worker.token_version = (worker.token_version or 0) + 1
+    await revoke_all(db, worker.id, "Видано новий пароль")
 
     db.add(
         AdminActionLog(

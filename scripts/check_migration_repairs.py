@@ -676,6 +676,28 @@ def verify(conn: psycopg.Connection) -> None:
           "puts the two bundles back but cannot say who held them, so this row is the "
           "only place a person can read back what deploy day did to somebody's rights")
 
+    print("\n the devices somebody is signed in on")
+    check(one("SELECT count(*) FROM information_schema.tables "
+              "WHERE table_name = 'worker_sessions'") == 1,
+          "the table exists after a chain that started broken — it is new, so there was "
+          "nothing to repair, but it still has to survive the same run as everything "
+          "before it")
+    check(one("SELECT confdeltype FROM pg_constraint "
+              "WHERE conname = 'fk_worker_sessions_worker_id'") == "c",
+          "and its foreign key is ON DELETE CASCADE, unlike every other reference to "
+          "workers in this schema. A shift or a print is a fact about the plant's "
+          "history; a session is a live credential, and a deleted person's credentials "
+          "have no business outliving them")
+    check(one("SELECT count(*) FROM pg_constraint "
+              "WHERE conname = 'uq_worker_sessions_jti'") == 1,
+          "`jti` is unique. It is what a cookie names its device by, and two rows under "
+          "one id would make signing out of one device end whichever the query happened "
+          "to return")
+    check(one("SELECT count(*) FROM pg_indexes "
+              "WHERE indexname = 'ix_worker_sessions_jti'") == 1,
+          "and it is indexed: that lookup runs on every authenticated request, so a "
+          "sequential scan here is a sequential scan on the whole site")
+
     print("\n labels for a trainee")
     check(one("SELECT count(*) FROM print_logs WHERE id IN (9501, 9502) "
               "AND trainee_code IS NULL") == 2,

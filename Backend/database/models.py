@@ -1080,6 +1080,81 @@ class BatteryLabelLine(Base):
     )
 
 
+class WorkerSession(Base):
+    """One signed-in device, so that signing out of one is possible at all.
+
+    Until 26.08.2026 the only revocation the system had was
+    `workers.token_version`: bumping it kills every cookie the person holds,
+    everywhere, at once. That is the right answer for a demotion and the wrong
+    one for «я заходив з чужого телефона» — the foreman who wants that phone
+    out has to sign himself out of the tablet and the panel too.
+
+    So the cookie now carries a `sid`, and this table is what that id points
+    at. A row is written by every login path; `get_current_user` refuses a
+    token whose row is missing or revoked, and stamps `last_seen_at` so the
+    list can say which device is the one being read on right now.
+
+    **A token without a `sid` is still honoured.** Every cookie in the plant on
+    deploy day was minted before this column existed, and a deploy that signs
+    the whole shift out at 06:00 is not a security improvement. Those cookies
+    are governed by `token_version` exactly as before and simply do not appear
+    in anybody's device list; they age out within the week.
+    """
+
+    __tablename__ = "worker_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="CASCADE"), nullable=False
+    )
+    # The `sid` claim. Random, not derived from anything about the person: it
+    # travels in a cookie that crosses the plant network in clear text, so it
+    # must say nothing on its own.
+    jti: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+
+    # What the person reads in the list -- «Chrome на Windows» and the like.
+    # Computed once at login from the User-Agent and stored, rather
+    # than re-derived on every read: the string is what somebody recognises
+    # their own device by, and it must not change under them because the
+    # parser was improved.
+    device_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    # The raw header behind that label, truncated. Kept because the label is a
+    # guess and this is the evidence -- when somebody says «це не я», the
+    # answer is in here and not in a prettified summary.
+    user_agent: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    # IPv6 needs 45 characters. NULL when the proxy sent nothing usable.
+    ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # Stamped by `get_current_user`, but not on every request -- see
+    # SEEN_THROTTLE in core/sessions.py. A write per request on the hot path
+    # would cost more than the field is worth.
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # When the cookie itself dies. Rows past it are dead weight and the nightly
+    # job deletes them; keeping the column means that clean-up never has to
+    # guess a lifetime from the role, which is editable data.
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Set, never deleted: the row is the record that a device WAS signed in,
+    # and a list of what was ended and when is the point of having it.
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Who ended it, in words the person can read: «Ви», «Керівник Петренко»,
+    # «Автоматично (зміна ролі)». NULL while the session is live.
+    revoked_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    worker = relationship("Worker")
+
+    __table_args__ = (
+        # Every read is "this person's sessions, newest first".
+        Index("ix_worker_sessions_worker_id", "worker_id", "last_seen_at"),
+        # And every authenticated request is a lookup by the claim.
+        Index("ix_worker_sessions_jti", "jti"),
+    )
+
+
 # 🔥 ENTITY 5: administrative action log (audit)
 class AdminActionLog(Base):
     __tablename__ = "admin_action_logs"

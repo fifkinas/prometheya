@@ -32,6 +32,7 @@ from services.export_job import (
 )
 from services.heartbeat import pulse
 from services.role_service import reload_role_registry
+from services.session_cleanup import cleanup_old_sessions
 from services.shift_cleanup import cleanup_old_shifts
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
@@ -117,6 +118,12 @@ def start_scheduler():
     # exactly what log_context was introduced to stop.
     scheduler.add_job(
         job_guard("Закінчення терміну стелсу")(expire_stealth), CronTrigger(hour=3, minute=5)
+    )
+    # Same reasoning again, five minutes further on: night work, one job at a
+    # time, so a failure in the log belongs to exactly one of them.
+    scheduler.add_job(
+        job_guard("Очищення записів про пристрої")(cleanup_old_sessions),
+        CronTrigger(hour=3, minute=10),
     )
     # The permission bundles, every minute. The API already refreshes its own
     # registry after each edit, so this is a safety net rather than the path:

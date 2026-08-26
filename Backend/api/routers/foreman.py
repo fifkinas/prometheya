@@ -1,6 +1,14 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Response
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Cookie,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -21,6 +29,7 @@ from core.security import (
     session_matches,
     verify_token_safe,
 )
+from core.sessions import open_session, session_still_open
 from database.config import get_db
 from database.models import (
     BatteryConfig,
@@ -118,7 +127,10 @@ async def request_foreman_auth(
     dependencies=[Depends(RateLimit("auth_status", limit=400, window=600))],
 )
 async def check_auth_status(
-    poll_token: str, response: Response, db: AsyncSession = Depends(get_db)
+    poll_token: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
 ):
     status, worker = await foreman_service.check_auth_session_status(poll_token, db)
     if worker:
@@ -126,7 +138,15 @@ async def check_auth_status(
         # completes a password + Telegram login, so the daily re-login the
         # foremen and the director suffered came exactly from here.
         minutes = session_expire_minutes(worker.system_role)
-        secure_token = create_session_token(worker, expires_delta=timedelta(minutes=minutes))
+        # The second login path, and it records a device exactly like the QR
+        # one. The panel is where somebody would actually go looking — a
+        # manager's cookie lives for a week, so a laptop signed in once in the
+        # office is the device that most needs to be endable from elsewhere.
+        device = await open_session(db, worker, request, timedelta(minutes=minutes))
+        await db.commit()
+        secure_token = create_session_token(
+            worker, expires_delta=timedelta(minutes=minutes), session_id=device
+        )
         response.set_cookie(value=secure_token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": status}
 
@@ -145,14 +165,19 @@ async def check_session(worker_code: str | None = Cookie(None), db: AsyncSession
     decoded = verify_token_safe(worker_code)
     if not decoded:
         return {"status": "error", "detail": "Підроблений або недійсний токен"}
-    target_code, token_version = decoded
 
-    res = await db.execute(select(Worker).where(Worker.unique_code == target_code))
+    res = await db.execute(select(Worker).where(Worker.unique_code == decoded.code))
     worker = res.scalar_one_or_none()
     # A bumped token_version means the role changed after this cookie was
     # minted — the frontend uses this endpoint to validate a persisted role,
     # so a stale session must read as invalid, not as the old role.
-    if worker and not session_matches(worker, token_version):
+    if worker and not session_matches(worker, decoded.version):
+        return {"status": "error", "detail": "Сесія недійсна"}
+    # The per-device half of the same question. This route does not go through
+    # get_current_user, and the panel treats its answer as proof of a live
+    # login — an ended device answering «success» here would keep a dashboard
+    # on screen after somebody signed it out.
+    if worker and not await session_still_open(db, decoded.session_id, worker.id):
         return {"status": "error", "detail": "Сесія недійсна"}
     if not worker or worker.system_role not in password_2fa_roles():
         return {"status": "error", "detail": "Недостатньо прав"}

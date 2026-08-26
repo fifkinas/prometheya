@@ -59,6 +59,30 @@ Migration `f2a6c9b4d817` turns the access map into two tables: `roles` (`uq_role
 - **`specializations.default_role_code`** — the bundle a person is given when registered onto that post. Every existing post is seeded with `worker`, which is exactly what a post granted before.
 - The migration follows invariant 10 end to end: create → seed the seven bundles and their rights from `BUILTIN_ROLES` → seed `default_role_code` → **repair** orphaned `workers.system_role` values by parking them on `worker` and logging each one → only then add the FK. `scripts/check_migration_repairs.py` proves it on a database that already has an orphan.
 
+### A new table that must not sign the plant out (`a9f4d21e6b70`)
+
+`worker_sessions` has nothing to repair — it is new, and every column is either
+NOT NULL with a server default or nullable on purpose. What it does have is a
+promise, and the promise is the reason the migration's docstring is longer than
+its body: **the deploy signs nobody out.** Every cookie the plant held that
+morning was minted without a `sid`, there is no row here for any of them, and
+`get_current_user` goes on honouring them on `token_version` alone.
+
+Two schema decisions worth knowing before touching it, both pinned by
+`check_migration_repairs.py`:
+
+* **`ON DELETE CASCADE`**, unlike every other foreign key to `workers` in this
+  schema. A shift or a print is a fact about the plant's history and survives
+  the person; a session is a live credential and has no business doing so.
+* **`jti` is unique and indexed.** The lookup runs on every authenticated
+  request, so a sequential scan here is a sequential scan on the whole site.
+
+Note that `now()` inside a transaction is the transaction's *start* time, so
+several rows written by one request carry an identical `created_at` /
+`last_seen_at`. `_trim_to_cap` orders by `last_seen_at DESC, id DESC` for
+exactly that reason — the tie has to break on something, and insertion order is
+the honest tiebreak.
+
 ### Retiring a bundle (`e5b2c8a41f36`)
 
 Seven bundles were seeded because seven roles existed in the code; «Директор» duplicated «Керівник» right for right at the same rank, and «Керівник зміни» never had a holder. Both are gone as of 26.08.2026 — five ship now — and the migration is the worked example of what deleting a `roles` row costs, because **three** foreign keys point at `roles.code` and two of them are RESTRICT:

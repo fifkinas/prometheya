@@ -19,6 +19,7 @@ from core.security import (
     session_matches,
     verify_token_safe,
 )
+from core.sessions import session_still_open
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.ws_manager import manager
@@ -40,19 +41,24 @@ async def _may_watch_dashboard(websocket: WebSocket) -> bool:
     decoded = verify_token_safe(websocket.cookies.get("worker_code"))
     if not decoded:
         return False
-    worker_code, token_version = decoded
 
     async with AsyncSessionLocal() as db:
-        res = await db.execute(select(Worker).where(Worker.unique_code == worker_code))
+        res = await db.execute(select(Worker).where(Worker.unique_code == decoded.code))
         worker = res.scalar_one_or_none()
 
-    if not worker:
-        return False
+        if not worker:
+            return False
 
-    # The same revocation rule as HTTP: a demoted manager's old cookie must
-    # not keep a dashboard subscription alive either.
-    if not session_matches(worker, token_version):
-        return False
+        # The same revocation rule as HTTP: a demoted manager's old cookie must
+        # not keep a dashboard subscription alive either.
+        if not session_matches(worker, decoded.version):
+            return False
+
+        # And the same per-device rule. Read inside the session block because
+        # it queries — a subscription outliving «вийти з цього пристрою» would
+        # go on pushing change signals to a browser that was signed out.
+        if not await session_still_open(db, decoded.session_id, worker.id):
+            return False
 
     return Permission.VIEW_ALL_LOGS in permissions_for(worker)
 
