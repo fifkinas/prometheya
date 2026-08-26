@@ -9,9 +9,10 @@ orthogonal line: how many attempts one address is allowed regardless of who
 the attempts are aimed at.
 """
 
+import inspect
 import ipaddress
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
@@ -86,10 +87,14 @@ class RateLimit:
     Usage: Depends(RateLimit("auth_login", limit=20, window=600))
 
     `key_by` replaces the address with something else worth counting — see
-    `qr_session_subject` in the auth router. The plant sits behind one NAT
-    address, so for a route every phone polls, "one address" is "everybody at
-    once" and the first 429 lands on people who did nothing. Stack the address
-    limit as a second, much looser dependency in that case; do not drop it.
+    `qr_session_subject` and `body_session_subject` in the auth router. The
+    plant sits behind one NAT address, so for any route the whole shop reaches,
+    "one address" is "everybody at once" and the first 429 lands on people who
+    did nothing. Stack the address limit as a second, much looser dependency in
+    that case; do not drop it.
+
+    It may be `async def`. Anything that has to read the request body must be —
+    see the note in `__call__`.
 
     When Redis is unreachable we deliberately let the request through (fail-open):
     the plant must not stop because a supporting service broke, and the primary
@@ -101,7 +106,7 @@ class RateLimit:
         bucket: str,
         limit: int,
         window: int,
-        key_by: Callable[[Request], str] | None = None,
+        key_by: Callable[[Request], str | Awaitable[str]] | None = None,
     ):
         self.bucket = bucket
         # Limits can be tuned without a release: RATE_LIMIT_AUTH_LOGIN=50 and so on.
@@ -114,7 +119,18 @@ class RateLimit:
         if self.limit <= 0:
             return
 
-        subject = self.key_by(request) if self.key_by else client_ip(request)
+        # `key_by` may be async, because two of them have to read the request
+        # BODY: /auth/login and /auth/identify carry their QR session there,
+        # not in the query string the way /auth/check does. Starlette caches
+        # the body on the Request, and the endpoint's own parsing reads the
+        # same object, so consuming it here costs the route nothing.
+        subject: str | Awaitable[str]
+        if self.key_by is None:
+            subject = client_ip(request)
+        else:
+            subject = self.key_by(request)
+            if inspect.isawaitable(subject):
+                subject = await subject
         key = f"rl:{self.bucket}:{subject}"
 
         try:

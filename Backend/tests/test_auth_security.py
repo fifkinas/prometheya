@@ -8,6 +8,7 @@ a stranger starts getting 200 where there should be a 401.
 
 import pytest
 import pytest_asyncio
+from starlette.requests import Request
 
 from core.security import create_access_token
 
@@ -602,8 +603,6 @@ def test_the_auth_check_budget_is_counted_per_qr_session(client):
     The whole plant reaches the internet through one NAT hairpin, so counting
     this route per address made it one counter for every phone in every shop.
     """
-    from starlette.requests import Request
-
     from api.routers.auth import qr_session_subject
 
     def asked(query: str) -> str:
@@ -652,3 +651,67 @@ async def test_one_phone_running_out_of_tries_does_not_lock_the_plant_out(client
 
     other = await client.get(f"/api/v1/auth/check?session_id={quiet}")
     assert other.status_code == 200, "and it is its own — the next phone is untouched"
+
+
+async def test_the_login_budget_is_counted_per_qr_session_too(client):
+    """/auth/login and /auth/identify carry the code in the BODY, so they could
+    not reuse `qr_session_subject` and were left counting the whole plant as one
+    caller. Thirty logins in ten minutes is an ordinary shift change (audit
+    26.08.2026, finding M-5)."""
+    from api.routers.auth import body_session_subject
+
+    async def asked(body: bytes) -> str:
+        request = Request(
+            {
+                "type": "http",
+                "method": "POST",
+                "path": "/api/v1/auth/login",
+                "headers": [(b"content-type", b"application/json")],
+                "query_string": b"",
+                "client": ("203.0.113.9", 4242),
+            }
+        )
+        request._body = body
+        return await body_session_subject(request)
+
+    assert await asked(b'{"session_id": "abc123", "contact_info": "+380501112233"}') == "qr:abc123"
+    # /identify may legitimately arrive with no code — a browser away from the
+    # tablet — and that is the shape the address ceiling is sized for.
+    assert await asked(b'{"contact": "+380501112233"}') == "203.0.113.9"
+    # A body the route itself will reject must not become a 500 from the
+    # limiter, which runs first.
+    assert await asked(b"not json at all") == "203.0.113.9"
+    assert await asked(b'["a", "list"]') == "203.0.113.9"
+
+
+async def test_one_tablet_running_out_of_login_tries_does_not_lock_the_shift_out(
+    client, make_worker
+):
+    """The same promise as /auth/check, on the route that actually signs people
+    in. The tablet mints a fresh session per scan, so at shift change fifty
+    workers are fifty counters rather than one."""
+    import uuid
+
+    from core.ratelimit import RateLimit
+    from core.redis_client import redis_client
+
+    async for key in redis_client.scan_iter("rl:auth_login*"):
+        await redis_client.delete(key)
+
+    limit = RateLimit("auth_login", limit=30, window=600).limit
+    busy = f"busy-{uuid.uuid4().hex}"
+    quiet = f"quiet-{uuid.uuid4().hex}"
+
+    # Every one of these fails on the QR session being unknown — a 4xx that is
+    # not 429 is what «the limiter let it through» looks like here.
+    last = None
+    for _ in range(limit + 1):
+        last = await client.post(
+            "/api/v1/auth/login", json={"session_id": busy, "contact_info": "+380501112233"}
+        )
+    assert last is not None and last.status_code == 429, "a session does hit its own ceiling"
+
+    other = await client.post(
+        "/api/v1/auth/login", json={"session_id": quiet, "contact_info": "+380501112233"}
+    )
+    assert other.status_code != 429, "and the next worker to scan is untouched"

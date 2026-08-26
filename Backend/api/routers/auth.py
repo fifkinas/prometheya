@@ -92,6 +92,37 @@ class LoginRequest(BaseModel):
     pin_code: str | None = None
 
 
+async def body_session_subject(request: Request) -> str:
+    """Count a login against the QR session it names, and only then the address.
+
+    The body twin of `qr_session_subject` below, and it exists for the same
+    reason: the plant reaches the network through one NAT hairpin, so an
+    address counter is one counter for the whole factory. Thirty logins in ten
+    minutes is an ordinary shift change, and the person who trips it is never
+    the person who filled it (audit 26.08.2026, finding M-5).
+
+    A session is the right unit here rather than a consolation prize. The
+    tablet mints a fresh `session_id` for every scan, so at shift change fifty
+    workers are fifty counters of one or two — while somebody standing at a
+    tablet guessing phone numbers stays on the single counter they arrived on.
+
+    Reading the body in a dependency is safe and not a trick: Starlette caches
+    it on the Request, and the endpoint's own pydantic parsing reads that same
+    cache. Anything unreadable falls back to the address — a malformed body is
+    the caller's problem to hear about from the route, not a 500 from the
+    limiter.
+
+    Inventing session ids to spread the load is bounded by the per-address
+    ceiling stacked underneath, exactly as it is for /auth/check.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return client_ip(request)
+    session_id = body.get("session_id") if isinstance(body, dict) else None
+    return f"qr:{session_id}" if isinstance(session_id, str) and session_id else client_ip(request)
+
+
 # The flags come from core.security (driven by COOKIE_SECURE), so secure can be
 # turned on with a single switch once the plant is on HTTPS. max_age is set
 # per login via session_expire_minutes(): a foreman scanning the tablet QR
@@ -111,7 +142,16 @@ class LoginRequest(BaseModel):
 # admin_service.create_worker_manually — where the payroll number is assigned by
 # the system and REGISTER_WORKERS says who may do it. A worker's phone needs one
 # thing from the QR: to be let in, automatically (owner's decision, 19.08.2026).
-@router.post("/login", dependencies=[Depends(RateLimit("auth_login", limit=30, window=600))])
+@router.post(
+    "/login",
+    dependencies=[
+        Depends(RateLimit("auth_login", limit=30, window=600, key_by=body_session_subject)),
+        # The flood ceiling, sized for the whole plant behind one address
+        # rather than for one phone. It bounds the key space above; it is not
+        # there to police a shift change.
+        Depends(RateLimit("auth_login_ip", limit=600, window=600)),
+    ],
+)
 async def login_worker(
     data: LoginRequest,
     response: Response,
@@ -154,7 +194,16 @@ class IdentifyRequest(BaseModel):
     session_id: str | None = None
 
 
-@router.post("/identify", dependencies=[Depends(RateLimit("auth_identify", limit=20, window=600))])
+@router.post(
+    "/identify",
+    dependencies=[
+        # `session_id` is optional on this route, so a browser with no scanned
+        # code falls back to the address — which is the shape worth limiting
+        # there anyway: probing contacts from off the tablet is the abuse case.
+        Depends(RateLimit("auth_identify", limit=20, window=600, key_by=body_session_subject)),
+        Depends(RateLimit("auth_identify_ip", limit=400, window=600)),
+    ],
+)
 async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = Depends(get_db)):
     """Which door this contact opens — the whole of the new login screen.
 
