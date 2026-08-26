@@ -353,3 +353,41 @@ async def test_a_link_that_leads_nowhere_is_an_ordinary_start(fake_bot):
     await auth_bot.handle_start(_message(chat, "/start lnk_nothing-here"))
 
     assert "табельний номер" in fake_bot.texts_for(chat)
+
+
+# ---------------------------------------------------------------------------
+# The code left in the address bar
+# ---------------------------------------------------------------------------
+#
+# A QR id survives in history, in a bookmark and on a home-screen icon long
+# after its minute is up. The next person to open that browser — days later, on
+# a shared laptop — was handed a login form still wired to it: they typed their
+# phone number, pressed «Продовжити», and «QR-код застарів» came back at them
+# for something they had never done (owner report, 26.08.2026). /auth/check is
+# asked before anybody types, so it is where the screen can find out.
+
+
+async def test_check_calls_a_dead_code_dead(client):
+    res = await client.get("/api/v1/auth/check", params={"session_id": "long-gone-session"})
+
+    assert res.status_code == 200
+    assert res.json()["qr_valid"] is False
+
+
+async def test_check_honours_a_code_the_tablet_is_still_showing(client):
+    session_id = f"qr-{uuid.uuid4().hex[:8]}"
+    await manager.sessions.assign(session_id, "tablet-1")
+
+    res = await client.get("/api/v1/auth/check", params={"session_id": session_id})
+
+    assert res.json()["qr_valid"] is True
+
+
+async def test_a_browser_with_no_code_at_all_is_not_told_one_died(client):
+    # A phone opened from its home-screen icon never scanned anything. There is
+    # nothing to invalidate, and nothing to apologise for -- «no answer» is the
+    # only honest answer, and the screen reads it as «leave the code alone».
+    res = await client.get("/api/v1/auth/check")
+
+    assert res.json()["qr_valid"] is None
+    assert res.json()["status"] == "not_authorized"

@@ -113,6 +113,64 @@ describe('useWorkerAuth with a QR code the server refuses', () => {
 });
 
 /**
+ * The code somebody else scanned days ago, still sitting in the address bar.
+ *
+ * A QR id outlives its minute in history, in a bookmark and on a home screen.
+ * The next person to open that browser — a shared laptop in the office — got a
+ * login form wired to the dead id: they typed their own phone number, pressed
+ * «Продовжити», and were answered with «QR-код недійсний або застарів» for
+ * something they had never done (owner, 26.08.2026: «падает с ошибкой сбоку»).
+ * /auth/check now says whether the id is still worth anything, and that answer
+ * arrives before anybody has typed a digit.
+ */
+describe('useWorkerAuth when /auth/check reports on the code itself', () => {
+    it('drops a dead code before the next person types anything', async () => {
+        window.history.replaceState(null, '', '/?session=long-gone');
+        vi.mocked(authApi.checkSession).mockResolvedValue({
+            status: 'not_authorized',
+            qr_valid: false,
+        });
+
+        const { result } = renderAuth('long-gone');
+
+        await waitFor(() => expect(result.current.hasQrSession).toBe(false));
+        expect(window.location.search).toBe('');
+        // The whole point: nothing was attempted, so nothing was refused, so
+        // there is no red sentence beside the field about somebody else's scan.
+        expect(authApi.login).not.toHaveBeenCalled();
+        expect(screen.queryByText(/QR/)).not.toBeInTheDocument();
+    });
+
+    it('keeps a code the tablet is still showing', async () => {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({
+            status: 'not_authorized',
+            qr_valid: true,
+        });
+
+        const { result } = renderAuth('alive');
+
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+        expect(result.current.hasQrSession).toBe(true);
+        expect(window.location.search).toBe('?session=alive');
+    });
+
+    it('treats silence as «the server did not say», never as a refusal', async () => {
+        // A phone running yesterday's bundle, or a browser that reached an
+        // older backend mid-deploy. Throwing the scan away on a missing field
+        // would cost a fresh walk to the tablet for nothing.
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+
+        const { result } = renderAuth('alive');
+
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+        expect(result.current.hasQrSession).toBe(true);
+        expect(window.location.search).toBe('?session=alive');
+    });
+});
+
+/**
  * «Вхід через QR недоступний» — the far side of a promotion.
  *
  * A callback used to live here that turned this one 403 into a screen change,

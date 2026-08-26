@@ -62,9 +62,12 @@ export function useWorkerAuth(sessionId: string | null) {
      */
     const [qrRejected, setQrRejected] = useState(false);
 
-    const forgetQrSession = useCallback(() => {
-        setQrRejected(true);
-
+    /**
+     * Take the id out of the address bar. Nothing but the URL — the state that
+     * decides whether the forms are still worth drawing is handled separately,
+     * because one of the two ways a code dies is not an event at all.
+     */
+    const stripQrFromUrl = useCallback(() => {
         const url = new URL(window.location.href);
         if (!url.searchParams.has('session')) return;
         url.searchParams.delete('session');
@@ -72,6 +75,27 @@ export function useWorkerAuth(sessionId: string | null) {
         // dead id does not survive into the back stack either.
         window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
     }, []);
+
+    const forgetQrSession = useCallback(() => {
+        setQrRejected(true);
+        stripQrFromUrl();
+    }, [stripQrFromUrl]);
+
+    /**
+     * A code that is still in the address bar and no longer in the server.
+     *
+     * The QR id survives in history, in a bookmark and on a home screen long
+     * after its minute is up. The next person to open that browser — days
+     * later, on a shared laptop — was given a login form wired to it: they
+     * typed their phone number, pressed «Продовжити», and «QR-код застарів»
+     * came back at them for something they had never done (owner report,
+     * 26.08.2026). /auth/check already knows, and `hasQrSession` below reads
+     * its answer directly, so the screen asks for a fresh scan before anybody
+     * types. The URL is the one thing an answer cannot clean up by itself.
+     */
+    useEffect(() => {
+        if (sessionData?.qr_valid === false) stripQrFromUrl();
+    }, [sessionData?.qr_valid, stripQrFromUrl]);
 
     useEffect(() => {
         if (sessionData?.status === 'success') {
@@ -153,8 +177,14 @@ export function useWorkerAuth(sessionId: string | null) {
          * Whether this browser holds a QR session the server might still honour.
          * Without one the login form is pointless — every submit ends in the
          * same 401 — so the screen asks for a scan instead.
+         *
+         * Two ways to lose it: a submit came back 401 (`qrRejected`), or the
+         * check said outright that the id is spent (`qr_valid: false`). Read
+         * rather than stored, so an older server that says nothing at all
+         * leaves the code alone instead of costing a needless walk to the
+         * tablet.
          */
-        hasQrSession: Boolean(sessionId) && !qrRejected,
+        hasQrSession: Boolean(sessionId) && !qrRejected && sessionData?.qr_valid !== false,
         isSubmitting: loginMutation.isPending,
         login,
     };

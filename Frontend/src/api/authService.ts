@@ -16,6 +16,15 @@ export const AuthResponseSchema = z.object({
     has_tg: z.boolean().optional(),
     detail: z.string().optional(),
     message: z.string().optional(),
+    /**
+     * Whether the `?session=` in the address bar is a code the server would
+     * still honour. Null when there was no code to ask about, and absent from
+     * an older server's answer — so only an outright `false` means «dead», and
+     * everything else reads as «leave the scan alone». Written this way so a
+     * browser on yesterday's bundle, and every fixture built before the field
+     * existed, still parse.
+     */
+    qr_valid: z.boolean().nullish(),
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 

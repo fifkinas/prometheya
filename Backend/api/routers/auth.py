@@ -289,11 +289,24 @@ async def check_session(
     # poll, not just the first: walking from the tablet to a quiet corner, being
     # stopped on the way, or simply reading the screen slowly all used to run out
     # a window that started counting down the moment the code was scanned.
+    #
+    # The answer is reported as `qr_valid`, and that is the point of returning
+    # it: a code stays in the address bar long after it has died, so a browser
+    # reopened from history — the next person on a shared laptop, days later —
+    # showed a login form wired to a code the server would refuse. They typed a
+    # phone number, pressed «Продовжити» and got «QR-код застарів» thrown at
+    # them for something they had never done (owner report, 26.08.2026). The
+    # screen can now know that before anybody types.
+    #
+    # None, not False, when nothing was scanned: a phone opened from its
+    # home-screen icon carries no code, so «the code is dead» is not an answer
+    # about it -- there is no code to be dead, and nothing to apologise for.
+    qr_valid: bool | None = None
     if session_id:
-        await manager.claim_session(session_id)
+        qr_valid = await manager.claim_session(session_id)
 
     if not worker_code:
-        return {"status": "not_authorized"}
+        return {"status": "not_authorized", "qr_valid": qr_valid}
 
     # Soft check: an expired or forged cookie must not raise 401. Otherwise the frontend
     # shows the error screen forever instead of the registration form, and the only way
@@ -302,7 +315,7 @@ async def check_session(
 
     if not decoded:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
-        return {"status": "not_authorized"}
+        return {"status": "not_authorized", "qr_valid": qr_valid}
     target_code, token_version = decoded
 
     stmt = select(Worker).where(Worker.unique_code == target_code)
@@ -347,10 +360,11 @@ async def check_session(
             "role": worker.system_role,
             "has_tg": bool(worker.tg_chat_id),
             "permissions": [p.value for p in permissions_for(worker)],
+            "qr_valid": qr_valid,
         }
     else:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
-        return {"status": "not_authorized"}
+        return {"status": "not_authorized", "qr_valid": qr_valid}
 
 
 @router.get("/role-notice", dependencies=[Depends(RateLimit("role_notice", limit=120, window=600))])
