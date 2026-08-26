@@ -59,9 +59,14 @@ than no document:
   below — it does not match the grep the other four were found with, because
   it hides behind a helper name rather than sitting at the call site. It is
   fixed with them, and a structural test now fails if a sixth appears.
+- **L-2**, **L-3** and **L-4** followed in the next batch — the payload
+  contract for pay rates (`tests/test_worker_contacts.py`), the ten tablet
+  buttons to 44px, and the three emoji glyphs to lucide.
 
-Everything else below stands as written, including every finding that waits on
-a decision from the owner.
+Everything still open below waits on a decision from the owner: H-2 and M-6
+(what the four rate columns are for), M-3 (may a post change move rights?),
+M-4 (should HR keep the payroll export?), L-1 (should foremen read the action
+log?). The findings themselves stand as written.
 
 ---
 
