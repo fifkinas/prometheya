@@ -84,6 +84,29 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
         raise HTTPException(status_code=404, detail="Зміну не знайдено")
 
     if user.system_role in supervisor_roles():
+        # A supervisor walks past `closed` on purpose -- that is what the
+        # «Здати за бригадира» button means, and the control panel offers it
+        # for a tablet that died mid-shift. `exported` is a different word:
+        # the 17:40 job has uploaded the merged report and somebody has been
+        # paid from it.
+        #
+        # The director's own three attendance paths already refuse this
+        # through `assert_day_not_exported`, and this branch did not -- so the
+        # same edit, by the same person, against the same day, was refused on
+        # one screen and accepted on another (audit 26.08.2026, finding M-2).
+        # Reached through PUT attendance, POST log and DELETE log; close and
+        # the offline replay had their own refusals already.
+        #
+        # The shift's own status rather than the day's, which is the sharper
+        # question and the one this function can ask: a draft nobody exported
+        # is still editable even if a colleague's shift on that date went out.
+        # `reopen_exported_day` remains the documented way past it, and the
+        # message says so by naming the same act the director's does.
+        if shift.status == "exported":
+            raise ShiftStateError(
+                f"Табель за {shift.date.strftime('%d.%m.%Y')} вже експортовано — "
+                "спершу розблокуйте день"
+            )
         return shift
 
     if shift.foreman_id != user.id:
