@@ -521,9 +521,11 @@ async def get_leaderboard(
     #
     # The rates went on leaving with it for everyone holding VIEW_ALL_LOGS —
     # HR reads this roster too, and her screen never drew them, so nobody
-    # noticed they were in the payload. Full authority only.
+    # noticed they were in the payload. The stealth paperwork went with them
+    # for the same reason and was found the same way (audit 26.08.2026, H-3).
+    # Full authority only, both of them; get_leaderboard_data says which.
     full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
-    data = await admin_service.get_leaderboard_data(db, include_rates=full_authority)
+    data = await admin_service.get_leaderboard_data(db, full_authority=full_authority)
     return {"status": "success", "data": data}
 
 

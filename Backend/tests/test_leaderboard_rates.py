@@ -1,15 +1,28 @@
-"""Who gets to see what a person is paid.
+"""Who gets to see what a person is paid, and who ordered them hidden.
 
 `/admin/leaderboard` is the roster every management screen is built from, and
-it is gated on VIEW_ALL_LOGS — which the HR manager holds, because the
-attendance calendar is built on the same list. It also carried `hourly_rate`
-and the three piece rates, to everybody holding that right.
+it is gated on VIEW_ALL_LOGS — which «Бригадир» and the HR manager both hold,
+because the attendance calendar is built on the same list.
 
-No screen drew them below director level, so nothing looked wrong. But a field
-nobody draws is still a field in the browser: open the network tab, and there
-is the payroll. The fix is that the four keys are ABSENT rather than zeroed —
-a zero would be rendered as a rate, and «0 грн/год» is a worse answer than no
-answer at all.
+It carried two things it should not have. The **pay rates** went first: no
+screen drew them below director level, so nothing looked wrong, but a field
+nobody draws is still a field in the browser — open the network tab and there
+is the payroll.
+
+The **stealth paperwork** was found the same way by the full-site audit of
+26.08.2026 (finding H-3) and is worse in kind: `stealth_reason` is free text
+somebody in management typed about a named employee, and `stealth_set_by_id`
+names who typed it. Every foreman was reading management's private notes about
+their colleagues and about themselves.
+
+The four stealth **flags** deliberately stay. `HRTab.tsx` filters its calendar
+on `is_hidden`, so taking it away would put a deliberately hidden person back
+on her screen — and a boolean saying somebody is hidden is not the disclosure
+that the reason, the author and the deadline are.
+
+In both cases the keys are ABSENT rather than zeroed or nulled: a zero is a
+rate the frontend would draw, and a null reason reads as «hidden, with no
+paperwork», which is a real state the dossier tells apart.
 """
 
 import pytest
@@ -17,6 +30,15 @@ import pytest
 pytestmark = pytest.mark.db
 
 RATE_FIELDS = ("hourly_rate", "rate_solder", "rate_weld", "rate_assemble")
+# The paperwork: why, who, when, until when.
+STEALTH_PAPERS = ("stealth_reason", "stealth_set_by_id", "stealth_set_at", "stealth_until")
+# The flags every roster below full authority still renders from.
+STEALTH_FLAGS = (
+    "is_hidden",
+    "is_hidden_from_status",
+    "show_in_status_when_hidden",
+    "is_hidden_from_rating",
+)
 
 
 async def test_hr_reads_the_roster_and_none_of_the_pay(client, make_worker, auth_cookie):
@@ -61,3 +83,65 @@ async def test_management_below_full_authority_is_below_the_line_too(
     assert res.status_code == 200
     for row in res.json()["data"]:
         assert "hourly_rate" not in row
+
+
+# --- the stealth paperwork (audit H-3) -------------------------------------
+
+
+async def test_a_foreman_does_not_read_why_somebody_was_hidden(client, make_worker, auth_cookie):
+    """«Бригадир» holds VIEW_ALL_LOGS, so this whole roster reaches him. The
+    reason and its author must not."""
+    foreman = await make_worker(role="sub_admin")
+    await make_worker(
+        role="worker",
+        full_name="Прихований Павло",
+        is_hidden=True,
+        stealth_reason="Конфлікт з бригадою",
+    )
+
+    res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(foreman))
+
+    assert res.status_code == 200
+    rows = res.json()["data"]
+    hidden = next(r for r in rows if r["full_name"] == "Прихований Павло")
+    for field in STEALTH_PAPERS:
+        assert field not in hidden, f"{field} не має покидати сервер для бригадира"
+    # Nowhere in the payload, not merely absent from the one row that has one.
+    assert not any(field in row for row in rows for field in STEALTH_PAPERS)
+
+
+async def test_the_hr_calendar_still_learns_who_is_hidden(client, make_worker, auth_cookie):
+    """The flag stays, and it has to: HRTab filters the calendar on `is_hidden`,
+    so gating it would put a deliberately hidden person back on her screen."""
+    hr = await make_worker(role="hr")
+    await make_worker(
+        role="worker", full_name="Прихований Павло", is_hidden=True, stealth_reason="причина"
+    )
+
+    res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(hr))
+
+    assert res.status_code == 200
+    hidden = next(r for r in res.json()["data"] if r["full_name"] == "Прихований Павло")
+    assert hidden["is_hidden"] is True
+    for field in STEALTH_FLAGS:
+        assert field in hidden
+    for field in STEALTH_PAPERS:
+        assert field not in hidden
+
+
+async def test_a_director_still_reads_the_whole_file(client, make_worker, auth_cookie):
+    boss = await make_worker(role="super_admin")
+    await make_worker(
+        role="worker",
+        full_name="Прихований Павло",
+        is_hidden=True,
+        stealth_reason="Конфлікт з бригадою",
+    )
+
+    res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(boss))
+
+    assert res.status_code == 200
+    hidden = next(r for r in res.json()["data"] if r["full_name"] == "Прихований Павло")
+    assert hidden["stealth_reason"] == "Конфлікт з бригадою"
+    for field in STEALTH_PAPERS + STEALTH_FLAGS:
+        assert field in hidden

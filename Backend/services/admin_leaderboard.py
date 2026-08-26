@@ -85,13 +85,32 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     return rows
 
 
-async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
+async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
     """The roster every management screen is built from.
 
-    `include_rates` is not a display preference — it decides whether four
-    money columns leave the server at all. Everyone holding VIEW_ALL_LOGS
-    reads this route, HR included, and a field the screen does not draw is
-    still a field in the browser. The route passes has_full_authority().
+    `full_authority` is not a display preference — it decides what leaves the
+    server at all. Everyone holding VIEW_ALL_LOGS reads this route: «Керівник»,
+    «Бригадир» and the HR manager alike. A field the screen does not draw is
+    still a field in the browser, and the network tab is one keystroke away.
+
+    Two groups travel only at full authority, and they are groups rather than
+    a list so that the next field added joins the right side by itself:
+
+    * the four **pay rates** — `hourly_rate` and the three piece rates;
+    * the four **stealth papers** — `stealth_reason`, `stealth_set_by_id`,
+      `stealth_set_at`, `stealth_until`. The reason is free text somebody in
+      management typed about a named employee and the author is who typed it,
+      so this was every foreman reading management's private notes about their
+      colleagues and about themselves (audit 26.08.2026, finding H-3).
+
+    The four stealth **flags** stay for everybody, and the split is deliberate:
+    `is_hidden` is what the HR calendar filters on (`HRTab.tsx`), so removing
+    it would put a deliberately hidden person back on her screen. A boolean
+    saying somebody is hidden is not the same disclosure as the paperwork
+    saying why, by whom and until when.
+
+    Defaulted to `False` — the safe side. A caller that forgets the argument
+    then ships less than it could, rather than more than it should.
     """
     try:
         # Archived people are gone from every roster this feeds: the director's
@@ -144,15 +163,7 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
                 "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
                 "can_mark_self": getattr(w, "can_mark_self", False),
-                # Dates as ISO strings, not objects: this dict is serialised by
-                # FastAPI's plain JSON encoder and read by a zod schema.
-                "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
                 "starts_on": w.starts_on.isoformat() if w.starts_on else None,
-                "stealth_reason": w.stealth_reason,
-                # The author is shipped as an id, not a name — they are in this
-                # very list, so the card resolves them without a join here.
-                "stealth_set_by_id": w.stealth_set_by_id,
-                "stealth_set_at": w.stealth_set_at.isoformat() if w.stealth_set_at else None,
                 "is_elite": getattr(w, "is_elite", False),
                 # Labels PRINTED today. Kept under its old name because every
                 # roster in the panel reads it, and renamed nowhere on purpose:
@@ -172,17 +183,31 @@ async def get_leaderboard_data(db: AsyncSession, include_rates: bool = True):
                 # instead. Any number is also the cache key: the avatar's URL
                 # carries it, so a replaced photo is a different URL.
                 "photo_version": photos.get(w.id),
-                # Omitted entirely rather than zeroed: a zero rate is a lie the
-                # frontend would draw as a rate, and the zod schema now reads
-                # these four as optional for exactly this case.
+                # Omitted entirely rather than zeroed or nulled: a zero rate is
+                # a lie the frontend would draw as a rate, and a null stealth
+                # reason reads as «hidden, no paperwork» — which is a real
+                # state the dossier distinguishes. Both zod blocks already read
+                # these as optional, so absence is the honest wire answer.
                 **(
                     {
                         "hourly_rate": getattr(w, "hourly_rate", 0),
                         "rate_solder": getattr(w, "rate_solder", 0),
                         "rate_weld": getattr(w, "rate_weld", 0),
                         "rate_assemble": getattr(w, "rate_assemble", 0),
+                        # Dates as ISO strings, not objects: this dict is
+                        # serialised by FastAPI's plain JSON encoder and read
+                        # by a zod schema.
+                        "stealth_until": w.stealth_until.isoformat() if w.stealth_until else None,
+                        "stealth_reason": w.stealth_reason,
+                        # The author is shipped as an id, not a name — they are
+                        # in this very list, so the card resolves them without
+                        # a join here.
+                        "stealth_set_by_id": w.stealth_set_by_id,
+                        "stealth_set_at": (
+                            w.stealth_set_at.isoformat() if w.stealth_set_at else None
+                        ),
                     }
-                    if include_rates
+                    if full_authority
                     else {}
                 ),
             }
