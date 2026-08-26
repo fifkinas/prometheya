@@ -21,6 +21,9 @@ const run = (over: Partial<SalaryRun> = {}): SalaryRun => ({
     id: 1,
     period_start: '2026-08-01',
     period_end: '2026-08-31',
+    // Already in Europe/Kyiv when it leaves the backend (+03:00 in August),
+    // so «14:33» is the minute on the shop floor and the assertions below are
+    // literal — they hold whatever zone the machine running them is set to.
     generated_at: '2026-08-26T14:33:00+03:00',
     generated_by: 'Керівник Костянтин',
     rate_high: 180,

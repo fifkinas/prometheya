@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { directorApi, type SalaryRun } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
+import { formatMarkClock } from '@/features/control-panel/sections/director.utils';
 
 /** «01.08 — 31.08», the way the period is written on the sheet's own title. */
 const period = (run: SalaryRun) => {
@@ -12,12 +13,20 @@ const period = (run: SalaryRun) => {
     return `${short(run.period_start)} — ${short(run.period_end)}`;
 };
 
-/** «26.08, 14:33» — the day and minute the workbook was made. */
+/**
+ * «26.08, 14:33» — the day and minute the workbook was made, in plant time.
+ *
+ * Read out of the string rather than through `new Date()`, for the reason
+ * `formatMarkClock` spells out: the backend sends the stamp already converted
+ * to Europe/Kyiv, and re-parsing renders it in the viewer's own zone instead. A
+ * director reading from anywhere else would be told the payroll was run at a
+ * time nobody was in the building — and the run this list exists to identify is
+ * then identified by the wrong minute.
+ */
 const stamp = (iso: string) => {
-    const when = new Date(iso);
-    if (Number.isNaN(when.getTime())) return iso;
-    const two = (n: number) => String(n).padStart(2, '0');
-    return `${two(when.getDate())}.${two(when.getMonth() + 1)}, ${two(when.getHours())}:${two(when.getMinutes())}`;
+    const clock = formatMarkClock(iso);
+    const [, month, day] = (iso.split('T')[0] ?? '').split('-');
+    return day && month && clock ? `${day}.${month}, ${clock}` : iso;
 };
 
 /**
