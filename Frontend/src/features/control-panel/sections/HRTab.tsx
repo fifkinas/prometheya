@@ -26,7 +26,7 @@ import {
     getRoleLabel,
     normalizeRoleKey,
 } from '@/lib/roles';
-import { hasStarted } from '@/lib/date';
+import { formatStartDate, hasStarted } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
 
@@ -248,6 +248,21 @@ export default function HRTab({
         };
     }, [roster]);
 
+    /**
+     * Has anybody said anything at all about this day yet?
+     *
+     * Before the first shift is handed in, every reason counter is a zero —
+     * «Лікарняні 0», «Відпустки 0», «Свій рахунок 0», «Прогули 0» — and each
+     * of those zeros reads as a fact about the plant when it is only a fact
+     * about the clock. The owner, 26.08.2026: «если там все по нулям тогда
+     * просто это не показывать… писать что еще никто не сдал явку».
+     *
+     * Judged on present + absent rather than on a marked-at timestamp: those
+     * two are the only kinds a person can be put into deliberately, so their
+     * both being empty is exactly «ніхто ще не вирішував».
+     */
+    const nobodyMarkedYet = stats.listed > 0 && stats.present === 0 && stats.absent === 0;
+
     const uniqueSpecs = useMemo(
         () =>
             Array.from(new Set(roster.map((p) => normalizeRoleKey(p.role)).filter(Boolean))).sort(
@@ -297,6 +312,17 @@ export default function HRTab({
                 the reason Badge on each card still carries the tone. Every card
                 here is a filter: a figure nobody could open was the original
                 complaint about the counters above the roster. */}
+            {nobodyMarkedYet && (
+                <div
+                    role="status"
+                    className="rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink-muted"
+                >
+                    <span className="font-semibold text-ink">Ще ніхто не здав явку</span> за{' '}
+                    {formatStartDate(attDate)}. Щойно бригадир здасть зміну, тут зʼявляться
+                    присутні, лікарняні, відпустки та прогули.
+                </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3 md:gap-4 md:[grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
                 <StatCard
                     label="За списком"
@@ -305,52 +331,62 @@ export default function HRTab({
                     ariaLabel="Показати весь штат"
                 />
                 <StatCard
-                    label="Присутні"
-                    value={stats.present}
-                    tone="success"
-                    onClick={() => setStatusFilter('present')}
-                    ariaLabel="Показати присутніх"
-                />
-                <StatCard
-                    label="Всього відсутніх"
-                    value={stats.absent}
-                    onClick={() => setStatusFilter('absent')}
-                    ariaLabel="Показати відсутніх"
-                />
-                <StatCard
                     label="Без відмітки"
                     value={stats.unmarked}
-                    tone={stats.unmarked > 0 ? 'danger' : 'default'}
+                    // Not red before the first shift is in: at 08:00 an
+                    // unmarked plant is the normal state of the world, and a
+                    // warning that is on every morning is one nobody reads.
+                    tone={stats.unmarked > 0 && !nobodyMarkedYet ? 'danger' : 'default'}
                     onClick={() => setStatusFilter('unmarked')}
                     ariaLabel="Показати тих, кого ніхто не відмітив"
                 />
-                <StatCard
-                    label="Лікарняні"
-                    value={stats.sick}
-                    onClick={() => setStatusFilter('sick')}
-                    ariaLabel="Показати лікарняні"
-                />
-                <StatCard
-                    label="Відпустки"
-                    value={stats.vacation}
-                    tone="success"
-                    onClick={() => setStatusFilter('vacation')}
-                    ariaLabel="Показати відпустки"
-                />
-                <StatCard
-                    label="Свій рахунок"
-                    value={stats.personal}
-                    onClick={() => setStatusFilter('personal')}
-                    ariaLabel="Показати відгули"
-                />
-                <StatCard
-                    label="Прогули"
-                    value={stats.truancy}
-                    tone={stats.truancy > 0 ? 'danger' : 'default'}
-                    onClick={() => setStatusFilter('truancy')}
-                    ariaLabel="Показати прогули"
-                />
             </div>
+
+            {/* The reason counters exist only once there are reasons. See
+                nobodyMarkedYet. */}
+            {!nobodyMarkedYet && (
+                <div className="grid grid-cols-2 gap-3 md:gap-4 md:[grid-template-columns:repeat(auto-fit,minmax(160px,1fr))]">
+                    <StatCard
+                        label="Присутні"
+                        value={stats.present}
+                        tone="success"
+                        onClick={() => setStatusFilter('present')}
+                        ariaLabel="Показати присутніх"
+                    />
+                    <StatCard
+                        label="Всього відсутніх"
+                        value={stats.absent}
+                        onClick={() => setStatusFilter('absent')}
+                        ariaLabel="Показати відсутніх"
+                    />
+                    <StatCard
+                        label="Лікарняні"
+                        value={stats.sick}
+                        onClick={() => setStatusFilter('sick')}
+                        ariaLabel="Показати лікарняні"
+                    />
+                    <StatCard
+                        label="Відпустки"
+                        value={stats.vacation}
+                        tone="success"
+                        onClick={() => setStatusFilter('vacation')}
+                        ariaLabel="Показати відпустки"
+                    />
+                    <StatCard
+                        label="Свій рахунок"
+                        value={stats.personal}
+                        onClick={() => setStatusFilter('personal')}
+                        ariaLabel="Показати відгули"
+                    />
+                    <StatCard
+                        label="Прогули"
+                        value={stats.truancy}
+                        tone={stats.truancy > 0 ? 'danger' : 'default'}
+                        onClick={() => setStatusFilter('truancy')}
+                        ariaLabel="Показати прогули"
+                    />
+                </div>
+            )}
 
             <Card padding="md" className="min-w-0">
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-4">

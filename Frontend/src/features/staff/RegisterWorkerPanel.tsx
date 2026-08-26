@@ -238,12 +238,26 @@ export default function RegisterWorkerPanel() {
         });
     };
 
+    // «Додані щойно» is the second column, and it only exists once somebody has
+    // been added. Splitting the grid in two regardless left the form pinned to
+    // a 560px left column with the other 340 empty beside it, which on the
+    // foreman's «Штат» tab reads as a form nudged off to one side (owner,
+    // 26.08.2026: «оно не оцентровано прям по центру»). A column with nothing
+    // in it is not a column.
+    const showAdded = justAdded.length > 0;
+
     return (
-        // Two columns from `md`: on an HR screen the single centred column left
-        // two empty thirds of the display beside a form, and «Додані щойно» —
-        // the numbers being written down — sat below the fold. Under `md` it
-        // stacks, which is the tablet.
-        <div className="mx-auto grid w-full max-w-[1040px] items-start gap-4 md:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
+        // Two columns from `md` once there is a second column to fill: on an HR
+        // screen the single centred column left two empty thirds of the display
+        // beside a form, and «Додані щойно» — the numbers being written down —
+        // sat below the fold. Under `md` it stacks, which is the tablet.
+        <div
+            className={`mx-auto grid w-full items-start gap-4 ${
+                showAdded
+                    ? 'max-w-[1040px] md:grid-cols-[minmax(0,560px)_minmax(0,1fr)]'
+                    : 'max-w-[560px]'
+            }`}
+        >
             <Card padding="lg">
                 <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                     Новий працівник
@@ -355,7 +369,7 @@ export default function RegisterWorkerPanel() {
                 </p>
             </Card>
 
-            {justAdded.length > 0 && (
+            {showAdded && (
                 <Card padding="md" surface="raised" className="md:sticky md:top-4">
                     <h3 className="mb-3 overline">Додані щойно</h3>
                     <ul className="flex flex-col gap-2">
