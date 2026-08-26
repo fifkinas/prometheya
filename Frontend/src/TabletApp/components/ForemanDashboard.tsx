@@ -207,6 +207,7 @@ export default function ForemanDashboard({
                     tabs={TABS}
                     active={foremanStep}
                     onChange={(id) => setForemanStep(id as ForemanStep)}
+                    size="lg"
                 />
 
                 <TabPanel id="ATTENDANCE" active={foremanStep}>

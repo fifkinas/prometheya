@@ -63,8 +63,10 @@ const MACRO_CATS = [
     { key: 'WORKERS', label: 'Інші' },
 ];
 
+// min-h-11: these are tapped with gloves on all shift; 34px was the smallest
+// target on the whole tablet (live-browser pass, 26.08.2026).
 const chipBase =
-    'shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-sm font-semibold transition-colors duration-100';
+    'inline-flex min-h-11 shrink-0 cursor-pointer items-center rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors duration-100';
 const chipSelected = 'border-accent/30 bg-accent/10 text-accent-text';
 const chipIdle = 'border-line text-ink-muted hover:text-ink';
 
@@ -330,6 +332,7 @@ export default function AttendanceTab({
                             setShowPresent(id === 'present');
                             setShowAbsent(id === 'absent');
                         }}
+                        size="lg"
                     />
                 </div>
 
@@ -596,6 +599,12 @@ export default function AttendanceTab({
                                                 >
                                                     Годин
                                                 </span>
+                                                {/* h-11 on top of sm: sm text
+                                                    metrics fit the 64px cell,
+                                                    but its 42px height is 2px
+                                                    under the 44 a gloved hand
+                                                    gets everywhere else in
+                                                    this row. */}
                                                 <div className="w-16">
                                                     <Input
                                                         inputSize="sm"
@@ -609,7 +618,7 @@ export default function AttendanceTab({
                                                             handleHoursChange(w.id, e.target.value)
                                                         }
                                                         onBlur={() => handleHoursBlur(w.id)}
-                                                        className="tnum px-2 text-center"
+                                                        className="tnum h-11 px-2 text-center"
                                                     />
                                                 </div>
                                                 <span
@@ -631,7 +640,7 @@ export default function AttendanceTab({
                                                             )
                                                         }
                                                         options={MINUTE_OPTIONS}
-                                                        className="tnum pl-2 pr-7 text-center"
+                                                        className="tnum h-11 pl-2 pr-7 text-center"
                                                     />
                                                 </div>
                                             </div>

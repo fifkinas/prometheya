@@ -14,6 +14,13 @@ export interface TabsProps {
     onChange: (id: string) => void;
     className?: string;
     /**
+     * `lg` is for the tablet: the default tab is 40px tall, which is fine
+     * under a mouse and 4px under the 44px this app promises a gloved hand
+     * (live-browser pass, 26.08.2026). Desktop tablists keep the default —
+     * density is the point there.
+     */
+    size?: 'md' | 'lg';
+    /**
      * What this row of tabs divides — «Розділи», «Про людину».
      *
      * Needed as soon as a screen carries two tablists: «Люди» has a section
@@ -29,7 +36,7 @@ export interface TabsProps {
  * Width/left are measured, not animated as layout properties — the element
  * moves with transform only, so the animation runs on the compositor.
  */
-export function Tabs({ tabs, active, onChange, className = '', label }: TabsProps) {
+export function Tabs({ tabs, active, onChange, className = '', label, size = 'md' }: TabsProps) {
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
@@ -93,9 +100,9 @@ export function Tabs({ tabs, active, onChange, className = '', label }: TabsProp
                         aria-controls={`panel-${tab.id}`}
                         tabIndex={selected ? 0 : -1}
                         onClick={() => onChange(tab.id)}
-                        className={`relative z-[1] flex shrink-0 items-center gap-2 rounded-sm px-4 py-2.5 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
-                            selected ? 'text-ink' : 'text-ink-muted hover:text-ink'
-                        }`}
+                        className={`relative z-[1] flex shrink-0 items-center gap-2 rounded-sm px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                            size === 'lg' ? 'min-h-11 py-2.5' : 'py-2.5'
+                        } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
                     >
                         {tab.label}
                         {/* In its own element, and that is the whole reason it
