@@ -105,7 +105,7 @@ function renderDossier(
             canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             viewerCode={overrides.viewerCode ?? null}
-            viewerRole={overrides.viewerRole ?? 'director'}
+            viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}
             loadData={vi.fn()}
             liveAttendance={liveAttendance}
@@ -153,11 +153,17 @@ const SERVER_ROLES: SystemRolesPayload = {
     data: [
         // The top tier opens the panel by role, and that is what makes
         // `is_elite` dead weight on it — see the access tests below.
+        //
+        // A bundle the plant invented, not a builtin: two roles CAN share the
+        // top rank, and everything below depends on that being possible. It
+        // used to be «Директор», which was a builtin until e5b2c8a41f36
+        // retired it as a second name for «Керівник» — the tie it demonstrated
+        // is real and had to be kept, so the fixture invents one.
         bundle({
-            role: 'director',
-            label: 'Директор',
+            role: 'chief_engineer',
+            label: 'Головний інженер',
             rank: 6,
-            display_order: 10,
+            display_order: 15,
             is_management: true,
             long_session: true,
             permissions: [{ code: 'access_control_panel', label: 'Доступ до панелі' }],
@@ -254,32 +260,33 @@ describe('WorkerDossierModal change log', () => {
 /**
  * The top tier manages its own (owner decision, batch 6).
  *
- * A director used to see another director's dossier read-only: the role select
- * was hidden, «Директор» was missing from every dropdown, and the delete button
- * was labelled «Творець» for every «Керівник». Only the very first account is
- * meant to be untouchable.
+ * One top-tier holder used to see another's dossier read-only: the role select
+ * was hidden, the peer's own bundle was missing from every dropdown, and the
+ * delete button was labelled «Творець» for every «Керівник». Only the very
+ * first account is meant to be untouchable.
  */
 describe('WorkerDossierModal role ladder', () => {
-    const peerDirector = { ...worker, id: 9, system_role: 'director' };
+    const peerChief = { ...worker, id: 9, system_role: 'chief_engineer' };
     const founder = { ...worker, id: 1, system_role: 'super_admin' };
 
-    it('lets a director change a peer director and offers the whole top tier', async () => {
-        renderDossier({ worker: peerDirector, canGrantElite: true });
+    it('lets the top tier change a peer at the same rank and offers all of it', async () => {
+        renderDossier({ worker: peerChief, canGrantElite: true });
         await showTab('Права');
 
         // The ladder lives behind «Інші права…» since batch 10: the post gives
         // the rights, and the full list is for the case where it does not.
         await userEvent.click(await screen.findByRole('button', { name: 'Інші права…' }));
 
-        const select = screen.getByDisplayValue('Директор');
+        const select = screen.getByDisplayValue('Головний інженер');
         expect(select).toBeEnabled();
         const options = [...select.querySelectorAll('option')].map((o) => o.textContent);
-        expect(options).toContain('Директор');
+        expect(options).toContain('Головний інженер');
         expect(options).toContain('Керівник');
         expect(options).toContain('Працівник');
-        // Highest first, and «Директор» ahead of «Керівник» though the two are
-        // level in rank — batch 10, the owner reads this list as the hierarchy.
-        expect(options.slice(0, 2)).toEqual(['Директор', 'Керівник']);
+        // Highest first, and display_order — not rank — is what settles the
+        // order of two bundles standing on the same step. Batch 10: the owner
+        // reads this list as the hierarchy.
+        expect(options.slice(0, 2)).toEqual(['Головний інженер', 'Керівник']);
         expect(options.at(-1)).toBe('Працівник');
     });
 
@@ -293,8 +300,8 @@ describe('WorkerDossierModal role ladder', () => {
         expect(screen.getByText(/може змінити лише вищий керівник/)).toBeInTheDocument();
     });
 
-    it('offers deletion for a peer director but never for the very first account', async () => {
-        const { unmount } = renderDossier({ worker: peerDirector, canGrantElite: true });
+    it('offers deletion for a peer but never for the very first account', async () => {
+        const { unmount } = renderDossier({ worker: peerChief, canGrantElite: true });
         expect(await screen.findByRole('button', { name: 'Видалити' })).toBeEnabled();
         unmount();
 
@@ -468,10 +475,10 @@ describe('WorkerDossierModal control-panel access', () => {
 /**
  * «Не можу свою власну роль поміняти на директора» — the owner, 19.08.2026.
  *
- * «Директор» and «Керівник» are one rank, so moving between them hands out
- * nothing and takes nothing away; the server allows exactly that one sideways
- * step on your own profile and refuses every other. The dossier used to offer
- * the whole ladder and let the server answer with a flat «не можна».
+ * Two bundles at one rank hand out nothing and take nothing away when you move
+ * between them; the server allows exactly that one sideways step on your own
+ * profile and refuses every other. The dossier used to offer the whole ladder
+ * and let the server answer with a flat «не можна».
  */
 describe('WorkerDossierModal on the viewer own dossier', () => {
     const boss: StaffMember = {
@@ -502,7 +509,7 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
         const labels = within(roleSelect('super_admin'))
             .getAllByRole('option')
             .map((option) => option.textContent);
-        expect(labels).toEqual(['Директор', 'Керівник']);
+        expect(labels).toEqual(['Головний інженер', 'Керівник']);
         expect(
             screen.getByText(/собі можна призначити лише роль того самого рівня/),
         ).toBeInTheDocument();
@@ -516,14 +523,14 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
     it('promises a refresh rather than a re-login on your own profile', async () => {
         vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
             status: 'success',
-            system_role: 'director',
+            system_role: 'chief_engineer',
             session_refreshed: true,
             needs_password: false,
         });
         renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
         await openOtherRights();
 
-        await userEvent.selectOptions(roleSelect('super_admin'), 'director');
+        await userEvent.selectOptions(roleSelect('super_admin'), 'chief_engineer');
 
         expect(
             await screen.findByText(/панель оновиться сама, виходити з акаунта не доведеться/),
@@ -531,7 +538,7 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Змінити роль' }));
 
         await waitFor(() => {
-            expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(1, 'director');
+            expect(adminApi.updateWorkerRole).toHaveBeenCalledWith(1, 'chief_engineer');
         });
     });
 
@@ -543,13 +550,13 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
     it('draws the curtain while the refreshed session settles', async () => {
         vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
             status: 'success',
-            system_role: 'director',
+            system_role: 'chief_engineer',
             session_refreshed: true,
             needs_password: false,
         });
         renderDossier({ worker: boss, canGrantElite: true, viewerCode: 'D-001' });
         await openOtherRights();
-        await userEvent.selectOptions(roleSelect('super_admin'), 'director');
+        await userEvent.selectOptions(roleSelect('super_admin'), 'chief_engineer');
 
         // From here the panel's own query never answers, so the curtain that
         // covers the re-read stays up long enough to be seen. In the plant it
@@ -584,7 +591,7 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
     });
 
     // The narrowing is about whose dossier is open, not about who is looking:
-    // the same director editing somebody else still gets the whole ladder.
+    // the same «Керівник» editing somebody else still gets the whole ladder.
     it('leaves the full ladder on everybody else', async () => {
         renderDossier({
             worker: { ...worker, system_role: 'sub_admin' },
@@ -596,7 +603,7 @@ describe('WorkerDossierModal on the viewer own dossier', () => {
         const labels = within(roleSelect('sub_admin'))
             .getAllByRole('option')
             .map((option) => option.textContent);
-        expect(labels).toEqual(['Директор', 'Керівник', 'Бригадир', 'Працівник']);
+        expect(labels).toEqual(['Головний інженер', 'Керівник', 'Бригадир', 'Працівник']);
     });
 });
 
@@ -865,8 +872,8 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
 });
 
 describe('WorkerDossierModal personal finances', () => {
-    it('shows the rates block to a director', () => {
-        renderDossier({ viewerRole: 'director' });
+    it('shows the rates block to «Керівник»', () => {
+        renderDossier({ viewerRole: 'super_admin' });
 
         expect(screen.getByText('Персональні фінанси (грн)')).toBeInTheDocument();
     });

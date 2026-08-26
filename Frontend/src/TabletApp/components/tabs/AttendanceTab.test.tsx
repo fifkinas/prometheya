@@ -153,11 +153,14 @@ describe('AttendanceTab says how much of the roster it is showing', () => {
  * stopped meaning anything. They are still markable; they are just quiet.
  */
 describe('AttendanceTab and management', () => {
+    // `specialization` stays 'director': it is a job title four people carry
+    // and no longer a bundle (core/role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS).
+    // `system_role` is the surviving bundle of the same standing.
     const director: WorkerInfo = {
         id: 9,
         unique_code: 'W-9',
         full_name: 'Петро Керівник',
-        system_role: 'director',
+        system_role: 'super_admin',
         specialization: 'director',
         is_management: true,
     };

@@ -9,6 +9,12 @@ from pydantic import BaseModel, Field, model_validator
 from core.defects import clean_reason, is_known_stage
 from database.models import TaskType
 
+# Every code that can appear in `workers.specialization`, translated. It is a
+# post dictionary, not a role one: 'shift_supervisor' and 'director' are in it
+# because four people still carry those codes as job titles, even though
+# e5b2c8a41f36 deleted the bundles of the same name
+# (core.role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS). Removing the two
+# lines below would print raw English at those four in every roster and sheet.
 ROLE_TRANSLATIONS = {
     "solderer": "Паяльник",
     "welder": "Зварник",

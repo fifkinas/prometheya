@@ -92,7 +92,7 @@ async def test_the_switch_opens_the_write_route_too(client, make_worker, auth_co
 
 
 async def test_the_switch_is_saved_from_the_dossier(db, client, make_worker, auth_cookie):
-    director = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin", specialization="director")
     foreman = await make_worker("sub_admin", specialization="sub_admin")
 
     resp = await client.put(
@@ -109,7 +109,7 @@ async def test_the_switch_is_saved_from_the_dossier(db, client, make_worker, aut
 async def test_a_payload_without_the_flag_leaves_it_alone(db, client, make_worker, auth_cookie):
     """The flags' contract: an absent key means «не чіпати». A rates-only save
     from another screen must not quietly switch somebody back off."""
-    director = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin", specialization="director")
     foreman = await make_worker("sub_admin", specialization="sub_admin", can_mark_self=True)
 
     resp = await client.put(
@@ -129,7 +129,7 @@ async def test_a_payload_without_the_flag_leaves_it_alone(db, client, make_worke
 async def test_management_is_read_from_the_bundle_and_from_the_post(db, make_worker):
     """The two fields drift: somebody can wear «Керівник зміни» as a post while
     their bundle still says `worker`, and the reverse happens too."""
-    by_bundle = await make_worker("director", specialization="solderer")
+    by_bundle = await make_worker("super_admin", specialization="solderer")
     by_post = await make_worker("worker", specialization="shift_supervisor")
     plain = await make_worker("worker", specialization="solderer")
 
@@ -143,7 +143,7 @@ async def test_the_roster_says_who_needs_no_mark(client, make_worker, auth_cooki
     the director invented this morning was never in it. The answer ships with
     the roster now."""
     foreman = await make_worker("sub_admin", specialization="sub_admin")
-    director = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin", specialization="director")
     mate = await make_worker("worker", full_name="Абрамчук Ольга")
 
     resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
@@ -159,7 +159,7 @@ async def test_management_stays_in_the_roster(client, make_worker, auth_cookie):
     are DRAWN and must not quietly change who is on the list: a director is
     still somebody a foreman can mark, he is simply not warned about."""
     foreman = await make_worker("sub_admin", specialization="sub_admin")
-    director = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin", specialization="director")
     headers = auth_cookie(foreman)
     shift_id = (await _open_panel(client, headers))["shift_id"]
 
@@ -172,7 +172,7 @@ async def test_the_roster_holds_its_order_across_the_day(db, make_worker, make_s
     """The same guarantee as test_worker_order, asserted here against the two
     flags this file is about: neither of them is allowed to reorder anybody."""
     foreman = await make_worker("sub_admin", specialization="sub_admin")
-    await make_worker("director", specialization="director", full_name="Яременко Іван")
+    await make_worker("super_admin", specialization="director", full_name="Яременко Іван")
     await make_worker("worker", full_name="Іваненко Петро")
     await make_worker("worker", full_name="Абрамчук Ольга", can_mark_self=True)
 

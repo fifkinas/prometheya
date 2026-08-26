@@ -271,7 +271,7 @@ async def test_broadcast_reaches_every_foreman_and_escapes_the_text(db, make_wor
     # Distinct chat ids: the dev database may already hold foremen, so the
     # assertions are membership-based, never absolute counts.
     foreman = await make_worker("sub_admin", tg_chat_id="chat-visible")
-    await make_worker("shift_supervisor", tg_chat_id="chat-hidden", is_hidden=True)
+    await make_worker("super_admin", tg_chat_id="chat-hidden", is_hidden=True)
     await make_worker("worker")  # no Telegram spam for ordinary workers
 
     sent: list[tuple[str, str]] = []
@@ -313,7 +313,7 @@ async def test_the_shift_notice_is_addressed_by_right_not_by_role_code(db, make_
     from services.role_service import workers_with_permission
 
     hr = await make_worker("hr", tg_chat_id="chat-hr")
-    director = await make_worker("director", tg_chat_id="chat-director")
+    director = await make_worker("super_admin", tg_chat_id="chat-director")
     foreman = await make_worker("sub_admin", tg_chat_id="chat-foreman")
     await make_worker("worker", tg_chat_id="chat-worker")
 
@@ -377,7 +377,7 @@ async def test_a_new_post_is_announced_to_whoever_keeps_the_dictionary(db, make_
 
     from services import admin_service
 
-    author = await make_worker("director", tg_chat_id="chat-author")
+    author = await make_worker("super_admin", tg_chat_id="chat-author")
     hr = await make_worker("hr", tg_chat_id="chat-hr")
     await make_worker("sub_admin", tg_chat_id="chat-foreman")
 
@@ -406,7 +406,7 @@ async def test_a_post_added_by_the_only_keeper_notifies_nobody(db, make_worker):
 
     from services import admin_service
 
-    author = await make_worker("director", tg_chat_id="chat-alone")
+    author = await make_worker("super_admin", tg_chat_id="chat-alone")
 
     background = BackgroundTasks()
     await admin_service.create_specialization(

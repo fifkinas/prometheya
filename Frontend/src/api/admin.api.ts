@@ -103,7 +103,7 @@ export const ArchivedWorkerSchema = z.object({
 export type ArchivedWorker = z.infer<typeof ArchivedWorkerSchema>;
 
 /** Roles that may be handed material from the warehouse. */
-const FOREMAN_ROLES = new Set(['sub_admin', 'shift_supervisor']);
+const FOREMAN_ROLES = new Set(['sub_admin']);
 
 /**
  * The full profile payload.
@@ -111,7 +111,7 @@ const FOREMAN_ROLES = new Set(['sub_admin', 'shift_supervisor']);
  * The stealth flags are optional AND the backend now treats an omitted field
  * as "leave it alone" (it used to default to `false`, so a partial payload
  * silently un-hid a worker — the mobile admin panel did exactly that). Only
- * super_admin/director may send them; anyone else gets a 403.
+ * «Керівник» may send them; anyone else gets a 403.
  */
 export interface WorkerProfileUpdate {
     specialization: string;

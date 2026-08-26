@@ -123,7 +123,7 @@ class TestTheDictionary:
         assert "Інше" in codes
 
     async def test_a_director_can_add_one(self, db, make_worker):
-        director = await make_worker("director")
+        director = await make_worker("super_admin")
         created = await defect_service.create_defect_reason(db, "  Тріщина корпусу ", director)
         assert created.code == "Тріщина корпусу"
         assert created.code in [r.code for r in await defect_service.get_defect_reasons(db)]
@@ -131,7 +131,7 @@ class TestTheDictionary:
     async def test_the_same_reason_twice_is_refused_in_ukrainian(self, db, make_worker):
         from core.errors import ConflictError
 
-        director = await make_worker("director")
+        director = await make_worker("super_admin")
         await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
         with pytest.raises(ConflictError) as excinfo:
             await defect_service.create_defect_reason(db, "тріщина корпусу", director)
@@ -143,7 +143,7 @@ class TestTheDictionary:
         dictionary edit that reached back into the records would destroy exactly
         that, so retirement touches the list and never the history.
         """
-        director = await make_worker("director")
+        director = await make_worker("super_admin")
         reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
 
         await defect_service.set_defect_reason_retired(db, reason.id, True, director)
@@ -155,7 +155,7 @@ class TestTheDictionary:
         assert "Тріщина корпусу" in [r.code for r in everything]
 
     async def test_a_retired_reason_can_come_back(self, db, make_worker):
-        director = await make_worker("director")
+        director = await make_worker("super_admin")
         reason = await defect_service.create_defect_reason(db, "Тріщина корпусу", director)
         await defect_service.set_defect_reason_retired(db, reason.id, True, director)
         await defect_service.set_defect_reason_retired(db, reason.id, False, director)
@@ -167,7 +167,7 @@ class TestTheDictionary:
         must not be able to orphan or rewrite a record that already names it —
         the record says what was said at the time, permanently.
         """
-        director = await make_worker("director")
+        director = await make_worker("super_admin")
         foreman = await make_worker("sub_admin")
         worker = await make_worker("worker")
         shift = await make_shift(foreman, status="draft")

@@ -125,7 +125,7 @@ async def test_deleting_a_crew_worker_keeps_their_hours(db, crew_shift):
 
 async def test_a_foreman_cannot_delete_management(db, make_worker):
     foreman = await make_worker(role="sub_admin")
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as exc:
         await remove_worker(db, director.id, foreman)
@@ -138,8 +138,8 @@ async def test_a_director_deletes_another_director(db, make_worker):
     either may remove the other. Before this, two directors could not correct
     each other at all — the strictly-below ladder blocked both directions.
     """
-    director = await make_worker(role="director", full_name="Директор Перший")
-    peer = await make_worker(role="director", full_name="Директор Другий")
+    director = await make_worker(role="super_admin", full_name="Директор Перший")
+    peer = await make_worker(role="super_admin", full_name="Директор Другий")
     peer_id = peer.id
 
     await remove_worker(db, peer_id, director)
@@ -151,7 +151,7 @@ async def test_a_director_deletes_another_director(db, make_worker):
 
 async def test_a_director_cannot_delete_himself(db, make_worker):
     """One of the two self-guards the owner chose to keep."""
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as exc:
         await remove_worker(db, director.id, director)

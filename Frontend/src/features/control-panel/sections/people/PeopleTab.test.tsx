@@ -80,7 +80,7 @@ const baseProps = (over: Overrides = {}) => ({
     canRegister: true,
     canArchive: over.canArchive ?? true,
     viewerCode: null,
-    viewerRole: 'director',
+    viewerRole: 'super_admin',
     attDate: '2026-08-14',
     loadData: vi.fn(),
     ...(over.focusWorkerId === undefined ? {} : { focusWorkerId: over.focusWorkerId }),

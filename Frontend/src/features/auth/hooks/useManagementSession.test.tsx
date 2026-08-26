@@ -43,7 +43,7 @@ describe('useManagementSession', () => {
         vi.mocked(foremanApi.checkSession).mockResolvedValue({
             status: 'success',
             worker_id: 'D001',
-            role: 'director',
+            role: 'super_admin',
             permissions: ['access_control_panel', 'manage_system'],
         });
 

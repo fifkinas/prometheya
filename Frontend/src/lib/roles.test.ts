@@ -53,7 +53,7 @@ describe('role dictionaries', () => {
 });
 
 describe('system role ladder', () => {
-    it('mirrors the backend ROLE_RANK exactly (services/admin_service.py)', () => {
+    it('mirrors BUILTIN_ROLES on the backend exactly (core/role_registry.py)', () => {
         // A drift here makes the dossier offer roles the server refuses —
         // or hide roles it would accept. Update both ladders together.
         expect(SYSTEM_ROLE_RANK).toEqual({
@@ -61,13 +61,18 @@ describe('system role ladder', () => {
             senior: 1,
             hr: 2,
             sub_admin: 3,
-            shift_supervisor: 4,
-            // Level with each other by owner decision — the equal rank IS the
-            // rule, so neither outranks the other anywhere in the app.
-            director: 6,
             super_admin: 6,
         });
         expect(FULL_AUTHORITY_RANK).toBe(6);
+    });
+
+    it('has no bundle left at the two retired steps', () => {
+        // «Керівник зміни» sat at 4 and «Директор» at 6 alongside «Керівник».
+        // Both are gone (e5b2c8a41f36); a code reappearing here means the two
+        // ladders have drifted apart again.
+        expect(SYSTEM_ROLE_RANK.shift_supervisor).toBeUndefined();
+        expect(SYSTEM_ROLE_RANK.director).toBeUndefined();
+        expect(Object.values(SYSTEM_ROLE_RANK)).not.toContain(4);
     });
 
     it('every ranked system role has a Ukrainian label', () => {
@@ -77,10 +82,14 @@ describe('system role ladder', () => {
     });
 
     it('the top tier manages its equals, everyone below manages only inferiors', () => {
-        // A director and a «Керівник» both sit at 6.
+        // Two «Керівники» sit at 6, and either may correct the other — a plant
+        // whose top tier cannot touch itself has nobody able to fix a mistake
+        // at the top.
         expect(canManageRank(6, 6)).toBe(true);
         expect(canManageRank(6, 4)).toBe(true);
-        // A shift supervisor still cannot touch a peer, only people under him.
+        // The rule below the top tier is unchanged and is still stated at rank
+        // 4, the step «Керівник зміни» used to occupy: it is a threshold, not a
+        // role, and a bundle invented there tomorrow must obey it.
         expect(canManageRank(4, 4)).toBe(false);
         expect(canManageRank(4, 3)).toBe(true);
         expect(canManageRank(3, 6)).toBe(false);
@@ -95,16 +104,16 @@ describe('system role ladder', () => {
 });
 
 /**
- * «Какого хуя Директор ниже керивника — должно быть наоборот» — the owner,
- * batch 10. Nothing was sorting them: both sit at rank 6, so every list built
- * from the ladder came out in whatever order the keys were typed in.
+ * Order is a column of its own because rank cannot sort: two bundles may share
+ * a step, and a list built from the ladder then came out in whatever order the
+ * keys were typed in. That tie was «Директор»/«Керівник» and is settled the
+ * only way it could be — one of the two is gone (e5b2c8a41f36) — but the column
+ * stays, because the plant can invent two bundles at one rank any morning.
  */
 describe('system role display order', () => {
-    it('mirrors the backend ROLE_DISPLAY_ORDER (services/admin_service.py)', () => {
+    it('mirrors the display_order column of BUILTIN_ROLES', () => {
         expect(SYSTEM_ROLE_ORDER).toEqual({
-            director: 10,
             super_admin: 20,
-            shift_supervisor: 30,
             sub_admin: 40,
             hr: 50,
             senior: 60,
@@ -112,9 +121,13 @@ describe('system role display order', () => {
         });
     });
 
-    it('puts «Директор» above «Керівник» though the two are level in rank', () => {
-        expect(SYSTEM_ROLE_RANK.director).toBe(SYSTEM_ROLE_RANK.super_admin);
-        expect(SYSTEM_ROLE_ORDER.director).toBeLessThan(SYSTEM_ROLE_ORDER.super_admin ?? 0);
+    it('leaves the retired places empty rather than closing the gaps', () => {
+        // 10 and 30 are where «Директор» and «Керівник зміни» used to sit.
+        // Renumbering the survivors would defeat the whole point of a column
+        // spaced in tens.
+        expect(Object.values(SYSTEM_ROLE_ORDER)).not.toContain(10);
+        expect(Object.values(SYSTEM_ROLE_ORDER)).not.toContain(30);
+        expect(Math.min(...Object.values(SYSTEM_ROLE_ORDER))).toBe(20);
     });
 
     it('gives every ranked role a place, and no two the same one', () => {
@@ -124,7 +137,7 @@ describe('system role display order', () => {
         expect(new Set(places).size).toBe(places.length);
     });
 
-    it('sorts an unknown role to the bottom, never above the director', () => {
+    it('sorts an unknown role to the bottom, never above «Керівник»', () => {
         expect(UNORDERED_ROLE).toBeGreaterThan(Math.max(...Object.values(SYSTEM_ROLE_ORDER)));
     });
 });

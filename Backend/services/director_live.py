@@ -30,17 +30,18 @@ from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 async def get_live_shifts_status(db: AsyncSession):
     target_date = datetime.now(KYIV_TZ).date()
 
-    # shift_supervisor appears both as a system_role and as a specialization --
-    # check both fields, or the shift supervisor disappears from the summary.
+    # Both columns. `system_role` is the access bundle; `specialization` is the
+    # post, and four people in the plant carry «director» or «shift_supervisor»
+    # THERE -- values that predate the posts dictionary and are in no row of it.
+    # e5b2c8a41f36 retired both as bundles and left them alone as posts, so the
+    # second half of this OR is still what keeps those four on the board.
     # is_hidden.isnot(True) rather than == False: in SQL `NULL = false` yields NULL,
     # so rows with is_hidden unset (the column is in no migration, and old rows leave
     # it empty) silently dropped out of the foreman list.
     res_admins = await db.execute(
         select(Worker).where(
             or_(
-                Worker.system_role.in_(
-                    ["sub_admin", "super_admin", "director", "shift_supervisor"]
-                ),
+                Worker.system_role.in_(["sub_admin", "super_admin"]),
                 Worker.specialization.in_(["shift_supervisor", "director"]),
             ),
             # Stealth level 2 is the single carve-out from is_hidden: hidden

@@ -156,7 +156,7 @@ async def test_the_day_override_writes_the_directors_note_everywhere(
 ):
     foreman_a = await make_worker("sub_admin")
     foreman_b = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state_a = await _open_panel(client, auth_cookie(foreman_a))

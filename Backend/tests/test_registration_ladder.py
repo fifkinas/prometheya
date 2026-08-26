@@ -65,7 +65,7 @@ async def _register(client, headers, specialization: str):
 async def test_hr_cannot_register_onto_a_post_that_outranks_her(
     db, client, make_worker, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     hr = await make_worker("hr")
     bundle = await _a_bundle_above_hr(db, director)
     created = await _new_post(client, auth_cookie(director), bundle)
@@ -83,7 +83,7 @@ async def test_hr_cannot_build_such_a_post_either(db, client, make_worker, auth_
     without this check she could simply add the post first and register onto it
     second — the same climb in two steps.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     hr = await make_worker("hr")
     bundle = await _a_bundle_above_hr(db, director)
 
@@ -94,7 +94,7 @@ async def test_hr_cannot_build_such_a_post_either(db, client, make_worker, auth_
 
 async def test_ordinary_hiring_is_untouched(db, client, make_worker, auth_cookie):
     """The guard must refuse a climb, not registration. HR hires all day."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     hr = await make_worker("hr")
     created = await _new_post(client, auth_cookie(director))
     assert created.status_code == 201, created.text
@@ -111,8 +111,8 @@ async def test_a_password_bundle_is_never_a_posts_default(db, client, make_worke
     account; a new hire has neither, so registering somebody onto such a post
     would produce an account that cannot log in at all.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
-    resp = await _new_post(client, auth_cookie(director), "shift_supervisor")
+    resp = await _new_post(client, auth_cookie(director), "sub_admin")
 
     assert resp.status_code == 422, resp.text

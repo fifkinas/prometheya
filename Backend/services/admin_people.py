@@ -203,8 +203,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
 
     # The post decides the rights (batch 10). Re-checked against the registrar's
     # own rank rather than trusted from the dictionary: REGISTER_WORKERS is held
-    # by the shift supervisor and HR too, and a post whose default outranks them
-    # would otherwise be a way to mint an account above themselves.
+    # by the foreman and HR too, and a post whose default outranks them would
+    # otherwise be a way to mint an account above themselves.
     granted_role = await default_role_for_specialization(db, specialization)
     assert_usable_as_post_default(current_user, granted_role)
 
@@ -376,7 +376,9 @@ async def update_worker_profile(db: AsyncSession, worker_id: int, data, current_
 
     if requested_stealth or sent_until or sent_reason:
         if not has_full_authority(current_user):
-            raise HTTPException(status_code=403, detail="Стелс-режим може змінювати лише директор")
+            raise HTTPException(
+                status_code=403, detail="Стелс-режим може змінювати лише «Керівник»"
+            )
 
         new_reason = (
             (data.stealth_reason or "").strip() if sent_reason else (worker.stealth_reason or "")

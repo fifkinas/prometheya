@@ -57,7 +57,7 @@ def _capture_shift_notice(monkeypatch) -> list[str]:
 async def test_management_is_visible_in_a_foremans_roster(client, make_worker, auth_cookie):
     """The hardcoded management exclusion is gone: a director can be marked."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director", full_name="Директор Видимий")
+    director = await make_worker("super_admin", full_name="Директор Видимий")
     hr = await make_worker("hr")
 
     ids = await _roster_ids(client, auth_cookie(foreman))
@@ -69,7 +69,7 @@ async def test_management_is_visible_in_a_foremans_roster(client, make_worker, a
 async def test_full_stealth_removes_the_worker_from_rosters(client, make_worker, auth_cookie):
     """Level 3 is the old is_hidden: out of every list, nobody can mark them."""
     foreman = await make_worker("sub_admin")
-    ghost = await make_worker("director", is_hidden=True)
+    ghost = await make_worker("super_admin", is_hidden=True)
     visible = await make_worker("worker")
 
     ids = await _roster_ids(client, auth_cookie(foreman))
@@ -83,7 +83,7 @@ async def test_level_one_stealth_hides_only_from_the_status_board(client, make_w
     Level 1 removes the person from «Статуси бригадирів» and nothing else:
     they stay in rosters, so their day can still be marked by anyone.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     shy_foreman = await make_worker("sub_admin", is_hidden_from_status=True)
 
@@ -105,7 +105,7 @@ async def test_a_director_persists_both_stealth_levels(db, client, make_worker, 
     Stealth used to sit inside the super_admin-only branch, so a director's
     toggle was silently dropped -- the switch looked flipped and did nothing.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -145,7 +145,9 @@ async def test_a_foreman_cannot_touch_stealth(db, client, make_worker, auth_cook
     )
 
     assert response.status_code == 403, response.text
-    assert "директор" in response.json()["detail"]
+    # The refusal names the bundle, not a job title: «директор» stopped being
+    # one anybody holds when e5b2c8a41f36 retired it.
+    assert "«Керівник»" in response.json()["detail"]
     await db.refresh(worker)
     assert worker.is_hidden is False, "the refused write still landed"
 
@@ -155,7 +157,7 @@ async def test_an_omitted_stealth_field_is_left_alone(db, client, make_worker, a
     The old payload model defaulted the flag to False, so ANY partial profile
     edit silently un-hid the worker. None now means "not in this payload".
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     ghost = await make_worker("worker", is_hidden=True)
 
     response = await client.put(
@@ -174,7 +176,7 @@ async def test_stealth_two_stays_on_the_status_board_but_out_of_rosters(
 ):
     """Level 2 is level 3 with one carve-out: every roster keeps hiding the
     person, but «Статуси бригадирів» still shows them."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     covert = await make_worker("sub_admin", is_hidden=True, show_in_status_when_hidden=True)
 
@@ -249,7 +251,7 @@ async def test_stealth_two_flags_persist_and_switching_back_clears(
 ):
     """The dossier writes level 2 as two flags; climbing to plain level 3 must
     clear the carve-out, not leave a phantom board entry."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -429,7 +431,7 @@ async def test_management_gets_no_default_attendance_row(db, client, make_worker
     opened his panel. They enter «Явка» only via a deliberate mark.
     """
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
@@ -452,7 +454,7 @@ async def test_a_senior_can_still_mark_management(client, make_worker, auth_cook
     decision to put management back on the list (owner report, 19.08.2026).
     """
     senior = await make_worker("sub_admin", specialization="senior_welder")
-    director = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin", specialization="director")
     welder = await make_worker("worker", specialization="welder")
     solderer = await make_worker("worker", specialization="solderer")
 
@@ -482,7 +484,7 @@ async def test_stealth_level_one_leaves_the_roster_alone(client, make_worker, au
     does not add the roster to its readers by accident.
     """
     foreman = await make_worker("sub_admin")
-    quiet = await make_worker("director", is_hidden_from_status=True, stealth_reason="перевірка")
+    quiet = await make_worker("super_admin", is_hidden_from_status=True, stealth_reason="перевірка")
 
     listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
     assert quiet.id in {w["id"] for w in listed.json()}

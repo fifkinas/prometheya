@@ -53,7 +53,7 @@ async def _rows_for(db, worker_id):
 async def test_the_override_lands_in_every_foremans_shift(db, client, make_worker, auth_cookie):
     foreman_a = await make_worker("sub_admin")
     foreman_b = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     # Two foremen, two shifts, two independent present-9h defaults.
@@ -86,7 +86,7 @@ async def test_the_override_writes_a_row_where_none_existed_and_clears_the_tombs
     """After a reset the worker has no rows and a tombstone; the override must
     create the row anyway and lift the tombstone — the day has a value again."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     await _open_panel(client, auth_cookie(foreman))
@@ -114,7 +114,7 @@ async def test_the_override_writes_a_row_where_none_existed_and_clears_the_tombs
 
 
 async def test_an_override_on_a_day_without_shifts_is_409(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     resp = await _override_day(client, auth_cookie(director), worker.id, today_kyiv())
@@ -123,7 +123,7 @@ async def test_an_override_on_a_day_without_shifts_is_409(client, make_worker, a
 
 async def test_an_override_of_a_missing_worker_is_404(client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     await _open_panel(client, auth_cookie(foreman))
     resp = await _override_day(client, auth_cookie(director), 999_999_999, today_kyiv())
@@ -136,7 +136,7 @@ async def test_the_history_names_the_actor_for_override_and_reset_newest_first(
     """«Щоб можна було знайти крайнього»: the dossier history says who did
     what, and keeps saying it after the marks themselves are gone."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director", full_name="Директор Історії")
+    director = await make_worker("super_admin", full_name="Директор Історії")
     worker = await make_worker("worker")
 
     await _open_panel(client, auth_cookie(foreman))
@@ -170,7 +170,7 @@ async def test_the_day_reset_writes_a_history_entry_for_each_marked_worker(
     client, make_worker, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker_a = await make_worker("worker")
     worker_b = await make_worker("worker")
 

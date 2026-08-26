@@ -367,5 +367,5 @@ def test_only_management_may_watch_the_dashboard():
     the right to subscribe matches the right to the dashboard routes themselves.
     """
     assert Permission.VIEW_ALL_LOGS not in ROLE_PERMISSIONS["worker"]
-    for role in ("sub_admin", "shift_supervisor", "director", "super_admin", "hr"):
+    for role in ("sub_admin", "super_admin", "hr"):
         assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS[role]

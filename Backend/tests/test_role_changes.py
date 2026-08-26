@@ -5,11 +5,11 @@ Before this endpoint existed, NOTHING ever wrote workers.system_role: a
 "demoted" director kept director access because their row never changed, and
 the frontend trusted a stale localStorage role on top of that. The rules
 pinned here: MANAGE_SYSTEM only; below the top tier you assign roles STRICTLY
-below your own and only to people strictly below you, while a director or
-«Керівник» reaches their own tier too — they are level with each other, so one
-director may demote another and hand out «Директор» itself; never to yourself,
-in either case; and every change bumps token_version, so the victim's live
-cookie answers 401 — not 403 — on its next request.
+below your own and only to people strictly below you, while full authority
+reaches its own tier too — so one «Керівник» may demote another and hand out
+«Керівник» itself; never to yourself, in either case; and every change bumps
+token_version, so the victim's live cookie answers 401 — not 403 — on its next
+request.
 
 Telegram used to be a precondition of the promotion itself and is not any
 more; the second factor moved to the door instead of the appointment. What
@@ -29,11 +29,46 @@ from fastapi import HTTPException
 from sqlalchemy.future import select
 
 from core.redis_client import redis_client
+from core.role_registry import BUILTIN_ROLES, refresh_roles
 from core.security import create_session_token
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog, Role, RolePermission, Worker
 from services.admin_service import set_worker_elite, update_worker_role
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+
+@pytest_asyncio.fixture
+async def peer_bundle(db) -> str:
+    """A second bundle standing on rank 6, beside «Керівник».
+
+    «Директор» used to be it and was retired as a duplicate (e5b2c8a41f36), so
+    the shipped map has exactly one bundle at full authority. The rules that
+    only mean something between PEERS at the top -- the sideways move, editing
+    an equal -- need a second one, and a bundle the plant invents is what they
+    will actually be applied to from now on.
+    """
+    code = "deputy_director"
+    db.add(
+        Role(
+            code=code,
+            label_uk="Заступник керівника",
+            rank=6,
+            display_order=15,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+        )
+    )
+    # The same rights «Керівник» carries. Rank alone decides who may edit whom,
+    # but a peer at the top with an empty rights list is not a peer -- anyone
+    # moved onto it is holding a cookie that opens nothing, and the tests that
+    # follow the cookie afterwards would be measuring the empty bundle rather
+    # than the move.
+    for permission in BUILTIN_ROLES["super_admin"].permissions:
+        db.add(RolePermission(role_code=code, permission_code=permission.value))
+    await db.flush()
+    await refresh_roles(db)
+    return code
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -77,7 +112,7 @@ async def _change_role(client, actor_cookie, worker_id: int, role: str):
 
 
 async def test_director_demotes_a_foreman_and_it_is_audited(client, db, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     victim = await make_worker("sub_admin")
 
     resp = await _change_role(client, auth_cookie(director), victim.id, "worker")
@@ -101,7 +136,7 @@ async def test_the_victims_old_cookie_dies_with_the_old_role(client, make_worker
     (session gone), not 403 (role too small) — the browser then falls back to
     login instead of silently keeping whatever the cookie still claims.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     victim = await make_worker("sub_admin")
     victim_cookie = auth_cookie(victim)
 
@@ -125,30 +160,30 @@ async def test_a_foreman_cannot_change_roles(client, make_worker, auth_cookie):
 
 async def test_below_the_top_tier_nobody_mints_an_equal_role(db, make_worker):
     """
-    The strictly-below rule as it still stands for everyone under a director.
+    The strictly-below rule as it still stands for everyone under «Керівник».
 
-    Called on the service directly, not over HTTP: no role short of director
-    carries MANAGE_SYSTEM today, so a shift supervisor is stopped by the route
+    Called on the service directly, not over HTTP: no bundle short of full
+    authority carries MANAGE_SYSTEM today, so a foreman is stopped by the route
     guard long before this line and the rule would go untested. It is what
     keeps a middle role from minting its own peers the day one of them is
     granted the right to touch roles at all.
     """
-    supervisor = await make_worker("shift_supervisor")
+    supervisor = await make_worker("sub_admin")
     target = await make_worker("worker", tg_chat_id="1000010")
 
     with pytest.raises(HTTPException) as exc:
-        await update_worker_role(db, target.id, "shift_supervisor", supervisor)
+        await update_worker_role(db, target.id, "sub_admin", supervisor)
     assert exc.value.status_code == 403
     assert "рівну вашій або вищу" in exc.value.detail
 
 
-async def test_a_director_demotes_another_director(client, db, make_worker, auth_cookie):
+async def test_the_top_tier_demotes_its_own(client, db, make_worker, auth_cookie):
     """
     The complaint this batch answers: with a strictly-below ladder at the top,
-    a plant with two directors had nobody able to correct either of them.
+    a plant with two «Керівники» had nobody able to correct either of them.
     """
-    director = await make_worker("director")
-    peer = await make_worker("director")
+    director = await make_worker("super_admin")
+    peer = await make_worker("super_admin")
 
     resp = await _change_role(client, auth_cookie(director), peer.id, "worker")
     assert resp.status_code == 200, resp.text
@@ -158,34 +193,21 @@ async def test_a_director_demotes_another_director(client, db, make_worker, auth
     assert peer.token_version == 1, "демотований директор не має доїжджати на старій сесії"
 
 
-async def test_a_director_demotes_a_kerivnyk(client, db, make_worker, auth_cookie):
-    """«Керівник» is level with «Директор», not above it — owner decision."""
-    director = await make_worker("director")
-    boss = await make_worker("super_admin")
-
-    resp = await _change_role(client, auth_cookie(director), boss.id, "worker")
-    assert resp.status_code == 200, resp.text
-
-    await db.refresh(boss)
-    assert boss.system_role == "worker"
-
-
-@pytest.mark.parametrize("role", ["director", "super_admin"])
-async def test_a_director_hands_out_the_top_tier(client, db, make_worker, auth_cookie, role):
-    """Up to their own rank, inclusive — «Директор» and «Керівник» both."""
-    director = await make_worker("director")
+async def test_a_director_hands_out_the_top_tier(client, db, make_worker, auth_cookie):
+    """Up to their own rank, inclusive."""
+    director = await make_worker("super_admin")
     target = await make_worker("worker", tg_chat_id="1000011")
 
-    resp = await _change_role(client, auth_cookie(director), target.id, role)
+    resp = await _change_role(client, auth_cookie(director), target.id, "super_admin")
     assert resp.status_code == 200, resp.text
 
     await db.refresh(target)
-    assert target.system_role == role
+    assert target.system_role == "super_admin"
 
 
 async def test_nobody_lowers_their_own_role(client, make_worker, auth_cookie):
     """Downward is the direction that can leave the plant with no one in charge."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await _change_role(client, auth_cookie(director), director.id, "worker")
     assert resp.status_code == 403, resp.text
@@ -196,38 +218,37 @@ async def test_a_middle_role_gets_no_sideways_move_of_its_own(db, make_worker):
     """The sideways allowance below is for full authority and no one else.
 
     On the service directly, for the same reason as the strictly-below test
-    above: no role short of director carries MANAGE_SYSTEM today, so the route
-    guard would stop a supervisor long before this line. It is what keeps a
-    middle role from re-badging itself the day one of them is allowed near
-    roles at all.
+    above: no bundle short of full authority carries MANAGE_SYSTEM today, so
+    the route guard would stop a foreman long before this line. It is what
+    keeps a middle role from re-badging itself the day one of them is allowed
+    near roles at all.
     """
-    supervisor = await make_worker("shift_supervisor")
+    supervisor = await make_worker("sub_admin")
 
     with pytest.raises(HTTPException) as exc:
-        await update_worker_role(db, supervisor.id, "shift_supervisor", supervisor)
+        await update_worker_role(db, supervisor.id, "sub_admin", supervisor)
     assert exc.value.status_code == 403
     assert "Власну роль" in exc.value.detail
 
 
-@pytest.mark.parametrize(
-    ("mine", "theirs"), [("super_admin", "director"), ("director", "super_admin")]
-)
 async def test_the_top_tier_moves_sideways_on_its_own(
-    client, db, make_worker, auth_cookie, mine, theirs
+    client, db, make_worker, auth_cookie, peer_bundle
 ):
-    """«Директор» and «Керівник» share rank 6, so the swap gains nothing.
+    """Two bundles on rank 6 gain nothing from the swap, so it is allowed.
 
-    Refusing it outright left the plant's only «Керівник» unable to become
-    «Директор» — there was nobody senior enough to do it for him, because
-    nobody is (owner report, 19.08.2026).
+    Refusing it outright left the plant's only «Керівник» unable to move to the
+    peer bundle beside him — there was nobody senior enough to do it for him,
+    because nobody is (owner report, 19.08.2026). The peer was «Директор» then;
+    it is created here, because e5b2c8a41f36 retired that duplicate and the
+    rule now serves the bundles the plant invents.
     """
-    boss = await make_worker(mine)
+    boss = await make_worker("super_admin")
 
-    resp = await _change_role(client, auth_cookie(boss), boss.id, theirs)
+    resp = await _change_role(client, auth_cookie(boss), boss.id, peer_bundle)
     assert resp.status_code == 200, resp.text
 
     await db.refresh(boss)
-    assert boss.system_role == theirs
+    assert boss.system_role == peer_bundle
     # The counter still moves, so every OTHER copy of his cookie dies. The
     # browser that asked for the change is handed a replacement in the same
     # response — see the own-cookie tests at the end of this file.
@@ -248,7 +269,7 @@ async def test_promotion_without_telegram_goes_through(client, db, make_worker, 
     and `process_auth_request` still refuse the account without it, which is
     tested below and is where refusing actually keeps somebody out.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker")
     assert target.tg_chat_id is None
 
@@ -269,7 +290,7 @@ async def test_a_promotion_that_needs_no_password_says_so(client, make_worker, a
     A manager who already holds a password keeps it — re-issuing one on every
     role change would log people out of accounts that were working fine.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("sub_admin", password_hash="$2b$12$" + "x" * 53)
 
     resp = await _change_role(client, auth_cookie(director), target.id, "senior")
@@ -279,7 +300,7 @@ async def test_a_promotion_that_needs_no_password_says_so(client, make_worker, a
 
 async def test_a_demotion_never_asks_for_a_password(client, make_worker, auth_cookie):
     """Back to the QR code: a worker has no password login to hand one to."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("sub_admin")
 
     resp = await _change_role(client, auth_cookie(director), target.id, "worker")
@@ -297,7 +318,7 @@ async def test_the_change_is_stamped_for_the_person_to_read_later(
 ):
     """A toast cannot carry this: the bump on the line above it has already
     killed the session the toast would have been drawn in."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker")
 
     resp = await _change_role(client, auth_cookie(director), target.id, "hr")
@@ -308,11 +329,13 @@ async def test_the_change_is_stamped_for_the_person_to_read_later(
     assert target.role_notice_at is not None
 
 
-async def test_moving_your_own_role_stamps_nothing(client, db, make_worker, auth_cookie):
+async def test_moving_your_own_role_stamps_nothing(
+    client, db, make_worker, auth_cookie, peer_bundle
+):
     """You do not need to be told about the thing you just did."""
     boss = await make_worker("super_admin")
 
-    resp = await _change_role(client, auth_cookie(boss), boss.id, "director")
+    resp = await _change_role(client, auth_cookie(boss), boss.id, peer_bundle)
     assert resp.status_code == 200, resp.text
 
     await db.refresh(boss)
@@ -321,7 +344,7 @@ async def test_moving_your_own_role_stamps_nothing(client, db, make_worker, auth
 
 
 async def test_the_notice_is_read_once_and_acknowledged(client, db, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker", tg_chat_id="1000020")
     await _change_role(client, auth_cookie(director), target.id, "hr")
 
@@ -372,7 +395,7 @@ async def test_the_issued_password_is_the_one_that_opens_the_account(
 ):
     from core.passwords import verify_and_upgrade_secret
 
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000030")
 
     resp = await _issue(client, auth_cookie(director), manager.id)
@@ -392,7 +415,7 @@ async def test_the_issued_password_is_the_one_that_opens_the_account(
 
 async def test_the_password_is_never_written_down(client, db, make_worker, auth_cookie):
     """The plaintext exists in one HTTP response and nowhere else."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000031")
 
     resp = await _issue(client, auth_cookie(director), manager.id)
@@ -417,7 +440,7 @@ async def test_issuing_a_password_lifts_the_lockout(client, db, make_worker, aut
     locked for fifteen minutes. A new password behind that wall is not a
     repair, it is the same dead end with an extra step.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000032")
 
     await redis_client.set(f"lockout:{manager.id}", "1", ex=900)
@@ -432,7 +455,7 @@ async def test_issuing_a_password_lifts_the_lockout(client, db, make_worker, aut
 
 async def test_a_plain_worker_gets_no_password(client, make_worker, auth_cookie):
     """A worker scans a QR code. A password would be a credential nothing checks."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     resp = await _issue(client, auth_cookie(director), worker.id)
@@ -443,22 +466,22 @@ async def test_a_plain_worker_gets_no_password(client, make_worker, auth_cookie)
 async def test_nobody_issues_themselves_a_password(client, make_worker, auth_cookie):
     """Otherwise MANAGE_SYSTEM mints itself a credential without proving it
     holds the old one — /foreman/change-pin is the door for your own."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await _issue(client, auth_cookie(director), director.id)
     assert resp.status_code == 400, resp.text
 
 
-@pytest.mark.parametrize("their_role", ["director", "super_admin"])
-async def test_the_ladder_applies_to_passwords_too(client, make_worker, auth_cookie, their_role):
+async def test_the_ladder_applies_to_passwords_too(client, make_worker, auth_cookie, peer_bundle):
     """Resetting somebody's password is a write to their access.
 
-    A director may demote a peer, and may therefore also reset one — the point
-    of the parametrisation is that the answer is the ladder's, not a separate
-    rule invented for credentials.
+    Full authority may demote a peer, and may therefore also reset one — the
+    point is that the answer is the ladder's, not a separate rule invented for
+    credentials. The peer stands on a second rank-6 bundle, which is what the
+    plant has instead of «Директор» since e5b2c8a41f36.
     """
-    director = await make_worker("director")
-    peer = await make_worker(their_role)
+    director = await make_worker("super_admin")
+    peer = await make_worker(peer_bundle)
 
     resp = await _issue(client, auth_cookie(director), peer.id)
     assert resp.status_code == 200, resp.text
@@ -473,7 +496,7 @@ async def test_a_foreman_cannot_reset_anybodys_password(client, make_worker, aut
 
 
 async def test_a_missing_worker_has_no_password_to_issue(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     resp = await _issue(client, auth_cookie(director), 999_999_999)
     assert resp.status_code == 404, resp.text
 
@@ -481,7 +504,7 @@ async def test_a_missing_worker_has_no_password_to_issue(client, make_worker, au
 async def test_changing_the_password_lifts_the_forced_change(client, db, make_worker, auth_cookie):
     """The one exit from `must_change_password`, and the one door out of the
     gate the frontend holds every panel shut behind."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000034")
 
     issued = await _issue(client, auth_cookie(director), manager.id)
@@ -502,7 +525,7 @@ async def test_changing_the_password_lifts_the_forced_change(client, db, make_wo
 async def test_the_session_answer_carries_the_forced_change(client, db, make_worker, auth_cookie):
     """`check-session` is what every panel reads on mount, so it is where the
     flag has to ride — the gate needs no route of its own."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000035")
     await _issue(client, auth_cookie(director), manager.id)
 
@@ -527,7 +550,7 @@ async def test_the_session_answer_carries_the_forced_change(client, db, make_wor
 async def test_a_manager_without_telegram_is_refused_at_every_door(
     client, db, make_worker, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker")
     await _change_role(client, auth_cookie(director), target.id, "hr")
     await db.refresh(target)
@@ -547,7 +570,7 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     locked for fifteen minutes. Being told «пароль ще не видано» is a sentence
     a director can act on; the binding screen was not.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker")
     await _change_role(client, auth_cookie(director), target.id, "hr")
     await db.refresh(target)
@@ -569,7 +592,7 @@ async def test_telegram_is_still_demanded_once_a_password_exists(
     client, db, make_worker, auth_cookie
 ):
     """The second factor did not become optional — it moved to the door."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker")
     await _change_role(client, auth_cookie(director), target.id, "hr")
     await _issue(client, auth_cookie(director), target.id)
@@ -586,7 +609,7 @@ async def test_telegram_is_still_demanded_once_a_password_exists(
 async def test_a_worker_becomes_a_senior_once_telegram_is_linked(
     client, db, make_worker, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker", tg_chat_id="1000001")
 
     resp = await _change_role(client, auth_cookie(director), target.id, "senior")
@@ -598,7 +621,7 @@ async def test_a_worker_becomes_a_senior_once_telegram_is_linked(
 
 async def test_assigning_the_same_role_is_a_quiet_no_op(client, db, make_worker, auth_cookie):
     """No version bump — re-saving the dossier must not log anyone out."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("sub_admin")
 
     resp = await _change_role(client, auth_cookie(director), target.id, "sub_admin")
@@ -609,7 +632,7 @@ async def test_assigning_the_same_role_is_a_quiet_no_op(client, db, make_worker,
 
 
 async def test_an_unknown_role_is_a_validation_error(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     target = await make_worker("worker", tg_chat_id="1000000")
 
     resp = await _change_role(client, auth_cookie(director), target.id, "космонавт")
@@ -617,7 +640,7 @@ async def test_an_unknown_role_is_a_validation_error(client, make_worker, auth_c
 
 
 async def test_a_missing_worker_is_404(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await _change_role(client, auth_cookie(director), 999_999_999, "worker")
     assert resp.status_code == 404, resp.text
@@ -626,7 +649,7 @@ async def test_a_missing_worker_is_404(client, make_worker, auth_cookie):
 async def test_a_director_grants_the_control_panel_to_a_foreman(
     client, db, make_worker, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
 
     resp = await client.put(
@@ -671,8 +694,8 @@ async def test_the_elite_switch_obeys_the_same_ladder(db, make_worker):
 # minted, so a demoted foreman would otherwise carry a 30-day session into a
 # role entitled to twelve hours and only from the factory LAN. Against yourself
 # it protects nothing — the request arrived signed by a live cookie, and the
-# server is the party that changed the role. The owner moved himself from
-# «Керівник» to «Директор» and watched every panel empty out (report,
+# server is the party that changed the role. The owner moved himself between
+# two bundles of the same rank and watched every panel empty out (report,
 # 19.08.2026), which is what these pin shut.
 # ---------------------------------------------------------------------------
 
@@ -682,11 +705,13 @@ def _session_cookie(resp) -> str | None:
     return resp.cookies.get("worker_code")
 
 
-async def test_moving_your_own_role_hands_back_a_working_cookie(client, make_worker, auth_cookie):
+async def test_moving_your_own_role_hands_back_a_working_cookie(
+    client, make_worker, auth_cookie, peer_bundle
+):
     boss = await make_worker("super_admin")
     old_cookie = auth_cookie(boss)
 
-    resp = await _change_role(client, old_cookie, boss.id, "director")
+    resp = await _change_role(client, old_cookie, boss.id, peer_bundle)
     assert resp.status_code == 200, resp.text
     assert resp.json()["session_refreshed"] is True
 
@@ -711,7 +736,7 @@ async def test_the_replacement_cookie_carries_the_new_roles_lifetime(
     shorten with the rights rather than keep the lifetime of the role left."""
     from core.security import session_expire_minutes
 
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     resp = await _change_role(client, auth_cookie(boss), boss.id, "super_admin")
     assert resp.status_code == 200, resp.text
@@ -725,7 +750,7 @@ async def test_demoting_somebody_else_mints_no_cookie_for_the_actor(
     client, db, make_worker, auth_cookie
 ):
     """The actor's own session is untouched, and the victim's still dies."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     victim = await make_worker("sub_admin")
 
     resp = await _change_role(client, auth_cookie(director), victim.id, "worker")
@@ -745,13 +770,19 @@ async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
     A bundle at your own rank used to be off limits, so nobody could edit the
     bundle they were wearing and the bump could never land on them. Since
     21.08.2026 full authority edits its own step — the owner could not tick a
-    box on «Директор» — so the bump does land, and the answer has to carry a
-    replacement cookie or the director watches every panel empty out.
+    box on the bundle he was wearing — so the bump does land, and the answer
+    has to carry a replacement cookie or the director watches every panel
+    empty out.
+
+    The two rights left standing are the floor «Керівник» may not drop below,
+    which is why the list reads this short: everything else about the bundle
+    can go, and the break-glass account still opens the panel that puts it
+    back.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await client.put(
-        "/api/v1/admin/roles/director",
+        "/api/v1/admin/roles/super_admin",
         json={"permissions": ["print_labels", "manage_system", "access_control_panel"]},
         headers=auth_cookie(director),
     )
@@ -764,12 +795,13 @@ async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
 async def test_a_rename_touches_nobodys_session(client, make_worker, auth_cookie):
     # Only a revocation bumps the counter. A bundle that merely changed its
     # name has taken nothing from anyone, so nobody is logged out and no
-    # replacement cookie is owed.
-    director = await make_worker("director")
+    # replacement cookie is owed -- not even the actor, who is wearing the
+    # bundle being renamed and would be the first to notice.
+    director = await make_worker("super_admin")
 
     resp = await client.put(
-        "/api/v1/admin/roles/director",
-        json={"label": "Директор виробництва"},
+        "/api/v1/admin/roles/super_admin",
+        json={"label": "Керівник виробництва"},
         headers=auth_cookie(director),
     )
 

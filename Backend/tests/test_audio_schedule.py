@@ -232,7 +232,7 @@ async def test_a_worker_cannot_reach_the_sound_settings(client, make_worker, aut
 async def test_a_foreman_cannot_put_a_voice_through_the_speakers(
     client, make_worker, auth_cookie, slot
 ):
-    foreman = await make_worker(role="shift_supervisor")
+    foreman = await make_worker(role="sub_admin")
 
     response = await client.post(
         f"/api/v1/audio/slots/{slot.id}/play", headers=auth_cookie(foreman)

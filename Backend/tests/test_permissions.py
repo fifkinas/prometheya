@@ -15,7 +15,7 @@ tests/test_role_registry.py.
 
 import pytest
 
-from core.role_registry import UNORDERED_ROLE, role_display_order, role_rank
+from core.role_registry import BUILTIN_ROLES, UNORDERED_ROLE, role_display_order
 from core.security import (
     MANAGEMENT_ROLES,
     PASSWORD_2FA_ROLES,
@@ -36,14 +36,17 @@ def make_worker_obj():
     return _make
 
 
-def test_director_and_hr_have_permissions():
+def test_every_management_bundle_has_permissions():
     """
-    The director and hr roles lived in the data and in query filters but had no
-    entry in ROLE_PERMISSIONS. `.get(role, [])` quietly returned an empty list, so
-    such a user got a 403 on every protected route -- including the very panel the
-    role was created for.
+    «Керівник» and hr lived in the data and in query filters but had no entry
+    in ROLE_PERMISSIONS. `.get(role, [])` quietly returned an empty list, so
+    such a user got a 403 on every protected route -- including the very panel
+    the role was created for. Written as a loop over the whole map rather than
+    over two names, so a bundle added tomorrow cannot repeat it.
     """
-    for role in ("director", "hr"):
+    for role, record in BUILTIN_ROLES.items():
+        if not record.is_management:
+            continue
         assert ROLE_PERMISSIONS.get(role), f"роль {role} лишилася без прав"
         assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS[role]
 
@@ -56,16 +59,17 @@ def test_worker_cannot_see_other_peoples_data():
     assert Permission.MANAGE_SYSTEM not in perms
 
 
-@pytest.mark.parametrize("role", ["worker", "shift_supervisor", "hr"])
+@pytest.mark.parametrize("role", ["worker", "sub_admin", "hr"])
 def test_warehouse_writes_are_not_granted_by_a_read_permission(role):
     """
     Warehouse writes were once protected by a READ permission (VIEW_ALL_LOGS),
-    which the shift supervisor holds. So anyone with access to the reports could
-    write the stock down to zero. The write permission is now its own.
+    which every bundle that reads the reports holds. So anyone with access to
+    the reports could write the stock down to zero. The write permission is now
+    its own.
     """
     perms = ROLE_PERMISSIONS[role]
     assert Permission.MANAGE_WAREHOUSE not in perms
-    if role == "shift_supervisor":
+    if role == "sub_admin":
         # Reading is still allowed -- taking it away would break the reports.
         assert Permission.VIEW_ALL_LOGS in perms
 
@@ -118,7 +122,7 @@ def test_correcting_the_calendar_is_not_granted_by_reading_it():
     reach across every foreman's shift at once.
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.OVERRIDE_ATTENDANCE in p}
-    assert holders == {"director", "super_admin", "shift_supervisor", "hr"}
+    assert holders == {"super_admin", "hr"}
     assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS["sub_admin"]
     assert Permission.OVERRIDE_ATTENDANCE not in ROLE_PERMISSIONS["sub_admin"]
 
@@ -139,12 +143,12 @@ def test_writing_the_warehouse_implies_reading_it():
 
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
-    assert holders == {"super_admin", "director"}
+    assert holders == {"super_admin"}
 
 
 def test_access_control_panel_holders():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
-    assert holders == {"super_admin", "director"}
+    assert holders == {"super_admin"}
 
 
 def test_permissions_for_elite_override(make_worker_obj):
@@ -164,16 +168,23 @@ def test_every_role_has_a_place_in_the_list():
     assert not missing, f"ролі без порядку відображення: {missing}"
 
 
-def test_the_director_heads_the_list_though_the_ranks_are_level():
+def test_the_list_is_ordered_by_its_own_column_and_not_by_rank():
     """
     «Какого хуя Директор ниже керивника» — the owner, batch 10.
 
-    The two share rank 6 by his own earlier decision, so no sort by rank could
-    ever separate them: the order fell out of however ROLE_PERMISSIONS happened
-    to be written. That is what display order exists to say out loud.
+    «Директор» and «Керівник» shared rank 6, so no sort by rank could ever
+    separate them and the order fell out of however ROLE_PERMISSIONS happened
+    to be written. That is what display order exists to say out loud. The tie
+    itself is settled — e5b2c8a41f36 retired «Директор» as a duplicate name for
+    the same fourteen rights — but the column stays: rank is a coarse ladder
+    for «who may edit whom», and the plant can put two bundles on one step any
+    morning.
     """
-    assert role_rank("director") == role_rank("super_admin")
-    assert role_display_order("director") < role_display_order("super_admin")
+    orders = [role_display_order(code) for code in ROLE_PERMISSIONS]
+    assert len(set(orders)) == len(orders), "два набори прав на одному місці"
+    by_place = sorted(ROLE_PERMISSIONS, key=role_display_order)
+    assert by_place[0] == "super_admin"
+    assert by_place[-1] == "worker"
 
 
 def test_no_two_roles_share_a_place():

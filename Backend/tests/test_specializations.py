@@ -305,8 +305,8 @@ async def test_a_director_rewrites_another_directors_post(client, db, make_worke
     off «Директор» onto a shop-floor post, because _assert_can_manage refused
     equals. The top tier manages its own now; everyone below still cannot.
     """
-    director = await make_worker("director")
-    peer = await make_worker("director", specialization="director")
+    director = await make_worker("super_admin")
+    peer = await make_worker("super_admin", specialization="director")
 
     resp = await client.put(
         f"/api/v1/admin/worker/{peer.id}/specialization",
@@ -413,6 +413,9 @@ async def test_the_programmer_post_reads_first_and_hr_stops_sinking(db):
     assert ranks["programmer"] == 1, "«Програміст» має бути найпершим"
     assert ranks["Програміст"] == 1, "мітка й код мають ранжуватися однаково"
 
+    # Post codes, not bundles: 'director' and 'shift_supervisor' are job titles
+    # four people carry and no longer «набори прав» (e5b2c8a41f36), and
+    # spec_order still has to rank them or their holders sink to the bottom.
     for below in ("director", "super_admin", "shift_supervisor", "sub_admin", "hr"):
         assert ranks["programmer"] < ranks[below], f"{below} не може бути вище програміста"
 

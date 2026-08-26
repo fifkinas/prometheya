@@ -45,7 +45,7 @@ class Payload:
 
 @pytest.mark.asyncio
 async def test_a_box_that_holds_nobody_knows_how_many(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(db, Payload(), director)
 
     # NULL, not 0: the print form asks rather than dividing an order into
@@ -63,7 +63,7 @@ async def test_a_box_of_zero_is_refused_by_the_database(db):
 
 @pytest.mark.asyncio
 async def test_the_five_lines_from_the_photographs_survive_a_round_trip(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     lines = [
         Line("Конфігурація", "6S3P"),
         Line("Ємність", "15 Ah"),
@@ -88,7 +88,7 @@ async def test_the_five_lines_from_the_photographs_survive_a_round_trip(db, make
 
 @pytest.mark.asyncio
 async def test_an_empty_value_is_kept_as_a_line_nobody_prints(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db,
         Payload(label_lines=[Line("Конфігурація", "6S3P"), Line("Елементи", "")]),
@@ -105,7 +105,7 @@ async def test_reordering_the_lines_does_not_collide_with_itself(db, make_worker
     # uq(battery_id, position): a reorder that reuses position 1 would clash
     # with the row still holding it if the delete and the inserts reached the
     # database in one flush. The service flushes between them.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db, Payload(label_lines=[Line("Ємність", "15 Ah"), Line("Напруга", "22,2 В")]), director
     )
@@ -133,7 +133,7 @@ async def test_reordering_the_lines_does_not_collide_with_itself(db, make_worker
 
 @pytest.mark.asyncio
 async def test_deleting_a_line_actually_deletes_it(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db, Payload(label_lines=[Line("Ємність", "15 Ah"), Line("Елементи", "EVE")]), director
     )
@@ -174,7 +174,7 @@ async def test_the_database_refuses_a_newline_in_a_label_line(db):
 
 @pytest.mark.asyncio
 async def test_losing_the_battery_takes_its_lines_with_it(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db, Payload(label_lines=[Line("Ємність", "15 Ah")]), director
     )
@@ -221,7 +221,7 @@ async def test_deleting_a_card_takes_its_lines_and_its_write_off_rule(db, make_w
     # 20.08.2026). The specification has to go in the same breath: it is keyed
     # by the name, not by the id, so a card removed on its own would leave a
     # material write-off rule that no screen can show and every shift obeys.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await _card_with_a_specification(db, director)
 
     removed = await director_service.delete_battery_config(db, created["id"], director)
@@ -254,7 +254,7 @@ async def test_deleting_a_card_leaves_the_output_already_recorded_alone(
 ):
     # This is what makes the delete safe at all: `work_logs.battery_name` is a
     # string with no foreign key, so a shift keeps the name it was paid under.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     foreman = await make_worker(role="senior")
     shift = await make_shift(foreman)
     created = await _card_with_a_specification(db, director)
@@ -277,7 +277,7 @@ async def test_deleting_a_card_leaves_the_output_already_recorded_alone(
 
 @pytest.mark.asyncio
 async def test_deleting_a_card_that_is_already_gone_is_a_404(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as excinfo:
         await director_service.delete_battery_config(db, 999_999, director)
@@ -298,7 +298,7 @@ async def test_deleting_a_card_that_is_already_gone_is_a_404(db, make_worker):
 
 @pytest.mark.asyncio
 async def test_the_list_carries_each_card_with_its_own_lines(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     await director_service.create_battery_config(
         db,
         Payload(name="ALPHA-1", label_lines=[Line("Ємність", "50 А·год"), Line("Напруга", "48 В")]),
@@ -316,7 +316,7 @@ async def test_the_list_carries_each_card_with_its_own_lines(db, make_worker):
 @pytest.mark.asyncio
 async def test_the_lines_come_back_in_the_order_they_are_printed(db, make_worker):
     """Position, not insertion order by id: the label is read top to bottom."""
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db,
         Payload(
@@ -337,7 +337,7 @@ async def test_the_lines_come_back_in_the_order_they_are_printed(db, make_worker
 async def test_retired_cards_stay_in_the_list_and_say_so(db, make_worker):
     """The catalogue is the director's screen, not the foreman's picker: a card
     taken out of use is still there to be put back."""
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     created = await director_service.create_battery_config(
         db, Payload(name="DELTA-4", is_active=False), director
     )
@@ -351,7 +351,7 @@ async def test_retired_cards_stay_in_the_list_and_say_so(db, make_worker):
 async def test_the_catalogue_is_read_in_two_queries_however_many_cards_there_are(db, make_worker):
     """One query for the cards and one for every card's lines. The print screen
     loads this on open, and a query per battery is how that page got slow."""
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     for n in range(4):
         await director_service.create_battery_config(
             db, Payload(name=f"EPS-{n}", label_lines=[Line("Ємність", "50")]), director

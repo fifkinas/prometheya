@@ -49,14 +49,14 @@ async def test_the_matrix_ships_the_viewers_own_rights(client, make_worker, auth
     only do that if the server says which rights the viewer holds — guessing
     from the role code would put the client's copy of the ladder back in play,
     and role_service would answer 403 after the director had already clicked."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     res = await client.get("/api/v1/admin/roles", headers=auth_cookie(director))
     assert res.status_code == 200, res.text
     body = res.json()
 
     mine = set(body["viewer_permissions"])
-    assert mine == {p.value for p in ROLE_PERMISSIONS["director"]}
+    assert mine == {p.value for p in ROLE_PERMISSIONS["super_admin"]}
     # The columns of the matrix are a superset of the viewer's own rights:
     # anything else would offer a checkbox for a right that does not exist.
     assert mine <= {p["code"] for p in body["all_permissions"]}
@@ -86,9 +86,8 @@ async def test_the_hr_bundle_ships_with_the_posts_dictionary():
     assert Permission.MANAGE_SYSTEM not in ROLE_PERMISSIONS["hr"]
 
     # Nobody who kept the dictionary lost it: the right names a capability the
-    # top bundles already had, it does not hand out a new one.
-    for code in ("director", "super_admin"):
-        assert Permission.MANAGE_POSTS in ROLE_PERMISSIONS[code], code
+    # top bundle already had, it does not hand out a new one.
+    assert Permission.MANAGE_POSTS in ROLE_PERMISSIONS["super_admin"]
 
 
 async def test_the_migration_gave_the_dictionary_to_whoever_already_kept_it(db):

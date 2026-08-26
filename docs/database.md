@@ -59,6 +59,26 @@ Migration `f2a6c9b4d817` turns the access map into two tables: `roles` (`uq_role
 - **`specializations.default_role_code`** — the bundle a person is given when registered onto that post. Every existing post is seeded with `worker`, which is exactly what a post granted before.
 - The migration follows invariant 10 end to end: create → seed the seven bundles and their rights from `BUILTIN_ROLES` → seed `default_role_code` → **repair** orphaned `workers.system_role` values by parking them on `worker` and logging each one → only then add the FK. `scripts/check_migration_repairs.py` proves it on a database that already has an orphan.
 
+### Retiring a bundle (`e5b2c8a41f36`)
+
+Seven bundles were seeded because seven roles existed in the code; «Директор» duplicated «Керівник» right for right at the same rank, and «Керівник зміни» never had a holder. Both are gone as of 26.08.2026 — five ship now — and the migration is the worked example of what deleting a `roles` row costs, because **three** foreign keys point at `roles.code` and two of them are RESTRICT:
+
+| FK | on delete | what has to happen first |
+|---|---|---|
+| `role_permissions.role_code` | CASCADE | nothing, but the DELETE is written out anyway |
+| `workers.system_role` | RESTRICT | every holder moved to a successor |
+| `specializations.default_role_code` | RESTRICT | every post default moved to `worker` |
+
+So the order is repair, then constrain (invariant 10): holders → post defaults → rights → the bundle. Reversing any two of those makes the deploy fail on the plant's data, which is `prestart.sh` refusing to start the backend with the shift waiting.
+
+Three details worth knowing before writing the next one:
+
+- **Nobody was logged out.** The session JWT carries `{sub, ver}` — payroll number and revocation counter — and the role is read from the row on every request, so moving somebody between two bundles with identical rights costs no session and no re-login.
+- **No `role_notice_from` was stamped.** The notice screen renders the old bundle through `role_label()`, which falls back to the raw code once the row is deleted, so the stamp would have greeted the person with «director → Керівник». An `admin_action_logs` row is written instead, naming everyone moved.
+- **The rehearsal is not optional.** `scripts/staging_migrate.py` against a copy of the plant's own database reported the whole change in three numbers — `roles 7 → 5`, `role_permissions 57 → 34`, `admin_action_logs 183 → 184` — and named both real holders on the way past.
+
+`scripts/check_migration_repairs.py` seeds what production does not have: a holder of «Керівник зміни» and a post defaulting to «Директор». A fixture that happens to be empty of both would let a DELETE-first migration pass by having nothing to refuse.
+
 ### A print that belongs to nobody (`print_logs.trainee_code`)
 
 A trainee on a trial day has no worker card — nobody is registered for a day — but the batteries they build still need labels. Such a print row carries `worker_id NULL`, `printed_by_id` naming the senior who pressed the button, `role = 'trainee'` and `trainee_code` — the hand-typed number, zero-padded like a worker's code, that goes on the sticker as «Ст_021». `ck_print_logs_trainee` keeps the two halves together: a trainee row must have a number, and any other row must not. It is written with `IS DISTINCT FROM` so that years of existing rows (role «welder» or NULL, no code) satisfy it untouched — there was nothing to repair, and `check_migration_repairs.py` seeds a legacy print row to prove exactly that.

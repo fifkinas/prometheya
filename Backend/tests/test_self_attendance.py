@@ -84,7 +84,7 @@ async def test_a_senior_still_gets_the_default_presence_row(db, client, make_wor
     """
     foreman = await make_worker("sub_admin")
     senior = await make_worker("senior")
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     response = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
     assert response.status_code == 200, response.text
@@ -149,7 +149,7 @@ async def test_a_mark_already_placed_for_him_survives_the_submit(
 async def test_a_manual_mark_clears_the_auto_flag(db, client, make_worker, make_shift, auth_cookie):
     """A director correcting the row afterwards turns it into a deliberate mark."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     shift = await make_shift(foreman, status="draft")
 
     submitted = await _submit_shift(client, auth_cookie(foreman), shift.date)

@@ -132,7 +132,7 @@ async def test_work_log_writes_and_deletes_stamp_the_shift(
 async def test_the_status_board_reports_the_last_activity_time(
     db, client, make_worker, make_shift, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     busy = await make_worker("sub_admin")
     idle = await make_worker("sub_admin")
     busy_shift = await make_shift(busy, status="draft")
@@ -193,7 +193,7 @@ async def test_the_board_shows_submitted_statements_and_not_drafts(
     under the reader, and «Зберегти зміну» would decide nothing if they were
     already upstairs.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     drafting, finished, worker = await _two_marks_one_draft_one_closed(db, make_worker, make_shift)
 
     board = await _board(client, auth_cookie(director))
@@ -209,7 +209,7 @@ async def test_drafts_true_brings_them_back_flagged_preliminary(
     db, client, make_worker, make_shift, auth_cookie
 ):
     """«Показати чернетки»: the director asks for the day in progress on purpose."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     drafting, finished, worker = await _two_marks_one_draft_one_closed(db, make_worker, make_shift)
 
     board = await _board(client, auth_cookie(director), drafts=True)
@@ -225,7 +225,7 @@ async def test_a_day_of_only_drafts_reads_as_an_empty_board(
 ):
     """Nobody has submitted yet, so as far as management is concerned the day
     has not started -- and asking for the drafts fills it in."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
     shift = await make_shift(foreman, status="draft")

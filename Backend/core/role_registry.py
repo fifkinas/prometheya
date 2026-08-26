@@ -7,7 +7,7 @@ in `role_permissions`, both editable from the control panel.
 
 That trade is the dangerous half of the batch: rights that are data are rights
 that can be switched off with a click, including the click that locks the last
-director out of the plant. Three things hold the floor up:
+«Керівник» out of the plant. Three things hold the floor up:
 
 1.  **`BUILTIN_ROLES` below is a complete, working access map.** It is what
     ships in the image, what the migration seeds the table from, and what every
@@ -81,56 +81,54 @@ class RoleRecord:
 
 
 # The rank ladder. Below the top tier you may only edit someone STRICTLY below
-# you; `director` and `super_admin` share rank 6 on purpose — that equality IS
-# the owner's «вровень» decision, so neither outranks the other. Ranks are
-# comparative-only and never persisted in a token, so renumbering is safe.
+# you; at the top tier the comparison flips to «not higher than mine», so two
+# holders of full authority can still edit each other. That carve-out was
+# written for the «Директор»/«Керівник» tie of the original seven bundles and
+# outlived it: e5b2c8a41f36 retired «Директор» as a second name for the same
+# fourteen rights, and the rule now serves the ordinary case of one «Керівник»
+# having to demote another. Ranks are comparative-only and never persisted in
+# a token, so renumbering is safe.
 FULL_AUTHORITY_RANK = 6
 
-# From here up a role is a shift supervisor: it hears about a shift submitted,
-# recalled or disputed. Derived from the ladder rather than from a permission
-# because no right separates «Керівник зміни» from «Бригадир» in that
-# direction — a foreman holds strictly MORE rights (DELETE_WORKERS) and still
-# must not be told about every brigade's paperwork. Rank is the thing that
-# actually distinguishes them, and a new bundle sitting at or above this step
-# starts receiving the alerts without anyone editing this file.
+# From here up a role settles the day across the whole plant: it hears about a
+# shift submitted, recalled or disputed, and it may edit any brigade's shift
+# rather than only its own. Derived from the ladder rather than from a
+# permission because no right marks the difference — a foreman holds strictly
+# MORE rights than the old «Керівник зміни» did (DELETE_WORKERS) and still must
+# not be told about every brigade's paperwork.
+#
+# No builtin bundle sits at exactly 4 any more: «Керівник зміни» was the only
+# one and it retired without ever having a holder (e5b2c8a41f36), leaving the
+# step between «Бригадир» (3) and «Керівник» (6) empty. The step stays, because
+# it is a threshold and not a role — a bundle the plant invents next month at
+# rank 4 or 5 starts receiving the alerts without anyone editing this file,
+# which is the whole reason it is a number rather than a list of codes.
 SUPERVISOR_RANK = 4
 
+# Post values that were bundle codes before «Довідник посад» existed, and
+# still sit in `workers.specialization` for four people. They are not bundles
+# any more -- e5b2c8a41f36 retired both -- and they are in no row of the
+# posts dictionary either, so nothing in the application would call their
+# holders management without this list.
+#
+# Kept rather than migrated because a post is a job title and these four hold
+# those job titles: rewriting «Директор» to «Груп лідер» in somebody's row to
+# tidy up a role table would be a lie about what they do. New ones cannot be
+# created -- admin_posts.MANAGEMENT_SPECIALIZATIONS refuses the codes -- so the
+# list is closed and will only ever shrink.
+LEGACY_MANAGEMENT_SPECIALIZATIONS = ("director", "shift_supervisor")
+
 # A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
-# unknown role above the director, which is the one place it must not be.
+# unknown role above «Керівник», which is the one place it must not be.
 UNORDERED_ROLE = 999
 
 # display_order ascending, in tens, so a new bundle slots between two without
-# renumbering. The owner reads this list as the hierarchy, and «Директор»
-# belongs at its head — which is why order is explicit and not inferred from
-# `rank`, where director and super_admin tie.
+# renumbering. The owner reads this list as the hierarchy, so the order is
+# explicit rather than inferred from `rank` — which does not distinguish the
+# bundles finely enough to sort them and was never meant to. «Керівник» opens
+# at 20 rather than 10: the gap is where «Директор» used to sit, and closing it
+# would renumber a column that exists precisely so nothing has to be renumbered.
 BUILTIN_ROLES: dict[str, RoleRecord] = {
-    "director": RoleRecord(
-        code="director",
-        label_uk="Директор",
-        rank=FULL_AUTHORITY_RANK,
-        display_order=10,
-        is_management=True,
-        long_session=True,
-        # The director and hr roles appeared in the data and in query filters but
-        # had no entry in the permission map. `.get(role, [])` silently returned
-        # an empty list, so those users got a 403 on every protected route.
-        permissions=[
-            Permission.PRINT_LABELS,
-            Permission.PRINT_TRAINEE_LABELS,
-            Permission.VIEW_OWN_LOGS,
-            Permission.VIEW_ALL_LOGS,
-            Permission.OVERRIDE_ATTENDANCE,
-            Permission.DOWNLOAD_EXCEL,
-            Permission.REGISTER_WORKERS,
-            Permission.DELETE_WORKERS,
-            Permission.SUBMIT_REPORTS,
-            Permission.VIEW_WAREHOUSE,
-            Permission.MANAGE_WAREHOUSE,
-            Permission.MANAGE_POSTS,
-            Permission.MANAGE_SYSTEM,
-            Permission.ACCESS_CONTROL_PANEL,
-        ],
-    ),
     "super_admin": RoleRecord(
         code="super_admin",
         label_uk="Керівник",
@@ -153,29 +151,6 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_POSTS,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
-        ],
-    ),
-    # REGISTER_WORKERS is deliberate: a shift supervisor already edits any
-    # shift's attendance, so denying them the ability to add the person they
-    # are marking present made no sense — it forced every new hire through the
-    # tablet QR flow, which needs the worker's own phone to be present.
-    "shift_supervisor": RoleRecord(
-        code="shift_supervisor",
-        label_uk="Керівник зміни",
-        rank=SUPERVISOR_RANK,
-        display_order=30,
-        is_management=True,
-        long_session=True,
-        permissions=[
-            Permission.PRINT_LABELS,
-            Permission.PRINT_TRAINEE_LABELS,
-            Permission.VIEW_OWN_LOGS,
-            Permission.VIEW_ALL_LOGS,
-            Permission.OVERRIDE_ATTENDANCE,
-            Permission.DOWNLOAD_EXCEL,
-            Permission.SUBMIT_REPORTS,
-            Permission.REGISTER_WORKERS,
-            Permission.VIEW_WAREHOUSE,
         ],
     ),
     "sub_admin": RoleRecord(

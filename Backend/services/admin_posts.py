@@ -42,6 +42,12 @@ from services import telegram_service  # isort: skip
 # specialization == 'shift_supervisor' is treated as management elsewhere
 # (director_service). The assignable posts themselves live in the
 # `specializations` table (owner decision D-5), seeded by c9d5e7f3a8b2.
+#
+# 'shift_supervisor' and 'director' stay on this list although e5b2c8a41f36
+# deleted both bundles. They are still management POSTS for the four people who
+# carry them (core.role_registry.LEGACY_MANAGEMENT_SPECIALIZATIONS), so a
+# dictionary entry with either code would collide with a live value and hand
+# its holders management by the back door -- exactly the ladder above.
 MANAGEMENT_SPECIALIZATIONS = ("sub_admin", "shift_supervisor", "director", "super_admin", "hr")
 
 

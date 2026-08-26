@@ -235,7 +235,7 @@ async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth
 
     from database.models import AdminActionLog
 
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     target = await make_worker(role="sub_admin")
 
     resp = await client.put(
@@ -259,7 +259,7 @@ async def test_director_grants_elite_and_it_is_audited(client, make_worker, auth
 
 async def test_elite_toggle_on_plain_worker_is_refused(client, make_worker, auth_cookie):
     """A worker has no management session to carry the permission — no dead flags."""
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     target = await make_worker(role="worker")
 
     resp = await client.put(
@@ -276,7 +276,7 @@ async def test_elite_toggle_on_a_senior_is_refused(client, make_worker, auth_coo
     senior holds the password login but stays a line worker, and the
     control-panel override must not become reachable through their role.
     """
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     target = await make_worker(role="senior")
 
     resp = await client.put(
@@ -410,7 +410,7 @@ async def test_a_failed_telegram_send_fails_the_login_loudly(client, make_worker
     monkeypatch.setattr(tg, "send_message", refuse)
     await _reset_request_auth_budget()
 
-    boss = await make_worker(role="director", pin_code="1234")
+    boss = await make_worker(role="super_admin", pin_code="1234")
     resp = await client.post(
         "/api/v1/foreman/request-auth",
         json={"foreman_code": boss.unique_code, "pin_code": "1234"},
@@ -495,7 +495,7 @@ async def test_a_management_login_issues_the_long_cookie(client, make_worker, mo
     monkeypatch.setattr(tg, "send_message", record)
     await _reset_request_auth_budget()
 
-    boss = await make_worker(role="director", pin_code="1234")
+    boss = await make_worker(role="super_admin", pin_code="1234")
     resp = await client.post(
         "/api/v1/foreman/request-auth",
         json={"foreman_code": boss.unique_code, "pin_code": "1234"},

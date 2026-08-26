@@ -82,7 +82,7 @@ async def test_preview_output_carries_draft_production(db, mixed_day):
 
 
 async def test_download_endpoints_stream_workbooks(client, make_worker, auth_cookie, mixed_day):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     day = today_kyiv().isoformat()
 
     for path in ("/api/v1/director/export/attendance", "/api/v1/director/export/output"):
@@ -100,7 +100,7 @@ async def test_download_endpoints_stream_workbooks(client, make_worker, auth_coo
 async def test_final_download_404s_on_a_drafts_only_day(
     client, make_worker, make_shift, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     await make_shift(foreman, status="draft")
 
@@ -128,7 +128,7 @@ async def test_run_daily_needs_manage_system(client, make_worker, auth_cookie, m
 async def test_run_daily_refuses_a_day_with_nothing_closed(
     client, make_worker, make_shift, auth_cookie
 ):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     await make_shift(foreman, status="draft")
 
@@ -150,7 +150,7 @@ async def test_run_daily_invokes_the_export_once(
     Stubbed here because the real one opens its own session and talks to
     Drive/Telegram -- neither belongs in this test.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     calls = []
 
     async def fake_export(target_date, is_catchup=False):
@@ -174,7 +174,7 @@ async def test_run_daily_leaves_draft_shifts_alone(
 ):
     """The draft shift must survive the on-demand export untouched."""
     _closed_shift, draft_shift = mixed_day
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     async def fake_export(target_date, is_catchup=False):
         return None

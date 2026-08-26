@@ -182,7 +182,7 @@ async def test_dashboard_subscription_refused_without_management_rights(wired, m
 
 
 async def test_director_cookie_unlocks_the_dashboard_signal(wired, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     checked = {}
     ws = _ScriptedSocket(
         [
@@ -253,7 +253,7 @@ async def test_an_anonymous_socket_from_outside_is_rejected(wired):
 
 
 async def test_an_offsite_director_may_watch_but_gets_no_qr(wired, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     ws = _ScriptedSocket(
         ['{"action": "get_qr"}', '{"action": "subscribe_dashboard"}'],
         cookies=_cookie_for(director),

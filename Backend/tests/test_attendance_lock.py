@@ -63,7 +63,7 @@ async def _row(db, shift, worker) -> Attendance:
 
 
 async def test_the_override_stamps_every_shift_of_the_day(db, make_worker, make_shift):
-    director = await make_worker("director", full_name="Директор")
+    director = await make_worker("super_admin", full_name="Директор")
     shpak = await make_worker("sub_admin", full_name="Шпак Ж.")
     brazhnyk = await make_worker("sub_admin", full_name="Бражник С.")
     worker = await make_worker("worker", full_name="Струмілова Л. О.")
@@ -92,7 +92,7 @@ async def test_a_tablet_autosave_cannot_undo_the_override(db, make_worker, make_
     it; its next autosave used to win, and the director's decision vanished with
     no error and no trace on any screen.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin", full_name="Бражник С.")
     worker = await make_worker("worker")
 
@@ -122,7 +122,7 @@ async def test_an_unlocked_worker_in_the_same_payload_still_saves(db, make_worke
     the foreman's marks for everybody else in the same autosave — that would turn
     a narrow rule into a panel that mysteriously stops saving.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     locked_worker = await make_worker("worker", full_name="Закріплений")
     free_worker = await make_worker("worker", full_name="Звичайний")
@@ -155,7 +155,7 @@ async def test_a_live_mark_on_a_locked_day_is_refused_out_loud(db, make_worker, 
     tell. Here a foreman is looking at the switch he just flipped, and a mark
     that quietly springs back is the exact experience this lock exists to end.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
 
@@ -187,7 +187,7 @@ async def test_an_unlocked_worker_is_still_markable_live(db, make_worker, make_s
 
 async def test_a_second_override_moves_a_locked_day(db, make_worker, make_shift):
     """The lock stops foremen, not the director who set it."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
 
@@ -214,7 +214,7 @@ async def test_the_day_export_pays_the_locked_figure(db, make_worker, make_shift
     """
     from services.export_job import _consolidate_shift_attendance
 
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     shpak = await make_worker("sub_admin", full_name="Шпак Ж.")
     brazhnyk = await make_worker("sub_admin", full_name="Бражник С.")
     worker = await make_worker("worker", full_name="Струмілова Л. О.")
@@ -267,7 +267,7 @@ async def test_the_offline_replay_keeps_the_lock(db, make_worker, make_shift):
     one that ran every few seconds while the panel was open, and it is where the
     override went to die.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
 
@@ -294,7 +294,7 @@ async def test_the_tablet_is_told_which_marks_are_locked(db, make_worker, make_s
     as a broken tablet. The panel needs the flag to show the mark read-only and
     say who settled it, so the payload has to carry it.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
     locked_worker = await make_worker("worker", full_name="Закріплений П.")
     free_worker = await make_worker("worker", full_name="Звичайний І.")

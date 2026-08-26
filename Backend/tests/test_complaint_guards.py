@@ -79,11 +79,12 @@ async def test_a_foreman_who_did_not_work_that_day_is_refused(
     assert "немає зміни за цю дату" in resp.json()["detail"]
 
 
-async def test_a_shift_supervisor_may_complain_about_any_day(client, make_worker, auth_cookie):
+async def test_a_supervisor_may_complain_about_any_day(client, make_worker, auth_cookie):
     """The one exemption: supervising the plant's shifts is the job, so the
-    supervisor is not required to have worked the date themselves."""
+    supervisor is not required to have worked the date themselves. Anyone at
+    SUPERVISOR_RANK or above, which today means «Керівник»."""
     author = await make_worker("sub_admin")
-    supervisor = await make_worker("shift_supervisor", tg_chat_id="1000004")
+    supervisor = await make_worker("super_admin", tg_chat_id="1000004")
 
     theirs = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(author))
 

@@ -143,8 +143,8 @@ async def list_specializations(
 
     Each carries the «набір прав» it hands out. The registration form has no
     business asking /specializations/manage for it — that route is the posts
-    dictionary and wants MANAGE_POSTS, which the shift supervisor registering
-    people does not hold. The label is what the form says out loud under the
+    dictionary and wants MANAGE_POSTS, which the foreman registering people
+    does not hold. The label is what the form says out loud under the
     dropdown, because until now a post granted rights and no screen mentioned
     it.
     """

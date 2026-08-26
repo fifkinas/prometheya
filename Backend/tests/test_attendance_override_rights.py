@@ -19,7 +19,9 @@ pytestmark = pytest.mark.asyncio
 
 # Who is trusted with the whole plant's day. «Бригадир» is deliberately absent:
 # he marks his own shift through the foreman panel, which has its own guard.
-CORRECTORS = ("director", "super_admin", "shift_supervisor", "hr")
+# Two, not four, since e5b2c8a41f36 -- «Директор» was a duplicate of «Керівник»
+# and «Керівник зміни» never had a holder.
+CORRECTORS = ("super_admin", "hr")
 
 
 async def _open_panel(client, headers):
@@ -162,7 +164,7 @@ async def test_a_single_row_override_reaches_the_dossier(db, client, make_worker
     director opens to ask who changed this person's day.
     """
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director", full_name="Директор Тарас")
+    director = await make_worker("super_admin", full_name="Директор Тарас")
     worker = await make_worker("worker")
     await _open_panel(client, auth_cookie(foreman))
     att_id = await _mark_id(db, worker.id)

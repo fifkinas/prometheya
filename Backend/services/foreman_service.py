@@ -18,7 +18,12 @@ from core.logger import logger
 from core.passwords import hash_secret, verify_and_upgrade_secret
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
-from core.role_registry import management_roles, password_2fa_roles, supervisor_roles
+from core.role_registry import (
+    LEGACY_MANAGEMENT_SPECIALIZATIONS,
+    management_roles,
+    password_2fa_roles,
+    supervisor_roles,
+)
 from core.schemas import SyncShiftRequest
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
@@ -143,13 +148,17 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         # as management elsewhere too (director_service.get_live_shifts_status)
         # and the two fields do drift apart. management_roles() rather than a
         # literal tuple: a director can add a management bundle at runtime from
-        # «Системні ролі», and its wearers must not vanish from here.
+        # «Системні ролі», and its wearers must not vanish from here. The post
+        # side adds the two codes that are job titles and no longer bundles
+        # (LEGACY_MANAGEMENT_SPECIALIZATIONS), or the four people carrying them
+        # would drop off the senior's roster the day those rows were deleted.
         mgmt = management_roles()
+        posts = set(mgmt) | set(LEGACY_MANAGEMENT_SPECIALIZATIONS)
         stmt = stmt.where(
             or_(
                 Worker.specialization == trade,
                 Worker.system_role.in_(mgmt),
-                Worker.specialization.in_(mgmt),
+                Worker.specialization.in_(posts),
             )
         )
 

@@ -66,7 +66,7 @@ async def handle_shout(message):
     async with AsyncSessionLocal() as db:
         res = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
         worker = res.scalar_one_or_none()
-        if not worker or worker.system_role not in ["sub_admin", "super_admin", "shift_supervisor"]:
+        if not worker or worker.system_role not in ["sub_admin", "super_admin"]:
             await bot.send_message(
                 chat_id,
                 "❌ <b>Відмова в доступі:</b> У вас немає прав для використання гучномовця заводу!",
@@ -210,7 +210,7 @@ async def _open_login_link(chat_id, ticket):
 # ==========================================
 @bot.callback_query_handler(func=lambda call: call.data.startswith("reject_shift_"))
 async def callback_reject_shift(call):
-    """Only a director or shift supervisor pressed 'Reject report'"""
+    """Only «Керівник» may press 'Reject report'"""
     try:
         shift_id = int(call.data.split("_")[2])
         admin_tg_id = str(call.message.chat.id)
@@ -220,7 +220,7 @@ async def callback_reject_shift(call):
                 res_adm = await db.execute(
                     select(Worker).where(
                         Worker.tg_chat_id == admin_tg_id,
-                        Worker.system_role.in_(["super_admin", "shift_supervisor"]),
+                        Worker.system_role == "super_admin",
                     )
                 )
                 admin = res_adm.scalar_one_or_none()
@@ -228,7 +228,7 @@ async def callback_reject_shift(call):
                 if not admin:
                     await bot.answer_callback_query(
                         call.id,
-                        "❌ Тільки Директор або Керівник зміни може відхиляти звіт!",
+                        "❌ Тільки Керівник може відхиляти звіт!",
                         show_alert=True,
                     )
                     return

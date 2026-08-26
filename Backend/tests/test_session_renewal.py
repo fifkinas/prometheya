@@ -60,7 +60,7 @@ def test_the_management_session_is_a_week():
 
 async def test_a_cookie_minted_a_moment_ago_is_left_alone(make_worker):
     """Renewing on every request would put a Set-Cookie on every answer."""
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     fresh = _cookie_with(boss, minutes_left=MANAGEMENT_SESSION_EXPIRE_MINUTES)
 
@@ -68,7 +68,7 @@ async def test_a_cookie_minted_a_moment_ago_is_left_alone(make_worker):
 
 
 async def test_a_cookie_past_halfway_is_pushed_back_to_a_full_week(make_worker):
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     tired = _cookie_with(boss, minutes_left=MANAGEMENT_SESSION_EXPIRE_MINUTES * 0.4)
     renewed = session_renewal(boss, tired)
@@ -87,7 +87,7 @@ async def test_a_cookie_from_the_thirty_day_era_is_trimmed_rather_than_honoured(
     outlive this decision by three weeks; a renewal that only ever extends
     would never touch them, because they are nowhere near halfway.
     """
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     old = _cookie_with(boss, minutes_left=60 * 24 * 30)
     renewed = session_renewal(boss, old)
@@ -113,7 +113,7 @@ async def test_a_plain_workers_session_never_slides(make_worker):
 async def test_a_forged_cookie_is_not_renewed(make_worker):
     """Renewal reads the expiry out of the token; a token it cannot read is
     not a session to extend, it is something for verify_token to refuse."""
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
 
     assert session_renewal(boss, "not-a-token") is None
 
@@ -123,7 +123,7 @@ async def test_a_forged_cookie_is_not_renewed(make_worker):
 
 
 async def test_working_in_the_panel_pushes_the_session_back(client, make_worker):
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
     tired = _cookie_with(boss, minutes_left=MANAGEMENT_SESSION_EXPIRE_MINUTES * 0.1)
 
     resp = await client.get("/api/v1/auth/role-notice", headers={"Cookie": f"worker_code={tired}"})
@@ -141,7 +141,7 @@ async def test_a_revoked_session_is_not_handed_a_fresh_cookie(client, db, make_w
     demoted director leaves with a 401 and not with a fresh week of the role
     they just lost.
     """
-    boss = await make_worker("director")
+    boss = await make_worker("super_admin")
     boss.token_version = 3
     await db.flush()
 

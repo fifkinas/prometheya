@@ -657,11 +657,11 @@ describe('opening a worker card from the calendar', () => {
         ).not.toBeInTheDocument();
     });
 
-    it('lets a director open the card of a foreman', () => {
+    it('lets «Керівник» open the card of a foreman', () => {
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
         renderHR({
             data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },
-            viewerRole: 'director',
+            viewerRole: 'super_admin',
         });
 
         expect(

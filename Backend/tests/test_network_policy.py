@@ -61,7 +61,7 @@ async def test_a_worker_session_is_refused_from_outside(client, make_worker, aut
 
 @pytest.mark.asyncio
 async def test_management_works_from_anywhere(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     resp = await client.get("/api/v1/admin/leaderboard", headers=_wan(auth_cookie(director)))
     assert resp.status_code == 200
 
@@ -169,7 +169,7 @@ async def test_auth_check_does_not_clear_the_cookie_when_it_refuses(
 
 @pytest.mark.asyncio
 async def test_auth_check_still_answers_management_from_outside(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     resp = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(director)))
     assert resp.status_code == 200
     assert resp.json()["status"] == "success"

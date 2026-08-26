@@ -82,7 +82,7 @@ async def test_out_of_the_rating_is_not_out_of_the_plant(db, client, make_worker
 
 async def test_the_rating_flag_needs_no_reason(db, client, make_worker, auth_cookie):
     """It is not stealth, so it does not carry stealth's paperwork."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -106,7 +106,7 @@ async def test_hiding_somebody_without_a_reason_goes_through(db, client, make_wo
     What the reason was standing in for stays: the author, the moment, and a
     line in the action log. Those are recorded whether anybody typed a word or
     not, which is why the field could stop being a gate."""
-    director = await make_worker("director", full_name="Директор Перший")
+    director = await make_worker("super_admin", full_name="Директор Перший")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -135,7 +135,7 @@ async def test_hiding_somebody_without_a_reason_goes_through(db, client, make_wo
 async def test_a_blank_reason_is_stored_as_none(db, client, make_worker, auth_cookie):
     """«   » is not a reason. It used to be refused; now it is simply NULL, so
     the card reads «причини не вказано» instead of an empty pair of quotes."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -153,7 +153,7 @@ async def test_a_blank_reason_is_stored_as_none(db, client, make_worker, auth_co
 async def test_the_reason_the_author_and_the_moment_are_recorded(
     db, client, make_worker, auth_cookie
 ):
-    director = await make_worker("director", full_name="Директор Перший")
+    director = await make_worker("super_admin", full_name="Директор Перший")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -172,7 +172,7 @@ async def test_the_reason_the_author_and_the_moment_are_recorded(
 async def test_lifting_the_stealth_clears_its_paperwork(db, client, make_worker, auth_cookie):
     """The reason answers «чому цю людину сховано». Once she is not, it answers
     nothing — and a stale reason on a visible worker reads as a live one."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker", is_hidden=True, stealth_reason="Стара причина")
 
     response = await client.put(
@@ -208,7 +208,7 @@ async def test_the_schema_lets_a_hidden_row_stand_without_a_reason(db):
 
 async def test_a_deadline_already_past_is_refused(db, client, make_worker, auth_cookie):
     """It would hide the person until 03:00 and then un-hide them by itself."""
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     response = await client.put(
@@ -229,7 +229,7 @@ async def test_a_deadline_already_past_is_refused(db, client, make_worker, auth_
 
 async def test_the_job_lifts_an_expired_stealth_and_leaves_an_open_one(db, make_worker, sent):
     """`< today`, not `<=`: «до 20 серпня» means the twentieth is still hidden."""
-    await make_worker("director", full_name="Директор Слухач", tg_chat_id="777")
+    await make_worker("super_admin", full_name="Директор Слухач", tg_chat_id="777")
     expired = await make_worker(
         "worker",
         full_name="Термін Вийшов",
@@ -268,7 +268,7 @@ async def test_the_job_lifts_an_expired_stealth_and_leaves_an_open_one(db, make_
 
 async def test_the_job_says_nothing_when_nothing_expired(db, make_worker, sent):
     """A nightly job that reports every quiet night trains people to ignore it."""
-    await make_worker("director", tg_chat_id="777")
+    await make_worker("super_admin", tg_chat_id="777")
     await make_worker("worker", is_hidden=True, stealth_reason="Безстроково")
 
     await stealth_expiry.expire_stealth()

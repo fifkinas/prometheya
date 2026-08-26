@@ -85,7 +85,7 @@ async def test_the_panel_shows_every_machine_and_what_prints_on_it(db):
 
 @pytest.mark.asyncio
 async def test_a_roll_change_is_an_edit_rather_than_a_deploy(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     await printer_admin_service.update_printer(
         db, "spec", PrinterPatch(width_mm=100, height_mm=60), director
@@ -104,7 +104,7 @@ async def test_the_change_says_what_it_was_before(db, make_worker):
 
     from database.models import AdminActionLog
 
-    director = await make_worker(role="director", full_name="Директор Тест")
+    director = await make_worker(role="super_admin", full_name="Директор Тест")
     await printer_admin_service.update_printer(db, "spec", PrinterPatch(darkness=15), director)
 
     logged = (
@@ -117,7 +117,7 @@ async def test_the_change_says_what_it_was_before(db, make_worker):
 @pytest.mark.asyncio
 async def test_a_label_kind_moves_to_another_machine_without_a_deploy(db, make_worker):
     # «Выбирать принтер, на который это печатать» — the owner, 19.08.2026.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     # Back onto the big roll, which is where it lived until 22.08.2026: the
     # point is that a director can move a sticker between machines at all, and
@@ -131,7 +131,7 @@ async def test_a_label_kind_moves_to_another_machine_without_a_deploy(db, make_w
 
 @pytest.mark.asyncio
 async def test_a_switched_off_machine_cannot_be_assigned_work(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     await printer_admin_service.update_printer(
         db, "batteries", PrinterPatch(is_active=False), director
     )
@@ -146,7 +146,7 @@ async def test_a_switched_off_machine_refuses_the_job_instead_of_ignoring_the_sw
 ):
     # Without this the «Активний» switch changes nothing at all, which is worse
     # than having no switch: it reads as an assurance nobody is honouring.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     # The machine the box label is on since 22.08.2026 — switching off the one
     # it used to be on would leave this test passing for the wrong reason.
     await printer_admin_service.update_printer(
@@ -166,7 +166,7 @@ async def test_a_switched_off_machine_refuses_the_job_instead_of_ignoring_the_sw
 @pytest.mark.asyncio
 async def test_a_new_roll_size_can_be_added(db, make_worker):
     # «Размеры наклеек должны быть добавляемыми» — a new card, not a migration.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     created = await printer_admin_service.create_printer(
         db, PrinterDraft(code="wide", label_uk="Широкий", width_mm=100), director
@@ -180,7 +180,7 @@ async def test_a_new_roll_size_can_be_added(db, make_worker):
 
 @pytest.mark.asyncio
 async def test_two_machines_cannot_share_a_code(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(ConflictError):
         await printer_admin_service.create_printer(db, PrinterDraft(code="people"), director)
@@ -194,7 +194,7 @@ def test_a_code_that_is_not_a_key_is_refused(code):
 @pytest.mark.asyncio
 async def test_geometry_that_would_ruin_a_roll_is_refused(db, make_worker):
     # ^W300 on a 30 mm roll does not fail — it prints one label across ten.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(ValidationError):
         await printer_admin_service.update_printer(
@@ -204,7 +204,7 @@ async def test_geometry_that_would_ruin_a_roll_is_refused(db, make_worker):
 
 @pytest.mark.asyncio
 async def test_a_machine_something_still_prints_on_cannot_be_deleted(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     await printer_admin_service.create_printer(db, PrinterDraft(code="spare"), director)
     await printer_admin_service.assign_label_kind(db, "box", "spare", director)
 
@@ -218,7 +218,7 @@ async def test_a_machine_something_still_prints_on_cannot_be_deleted(db, make_wo
 async def test_a_builtin_machine_can_be_switched_off_but_not_deleted(db, make_worker):
     # Deleting it would not remove it: `printer_for` falls back to the map in
     # the image, so the row would reappear as a card nobody can edit.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(ConflictError):
         await printer_admin_service.delete_printer(db, "people", director)
@@ -226,7 +226,7 @@ async def test_a_builtin_machine_can_be_switched_off_but_not_deleted(db, make_wo
 
 @pytest.mark.asyncio
 async def test_a_machine_nothing_points_at_is_removed(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     await printer_admin_service.create_printer(db, PrinterDraft(code="spare"), director)
 
     await printer_admin_service.delete_printer(db, "spare", director)
@@ -237,7 +237,7 @@ async def test_a_machine_nothing_points_at_is_removed(db, make_worker):
 
 @pytest.mark.asyncio
 async def test_editing_a_machine_that_is_gone_is_a_404(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(NotFoundError):
         await printer_admin_service.update_printer(db, "nosuch", PrinterPatch(speed=5), director)

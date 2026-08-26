@@ -38,7 +38,7 @@ export default function DossierPanelAccess({
 }: DossierPanelAccessProps) {
     // Only bundles that could hold the panel at all: on a rank-and-file worker
     // the switch would be a promise nothing behind it keeps.
-    if (!['sub_admin', 'shift_supervisor', 'hr', 'director', 'super_admin'].includes(roleCode)) {
+    if (!['sub_admin', 'hr', 'super_admin'].includes(roleCode)) {
         return null;
     }
 

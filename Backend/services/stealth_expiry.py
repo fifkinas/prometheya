@@ -80,10 +80,12 @@ async def expire_stealth() -> None:
 
             # Told to the same people who could have set it: a person becoming
             # visible again is a change to who the whole plant can see, and
-            # nobody asked for it this morning.
+            # nobody asked for it this morning. One code rather than a list
+            # since e5b2c8a41f36 retired «Директор», which held the same
+            # fourteen rights under a second name.
             res_adm = await db.execute(
                 select(Worker).where(
-                    Worker.system_role.in_(["director", "super_admin"]),
+                    Worker.system_role == "super_admin",
                     Worker.tg_chat_id.isnot(None),
                 )
             )

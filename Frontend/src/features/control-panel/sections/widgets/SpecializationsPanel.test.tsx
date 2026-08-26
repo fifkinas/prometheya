@@ -120,7 +120,7 @@ beforeEach(() => {
                 permissions: [{ code: 'manage_system', label: 'Керує системою' }],
             }),
             bundle({
-                role: 'director',
+                role: 'super_admin',
                 label: 'Директор',
                 rank: 6,
                 display_order: 10,

@@ -51,7 +51,7 @@ export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInf
                                     `Зникне зі списку явки. Табельний номер ${worker.unique_code} ` +
                                     'лишається закріпленим за ним назавжди — нікому іншому його не ' +
                                     'видати. Явка та виробіток за минулі зміни залишаються у звітах. ' +
-                                    'Повернути може директор.',
+                                    'Повернути може «Керівник».',
                                 confirmLabel: 'Перевести в архів',
                             });
                             if (ok) onRemove(worker.id, 'archive');

@@ -90,16 +90,17 @@ describe('selectForemen', () => {
         const roster = [
             staffMember({ id: 1, system_role: 'worker' }),
             staffMember({ id: 2, system_role: 'sub_admin' }),
-            staffMember({ id: 3, system_role: 'shift_supervisor' }),
+            staffMember({ id: 3, system_role: 'hr' }),
             staffMember({ id: 4, system_role: 'super_admin' }),
         ];
 
         const ids = selectForemen(roster).map((f) => f.id);
 
-        // Material is issued to a foreman or a shift supervisor -- whoever
-        // physically takes delivery of it in the shop. An ordinary worker and
-        // the director have no place in this list.
-        expect(ids).toEqual([2, 3]);
+        // Material is issued to the foreman -- whoever physically takes
+        // delivery of it in the shop. «Керівник зміни» used to belong here too
+        // and no longer exists (e5b2c8a41f36); an ordinary worker, the HR
+        // manager and «Керівник» have no place in this list.
+        expect(ids).toEqual([2]);
     });
 
     it('returns an empty list for an empty roster', () => {

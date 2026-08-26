@@ -62,7 +62,7 @@ async def fresh_redis_connections():
 
 async def test_a_managers_phone_is_answered_with_a_ticket_not_a_payroll_number(client, make_worker):
     phone = _phone()
-    director = await make_worker("director", phone=phone, pin_code="1234")
+    director = await make_worker("super_admin", phone=phone, pin_code="1234")
 
     res = await _identify(client, phone)
 
@@ -112,7 +112,7 @@ async def test_a_number_typed_the_way_people_type_it_still_finds_them(client, ma
     # Half the plant writes 067…, the column holds +38067…. Both doors run the
     # same normaliser, so a contact that identifies here is the contact
     # /auth/login then finds.
-    await make_worker("director", phone="+380671234567", pin_code="1234")
+    await make_worker("super_admin", phone="+380671234567", pin_code="1234")
 
     res = await _identify(client, "(067) 123-45-67")
 
@@ -124,7 +124,7 @@ async def test_a_row_written_in_the_local_form_is_still_found(client, make_worke
     # registration has written down whatever the foreman typed since the plant
     # opened. Normalising only the input would answer «unknown» to a director
     # whose row says 0509876543, and the password field would never appear.
-    await make_worker("director", phone="0509876543", pin_code="1234")
+    await make_worker("super_admin", phone="0509876543", pin_code="1234")
 
     res = await _identify(client, "+380509876543")
 
@@ -179,7 +179,7 @@ async def test_a_stale_code_buys_a_worker_nothing_either(client, make_worker):
 
 async def test_the_ticket_stands_in_for_the_payroll_number(client, make_worker):
     phone = _phone()
-    await make_worker("director", phone=phone, pin_code="1234")
+    await make_worker("super_admin", phone=phone, pin_code="1234")
     ticket = (await _identify(client, phone)).json()["login_ticket"]
 
     res = await client.post(
@@ -195,7 +195,7 @@ async def test_a_wrong_password_does_not_burn_the_ticket(client, make_worker):
     # password would send the person back to re-enter their phone number every
     # time, and would protect nothing: the ticket alone opens no door.
     phone = _phone()
-    await make_worker("director", phone=phone, pin_code="1234")
+    await make_worker("super_admin", phone=phone, pin_code="1234")
     ticket = (await _identify(client, phone)).json()["login_ticket"]
 
     wrong = await client.post(
@@ -304,7 +304,7 @@ async def test_the_link_never_binds_a_manager_by_itself(db, fake_bot, make_worke
     # binds itself to whoever follows a link built from one is not a second
     # factor. The ticket saves them typing a payroll number; the password step
     # happens exactly as it would after «/start 007».
-    director = await make_worker("director", tg_chat_id=None, pin_code="1234")
+    director = await make_worker("super_admin", tg_chat_id=None, pin_code="1234")
     ticket = await auth_service.issue_telegram_ticket(director)
     chat = _chat_id()
 

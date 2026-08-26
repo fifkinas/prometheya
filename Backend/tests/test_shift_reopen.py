@@ -72,7 +72,7 @@ async def test_a_director_recalls_any_foremans_shift(
     db, client, make_worker, make_shift, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     shift = await make_shift(foreman, status="closed")
 
     response = await _reopen(client, auth_cookie(director), shift.id)
@@ -91,7 +91,7 @@ async def test_a_director_cannot_recall_someone_elses_exported_shift(
     whole-day unlock instead -- and the message says so.
     """
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     shift = await make_shift(foreman, status="exported")
 
     response = await _reopen(client, auth_cookie(director), shift.id)

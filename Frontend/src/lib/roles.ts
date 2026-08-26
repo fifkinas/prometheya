@@ -70,6 +70,10 @@ export const SPECIALIZATIONS = [
     // First in every list by owner instruction (22.08.2026) — the rank is
     // pinned in services/spec_order.py, not taken from the drag-order.
     { value: 'programmer', label: 'Програміст' },
+    // Posts, not bundles. 'director' and 'shift_supervisor' stopped being
+    // «набори прав» in e5b2c8a41f36 and stayed here, because four people carry
+    // them as job titles and getRoleLabel would otherwise print raw English
+    // under their names in every roster and every sheet.
     { value: 'director', label: 'Директор' },
     { value: 'super_admin', label: 'Керівник' },
     { value: 'shift_supervisor', label: 'Керівник зміни' },
@@ -235,9 +239,14 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
  * The three maps below stay for the screens that have no such call — the login
  * gate in useWorkerAuth, and the dossier before its roles query resolves — and
  * for the rule itself: below the top tier a manager may assign only bundles
- * ranked strictly BELOW their own, and only to people ranked below them.
- * `director` and `super_admin` share rank 6 — they are level with each other by
- * owner decision.
+ * ranked strictly BELOW their own, and only to people ranked below them. At the
+ * top tier the comparison flips to «not higher than mine», so one «Керівник»
+ * can still correct another.
+ *
+ * Five bundles, not seven, since e5b2c8a41f36: «Директор» was a second name for
+ * the same fourteen rights «Керівник» holds, and «Керівник зміни» never had a
+ * holder. Ranks 4 and 5 are unoccupied and stay reachable — a bundle the plant
+ * invents there is a shift supervisor to every rank comparison in the code.
  */
 const TOP_TIER = 6;
 
@@ -246,8 +255,6 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
     senior: 1,
     hr: 2,
     sub_admin: 3,
-    shift_supervisor: 4,
-    director: TOP_TIER,
     super_admin: TOP_TIER,
 };
 
@@ -255,35 +262,39 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
  * Where each role sits in a list of roles, ascending — mirrors
  * ROLE_DISPLAY_ORDER in services/admin_service.py.
  *
- * Separate from SYSTEM_ROLE_RANK on purpose. Rank answers "who may edit whom",
- * and it puts «Директор» and «Керівник» on the same step by owner decision; a
- * dropdown built by walking SYSTEM_ROLE_RANK therefore listed them in whatever
- * order this object's keys happened to be typed in, and «Директор» came out
- * underneath. The panel's own list already reads this from the server
+ * Separate from SYSTEM_ROLE_RANK on purpose. Rank answers "who may edit whom"
+ * and is far too coarse to sort by — two bundles may share a step, and the ones
+ * that did were listed in whatever order this object's keys happened to be
+ * typed in. The panel's own list already reads this from the server
  * (GET /admin/roles); this copy exists for the dossier's Select, which is
  * assembled from the rank ladder rather than fetched.
+ *
+ * «Керівник» opens at 20, not 10: the gap is where «Директор» used to sit, and
+ * this column exists precisely so that nothing has to be renumbered.
  */
 export const SYSTEM_ROLE_ORDER: Record<string, number> = {
-    director: 10,
     super_admin: 20,
-    shift_supervisor: 30,
     sub_admin: 40,
     hr: 50,
     senior: 60,
     worker: 70,
 };
 
-/** A role nobody ordered sorts to the bottom, never above the director. */
+/** A role nobody ordered sorts to the bottom, never above «Керівник». */
 export const UNORDERED_ROLE = 999;
 
 /**
  * Post codes that may never enter «Довідник посад» — mirrors
  * MANAGEMENT_SPECIALIZATIONS in services/admin_service.py.
  *
- * They are management ROLES that some people also carry as their stored
+ * They are management codes that some people also carry as their stored
  * `specialization`. The backend refuses to create a dictionary entry for any of
  * them, because `specialization === 'shift_supervisor'` is read as management
  * elsewhere — so a post named like one of these would be a ladder up.
+ *
+ * 'director' and 'shift_supervisor' stay on the list although e5b2c8a41f36
+ * deleted both BUNDLES. Four people still carry them as job titles, and a
+ * dictionary post with either code would collide with a live value.
  *
  * The frontend needs the list only to say WHY such a post cannot be picked. It
  * used to render as «Директор (не активна)», which reads like a broken row
@@ -311,14 +322,19 @@ export const canManageRank = (viewer: number, target: number): boolean =>
 export const canAssignRank = (viewer: number, role: number): boolean =>
     viewer >= FULL_AUTHORITY_RANK ? role <= viewer : role < viewer;
 
-/** Ukrainian labels for SYSTEM roles (access), distinct from trade labels. */
+/**
+ * Ukrainian labels for SYSTEM roles (access), distinct from trade labels.
+ *
+ * Only the five that ship. A person still holding a retired code would read as
+ * that raw code here — which cannot happen, because e5b2c8a41f36 moved every
+ * holder before deleting the rows, and `workers.system_role` is a foreign key
+ * into `roles` that would refuse the value now.
+ */
 export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     worker: 'Працівник',
     senior: 'Старший (вхід без QR)',
     hr: 'HR-Менеджер',
     sub_admin: 'Бригадир',
-    shift_supervisor: 'Керівник зміни',
-    director: 'Директор',
     super_admin: 'Керівник',
 };
 

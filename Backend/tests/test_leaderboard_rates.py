@@ -34,7 +34,7 @@ async def test_hr_reads_the_roster_and_none_of_the_pay(client, make_worker, auth
 
 
 async def test_a_director_still_gets_every_rate(client, make_worker, auth_cookie):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     await make_worker(role="worker", full_name="Оплачений Олег", hourly_rate=120)
 
     res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(boss))
@@ -46,10 +46,14 @@ async def test_a_director_still_gets_every_rate(client, make_worker, auth_cookie
         assert field in paid
 
 
-async def test_a_shift_supervisor_is_below_the_line_too(client, make_worker, auth_cookie):
-    # Rank 4: management, holds VIEW_ALL_LOGS, is not full authority. The
-    # rule is the rank ladder, not a list of role codes.
-    supervisor = await make_worker(role="shift_supervisor")
+async def test_management_below_full_authority_is_below_the_line_too(
+    client, make_worker, auth_cookie
+):
+    # Rank 2: management, holds VIEW_ALL_LOGS, is not full authority. The rule
+    # is the rank ladder, not a list of role codes -- which is why this test
+    # survived «Керівник зміни» being retired by simply changing which bundle
+    # stands in the same place on it.
+    supervisor = await make_worker(role="hr")
     await make_worker(role="worker", hourly_rate=120)
 
     res = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(supervisor))

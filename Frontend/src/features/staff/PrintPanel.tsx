@@ -202,8 +202,8 @@ export default function PrintPanel({
     // because the person reading it is not the person who enters them.
     const noBatteries = (
         <p className="m-0 text-sm text-ink-muted">
-            Жодної батареї не заведено. Картки батарей створює директор у розділі «Батареї» — там же
-            вказують вагу, кількість у коробці та рядки наклейки.
+            Жодної батареї не заведено. Картки батарей створює «Керівник» у розділі «Батареї» — там
+            же вказують вагу, кількість у коробці та рядки наклейки.
         </p>
     );
 

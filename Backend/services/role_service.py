@@ -43,6 +43,7 @@ from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
+    LEGACY_MANAGEMENT_SPECIALIZATIONS,
     management_roles,
     refresh_roles,
     role_rank,
@@ -371,8 +372,8 @@ async def update_role(
 
     if data.rank is not None and data.rank != row.rank:
         # Both the old and the new position must be within the actor's reach:
-        # otherwise a shift supervisor could walk a bundle up to director level
-        # in two steps, each of which looks legal on its own.
+        # otherwise a foreman could walk a bundle up to full authority in two
+        # steps, each of which looks legal on its own.
         _assert_rank_within_actor(current_user, data.rank)
         _assert_protected_floor_rank(code, row.rank, data.rank)
         changes.append(f"рівень: {row.rank} → {data.rank}")
@@ -561,7 +562,10 @@ def is_management_worker(worker: Worker) -> bool:
 
     Both columns, because the two drift: `specialization == 'shift_supervisor'`
     is read as management in director_service, and get_allowed_workers already
-    checks both for exactly this reason.
+    checks both for exactly this reason. The post half also honours the two
+    codes that used to be bundles and are now only job titles
+    (LEGACY_MANAGEMENT_SPECIALIZATIONS) -- without them e5b2c8a41f36 would have
+    quietly demoted four people from management the day it deleted the rows.
 
     Shipped to the client so no screen has to keep its own list. The tablet
     used to carry one, which meant a management post a director invented from
@@ -572,4 +576,5 @@ def is_management_worker(worker: Worker) -> bool:
     reads any more.
     """
     mgmt = management_roles()
-    return str(worker.system_role or "") in mgmt or str(worker.specialization or "") in mgmt
+    posts = set(mgmt) | set(LEGACY_MANAGEMENT_SPECIALIZATIONS)
+    return str(worker.system_role or "") in mgmt or str(worker.specialization or "") in posts

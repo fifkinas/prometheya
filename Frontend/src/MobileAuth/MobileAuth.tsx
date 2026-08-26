@@ -130,10 +130,12 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
-        // The director works in the control panel like the super_admin; the
-        // shift supervisor gets the sub_admin view below. Before these branches
-        // existed, both roles fell through to the plain worker dashboard.
-        if (role === 'super_admin' || role === 'director') {
+        // «Керівник» works in the control panel. This branch is what stops
+        // management falling through to the plain worker dashboard — which is
+        // what happened before it existed, and what the two top bundles retired
+        // by e5b2c8a41f36 did until they were given their own arms here. Their
+        // holders all wear «Керівник» now, so one branch covers them.
+        if (role === 'super_admin') {
             return <Navigate to="/control-panel" replace />;
         }
         if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
@@ -178,7 +180,7 @@ export default function MobileAuth() {
                     </div>
                 )}
 
-                {role === 'sub_admin' || role === 'shift_supervisor' ? (
+                {role === 'sub_admin' ? (
                     <div className="flex flex-col gap-4 p-5">
                         <Button
                             size="lg"

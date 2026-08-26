@@ -87,7 +87,7 @@ async def test_an_empty_roles_table_falls_back_to_the_code(db, monkeypatch):
     await refresh_roles(db)
 
     assert roles_snapshot() == BUILTIN_ROLES
-    assert Permission.MANAGE_SYSTEM in permissions_for_role("director")
+    assert Permission.MANAGE_SYSTEM in permissions_for_role("super_admin")
     assert role_registry.loaded_from_database() is False
 
 
@@ -218,7 +218,7 @@ async def test_a_director_builds_a_bundle_at_their_own_level(client, make_worker
     # Full authority manages its own step — the same rule the ladder already
     # applied to people, and since 21.08.2026 to their bundles too. A second
     # rank-6 bundle is how a deputy is given the same reach.
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     res = await client.post(
         "/api/v1/admin/roles",
@@ -228,12 +228,12 @@ async def test_a_director_builds_a_bundle_at_their_own_level(client, make_worker
     assert res.status_code == 201, res.text
 
 
-async def test_a_supervisor_still_cannot_build_a_bundle_at_their_own_level(
+async def test_a_foreman_still_cannot_build_a_bundle_at_their_own_level(
     client, make_worker, auth_cookie
 ):
     # And below full authority nothing changed: strictly downwards, or the
     # ladder is decorative.
-    supervisor = await make_worker("shift_supervisor")
+    supervisor = await make_worker("sub_admin")
 
     res = await client.post(
         "/api/v1/admin/roles",
@@ -253,7 +253,7 @@ async def test_the_break_glass_bundle_keeps_its_floor(client, make_worker, auth_
     deleted: the rights that reach and use the control panel stay on it, or
     there is nothing left to recover the plant with.
     """
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     res = await client.put(
         "/api/v1/admin/roles/super_admin",
@@ -352,8 +352,13 @@ async def test_a_new_post_defaults_to_the_worker_bundle(client, db, make_worker,
 async def test_todays_shift_supervisors_are_exactly_who_they_were(db):
     """The notification audience moved off a hardcoded triple and onto the rank
     ladder, so a bundle the director invents can supervise shifts. That is a
-    behavioural change, and this is the line it must not cross today."""
-    assert set(supervisor_roles()) == {"super_admin", "director", "shift_supervisor"}
+    behavioural change, and this is the line it must not cross today.
+
+    One shipped bundle stands above SUPERVISOR_RANK, not three: e5b2c8a41f36
+    retired «Директор» and «Керівник зміни», and the step at rank 4 the latter
+    used to occupy is now empty — which the second half of this test is exactly
+    what proves is still reachable."""
+    assert set(supervisor_roles()) == {"super_admin"}
 
     await _make_bundle(db, code="night_boss", label="Нічний керівник", rank=4)
     assert "night_boss" in supervisor_roles()

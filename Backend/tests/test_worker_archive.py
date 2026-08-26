@@ -67,7 +67,7 @@ class SpecUpdate:
 
 
 async def test_archiving_keeps_the_row_and_the_payroll_number(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     leaver = await make_worker(role="worker", full_name="Пішов Петро", unique_code="101")
     # Plain values up front: expire_all() below empties the held instances, and
     # a later attribute access would lazy-load synchronously (MissingGreenlet).
@@ -86,7 +86,7 @@ async def test_archiving_keeps_the_row_and_the_payroll_number(db, make_worker):
 
 
 async def test_a_reserved_number_is_refused_by_name(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     leaver = await make_worker(role="worker", full_name="Пішов Петро", unique_code="101")
     await remove_worker(db, leaver.id, boss, mode="archive")
 
@@ -101,7 +101,7 @@ async def test_a_reserved_number_is_refused_by_name(db, make_worker):
 
 
 async def test_a_number_held_by_somebody_working_names_them_too(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     await make_worker(role="worker", full_name="Працює Павло", unique_code="102")
 
     with pytest.raises(HTTPException) as exc:
@@ -114,7 +114,7 @@ async def test_a_number_held_by_somebody_working_names_them_too(db, make_worker)
 
 async def test_moving_a_number_onto_a_reserved_one_is_refused(db, make_worker):
     # The dossier's own code field: the same refusal, from the other door.
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     leaver = await make_worker(role="worker", full_name="Пішов Петро", unique_code="101")
     other = await make_worker(role="worker", full_name="Інший Іван", unique_code="105")
     await remove_worker(db, leaver.id, boss, mode="archive")
@@ -126,36 +126,51 @@ async def test_moving_a_number_onto_a_reserved_one_is_refused(db, make_worker):
     assert "Пішов Петро" in exc.value.detail
 
 
+async def _three_in_a_row(make_worker, db) -> tuple[str, object, str]:
+    """Three consecutive payroll numbers, whichever three are free.
+
+    The allocator answers with the lowest unused code in the WHOLE table, so a
+    test that writes 001 is a test that only runs against an empty plant --
+    against a database restored from the plant's own dump it collides on the
+    insert and never reaches its assertion. Returns the middle number, the
+    person holding it, and the number that follows the third.
+    """
+    first = await get_next_worker_code_async(db)
+    await make_worker(role="worker", unique_code=first)
+    middle = await get_next_worker_code_async(db)
+    leaver = await make_worker(role="worker", unique_code=middle)
+    third = await get_next_worker_code_async(db)
+    await make_worker(role="worker", unique_code=third)
+    return middle, leaver, await get_next_worker_code_async(db)
+
+
 async def test_the_code_allocator_walks_past_a_reserved_number(db, make_worker):
-    boss = await make_worker(role="director")
-    await make_worker(role="worker", unique_code="001")
-    leaver = await make_worker(role="worker", unique_code="002")
-    await make_worker(role="worker", unique_code="003")
+    boss = await make_worker(role="super_admin")
+    _, leaver, after_the_third = await _three_in_a_row(make_worker, db)
+
     await remove_worker(db, leaver.id, boss, mode="archive")
 
-    # The gap at 002 is not a gap: the archived row is still holding it.
-    assert await get_next_worker_code_async(db) == "004"
+    # The middle number is not a gap: the archived row is still holding it.
+    assert await get_next_worker_code_async(db) == after_the_third
 
 
 async def test_deleting_outright_gives_the_number_back(db, make_worker):
     # The other half of the owner's choice, and the reason the confirmation on
     # screen has to say which one is being pressed.
-    boss = await make_worker(role="director")
-    await make_worker(role="worker", unique_code="001")
-    leaver = await make_worker(role="worker", unique_code="002")
-    await make_worker(role="worker", unique_code="003")
+    boss = await make_worker(role="super_admin")
+    middle, leaver, _ = await _three_in_a_row(make_worker, db)
 
     result = await remove_worker(db, leaver.id, boss, mode="delete")
 
     assert result["mode"] == "delete"
-    assert await get_next_worker_code_async(db) == "002"
+    assert await get_next_worker_code_async(db) == middle
 
 
 # --- who still sees them ---------------------------------------------------
 
 
 async def test_an_archived_person_is_off_every_roster(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     foreman = await make_worker(role="sub_admin")
     staying = await make_worker(role="worker", full_name="Лишився Левко")
     leaver = await make_worker(role="worker", full_name="Пішов Петро")
@@ -176,7 +191,7 @@ async def test_an_archived_person_is_off_every_roster(db, make_worker):
 async def test_the_shifts_they_worked_are_untouched(db, make_worker, make_shift):
     # This is what makes the archive safe rather than convenient: payroll for
     # a month somebody worked cannot depend on whether they still work here.
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     foreman = await make_worker(role="sub_admin")
     leaver = await make_worker(role="worker", full_name="Пішов Петро")
     shift = await make_shift(foreman, status="closed")
@@ -212,7 +227,7 @@ async def test_the_shifts_they_worked_are_untouched(db, make_worker, make_shift)
 
 
 async def test_the_archive_lists_who_and_when_and_by_whom(db, make_worker):
-    boss = await make_worker(role="director", full_name="Директор Дмитро")
+    boss = await make_worker(role="super_admin", full_name="Директор Дмитро")
     leaver = await make_worker(role="worker", full_name="Пішов Петро", unique_code="101")
 
     await remove_worker(db, leaver.id, boss, mode="archive")
@@ -228,7 +243,7 @@ async def test_the_archive_lists_who_and_when_and_by_whom(db, make_worker):
 async def test_restoring_puts_them_back_on_the_roster(db, make_worker):
     # Without this the archive is a trap: the number is reserved by the very
     # row that has to be revived to release it.
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     foreman = await make_worker(role="sub_admin")
     leaver = await make_worker(role="worker", full_name="Повернувся Роман")
     await remove_worker(db, leaver.id, boss, mode="archive")
@@ -241,7 +256,7 @@ async def test_restoring_puts_them_back_on_the_roster(db, make_worker):
 
 
 async def test_restoring_somebody_who_is_not_in_the_archive_is_refused(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     working = await make_worker(role="worker")
 
     with pytest.raises(HTTPException) as exc:
@@ -251,7 +266,7 @@ async def test_restoring_somebody_who_is_not_in_the_archive_is_refused(db, make_
 
 
 async def test_archiving_twice_is_refused(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     leaver = await make_worker(role="worker")
     await remove_worker(db, leaver.id, boss, mode="archive")
 
@@ -267,7 +282,7 @@ async def test_archiving_twice_is_refused(db, make_worker):
 async def test_the_rank_ladder_applies_to_archiving_too(db, make_worker):
     # Otherwise «В архів» would be a way around every check on «Видалити».
     foreman = await make_worker(role="sub_admin")
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as exc:
         await remove_worker(db, director.id, foreman, mode="archive")
@@ -276,7 +291,7 @@ async def test_the_rank_ladder_applies_to_archiving_too(db, make_worker):
 
 
 async def test_nobody_archives_themselves(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as exc:
         await remove_worker(db, director.id, director, mode="archive")
@@ -285,7 +300,7 @@ async def test_nobody_archives_themselves(db, make_worker):
 
 
 async def test_an_unknown_mode_is_refused_rather_than_guessed(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     leaver = await make_worker(role="worker")
 
     with pytest.raises(HTTPException) as exc:
@@ -295,7 +310,7 @@ async def test_an_unknown_mode_is_refused_rather_than_guessed(db, make_worker):
 
 
 async def test_both_choices_are_written_down(db, make_worker):
-    boss = await make_worker(role="director")
+    boss = await make_worker(role="super_admin")
     archived = await make_worker(role="worker", full_name="Архів Андрій", unique_code="201")
     deleted = await make_worker(role="worker", full_name="Видалений Вадим", unique_code="202")
 

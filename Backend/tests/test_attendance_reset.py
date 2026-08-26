@@ -46,7 +46,7 @@ async def test_reset_deletes_marks_and_the_panel_does_not_resurrect_them(
     db, client, make_worker, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     # Opening the panel writes the default present-9h row.
@@ -70,7 +70,7 @@ async def test_a_live_mark_after_the_reset_clears_the_tombstone(
     db, client, make_worker, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -98,7 +98,7 @@ async def test_an_offline_replay_cannot_out_vote_the_director(db, client, make_w
     """A tablet that was offline during the reset replays its old marks on
     sync — those marks are dropped, not applied."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     await _open_panel(client, auth_cookie(foreman))
@@ -129,7 +129,7 @@ async def test_the_foremans_own_submit_does_not_restore_his_reset_day(
     """The auto-self row is the third resurrection path: a reset foreman
     closing his shift must stay unmarked."""
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     assert (
         await _reset_worker(client, auth_cookie(director), foreman.id, today_kyiv())
@@ -155,7 +155,7 @@ async def test_the_reset_worker_disappears_from_the_export(db, client, make_work
     from services.admin_service import get_daily_shift_data
 
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker", full_name="Скинутий Працівник")
 
     await _open_panel(client, auth_cookie(foreman))
@@ -187,7 +187,7 @@ async def test_day_reset_erases_everyone_and_tombstones_the_roster(
     db, client, make_worker, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker_a = await make_worker("worker")
     worker_b = await make_worker("worker")
 
@@ -212,7 +212,7 @@ async def test_day_reset_erases_everyone_and_tombstones_the_roster(
 
 
 async def test_day_reset_with_no_marks_is_a_409(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await client.post(
         "/api/v1/director/attendance/reset-day",
@@ -227,13 +227,17 @@ async def test_reset_permissions(client, make_worker, auth_cookie):
 
     It used to ride the read right, so «pinned here so a permission change is
     loud» said out loud that a foreman could erase anybody's day. Batch 19
-    split the write off; the shift supervisor keeps it, the foreman does not,
-    and a line worker never had it. Erasing the WHOLE day stays MANAGE_SYSTEM:
-    even the shift supervisor may not.
+    split the write off; the HR manager keeps it, the foreman does not, and a
+    line worker never had it. Erasing the WHOLE day stays MANAGE_SYSTEM: even
+    the HR manager may not.
+
+    «HR-Менеджер» rather than a supervisor because the point is a bundle that
+    corrects the calendar WITHOUT full authority, and it is the only one left
+    since e5b2c8a41f36 retired «Керівник зміни».
     """
     line_worker = await make_worker("worker")
     foreman = await make_worker("sub_admin")
-    supervisor = await make_worker("shift_supervisor")
+    supervisor = await make_worker("hr")
     target = await make_worker("worker")
 
     for stranger in (line_worker, foreman):
@@ -252,7 +256,7 @@ async def test_reset_permissions(client, make_worker, auth_cookie):
 
 
 async def test_resetting_a_missing_worker_is_404(client, make_worker, auth_cookie):
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
 
     resp = await _reset_worker(client, auth_cookie(director), 999_999_999, today_kyiv())
     assert resp.status_code == 404, resp.text

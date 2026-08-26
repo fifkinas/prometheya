@@ -22,10 +22,14 @@ from core.schemas import ROLE_TRANSLATIONS
 from database.models import Specialization, Worker
 
 # The fixed prefix of every roster, timesheet and report, in the order the
-# plant reads it. Most of these are management ROLES rather than dictionary
+# plant reads it. Most of these are management codes rather than dictionary
 # posts and may never enter the dictionary at all
 # (admin_service.MANAGEMENT_SPECIALIZATIONS), so their rank has nowhere else to
-# come from. Two entries are different, both by owner instruction of 22.08.2026:
+# come from. 'director' and 'shift_supervisor' are no longer bundles at all
+# since e5b2c8a41f36 — they survive here purely as the job titles four people
+# hold, and dropping them would sink those four to UNKNOWN_ORDER, below every
+# worker in the plant. Two entries are different, both by owner instruction of
+# 22.08.2026:
 #
 # «Програміст» IS an ordinary dictionary post — seeded into `specializations`,
 # assignable like any other. Only its RANK is pinned, which is exactly what

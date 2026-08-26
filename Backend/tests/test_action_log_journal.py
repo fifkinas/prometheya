@@ -37,7 +37,13 @@ async def test_the_journal_reaches_back_five_hundred_entries(db):
 
     logs = await get_action_logs(db)
 
-    assert len(logs) == 120, "нічого не відрізається на п'ятдесятому рядку"
+    # Only the rows this test wrote. The journal is the one table a migration
+    # is allowed to append to (e5b2c8a41f36 records who lost a role on deploy
+    # day), so a database restored from the plant's own dump arrives with rows
+    # nobody here wrote -- and an assertion on the whole length would be an
+    # assertion about those.
+    mine = [row for row in logs if row["desc"].startswith("Дія номер ")]
+    assert len(mine) == 120, "нічого не відрізається на п'ятдесятому рядку"
 
 
 async def test_the_limit_is_five_hundred_and_the_route_will_not_go_higher(db):
@@ -93,7 +99,7 @@ async def test_the_newest_action_is_first(db):
     db.add_all([older, newer])
     await db.flush()
 
-    logs = await get_action_logs(db)
+    logs = [row for row in await get_action_logs(db) if row["desc"] in ("Раніше", "Пізніше")]
 
     assert logs[0]["desc"] == "Пізніше"
     assert logs[1]["desc"] == "Раніше"

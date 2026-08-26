@@ -150,7 +150,7 @@ async def test_the_router_walks_the_whole_link_dialog(db, fake_bot, make_worker)
     # End to end through route_dialog_reply, the way Telegram deliveries arrive.
     # The account is a director on purpose: the ID step used to hardcode three
     # roles and answered «Доступ заборонено» to directors, HR and seniors.
-    worker = await make_worker("director", tg_chat_id=None, password_hash=_hash("4321"))
+    worker = await make_worker("super_admin", tg_chat_id=None, password_hash=_hash("4321"))
     chat = _chat_id()
 
     await auth_bot.handle_start(_message(chat, "/start"))
@@ -257,7 +257,7 @@ async def test_a_relink_moves_the_chat_off_the_previous_account(db, fake_bot, ma
     # rows holding the same chat would crash every one of them.
     chat = _chat_id()
     old = await make_worker("super_admin", tg_chat_id=str(chat))
-    new = await make_worker("director", tg_chat_id=None, password_hash=_hash("4321"))
+    new = await make_worker("super_admin", tg_chat_id=None, password_hash=_hash("4321"))
     auth_bot.user_states[chat] = {"stage": "pin", "unique_code": new.unique_code, "attempts": 0}
 
     await auth_bot.process_pin_step(_message(chat, "4321"))
@@ -356,7 +356,7 @@ async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker)
     # Moving the second factor elsewhere is what a takeover looks like, and it
     # is otherwise silent: the old chat just stops receiving login requests.
     old_chat = _chat_id()
-    worker = await make_worker("director", tg_chat_id=str(old_chat), password_hash=_hash("4321"))
+    worker = await make_worker("super_admin", tg_chat_id=str(old_chat), password_hash=_hash("4321"))
     new_chat = _chat_id()
     auth_bot.user_states[new_chat] = {
         "stage": "pin",
@@ -373,7 +373,9 @@ async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker)
 
 async def test_the_owner_is_warned_when_their_account_gets_locked(fake_bot, make_worker):
     owner_chat = _chat_id()
-    worker = await make_worker("director", tg_chat_id=str(owner_chat), password_hash=_hash("4321"))
+    worker = await make_worker(
+        "super_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321")
+    )
     attacker_chat = _chat_id()
 
     for _ in range(3):
@@ -417,7 +419,7 @@ async def _session_status(poll_token: str) -> str | None:
 
 async def test_the_confirm_button_approves_the_login(fake_bot, make_worker):
     chat = _chat_id()
-    boss = await make_worker("director", tg_chat_id=str(chat))
+    boss = await make_worker("super_admin", tg_chat_id=str(chat))
     poll_token, confirm_token = await _seed_pending_login(boss.id)
 
     await auth_bot.callback_login_2fa(_callback(chat, f"tg2fa_ok_{confirm_token}"))
@@ -443,7 +445,7 @@ async def test_the_deny_button_burns_the_request(fake_bot, make_worker):
 async def test_a_press_from_another_chat_changes_nothing(fake_bot, make_worker):
     # The HTTP route trusts the token's secrecy alone; the bot knows which chat
     # the token was delivered to, so a forwarded message must approve nothing.
-    boss = await make_worker("director", tg_chat_id=str(_chat_id()))
+    boss = await make_worker("super_admin", tg_chat_id=str(_chat_id()))
     poll_token, confirm_token = await _seed_pending_login(boss.id)
     stranger = _chat_id()
 
@@ -476,15 +478,15 @@ async def test_reject_shift_requires_a_top_role(db, fake_bot, make_worker, make_
     foreman = await make_worker("sub_admin")
     shift = await make_shift(foreman, status="closed")
     presser_chat = _chat_id()
-    # A foreman (sub_admin) is management, but rejecting reports belongs to the
-    # director and the shift supervisor only.
+    # A foreman (sub_admin) is management, but sending a report back belongs to
+    # «Керівник» alone -- it undoes a submission the whole shift depends on.
     await make_worker("sub_admin", tg_chat_id=str(presser_chat))
 
     await auth_bot.callback_reject_shift(_callback(presser_chat, f"reject_shift_{shift.id}"))
 
     await db.refresh(shift)
     assert shift.status == "closed"
-    assert any("Тільки Директор" in (t or "") for t in fake_bot.answered)
+    assert any("Тільки Керівник" in (t or "") for t in fake_bot.answered)
 
 
 async def test_reject_returns_a_closed_shift_to_draft_and_tells_the_foreman(
@@ -572,7 +574,7 @@ async def test_shout_denies_a_worker(fake_bot, make_worker):
 
 async def test_shout_reaches_the_speakers_for_management(fake_bot, make_worker, monkeypatch):
     chat = _chat_id()
-    await make_worker("shift_supervisor", tg_chat_id=str(chat))
+    await make_worker("super_admin", tg_chat_id=str(chat))
     spawned = []
 
     def record(coro):

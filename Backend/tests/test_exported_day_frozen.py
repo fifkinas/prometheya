@@ -52,7 +52,7 @@ async def test_single_row_override_is_refused_on_an_exported_day(
     db, client, make_worker, auth_cookie
 ):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -73,7 +73,7 @@ async def test_single_row_override_is_refused_on_an_exported_day(
 
 async def test_day_override_is_refused_on_an_exported_day(db, client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -96,7 +96,7 @@ async def test_day_override_is_refused_on_an_exported_day(db, client, make_worke
 
 async def test_worker_reset_is_refused_on_an_exported_day(db, client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -116,7 +116,7 @@ async def test_worker_reset_is_refused_on_an_exported_day(db, client, make_worke
 
 async def test_day_reset_is_refused_on_an_exported_day(db, client, make_worker, auth_cookie):
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -136,7 +136,7 @@ async def test_a_closed_day_is_still_editable(db, client, make_worker, auth_cook
     from database.models import Shift
 
     foreman = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state = await _open_panel(client, auth_cookie(foreman))
@@ -251,7 +251,7 @@ async def test_one_exported_shift_freezes_the_whole_date(db, client, make_worker
     foremen's shifts are frozen with it."""
     foreman_a = await make_worker("sub_admin")
     foreman_b = await make_worker("sub_admin")
-    director = await make_worker("director")
+    director = await make_worker("super_admin")
     worker = await make_worker("worker")
 
     state_a = await _open_panel(client, auth_cookie(foreman_a))

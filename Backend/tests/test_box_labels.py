@@ -144,7 +144,7 @@ def test_arithmetic_that_cannot_mean_anything_is_refused(total, per_box):
 
 @pytest.mark.asyncio
 async def test_a_hundred_batteries_queue_two_runs_not_twelve_bitmaps(db, make_worker, drain_queue):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db)
 
     result = await printer_service.submit_box_print_job(
@@ -169,7 +169,7 @@ async def test_a_hundred_batteries_queue_two_runs_not_twelve_bitmaps(db, make_wo
 async def test_the_plain_mode_prints_the_number_of_boxes_it_was_asked_for(
     db, make_worker, drain_queue
 ):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db)
 
     result = await printer_service.submit_box_print_job(
@@ -185,7 +185,7 @@ async def test_the_plain_mode_prints_the_number_of_boxes_it_was_asked_for(
 async def test_an_empty_date_becomes_this_month_rather_than_nothing(db, make_worker, drain_queue):
     # «Авто, но можно изменить»: the month is right almost every time, and
     # retyping it for every run is how a wrong one reaches a pallet.
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db)
 
     result = await printer_service.submit_box_print_job(
@@ -201,7 +201,7 @@ async def test_an_empty_date_becomes_this_month_rather_than_nothing(db, make_wor
 async def test_the_spec_label_prints_every_line_the_card_has_filled_in(
     db, make_worker, drain_queue
 ):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db, lines=FIVE_LINES)
 
     name = await printer_service.submit_battery_spec_print_job(
@@ -236,7 +236,7 @@ async def test_leaving_a_line_off_one_run_does_not_clear_it_from_the_card(db):
 async def test_a_card_with_nothing_filled_in_refuses_rather_than_printing_a_blank(
     db, make_worker, drain_queue
 ):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db, lines=(("Елементи", ""),))
 
     with pytest.raises(HTTPException) as excinfo:
@@ -250,7 +250,7 @@ async def test_a_card_with_nothing_filled_in_refuses_rather_than_printing_a_blan
 
 @pytest.mark.asyncio
 async def test_printing_for_a_battery_that_is_gone_is_a_404_not_a_500(db, make_worker):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as excinfo:
         await printer_service.submit_battery_spec_print_job(
@@ -352,7 +352,7 @@ async def test_the_small_label_takes_its_name_and_weight_from_the_card(
     # It used to build «PRO-{тип}-21700-EVE50E-01» from a format string and pick
     # the weight with a two-branch if/elif that knew «6s3p» and «3s9p». Every
     # battery added afterwards printed «Вага: --- кг».
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db, name="PRO-12S2P-21700-EVE50E-01", weight="2,40")
 
     name = await printer_service.submit_battery_print_job(
@@ -369,7 +369,7 @@ async def test_the_small_label_takes_its_name_and_weight_from_the_card(
 
 @pytest.mark.asyncio
 async def test_the_small_label_for_a_battery_that_is_gone_is_a_404(db, make_worker, drain_queue):
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
 
     with pytest.raises(HTTPException) as excinfo:
         await printer_service.submit_battery_print_job(db, SmallRequest(999_999), director)
@@ -505,7 +505,7 @@ async def test_the_queued_box_label_carries_the_three_rows_it_was_given(
     The preview and the print read the same function; if they ever stop, the
     screen becomes a picture of what somebody thought the label said.
     """
-    director = await make_worker(role="director")
+    director = await make_worker(role="super_admin")
     battery = await make_battery(db)
 
     await printer_service.submit_box_print_job(

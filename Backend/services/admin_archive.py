@@ -54,11 +54,13 @@ async def remove_worker(
 
     # Management is deleted only from the top tier. assert_can_manage stops
     # peers and superiors, but `hr` ranks BELOW a foreman — without this line a
-    # foreman could delete the HR manager's account outright. The old message
-    # said «Бригадирам…» while the check also fired on the shift supervisor.
+    # foreman could delete the HR manager's account outright. The message names
+    # the bundle rather than a job title: an earlier one said «Бригадирам…»
+    # while the check fired on more than foremen, and «директор» stopped being
+    # a bundle anybody holds when e5b2c8a41f36 retired it.
     if worker.system_role in management_roles() and not has_full_authority(current_user):
         raise HTTPException(
-            status_code=403, detail="Відмова: видаляти керівництво може лише директор!"
+            status_code=403, detail="Відмова: видаляти керівництво може лише «Керівник»!"
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")

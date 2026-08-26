@@ -130,8 +130,8 @@ describe('MobileAuth role routing', () => {
         withSession(null);
     });
 
-    it.each(['super_admin', 'director'])('sends %s to the control panel', (role) => {
-        renderWithRole(role);
+    it('sends «Керівник» to the control panel', () => {
+        renderWithRole('super_admin');
         expect(screen.getByText('control-panel-page')).toBeInTheDocument();
     });
 
@@ -140,16 +140,23 @@ describe('MobileAuth role routing', () => {
         expect(screen.getByText('hr-dashboard-page')).toBeInTheDocument();
     });
 
-    // The bug this file exists for: shift_supervisor used to fall through to
-    // the plain worker dashboard with no way into the foreman panel.
-    it.each(['sub_admin', 'shift_supervisor'])(
-        'gives %s the admin view with the foreman panel button',
-        (role) => {
-            renderWithRole(role);
-            expect(screen.getByText('admin-dashboard-stub')).toBeInTheDocument();
-            expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
-        },
-    );
+    // The bug this file exists for: a management bundle used to fall through
+    // to the plain worker dashboard with no way into the foreman panel.
+    it('gives «Бригадир» the admin view with the foreman panel button', () => {
+        renderWithRole('sub_admin');
+        expect(screen.getByText('admin-dashboard-stub')).toBeInTheDocument();
+        expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
+    });
+
+    it('leaves a retired bundle on the worker dashboard rather than guessing', () => {
+        // «Керівник зміни» is gone and nobody can hold it any more — the
+        // foreign key on workers.system_role refuses the value. If one ever
+        // reached this screen it must land somewhere honest, not in a panel
+        // whose every request the server would refuse.
+        renderWithRole('shift_supervisor');
+        expect(screen.getByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
+    });
 
     it('keeps a plain worker on the worker dashboard', () => {
         renderWithRole('worker');

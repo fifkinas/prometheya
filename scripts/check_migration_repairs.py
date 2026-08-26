@@ -301,6 +301,31 @@ INSERT INTO attendance_history (id, worker_id, work_date, actor_name, action, de
 
 
 # --------------------------------------------------------------------------
+# Also at ROLES_ARE_DATA: the two bundles e5b2c8a41f36 retires, both in use.
+#
+# Production has neither shape — «Керівник зміни» never had a holder, and every
+# post defaults to «Працівник» — which is exactly why they belong here. Both
+# foreign keys the retirement has to get past are ON DELETE RESTRICT
+# (`fk_workers_system_role`, and the one under
+# `specializations.default_role_code`), so a database that happens to be empty
+# of holders proves nothing about the order the migration works in: the DELETE
+# would succeed by having nothing to refuse.
+#
+# The post is seeded retired, at a place in the list a director chose, and with
+# the high-rate flag off. A repair that rewrote the whole row to fix one column
+# would put a job title back into the dropdown and move it, and nobody would
+# notice until somebody's pay tier changed.
+# --------------------------------------------------------------------------
+RETIRED_BUNDLES_IN_USE = """
+INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
+    (9010, 'Керівник Зміни Єдиний', 'D010', 'shift_supervisor', false),
+    (9011, 'Директор Заводу',       'D011', 'director',         false);
+INSERT INTO specializations (code, is_high_rate, display_order, is_retired, default_role_code)
+VALUES ('начальник цеху', false, 88, true, 'director');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied once the printer tables exist, before a9e4c7b1d503 moves the box
 # label onto the long roll.
 #
@@ -378,6 +403,7 @@ def main() -> int:
             conn.execute(DRAFT_STILL_OPEN)
             conn.execute(BATCH_17_DRIFT)
             conn.execute(BATCH_19_DRIFT)
+            conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied")
         subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
@@ -543,7 +569,10 @@ def verify(conn: psycopg.Connection) -> None:
           "a legacy free-text post was captured as retired, not made assignable")
     check(one("SELECT count(*) FROM specializations WHERE code IN "
               "('sub_admin', 'shift_supervisor', 'director', 'super_admin', 'hr')") == 0,
-          "management roles stayed out of the dictionary")
+          "management roles stayed out of the dictionary — including 'director' and "
+          "'shift_supervisor', which are nobody's bundle since e5b2c8a41f36 but are "
+          "still the post four people carry, so a dictionary row spelled the same "
+          "would be a second, unguarded way of becoming management")
     check(one("SELECT specialization FROM workers WHERE id = 9005") == 'мотальник',
           "the worker holding the legacy post was not mutated")
 
@@ -571,8 +600,10 @@ def verify(conn: psycopg.Connection) -> None:
           "the rating flag was backfilled false, not left NULL for a filter to miss")
 
     print("\n roles became data")
-    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 7,
-          "the seven bundles the code shipped with are rows now")
+    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 5,
+          "the bundles the code ships with are rows now — five of them, because "
+          "e5b2c8a41f36 retired the two of the original seven that named nothing: a "
+          "duplicate of «Керівник» and a rank the plant never staffed")
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
     # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061, and
     # override_attendance from a3f6b2e70c94. The number is spelled out on
@@ -592,13 +623,18 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM role_permissions "
               "WHERE role_code = 'hr' AND permission_code = 'manage_system'") == 0,
           "and nothing else came with it: the audit log, the printer registry and "
-          "«скинути явку за день» are still the director's")
-    check(one("SELECT rank FROM roles WHERE code = 'director'")
-          == one("SELECT rank FROM roles WHERE code = 'super_admin'"),
-          "«Директор» and «Керівник» are still level with each other")
-    check(one("SELECT display_order FROM roles WHERE code = 'director'")
-          < one("SELECT display_order FROM roles WHERE code = 'super_admin'"),
-          "and «Директор» still heads the list, which rank alone cannot decide")
+          "«скинути явку за день» stayed with «Керівник»")
+    places = [row[0] for row in conn.execute(
+        "SELECT display_order FROM roles WHERE is_builtin"
+    ).fetchall()]
+    check(len(set(places)) == len(places),
+          "no two bundles share a place in the list. The tie this column was added to "
+          "settle is gone with «Директор», but the column is not: rank is a coarse "
+          "ladder for «who may edit whom», and the plant can put two bundles on one "
+          "step any morning")
+    check(one("SELECT code FROM roles WHERE is_builtin ORDER BY display_order LIMIT 1")
+          == "super_admin",
+          "and «Керівник» heads it, which rank alone cannot decide")
     check(one("SELECT count(*) FROM specializations WHERE default_role_code <> 'worker'") == 0,
           "every existing post defaults to «Працівник» — exactly what it granted before")
     check(one("SELECT count(*) FROM pg_constraint WHERE conname = 'ck_workers_system_role'") == 0,
@@ -607,14 +643,49 @@ def verify(conn: psycopg.Connection) -> None:
               "WHERE conname = 'fk_workers_system_role'") == "r",
           "and the FK replacing it is ON DELETE RESTRICT — a worn bundle cannot vanish")
 
+    print("\n two bundles leave the access map")
+    check(one("SELECT count(*) FROM roles WHERE code IN ('director', 'shift_supervisor')") == 0,
+          "«Директор» and «Керівник зміни» are gone from «Права доступу»")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE role_code IN ('director', 'shift_supervisor')") == 0,
+          "and their rights went with them, rather than staying behind as rows a bundle "
+          "created tomorrow under the same code would silently inherit")
+    check(one("SELECT system_role FROM workers WHERE id = 9011") == "super_admin",
+          "the «Директор» in the fixture came out holding «Керівник» — the same fourteen "
+          "rights at the same rank, which is what made the two names one bundle")
+    check(one("SELECT system_role FROM workers WHERE id = 9010") == "sub_admin",
+          "and the «Керівник зміни» came out holding «Бригадир». fk_workers_system_role "
+          "is RESTRICT: a migration that deleted the bundle first would not have demoted "
+          "him, it would have refused to start — which on the plant's server is the "
+          "backend not coming up")
+    check(one("SELECT role_notice_from FROM workers WHERE id = 9011") is None,
+          "neither move left a «вашу роль змінено» stamp. The notice screen renders the "
+          "old bundle through role_label(), which falls back to the raw code once the "
+          "row is deleted, so the stamp would have greeted him with «director»")
+    check(one("SELECT default_role_code FROM specializations WHERE code = 'начальник цеху'")
+          == "worker",
+          "a post whose default bundle was «Директор» fell back to «Працівник», the floor "
+          "— the FK under that column is RESTRICT too")
+    check(one("SELECT is_retired FROM specializations WHERE code = 'начальник цеху'") is True,
+          "and nothing else on the post moved: it is still retired, so the repair did not "
+          "hand a withdrawn job title back to the person filling in a hiring form")
+    check(one("SELECT display_order FROM specializations WHERE code = 'начальник цеху'") == 88,
+          "and still sits where the director put it")
+    check(one("SELECT count(*) FROM admin_action_logs WHERE description LIKE '%D010%'") == 1,
+          "and the demotion is in the journal by name and payroll number. The downgrade "
+          "puts the two bundles back but cannot say who held them, so this row is the "
+          "only place a person can read back what deploy day did to somebody's rights")
+
     print("\n labels for a trainee")
     check(one("SELECT count(*) FROM print_logs WHERE id IN (9501, 9502) "
               "AND trainee_code IS NULL") == 2,
           "years of print rows pass ck_print_logs_trainee untouched — the CHECK is "
           "NULL-safe, so there was nothing to repair and nothing was invented")
     check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'print_trainee_labels'") == 5,
-          "the right reached exactly the five builtin bundles whose holders meet trainees")
+              "WHERE permission_code = 'print_trainee_labels'") == 3,
+          "the right reached exactly the builtin bundles whose holders meet trainees: "
+          "five when b7d1c93a0f45 handed it out, three since e5b2c8a41f36 retired two "
+          "of the five")
     check(one("SELECT count(*) FROM role_permissions WHERE permission_code = "
               "'print_trainee_labels' AND role_code IN ('worker', 'hr')") == 0,
           "and not the line worker, who prints only their own labels, nor hr")
@@ -796,8 +867,9 @@ def verify(conn: psycopg.Connection) -> None:
               "AND permission_code = 'override_attendance'") == 1,
           "a right somebody had already ticked by hand is not inserted twice")
     check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'override_attendance' "
-              "AND role_code IN ('director', 'super_admin', 'shift_supervisor', 'hr')") == 4,
-          "the four bundles that settle the plant's day all hold it")
+              "AND role_code IN ('super_admin', 'hr')") == 2,
+          "both bundles that settle the plant's day hold it — a3f6b2e70c94 granted it to "
+          "four, and e5b2c8a41f36 retired two of the four")
     check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin' "
               "AND permission_code = 'override_attendance'") == 0,
           "«Бригадир» does not — he marks his own shift through the foreman panel, and "

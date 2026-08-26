@@ -327,7 +327,7 @@ async def management_chat_ids() -> set[str]:
     async with AsyncSessionLocal() as db:
         res = await db.execute(
             select(Worker).where(
-                Worker.system_role.in_(["super_admin", "director"]),
+                Worker.system_role == "super_admin",
                 Worker.tg_chat_id.isnot(None),
             )
         )

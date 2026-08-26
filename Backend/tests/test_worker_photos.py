@@ -232,7 +232,7 @@ class TestWhoMayChangeWhoseCard:
     ):
         # The same rank ladder that guards the contacts and the payroll number.
         foreman = await make_worker(role="sub_admin")
-        boss = await make_worker(role="director")
+        boss = await make_worker(role="super_admin")
 
         res = await upload(client, boss.id, auth_cookie(foreman))
 

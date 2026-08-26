@@ -522,7 +522,7 @@ export default function SpecializationsPanel({
                                     </span>
                                     <span className="text-xs text-ink-muted">
                                         Права, які отримає той, кого зареєструють на цю посаду.
-                                        Змінює їх директор.
+                                        Змінює їх «Керівник».
                                     </span>
                                 </div>
                             )}

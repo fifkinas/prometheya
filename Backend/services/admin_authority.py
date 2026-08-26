@@ -5,7 +5,7 @@ could rewrite anybody's post, the director's included — and since a
 specialization of 'shift_supervisor' is read as a management role elsewhere,
 that was a direct route to self-promotion.
 
-The top tier is exempt by owner decision: a plant with two directors had
+The top tier is exempt by owner decision: a plant with two «Керівники» had
 nobody able to correct either of them.
 """
 
@@ -23,7 +23,7 @@ from database.models import (
 # core/role_registry.py in batch 10, because they became rows a director edits
 # rather than dictionaries a deploy edits. Read them through the registry —
 # role_rank(), ordered_roles() — so a bundle created this morning is on the
-# ladder too. FULL_AUTHORITY_RANK is what it always was: directors and above
+# ladder too. FULL_AUTHORITY_RANK is what it always was: «Керівник» and above
 # manage peers as well as subordinates and may hand out any role up to their
 # own, while below that line the strictly-below rule still stands, which is
 # what stops one foreman from rewriting another's post and walking himself up.
@@ -38,12 +38,12 @@ def assert_can_manage(actor: Worker, target: Worker) -> None:
     Forbids editing superiors, and peers for everyone below the top tier.
 
     Without this check a foreman (sub_admin) could rewrite anyone's specialization,
-    including the director's. And since specialization == 'shift_supervisor' is
+    including his own boss's. And since specialization == 'shift_supervisor' is
     treated as a management role, that was a direct route to self-promotion.
 
-    The top tier is exempt by owner decision: a director could not touch another
-    director at all — not the post, not the role, not deletion — so a plant with
-    two directors had no one able to correct either of them. Full-authority
+    The top tier is exempt by owner decision: one «Керівник» could not touch
+    another at all — not the post, not the role, not deletion — so a plant with
+    two of them had no one able to correct either. Full-authority
     actors therefore manage equals too; the guards against editing your OWN role
     and deleting yourself stay, and so does the first «Творець» (id=1).
     """

@@ -97,7 +97,7 @@ function renderMainTab(data: DashboardData) {
             canOverrideAttendance
             canEditContacts
             viewerCode={null}
-            viewerRole="director"
+            viewerRole="super_admin"
             loadData={vi.fn()}
             attDate="2026-08-18"
             setAttDate={vi.fn()}
