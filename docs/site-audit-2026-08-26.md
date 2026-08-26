@@ -46,6 +46,18 @@ Effort is my own estimate of unhurried work including a test and the gates.
    locally, plus `check_migration_repairs.py` and `check_backup_restore.py` in
    the container. That is parity, not proof.
 
+   *Closed on 26.08.2026, at the end of the closing batch:* the Actions API
+   answers with the credential git already stores for this repo, so runs are
+   read directly now and `gh` never became necessary. The distinction this
+   paragraph draws turned out to be load-bearing on the very next push. Every
+   gate passed here and `quality-control` failed anyway: the hosted runner is
+   **UTC** and this machine is **Europe/Kyiv**, and `SalaryRunsList` formatted
+   the payroll run stamp through `new Date()` — so a run made at 14:33 in the
+   plant printed as 11:33. That is a defect in the component and not in the
+   test (`formatMarkClock` in `director.utils.ts` had already written down why),
+   and it is invisible to every run on a Kyiv clock. Fixed in `03a7450`. Run the
+   gates locally, by all means; it is still not the run that gates the deploy.
+
 ---
 
 ## What has been acted on since
