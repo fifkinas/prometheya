@@ -18,13 +18,16 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 from core.logger import logger
 from core.passwords import verify_and_upgrade_secret
+from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.role_registry import ensure_roles_fresh, password_2fa_roles
+from core.security import permissions_for
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session
+from services.role_service import workers_with_permission
 from services.telegram_service import public_button_url
 
 # ==========================================
@@ -64,9 +67,24 @@ async def handle_shout(message):
     text_to_shout = message.text.replace("/shout", "").strip()
 
     async with AsyncSessionLocal() as db:
+        # By the right, not by the role code (audit 26.08.2026, finding M-8).
+        # `system_role not in ["sub_admin", "super_admin"]` is a hand-kept list
+        # guarding the plant's loudspeaker, in a system where the owner can
+        # build a permission bundle at runtime: one holding every right a
+        # foreman holds could not speak, and a legacy holder of `sub_admin`
+        # stripped of every right still could.
+        #
+        # SUBMIT_REPORTS is «runs a brigade», which is who the loudspeaker has
+        # always been for. It is held by exactly «Керівник» and «Бригадир»
+        # today, so the audience does not move — widening or narrowing it is
+        # the owner's call, not a side effect of this repair.
+        #
+        # A separate process from the API, so it learns about new bundles
+        # through the cache TTL, exactly as the login handlers do.
+        await ensure_roles_fresh(db)
         res = await db.execute(select(Worker).where(Worker.tg_chat_id == str(chat_id)))
         worker = res.scalar_one_or_none()
-        if not worker or worker.system_role not in ["sub_admin", "super_admin"]:
+        if not worker or Permission.SUBMIT_REPORTS not in permissions_for(worker):
             await bot.send_message(
                 chat_id,
                 "❌ <b>Відмова в доступі:</b> У вас немає прав для використання гучномовця заводу!",
@@ -210,20 +228,33 @@ async def _open_login_link(chat_id, ticket):
 # ==========================================
 @bot.callback_query_handler(func=lambda call: call.data.startswith("reject_shift_"))
 async def callback_reject_shift(call):
-    """Only «Керівник» may press 'Reject report'"""
+    """Only somebody who may reopen a day may press 'Reject report'.
+
+    Which is «Керівник» and nobody else today, hence the alert text -- but the
+    check below asks for the right rather than for the name.
+    """
     try:
         shift_id = int(call.data.split("_")[2])
         admin_tg_id = str(call.message.chat.id)
 
         async with AsyncSessionLocal() as db:
             try:
-                res_adm = await db.execute(
-                    select(Worker).where(
-                        Worker.tg_chat_id == admin_tg_id,
-                        Worker.system_role == "super_admin",
-                    )
+                # By the right (audit 26.08.2026, M-8). Rejecting a submitted
+                # report is the bot's twin of `POST /director/timesheet/{date}/
+                # reopen`, which is gated on MANAGE_SYSTEM — and MANAGE_SYSTEM
+                # is held by «Керівник» alone today, so the code this replaces
+                # named the same one person. The difference is that a bundle
+                # built next month is now included by holding the right rather
+                # than by somebody remembering to edit this line.
+                await ensure_roles_fresh(db)
+                res_adm = await db.execute(select(Worker).where(Worker.tg_chat_id == admin_tg_id))
+                candidate = res_adm.scalar_one_or_none()
+                admin = (
+                    candidate
+                    if candidate is not None
+                    and Permission.MANAGE_SYSTEM in permissions_for(candidate)
+                    else None
                 )
-                admin = res_adm.scalar_one_or_none()
 
                 if not admin:
                     await bot.answer_callback_query(
@@ -450,14 +481,18 @@ async def process_appeal_step(message):
             sender = res_s.scalar_one_or_none()
             sender_name = sender.full_name if sender else "Невідомий бригадир"
 
-            res_adm = await db.execute(
-                select(Worker).where(
-                    Worker.system_role.in_(["sub_admin", "super_admin"]),
-                    Worker.tg_chat_id.isnot(None),
-                    Worker.tg_chat_id != str(chat_id),
-                )
-            )
-            admins = res_adm.scalars().all()
+            # By the right (audit 26.08.2026, M-8 and M-7 — this one is both:
+            # a hand-kept recipient list, and one that never filtered
+            # `archived_at`, so an appeal was posted to people who had left).
+            # SUBMIT_REPORTS is «runs a brigade», the same audience the pair of
+            # codes named, and `workers_with_permission` brings the three
+            # filters every other recipient list already has.
+            await ensure_roles_fresh(db)
+            admins = [
+                admin
+                for admin in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+                if admin.tg_chat_id != str(chat_id)
+            ]
 
             for admin in admins:
                 admin_chat_id = admin.tg_chat_id

@@ -48,8 +48,20 @@ than no document:
   auth-lifecycle findings, taken as their own batch as the plan's risk section
   requires. `tests/test_archived_access.py`; the reasoning is written up in
   `docs/auth.md` under «Leaving the plant».
+- **H-3**, **M-2**, **M-5**, **M-7** and **M-8** were fixed in the batch after
+  that — the five that needed no decision from the owner, only work. Tests in
+  `test_leaderboard_rates.py`, `test_exported_shift_immutable.py`,
+  `test_auth_security.py`, `test_notifications.py` and `test_auth_bot.py`.
 
-Everything else below stands as written.
+  One correction to M-7 while fixing it: there are **five** hand-kept
+  recipient lists, not four. `services/export_job.py:380` (`_admin_chat_ids`,
+  the evening export result) has the same defect and was missed in the sweep
+  below — it does not match the grep the other four were found with, because
+  it hides behind a helper name rather than sitting at the call site. It is
+  fixed with them, and a structural test now fails if a sixth appears.
+
+Everything else below stands as written, including every finding that waits on
+a decision from the owner.
 
 ---
 

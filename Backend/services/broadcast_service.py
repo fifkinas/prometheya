@@ -4,12 +4,12 @@ import tempfile
 from pathlib import Path
 
 from gtts import gTTS
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
-from database.models import Worker
+from core.permissions import Permission
 from services import telegram_service
+from services.role_service import workers_with_permission
 
 
 def _run_audio(*cmd: str) -> int:
@@ -319,15 +319,14 @@ async def send_telegram_broadcast(sender_name: str, text: str, db: AsyncSession)
     line, and the call bypassed the test stub that guards the factory's live
     bot token (ledger A-19).
     """
-    res = await db.execute(
-        select(Worker).where(
-            Worker.system_role.in_(["sub_admin", "super_admin"]),
-            Worker.tg_chat_id.isnot(None),
-            Worker.is_hidden.isnot(True),  # Equally, do not spam anyone in stealth mode
-            Worker.archived_at.is_(None),  # And nobody who no longer works here
-        )
-    )
-    foremen = res.scalars().all()
+    # By the right, not by the role code (audit 26.08.2026, finding M-7): the
+    # hand-kept pair could not see a bundle a director builds at runtime.
+    # SUBMIT_REPORTS is «runs a brigade», which is who this message is for and
+    # is held by exactly «Керівник» and «Бригадир» today — so the audience does
+    # not move. The helper carries the same three filters this query did:
+    # a chat to send to, nobody in stealth (it promises «розсилки» among what
+    # it hides), and nobody who no longer works here.
+    foremen = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
 
     # Escaping is mandatory: parse_mode="HTML" plus user-supplied text.
     message = (

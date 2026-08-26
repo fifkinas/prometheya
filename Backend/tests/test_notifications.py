@@ -414,3 +414,122 @@ async def test_a_post_added_by_the_only_keeper_notifies_nobody(db, make_worker):
     )
 
     assert background.tasks == []
+
+
+# --------------------------------------------------------------------------
+# Recipient lists, part two: the remaining hand-kept ones, and the difference
+# between a mailing and an alarm.
+#
+# Audit 26.08.2026, finding M-7. The shift notice was fixed in August; four
+# other lists were not, and a fifth turned up while fixing them:
+#
+#   telegram_service.admin_chat_ids   — every scheduler alarm
+#   stealth_expiry                    — «стелс закінчився»
+#   broadcast_service                 — the management announcement
+#   auth_bot (appeals)                — tested in test_auth_bot.py
+#   export_job._admin_chat_ids        — the evening export result
+#
+# Each named its audience with a literal role code, which in a system where
+# the owner builds bundles at runtime is a guess about the access map rather
+# than a reading of it. Swapping in `workers_with_permission` also raised a
+# question the old queries never had to answer: does stealth apply to an
+# ALARM? It does not, and `skip_hidden=False` is where that is decided.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.db
+async def test_stealth_keeps_somebody_out_of_a_mailing_and_not_out_of_an_alarm(db, make_worker):
+    """Stealth promises «розсилки» among what it hides. It does not promise to
+    excuse a director from being told that the nightly export crashed."""
+    from core.permissions import Permission
+    from services.role_service import workers_with_permission
+
+    hidden = await make_worker("super_admin", tg_chat_id="chat-hidden-boss", is_hidden=True)
+
+    mailed = await workers_with_permission(db, Permission.MANAGE_SYSTEM)
+    alarmed = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
+
+    assert hidden.tg_chat_id not in {w.tg_chat_id for w in mailed}
+    assert hidden.tg_chat_id in {w.tg_chat_id for w in alarmed}
+
+
+@pytest.mark.db
+async def test_an_alarm_is_still_not_sent_to_somebody_who_has_left(db, make_worker):
+    """`skip_hidden=False` lifts exactly one of the three filters. Somebody who
+    resigned in March is not on call, and a row with no chat is not a phone."""
+    from core.permissions import Permission
+    from services.role_service import workers_with_permission
+
+    await make_worker("super_admin", tg_chat_id="chat-resigned", archived_at=now_kyiv())
+    await make_worker("super_admin", tg_chat_id=None)
+
+    alarmed = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
+    chats = {w.tg_chat_id for w in alarmed}
+
+    assert "chat-resigned" not in chats
+    assert None not in chats
+
+
+@pytest.mark.db
+async def test_the_management_broadcast_reaches_a_bundle_that_runs_a_brigade(
+    db, make_worker, monkeypatch
+):
+    """The announcement is for whoever runs a brigade, and a director can make
+    a bundle that does without calling it «Бригадир»."""
+    import uuid
+
+    from core.permissions import Permission
+    from core.role_registry import refresh_roles
+    from database.models import Role, RolePermission
+    from services import broadcast_service
+
+    code = f"master{uuid.uuid4().hex[:6]}"
+    db.add(
+        Role(
+            code=code,
+            label_uk="Тест майстер",
+            rank=3,
+            display_order=90,
+            is_builtin=False,
+            is_management=True,
+            long_session=False,
+        )
+    )
+    db.add(RolePermission(role_code=code, permission_code=Permission.SUBMIT_REPORTS.value))
+    await db.flush()
+    await refresh_roles(db)
+
+    await make_worker(code, tg_chat_id="chat-new-bundle")
+    await make_worker("worker", tg_chat_id="chat-plain-worker")
+
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((str(chat_id), text))
+        return True
+
+    # `tg` is the module broadcast_service calls through, and this file turns
+    # off the suite-wide stub (own_transport) -- so the guard against reaching
+    # the factory's live bot has to be put back by hand here.
+    monkeypatch.setattr(tg, "send_message", record)
+    delivered = await broadcast_service.send_telegram_broadcast("Директор", "Збір", db)
+
+    chats = {chat for chat, _ in sent}
+    assert "chat-new-bundle" in chats, "тримає право — отже, у списку"
+    assert "chat-plain-worker" not in chats
+    assert delivered == len(sent)
+
+
+def test_no_recipient_list_is_kept_by_hand_any_more():
+    """Structural, and the reason is the same one as for the shift notice: a
+    stale audience looks exactly like a correct one from outside. Nothing but
+    reading the source catches the next literal being typed in."""
+    import inspect
+
+    from services import broadcast_service, export_job, stealth_expiry
+    from services import telegram_service as telegram_module
+
+    for module in (telegram_module, stealth_expiry, broadcast_service, export_job):
+        source = inspect.getsource(module)
+        assert 'Worker.system_role.in_(["' not in source, module.__name__
+        assert 'Worker.system_role == "' not in source, module.__name__

@@ -21,6 +21,7 @@ from core.defects import summarise_reasons, summarise_stages
 from core.logger import logger
 from core.observability import report
 from core.output import consolidate_output, defect_rate
+from core.permissions import Permission
 from core.schemas import ROLE_TRANSLATIONS
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
@@ -28,6 +29,7 @@ from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
+from services.role_service import workers_with_permission
 from services.spec_order import spec_priority_map
 from services.telegram_service import notify_chats
 
@@ -378,14 +380,22 @@ async def _supersede_previous(previous: tuple[str | None, str | None, str | None
 
 
 async def _admin_chat_ids(db):
-    """Chat ids of everyone who receives the export notification."""
-    res_admins = await db.execute(
-        select(Worker).where(
-            Worker.system_role.in_(["sub_admin", "super_admin"]),
-            Worker.tg_chat_id.isnot(None),
-        )
-    )
-    return {a.tg_chat_id for a in res_admins.scalars().all()}
+    """Chat ids of everyone who receives the export notification.
+
+    Chosen by the right, not by the role code (audit 26.08.2026, M-7 -- this
+    site was found while fixing the four the audit named, and it is the same
+    defect: a hand-kept pair of codes cannot see a bundle a director builds at
+    runtime, and it also told people who had left the plant).
+
+    SUBMIT_REPORTS is «runs a brigade», held by exactly «Керівник» and
+    «Бригадир» today, so this notice reaches the same phones it always has.
+
+    `skip_hidden` stays at its default: the day's export landing on Drive is
+    an ordinary mailing about the plant's paperwork, not an alarm somebody in
+    stealth has to be pulled out of.
+    """
+    recipients = await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+    return {a.tg_chat_id for a in recipients}
 
 
 async def _notify_export_result(

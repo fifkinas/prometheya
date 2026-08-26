@@ -15,9 +15,11 @@ from sqlalchemy import update
 from sqlalchemy.future import select
 
 from core.logger import logger
+from core.permissions import Permission
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Worker
+from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
 
 
@@ -80,16 +82,21 @@ async def expire_stealth() -> None:
 
             # Told to the same people who could have set it: a person becoming
             # visible again is a change to who the whole plant can see, and
-            # nobody asked for it this morning. One code rather than a list
-            # since e5b2c8a41f36 retired «Директор», which held the same
-            # fourteen rights under a second name.
-            res_adm = await db.execute(
-                select(Worker).where(
-                    Worker.system_role == "super_admin",
-                    Worker.tg_chat_id.isnot(None),
-                )
+            # nobody asked for it this morning.
+            #
+            # Chosen by the right rather than by the role code (audit
+            # 26.08.2026, M-7). It used to read `system_role == "super_admin"`,
+            # which is a hand-kept list in a system where a director can build
+            # a bundle at runtime. MANAGE_SYSTEM is the right the stealth
+            # switch itself sits behind, so this really is «the same people».
+            #
+            # `skip_hidden=False` on purpose, and this call site is the sharp
+            # case: the notice is ABOUT stealth, and a hidden director who
+            # ordered one is exactly who must hear that it has lapsed.
+            recipients = await workers_with_permission(
+                db, Permission.MANAGE_SYSTEM, skip_hidden=False
             )
-            chat_ids = {a.tg_chat_id for a in res_adm.scalars().all()}
+            chat_ids = {a.tg_chat_id for a in recipients}
             if not chat_ids:
                 return
             listed = "\n".join(f"• {name}" for name in sorted(names)[:20])

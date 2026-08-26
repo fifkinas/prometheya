@@ -31,8 +31,11 @@ os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import auth_bot
+from core.permissions import Permission
 from core.redis_client import redis_client
-from database.models import Material, MaterialTransaction
+from core.role_registry import refresh_roles
+from core.timeutils import now_kyiv
+from database.models import Material, MaterialTransaction, Role, RolePermission
 
 pytestmark = pytest.mark.db
 
@@ -587,3 +590,131 @@ async def test_shout_reaches_the_speakers_for_management(fake_bot, make_worker, 
 
     assert "Відправлено на колонки" in fake_bot.texts_for(chat)
     assert len(spawned) == 1, "speech synthesis must be scheduled exactly once"
+
+
+# --------------------------------------------------------------------------
+# Who the bot answers to: the right, not the role code
+#
+# Audit 26.08.2026, finding M-8. Three places in this file decided who may act
+# by comparing `system_role` against a literal list -- the loudspeaker, the
+# reject button, and the appeal recipients. In a system whose whole point is
+# that a director builds permission bundles at runtime, a hand-kept list is a
+# guess about the access map rather than a reading of it: a bundle holding
+# every right a foreman holds could not use the loudspeaker, and a legacy
+# holder of `sub_admin` stripped of every right still could.
+#
+# The tests below build exactly that bundle -- one a director could have made
+# this morning -- and every one of them fails against the code they replace.
+# --------------------------------------------------------------------------
+
+
+async def _bundle(db, code: str, *permissions) -> None:
+    """A permission bundle straight into the tables, then into the registry.
+
+    Written directly rather than through the endpoint because these tests are
+    about a bundle that already exists; the endpoint has its own file.
+    """
+    db.add(
+        Role(
+            code=code,
+            label_uk=f"Тест {code}",
+            rank=5,
+            display_order=90,
+            is_builtin=False,
+            is_management=True,
+            long_session=False,
+        )
+    )
+    for permission in permissions:
+        db.add(RolePermission(role_code=code, permission_code=permission.value))
+    await db.flush()
+    await refresh_roles(db)
+
+
+async def test_the_loudspeaker_answers_to_the_right_not_to_the_role_code(
+    db, fake_bot, make_worker, monkeypatch
+):
+    """A bundle nobody had heard of when this line was written can still shout."""
+    monkeypatch.setattr(auth_bot, "_spawn_background", lambda coro: coro.close())
+    code = f"disp{uuid.uuid4().hex[:6]}"
+    await _bundle(db, code, Permission.SUBMIT_REPORTS)
+    chat = _chat_id()
+    await make_worker(code, tg_chat_id=str(chat))
+
+    await auth_bot.handle_shout(_message(chat, "/shout Збір на складі"))
+
+    assert "Відправлено на колонки" in fake_bot.texts_for(chat)
+
+
+async def test_a_bundle_without_the_right_cannot_reach_the_speakers(db, fake_bot, make_worker):
+    """And the other direction, which is the one that matters for a loudspeaker:
+    management rank alone is not permission to address the whole plant."""
+    code = f"obs{uuid.uuid4().hex[:6]}"
+    await _bundle(db, code, Permission.VIEW_ALL_LOGS)
+    chat = _chat_id()
+    await make_worker(code, tg_chat_id=str(chat))
+
+    await auth_bot.handle_shout(_message(chat, "/shout Перерва"))
+
+    assert "Відмова в доступі" in fake_bot.texts_for(chat)
+
+
+async def test_rejecting_a_report_answers_to_the_right_not_to_the_role_code(
+    db, fake_bot, make_worker, make_shift
+):
+    """Sending a report back is the bot's twin of reopening an exported day,
+    which the API gates on MANAGE_SYSTEM. Here it was gated on the name of the
+    one bundle that holds it."""
+    code = f"chief{uuid.uuid4().hex[:6]}"
+    await _bundle(db, code, Permission.MANAGE_SYSTEM, Permission.SUBMIT_REPORTS)
+    foreman_chat = _chat_id()
+    foreman = await make_worker("sub_admin", tg_chat_id=str(foreman_chat))
+    shift = await make_shift(foreman, status="closed")
+    presser_chat = _chat_id()
+    await make_worker(code, tg_chat_id=str(presser_chat))
+
+    await auth_bot.callback_reject_shift(_callback(presser_chat, f"reject_shift_{shift.id}"))
+
+    await db.refresh(shift)
+    assert shift.status == "draft"
+    assert "відхилило ваш звіт" in fake_bot.texts_for(foreman_chat)
+
+
+async def test_an_appeal_is_not_posted_to_people_who_have_left(db, fake_bot, make_worker):
+    """The appeal recipients were the third hand-kept list, and the only one
+    that also never filtered `archived_at` or `is_hidden` -- so an appeal about
+    today's shift was mailed to a foreman who left in March, and to one the
+    plant had been told was in stealth."""
+    sender_chat = _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(sender_chat))
+    gone_chat, hidden_chat, live_chat = _chat_id(), _chat_id(), _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(gone_chat), archived_at=now_kyiv())
+    await make_worker("sub_admin", tg_chat_id=str(hidden_chat), is_hidden=True)
+    await make_worker("super_admin", tg_chat_id=str(live_chat))
+    auth_bot.user_states[sender_chat] = {"stage": "appeal", "shift_id": "123"}
+
+    await auth_bot.process_appeal_step(_message(sender_chat, "Незгоден із виробітком"))
+
+    assert "АПЕЛЯЦІЯ ВІД" in fake_bot.texts_for(live_chat)
+    assert fake_bot.texts_for(gone_chat) == "", "той, хто звільнився, більше не в списку"
+    assert fake_bot.texts_for(hidden_chat) == "", "стелс обіцяє «розсилки» серед того, що ховає"
+    assert "АПЕЛЯЦІЯ" not in fake_bot.texts_for(sender_chat), "автор не оповіщає сам себе"
+
+
+def test_the_bot_no_longer_picks_its_audience_from_a_role_list():
+    """Structural, for the same reason the twin check in test_notifications.py
+    is: a stale list looks exactly like a correct one from outside, so nothing
+    but reading the source catches the next one being added."""
+    import inspect
+
+    source = inspect.getsource(auth_bot)
+    assert 'Worker.system_role.in_(["' not in source, (
+        "auth_bot is choosing who may act, or who is told, from a literal role "
+        "list again -- ask for the right with permissions_for() or "
+        "workers_with_permission(), which read the access map instead of "
+        "guessing at it"
+    )
+    assert 'Worker.system_role == "' not in source, (
+        "same defect, singular form -- a bundle built next month holds the "
+        "right without holding the name"
+    )

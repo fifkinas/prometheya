@@ -503,7 +503,11 @@ async def delete_role(db: AsyncSession, code: str, current_user: Worker) -> None
 
 
 async def workers_with_permission(
-    db: AsyncSession, permission: Permission, exclude_id: int | None = None
+    db: AsyncSession,
+    permission: Permission,
+    exclude_id: int | None = None,
+    *,
+    skip_hidden: bool = True,
 ) -> list[Worker]:
     """Everyone who may be told about something, chosen by what they may see.
 
@@ -521,6 +525,13 @@ async def workers_with_permission(
       notice ignored it until 19.08.2026: a hidden foreman's phone buzzed on
       every submitted shift. `.isnot(True)` because of the legacy NULLs.
     - `archived_at` — somebody who left in March is not on this year's list.
+
+    `skip_hidden=False` is for the ALARMS rather than the notices. Stealth
+    promises to keep somebody out of the plant's mailing lists; it does not
+    promise to keep them from being told that a scheduler job crashed or that a
+    stealth they ordered has just expired. A hidden director is still the
+    director. The other two filters hold in both modes — there is nowhere to
+    send to without a chat id, and somebody who has left is not on call.
     """
     codes = roles_with(permission)
     if not codes:
@@ -529,9 +540,10 @@ async def workers_with_permission(
     stmt = select(Worker).where(
         Worker.system_role.in_(codes),
         Worker.tg_chat_id.isnot(None),
-        Worker.is_hidden.isnot(True),
         Worker.archived_at.is_(None),
     )
+    if skip_hidden:
+        stmt = stmt.where(Worker.is_hidden.isnot(True))
     if exclude_id is not None:
         stmt = stmt.where(Worker.id != exclude_id)
     return list((await db.execute(stmt)).scalars().all())

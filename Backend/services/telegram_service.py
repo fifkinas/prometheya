@@ -325,13 +325,25 @@ async def management_chat_ids() -> set[str]:
     might be the problem, so it must not borrow a session from anywhere.
     """
     async with AsyncSessionLocal() as db:
-        res = await db.execute(
-            select(Worker).where(
-                Worker.system_role == "super_admin",
-                Worker.tg_chat_id.isnot(None),
-            )
-        )
-        return {w.tg_chat_id for w in res.scalars().all() if w.tg_chat_id}
+        # By the right, not by the role code. `system_role == "super_admin"`
+        # was a list somebody had to maintain, and this system lets a director
+        # build a bundle at runtime — one holding every right «Керівник» holds
+        # would have been told about nothing (audit 26.08.2026, finding M-7).
+        # MANAGE_SYSTEM is who can act on a broken job, and today that is the
+        # same one bundle, so the audience does not move.
+        #
+        # `skip_hidden=False`: this is an alarm, not a mailing. Stealth hides
+        # somebody from the plant; it does not excuse them from being told the
+        # export failed. `archived_at` is still filtered, inside the helper.
+        # Imported here rather than at module scope: `role_service` imports
+        # `core.security`, which imports plenty, and this module is imported
+        # by half the services -- a top-level import would make the graph
+        # depend on load order for no gain, since this is one background call.
+        from core.permissions import Permission
+        from services.role_service import workers_with_permission
+
+        recipients = await workers_with_permission(db, Permission.MANAGE_SYSTEM, skip_hidden=False)
+        return {w.tg_chat_id for w in recipients if w.tg_chat_id}
 
 
 async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
