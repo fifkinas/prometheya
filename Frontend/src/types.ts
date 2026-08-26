@@ -145,6 +145,8 @@ export interface CurrentShift {
     status: string;
     shift_id: number | null;
     shift_status: 'draft' | 'closed' | 'exported';
+    /** When the shift was handed in, so the panel can say «здана о 07:16». */
+    submitted_at?: string | null;
     attendances?: ServerAttendance[];
     /** Notes other foremen left on the same date — «Усі, хто відмічає» see them. */
     others_comments?: OtherForemanComment[];

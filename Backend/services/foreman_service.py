@@ -501,6 +501,10 @@ async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
         "status": "success",
         "shift_id": shift.id,
         "shift_status": shift.status,
+        # The panel states the handover in words -- «здана о 07:16» -- because
+        # the status alone left the foreman re-reading a button to work out
+        # whether the day had gone in at all.
+        "submitted_at": shift.submitted_at.isoformat() if shift.submitted_at else None,
         "others_comments": others_comments,
         "attendances": [
             {

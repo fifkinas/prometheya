@@ -5,7 +5,6 @@ import {
     Hammer,
     LogOut,
     Printer,
-    RotateCcw,
     Save,
     SlidersHorizontal,
     Users,
@@ -179,7 +178,12 @@ export default function ForemanDashboard({
                     bar below carries the actions and nothing else now — its
                     status label was `hidden sm:flex`, so on a phone the only
                     clue was which of two words the save button had chosen. */}
-                <ShiftStatusBar status={state.shiftStatus} />
+                <ShiftStatusBar
+                    status={state.shiftStatus}
+                    submittedAt={state.submittedAt}
+                    onRecall={handleReopenShift}
+                    recallPending={reopenShiftMut.isPending}
+                />
 
                 <Tabs
                     tabs={TABS}
@@ -235,18 +239,13 @@ export default function ForemanDashboard({
                         eleven grey characters, and only from `sm` up. It is now
                         said properly at the top of the panel, so this bar is
                         the actions and nothing else. */}
+                    {/* One action only. «Відкликати» used to stand here, to the
+                        left of this button and rendered only once the shift was
+                        submitted — so it appeared under the thumb the moment the
+                        submit landed, in the band the confirmation modal had just
+                        been tapped in. It now lives in the status strip at the
+                        top; see ShiftStatusBar. */}
                     <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                        {isSubmitted && (
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={handleReopenShift}
-                                isLoading={reopenShiftMut.isPending}
-                            >
-                                <RotateCcw size={16} aria-hidden="true" />
-                                {isExported ? 'Відкликати звіт' : 'Відкликати звіти'}
-                            </Button>
-                        )}
                         <Button
                             variant={isSubmitted ? 'danger' : 'primary'}
                             size="sm"

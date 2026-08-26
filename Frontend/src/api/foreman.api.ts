@@ -95,6 +95,9 @@ export const CurrentShiftSchema = z.object({
     status: z.string(),
     shift_id: z.number().nullable(),
     shift_status: z.enum(['draft', 'closed', 'exported']),
+    // Optional so a tablet running an older bundle against a newer server —
+    // and the offline drafts already sitting in IndexedDB — keep parsing.
+    submitted_at: z.string().nullable().optional(),
     attendances: z.array(ServerAttendanceSchema),
     // Same omission as `comment` above: the panel reads this list to show what
     // other foremen wrote today, and it arrived stripped to undefined.
@@ -174,11 +177,6 @@ export const foremanApi = {
         const data = await api.get<unknown>('/api/v1/foreman/orders/active');
         return validateList(OrderInfoSchema, data, 'foreman/orders/active');
     },
-
-    closeShift: (shiftId: number) =>
-        api.post<{ status: string; detail?: string; error?: string }>(
-            `/api/v1/foreman/shift/${shiftId}/close`,
-        ),
 
     /** «Відкликати звіти»: closed → draft, so the day can be corrected and resubmitted. */
     reopenShift: (shiftId: number) =>

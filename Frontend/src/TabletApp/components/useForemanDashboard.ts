@@ -79,6 +79,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
 
     const shiftStatus = shiftData?.shift_status || 'draft';
     const currentShiftId = shiftData?.shift_id || null;
+    const submittedAt = shiftData?.submitted_at ?? null;
 
     // Read attendance STRAIGHT from the React Query cache
     const attendance = useMemo(() => {
@@ -506,6 +507,20 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
 
         try {
             await syncShiftMut.mutateAsync(payload);
+            // The offline branch below marked the shift closed and the success
+            // branch did not, so the one case that actually reached the server
+            // was the one where the panel kept saying «Зберегти зміну» until a
+            // refetch came back. Between those two moments the strip still read
+            // «чернетка» — and that gap is what the foreman was reporting.
+            queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (old) =>
+                old
+                    ? {
+                          ...old,
+                          shift_status: 'closed' as const,
+                          submitted_at: new Date().toISOString(),
+                      }
+                    : old,
+            );
             useForemanStore.getState().setSearchQuery('');
             showStatus('Успішно збережено!', 'success');
         } catch (error) {
@@ -530,7 +545,13 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
                 queue.push(payload);
                 await setIDB('pending_shifts', queue);
                 queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (old) =>
-                    old ? { ...old, shift_status: 'closed' as const } : old,
+                    old
+                        ? {
+                              ...old,
+                              shift_status: 'closed' as const,
+                              submitted_at: new Date().toISOString(),
+                          }
+                        : old,
                 );
                 useForemanStore.getState().setSearchQuery('');
                 showStatus('Збережено локально!', 'warning');
@@ -673,7 +694,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const justMarked = useMemo(() => Object.keys(lingering).map(Number), [lingering]);
 
     return {
-        state: { shiftStatus, statusMsg: visibleStatus, attendance, currentShiftId },
+        state: { shiftStatus, submittedAt, statusMsg: visibleStatus, attendance, currentShiftId },
         actions: {
             toggleAttendance,
             handleHoursChange,

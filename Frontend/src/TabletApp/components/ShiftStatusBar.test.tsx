@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ShiftStatusBar } from './ShiftStatusBar';
 
@@ -29,6 +30,34 @@ describe('ShiftStatusBar', () => {
         expect(screen.getByText('Зміна: здана')).toBeInTheDocument();
         expect(screen.getByText(/17:40/)).toBeInTheDocument();
         expect(screen.getByText(/Відкликати звіти/)).toBeInTheDocument();
+    });
+
+    it('proves the handover by naming the time it happened', () => {
+        // «Здана» is a word; a time is evidence. The foreman who reported
+        // «нажимаю здати, а нічого не відбувається» had no way to tell a
+        // successful submit from a silent one.
+        render(<ShiftStatusBar status="closed" submittedAt="2026-08-26T07:16:07+03:00" />);
+
+        expect(screen.getByText(/Зміна: здана о \d{2}:\d{2}/)).toBeInTheDocument();
+    });
+
+    it('carries the recall itself, away from the sticky bar the thumb just used', async () => {
+        // Shift #491 was submitted at 07:16:07 and recalled at 07:16:10 by the
+        // same foreman: «Відкликати» rendered into the action bar the instant
+        // the submit landed, under a finger that had just tapped twice in that
+        // exact band. It belongs up here, beside the sentence explaining it.
+        const onRecall = vi.fn();
+        render(<ShiftStatusBar status="closed" onRecall={onRecall} />);
+
+        await userEvent.click(screen.getByRole('button', { name: /Відкликати звіти/ }));
+        expect(onRecall).toHaveBeenCalledTimes(1);
+    });
+
+    it('offers nothing to recall while the shift is still a draft', () => {
+        const onRecall = vi.fn();
+        render(<ShiftStatusBar status="draft" onRecall={onRecall} />);
+
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
     it('says an exported shift is already on Drive and what a recall costs', () => {
