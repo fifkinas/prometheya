@@ -3,6 +3,7 @@
 
 export { Avatar, type AvatarProps, type AvatarSize } from './Avatar';
 export { AvatarPicker, type AvatarPickerProps } from './AvatarPicker';
+export { PhotoCropEditor, type PhotoCropEditorProps, type Crop } from './PhotoCropEditor';
 export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps } from './Button';
 export { Card, CardHeader, type CardProps } from './Card';

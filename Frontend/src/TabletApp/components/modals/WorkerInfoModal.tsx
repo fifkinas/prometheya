@@ -24,10 +24,13 @@ export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInf
         <Modal isOpen={!!worker} onClose={onClose} size="sm" className="max-w-[360px]">
             <div className="text-center">
                 {/* The big one, not the row's thumbnail: this is the card a
-                    foreman opens to be sure he has the right person. */}
+                    foreman opens to be sure he has the right person. Tapping it
+                    goes bigger still — on a wall tablet, at arm's length,
+                    64 pixels of face is not always enough to be sure. */}
                 <Avatar
                     name={worker.full_name}
                     src={workerPhotoUrl(worker.id, 'full', worker.photo_version)}
+                    fullSrc={workerPhotoUrl(worker.id, 'full', worker.photo_version)}
                     size="lg"
                     className="mx-auto mb-4"
                 />

@@ -211,6 +211,7 @@ describe('RegisterWorkerPanel and the photograph', () => {
         vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValueOnce({
             version: 1,
             bg_removed: true,
+            crop: { x: 0, y: 0, size: 100 },
         });
         renderPanel();
 
@@ -237,7 +238,7 @@ describe('RegisterWorkerPanel and the photograph', () => {
         expect(adminApi.uploadWorkerPhoto).not.toHaveBeenCalled();
     });
 
-    it('says the worker was added even when the photograph was not', async () => {
+    it('leaves the failed photograph on the row instead of in a toast', async () => {
         const user = userEvent.setup();
         vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
         vi.mocked(adminApi.uploadWorkerPhoto).mockRejectedValueOnce(
@@ -250,8 +251,65 @@ describe('RegisterWorkerPanel and the photograph', () => {
 
         // Invariant 29 the other way round: the create really did go through,
         // and reporting it as a failure would have HR enter the person twice.
-        expect(await screen.findByText(/Працівника додано, але фото не завантажено/)).toBeVisible();
         expect(await screen.findByText(/табельний № 048/)).toBeInTheDocument();
+        // And the half that did fail stays put. A toast said this for eight
+        // seconds and then the screen looked exactly like success.
+        expect(await screen.findByText(/Фото не збереглося/)).toBeVisible();
+        expect(screen.getByRole('button', { name: 'Повторити' })).toBeVisible();
+    });
+
+    it('retries the photograph from the row, without re-entering the person', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        vi.mocked(adminApi.uploadWorkerPhoto)
+            .mockRejectedValueOnce(new Error("Помилка з'єднання"))
+            .mockResolvedValueOnce({
+                version: 1,
+                bg_removed: true,
+                crop: { x: 0, y: 0, size: 100 },
+            });
+        renderPanel();
+
+        await choosePhoto(user);
+        await typeName(user, 'Петренко Іван');
+        await user.click(await screen.findByRole('button', { name: 'Повторити' }));
+
+        await waitFor(() => expect(adminApi.uploadWorkerPhoto).toHaveBeenCalledTimes(2));
+        // The retry must reach the person who was created, with the file the
+        // form was holding at the time — the form itself was cleared long ago.
+        expect(vi.mocked(adminApi.uploadWorkerPhoto).mock.calls[1]?.[0]).toBe(77);
+        await waitFor(() =>
+            expect(screen.queryByText(/Фото не збереглося/)).not.toBeInTheDocument(),
+        );
+    });
+
+    it('does not refetch the roster until the photograph is stored', async () => {
+        const user = userEvent.setup();
+        let uploadDone: (() => void) | undefined;
+        vi.mocked(staffApi.createWorker).mockResolvedValueOnce(created);
+        vi.mocked(adminApi.uploadWorkerPhoto).mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    uploadDone = () =>
+                        resolve({ version: 1, bg_removed: true, crop: { x: 0, y: 0, size: 100 } });
+                }),
+        );
+        const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+        renderPanel();
+
+        await choosePhoto(user);
+        await typeName(user, 'Петренко Іван');
+        await waitFor(() => expect(adminApi.uploadWorkerPhoto).toHaveBeenCalled());
+
+        // The bug this pins: the roster used to be invalidated in the same
+        // breath as the upload was fired, so the refetch answered with the
+        // person as they were a moment earlier — no photograph — and that
+        // answer is what every screen then drew.
+        expect(invalidate).not.toHaveBeenCalled();
+
+        uploadDone?.();
+        await waitFor(() => expect(invalidate).toHaveBeenCalled());
+        invalidate.mockRestore();
     });
 
     it('says so quietly when the background could not be removed', async () => {
@@ -260,6 +318,7 @@ describe('RegisterWorkerPanel and the photograph', () => {
         vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValueOnce({
             version: 1,
             bg_removed: false,
+            crop: { x: 0, y: 0, size: 100 },
         });
         renderPanel();
 

@@ -1,6 +1,7 @@
 import { memo, useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
-import { Button, Card, CardHeader } from '@/components/ui';
+import { Avatar, Button, Card, CardHeader } from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -191,31 +192,41 @@ const WorkerCard = memo(function WorkerCard({
                     which carries white-space:nowrap and overflow:hidden — so
                     «Конфлікт даних» was clipped by the very rule meant for the
                     name. Truncation now applies to the name alone. */}
-                <span className="flex min-w-0 flex-col gap-2">
-                    <span className="truncate text-sm font-semibold leading-tight text-ink">
-                        {worker.full_name}
-                    </span>
-                    {isLocked && (
-                        <span className="flex items-center gap-1 text-xs text-accent-text">
-                            <Lock size={14} aria-hidden="true" className="shrink-0" />
-                            Закріплено
+                <span className="flex min-w-0 items-start gap-3">
+                    {/* The card is itself the button that opens the dossier, so
+                        no `fullSrc`: a nested button is markup the keyboard
+                        cannot resolve. The big version is one click away. */}
+                    <Avatar
+                        name={worker.full_name}
+                        src={workerPhotoUrl(worker.id, 'thumb', worker.photo_version)}
+                        size="sm"
+                    />
+                    <span className="flex min-w-0 flex-col gap-2">
+                        <span className="truncate text-sm font-semibold leading-tight text-ink">
+                            {worker.full_name}
                         </span>
-                    )}
-                    {hasConflict && (
-                        <span className="flex items-center gap-1 text-xs text-danger">
-                            <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
-                            Конфлікт даних
-                        </span>
-                    )}
-                    {/* Level-1 stealth keeps the card in this grid but hides the
+                        {isLocked && (
+                            <span className="flex items-center gap-1 text-xs text-accent-text">
+                                <Lock size={14} aria-hidden="true" className="shrink-0" />
+                                Закріплено
+                            </span>
+                        )}
+                        {hasConflict && (
+                            <span className="flex items-center gap-1 text-xs text-danger">
+                                <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
+                                Конфлікт даних
+                            </span>
+                        )}
+                        {/* Level-1 stealth keeps the card in this grid but hides the
                         person from «Статуси бригадирів» — without a cue the
                         director can't tell why. */}
-                    {worker.is_hidden_from_status && (
-                        <span className="flex items-center gap-1 text-xs text-accent-text">
-                            <EyeOff size={14} aria-hidden="true" className="shrink-0" />
-                            Стелс 1
-                        </span>
-                    )}
+                        {worker.is_hidden_from_status && (
+                            <span className="flex items-center gap-1 text-xs text-accent-text">
+                                <EyeOff size={14} aria-hidden="true" className="shrink-0" />
+                                Стелс 1
+                            </span>
+                        )}
+                    </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
                     {commentTip && (
@@ -562,7 +573,12 @@ export default function RosterPanel({
                                     className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
                                     <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                        <span className="truncate text-sm font-semibold leading-tight text-accent-text">
+                                        <Avatar
+                                            name={w.full_name}
+                                            src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                            size="sm"
+                                        />
+                                        <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight text-accent-text">
                                             {w.full_name}
                                             {hasConflict && (
                                                 <span className="mt-2 flex items-center gap-1 text-xs text-danger">

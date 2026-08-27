@@ -100,12 +100,18 @@ function renderTab(over: Overrides = {}) {
     return render(<PeopleTab {...baseProps(over)} />, { wrapper });
 }
 
-/** The list rows, in the order they are drawn. */
+/**
+ * The list rows, in the order they are drawn.
+ *
+ * The name is read from its own element rather than off the row, because the
+ * row also holds the avatar — and where there is no photograph the avatar is
+ * the person's initials, which would be prepended to every name here.
+ */
 const listedNames = () =>
     screen
         .getAllByRole('button')
-        .map((b) => b.textContent ?? '')
-        .filter((t) => /\d{3}$/.test(t));
+        .filter((b) => /\d{3}$/.test(b.textContent ?? ''))
+        .map((b) => b.querySelector('.truncate.font-semibold')?.textContent ?? '');
 
 /** The person's own tabs, told apart from the section strip above them. */
 const personTabs = () => screen.getByRole('tablist', { name: 'Про людину' });

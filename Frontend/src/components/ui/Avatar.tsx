@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 
+import { Modal } from './Modal';
+
 export type AvatarSize = 'sm' | 'md' | 'lg';
 
 export interface AvatarProps {
@@ -14,6 +16,18 @@ export interface AvatarProps {
     src?: string | undefined;
     size?: AvatarSize;
     className?: string;
+    /**
+     * The same face at `size='full'`, which turns the avatar into a button
+     * that opens it over the whole screen.
+     *
+     * A separate URL rather than a boolean, because the avatar in a roster row
+     * is the 96px thumbnail and blowing that up to fill a monitor is a picture
+     * of four pixels. Build it with `workerPhotoUrl(id, 'full', version)`.
+     *
+     * Ignored when there is no photograph: an initials circle has nothing to
+     * enlarge, and making it clickable would promise one.
+     */
+    fullSrc?: string | undefined;
 }
 
 // Tailwind's scale, not `w-[Npx]` — a hard pixel width is what pushed the «+»
@@ -78,15 +92,22 @@ function initialsOf(name: string): string {
  * for a person whose picture was deleted from another screen, and a roster
  * that is a couple of minutes stale still carries the old `photo_version`.
  */
-export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'sm', className = '' }) => {
+export const Avatar: React.FC<AvatarProps> = ({
+    name,
+    src,
+    size = 'sm',
+    className = '',
+    fullSrc,
+}) => {
     // The src that failed, rather than a plain boolean: HR replacing a photo
     // hands us a new URL, and a boolean would keep showing initials for the
     // new picture because nothing ever reset it.
     const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+    const [expanded, setExpanded] = useState(false);
     const shape = `shrink-0 overflow-hidden rounded-full ${sizes[size]} ${className}`;
 
     if (src && brokenSrc !== src) {
-        return (
+        const picture = (
             <img
                 src={src}
                 alt=""
@@ -96,6 +117,34 @@ export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 'sm', classNam
                 onError={() => setBrokenSrc(src)}
                 className={`${shape} bg-surface-raised object-cover`}
             />
+        );
+
+        if (!fullSrc) return picture;
+
+        return (
+            <>
+                {/* A real button, not a div with onClick: this is the only way
+                    to see a worker's face at a size you can recognise them by,
+                    and it must answer the keyboard like everything else. The
+                    accessible name is the person, because here — unlike the
+                    bare avatar beside their name — the control IS about them. */}
+                <button
+                    type="button"
+                    title={name}
+                    aria-label={`Фото: ${name}`}
+                    onClick={() => setExpanded(true)}
+                    className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                    {picture}
+                </button>
+                <Modal isOpen={expanded} onClose={() => setExpanded(false)} title={name} size="md">
+                    <img
+                        src={fullSrc}
+                        alt={`Фото: ${name}`}
+                        className="mx-auto block w-full max-w-[420px] rounded-lg bg-surface-raised object-contain"
+                    />
+                </Modal>
+            </>
         );
     }
 

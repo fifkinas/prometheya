@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 
 import type { StaffMember } from '@/api/admin.api';
-import { Input } from '@/components/ui';
+import { Avatar, Input } from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { compareWorkers, getRoleLabel } from '@/lib/roles';
 
 interface PeopleListProps {
@@ -69,13 +70,24 @@ export default function PeopleList({
                             type="button"
                             aria-current={isSelected}
                             onClick={() => onSelect(w.id)}
-                            className={`flex w-full items-baseline justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors ${
+                            className={`flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors ${
                                 isSelected
                                     ? 'border-accent bg-accent/10'
                                     : 'border-transparent hover:border-line-strong hover:bg-surface-raised'
                             }`}
                         >
-                            <span className="min-w-0">
+                            {/* No `fullSrc` here, and it is not an oversight:
+                                the row itself is the button that opens the
+                                person, and a second button nested inside it is
+                                invalid markup the keyboard cannot resolve. The
+                                face at full size is one click further on, in
+                                the dossier this row opens. */}
+                            <Avatar
+                                name={w.full_name}
+                                src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                size="sm"
+                            />
+                            <span className="min-w-0 flex-1">
                                 <span className="block truncate text-sm font-semibold text-ink">
                                     {w.full_name}
                                 </span>

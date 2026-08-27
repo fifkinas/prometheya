@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { Avatar } from './Avatar';
@@ -71,5 +72,35 @@ describe('Avatar', () => {
         // A tint derived from the position in a list would change on every
         // re-sort and every refetch of the roster.
         expect(again!.className).toBe(first!.className);
+    });
+});
+
+describe('Avatar, opened full screen', () => {
+    const src = '/api/v1/workers/7/photo?size=thumb&v=4';
+    const fullSrc = '/api/v1/workers/7/photo?size=full&v=4';
+
+    it('stays a plain picture when there is nothing bigger to show', () => {
+        render(<Avatar name="Бражник Станіслав" src={src} />);
+
+        // Without a big version the click would open a 96px thumbnail scaled
+        // up to fill a monitor, so the control is not offered at all.
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('offers no button on an initials circle', () => {
+        render(<Avatar name="Бражник Станіслав" fullSrc={fullSrc} />);
+
+        expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('opens the big photograph when the face is clicked', async () => {
+        const user = userEvent.setup();
+        render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} />);
+
+        await user.click(screen.getByRole('button', { name: 'Фото: Бражник Станіслав' }));
+
+        const opened = await screen.findByAltText('Фото: Бражник Станіслав');
+        // The full-size file, not the row's thumbnail blown up.
+        expect(opened).toHaveAttribute('src', fullSrc);
     });
 });

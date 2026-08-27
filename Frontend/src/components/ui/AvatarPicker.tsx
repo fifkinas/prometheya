@@ -1,8 +1,9 @@
-import React, { useRef } from 'react';
-import { Camera, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Camera, Crop as CropIcon, Trash2 } from 'lucide-react';
 
 import { Avatar, type AvatarSize } from './Avatar';
 import { Button } from './Button';
+import { PhotoCropEditor, type Crop } from './PhotoCropEditor';
 
 /**
  * What the file dialog offers, and what `_decode` on the server accepts.
@@ -32,6 +33,33 @@ export interface AvatarPickerProps {
     onRemove?: (() => void) | undefined;
     /** A line under the buttons — what the picture is for, or what went wrong. */
     hint?: string | undefined;
+    /**
+     * Cropping, when the card belongs to somebody who exists.
+     *
+     * All three arrive together or none of them do. Absent in the registration
+     * form, where there is no id yet to fetch a source frame from, and absent
+     * for a photograph uploaded before the source frame was kept — the button
+     * is then not drawn at all, rather than drawn and refused.
+     */
+    crop?:
+        | {
+              sourceUrl: string;
+              current: Crop | undefined;
+              isSaving: boolean;
+              onSave: (crop: Crop) => void;
+          }
+        | undefined;
+    /**
+     * Set right after an upload, cleared when the person answers.
+     *
+     * The server centres the face on its own reading of the silhouette, and it
+     * is a reading — hair, hats and a hand raised to wave all move it. So the
+     * new picture is shown back with «Кадр правильний?» rather than assumed
+     * correct: one glance confirms it, and the alternative is HR discovering a
+     * cropped forehead in the roster a week later with no idea it was fixable.
+     */
+    awaitingCropCheck?: boolean;
+    onAcceptCrop?: (() => void) | undefined;
 }
 
 /**
@@ -55,43 +83,97 @@ export const AvatarPicker: React.FC<AvatarPickerProps> = ({
     onPick,
     onRemove,
     hint,
+    crop,
+    awaitingCropCheck = false,
+    onAcceptCrop,
 }) => {
     const inputRef = useRef<HTMLInputElement>(null);
+    const [editorOpen, setEditorOpen] = useState(false);
 
     return (
         <div className="flex items-center gap-4">
             <Avatar name={name} src={src} size={size} />
 
             <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex flex-wrap gap-2">
-                    <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        isLoading={isBusy}
-                        disabled={disabled}
-                        onClick={() => inputRef.current?.click()}
-                    >
-                        <Camera size={16} aria-hidden="true" />
-                        {src ? 'Змінити фото' : 'Додати фото'}
-                    </Button>
-
-                    {onRemove && (
+                {awaitingCropCheck && crop ? (
+                    // In place of the usual buttons, not beside them. The
+                    // question has exactly two answers and the person is
+                    // looking at the picture that decides which — anything
+                    // else on the row is something to read past first.
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium">Кадр правильний?</span>
+                        <Button type="button" size="sm" onClick={onAcceptCrop}>
+                            Так
+                        </Button>
                         <Button
                             type="button"
-                            variant="ghost"
+                            variant="secondary"
                             size="sm"
-                            disabled={disabled || isBusy}
-                            onClick={onRemove}
+                            onClick={() => setEditorOpen(true)}
                         >
-                            <Trash2 size={16} aria-hidden="true" />
-                            Видалити фото
+                            <CropIcon size={16} aria-hidden="true" />
+                            Змінити кадрування
                         </Button>
-                    )}
-                </div>
+                    </div>
+                ) : (
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            isLoading={isBusy}
+                            disabled={disabled}
+                            onClick={() => inputRef.current?.click()}
+                        >
+                            <Camera size={16} aria-hidden="true" />
+                            {src ? 'Змінити фото' : 'Додати фото'}
+                        </Button>
+
+                        {crop && src && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={disabled || isBusy}
+                                onClick={() => setEditorOpen(true)}
+                            >
+                                <CropIcon size={16} aria-hidden="true" />
+                                Кадрування
+                            </Button>
+                        )}
+
+                        {onRemove && (
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={disabled || isBusy}
+                                onClick={onRemove}
+                            >
+                                <Trash2 size={16} aria-hidden="true" />
+                                Видалити фото
+                            </Button>
+                        )}
+                    </div>
+                )}
 
                 {hint && <p className="m-0 text-xs text-ink-subtle">{hint}</p>}
             </div>
+
+            {crop && (
+                <PhotoCropEditor
+                    isOpen={editorOpen}
+                    onClose={() => setEditorOpen(false)}
+                    sourceUrl={crop.sourceUrl}
+                    initialCrop={crop.current}
+                    name={name}
+                    isSaving={crop.isSaving}
+                    onSave={(box) => {
+                        crop.onSave(box);
+                        setEditorOpen(false);
+                    }}
+                />
+            )}
 
             <input
                 ref={inputRef}

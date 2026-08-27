@@ -16,7 +16,7 @@ import io
 import time
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import select
 
 from api.routers.admin import MAX_PHOTO_BYTES
@@ -66,7 +66,8 @@ class TestPuttingAPhotographOnACard:
         res = await upload(client, person.id, auth_cookie(hr))
 
         assert res.status_code == 200, res.text
-        assert res.json()["data"] == {"version": 1, "bg_removed": True}
+        data = res.json()["data"]
+        assert data["version"] == 1 and data["bg_removed"] is True
 
         got = await client.get(
             f"/api/v1/workers/{person.id}/photo?size=thumb", headers=auth_cookie(hr)
@@ -146,7 +147,8 @@ class TestWhenTheModelCannotReadThePhotograph:
 
         # A picture with the workshop wall behind it beats no picture at all.
         assert res.status_code == 200
-        assert res.json()["data"] == {"version": 1, "bg_removed": False}
+        data = res.json()["data"]
+        assert data["version"] == 1 and data["bg_removed"] is False
         stored = (
             await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == person.id))
         ).scalar_one()
@@ -338,3 +340,326 @@ class TestTheRostersCarryTheVersionAndNothingElse:
         row = next(r for r in rows if r["full_name"] == "Зі Фото")
 
         assert row["photo_version"] == 1
+
+
+class TestTheWholeRegistrationPath:
+    """HR adds a person WITH a photograph, then goes looking for them.
+
+    The owner's complaint, 27.08.2026 — the photograph is chosen, «Додати» is
+    pressed, and the person appears in the list with initials where their face
+    should be. The client sends two requests, because the photograph has no
+    card to hang on until the first one answers, so this walks the same two
+    steps and then reads the roster the HR calendar is actually drawn from.
+    """
+
+    async def test_a_person_added_with_a_photograph_shows_one_in_the_roster(
+        self, client, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+
+        created = await client.post(
+            "/api/v1/admin/workers",
+            headers=auth_cookie(hr),
+            json={"full_name": "Новенька Оксана", "specialization": "solderer"},
+        )
+        assert created.status_code == 201, created.text
+        new_id = created.json()["worker"]["id"]
+
+        stored = await upload(client, new_id, auth_cookie(hr))
+        assert stored.status_code == 200, stored.text
+
+        roster = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(hr))
+        assert roster.status_code == 200, roster.text
+        row = next((w for w in roster.json()["data"] if w["id"] == new_id), None)
+        assert row is not None, "the person HR just added is missing from the roster"
+        assert row["photo_version"] is not None, (
+            "the photograph was accepted but the roster the HR calendar reads "
+            "does not carry its version, so every screen draws initials"
+        )
+
+
+def a_person(
+    *,
+    canvas: tuple[int, int] = (400, 600),
+    head: tuple[int, int, int, int] = (180, 60, 220, 110),
+    neck: tuple[int, int, int, int] = (194, 110, 206, 126),
+    body: tuple[int, int, int, int] = (130, 126, 270, 600),
+) -> Image.Image:
+    """A cut-out shaped like somebody standing: head, neck, shoulders.
+
+    Rectangles rather than an actual person, and deliberately so — the crop
+    reads three landmarks off the alpha channel (the crown, the neck, the step
+    at the shoulders) and rectangles put all three at coordinates the test can
+    state exactly. A photograph of a real face would be testing the model.
+    """
+    image = Image.new("RGBA", canvas, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    for box in (body, neck, head):
+        draw.rectangle(box, fill=(90, 90, 90, 255))
+    return image
+
+
+class TestWhereTheCropLands:
+    """The complaint behind all of this: «фото не по центру лица» (owner, 27.08).
+
+    A centred square crop centres the frame. Nobody stands in the middle of the
+    frame, so the result was heads clipped at the top and chins floating over
+    an inch of white. These pin the geometry that replaced it.
+    """
+
+    def test_the_face_sits_a_little_above_the_middle_of_the_frame(self):
+        box = photo_service._face_crop_box(a_person())
+
+        assert box is not None, "a clear silhouette must produce a crop"
+        # The head is 180..220 x 60..110, so the eye line is at y=85, x=200.
+        face_y_in_crop = (85 - box.y) / box.size
+        face_x_in_crop = (200 - box.x) / box.size
+        assert abs(face_y_in_crop - photo_service.FACE_Y_RATIO) < 0.06, (
+            f"the face landed at {face_y_in_crop:.0%} of the frame's height, "
+            f"not the {photo_service.FACE_Y_RATIO:.0%} a portrait wants"
+        )
+        assert abs(face_x_in_crop - 0.5) < 0.05, "the face must be centred horizontally"
+
+    def test_the_head_fills_about_a_third_of_the_frame(self):
+        box = photo_service._face_crop_box(a_person())
+
+        assert box is not None
+        head_share = 50 / box.size  # the head rectangle is 50px tall
+        assert 0.25 < head_share < 0.40, (
+            f"the head takes {head_share:.0%} of the crop — outside what reads "
+            "as a portrait at 96px in an attendance row"
+        )
+
+    def test_somebody_standing_off_to_one_side_is_still_centred(self):
+        """The whole point. A centred crop would have put this face at the edge.
+
+        A wide frame, because that is where the two answers differ most: the
+        centre square of an 800×600 photograph is the middle 600 pixels, and
+        somebody standing a third of the way in falls almost outside it.
+        """
+        off_to_the_left = a_person(
+            canvas=(800, 600),
+            head=(120, 60, 180, 110),
+            neck=(144, 110, 156, 126),
+            body=(70, 126, 230, 600),
+        )
+        box = photo_service._face_crop_box(off_to_the_left)
+
+        assert box is not None
+        face_x_in_crop = (150 - box.x) / box.size
+        assert abs(face_x_in_crop - 0.5) < 0.06, (
+            f"the face is at {face_x_in_crop:.0%} across the crop"
+        )
+
+        centred = photo_service.centre_box(800, 600)
+        assert (150 - centred.x) / centred.size < 0.12, (
+            "the premise of this test: the old centred square really did put "
+            "this face against its edge — if it no longer does, the example "
+            "stopped exercising the bug"
+        )
+
+    def test_the_crop_never_leaves_the_picture(self):
+        """A head near the top wants air above it that was never photographed."""
+        at_the_top = a_person(
+            head=(180, 0, 220, 40),
+            neck=(194, 40, 206, 50),
+            body=(130, 50, 270, 600),
+        )
+        box = photo_service._face_crop_box(at_the_top)
+
+        assert box is not None
+        assert box.x >= 0 and box.y >= 0
+        assert box.x + box.size <= 400 and box.y + box.size <= 600
+        # Slid down, not shrunk: a smaller crop would draw this person's face
+        # larger than everyone else's in the same roster.
+        assert box.y == 0
+
+    def test_an_empty_mask_asks_for_the_centre_instead(self):
+        nobody = Image.new("RGBA", (400, 600), (0, 0, 0, 0))
+
+        assert photo_service._face_crop_box(nobody) is None, (
+            "a mask with nothing in it must fall through to the centre crop, "
+            "not invent a face position"
+        )
+
+    def test_a_figure_in_the_distance_asks_for_the_centre_instead(self):
+        tiny = a_person(
+            head=(198, 300, 202, 306),
+            neck=(199, 306, 201, 308),
+            body=(194, 308, 206, 330),
+        )
+
+        assert photo_service._face_crop_box(tiny) is None, (
+            "a person filling a twentieth of the frame is a photograph of a "
+            "room; guessing at a face there would crop to noise"
+        )
+
+
+class TestTheSourceFrameIsKept:
+    """Re-cropping needs the pixels outside the square that was kept."""
+
+    async def test_an_upload_stores_the_frame_and_the_window_taken_from_it(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+
+        response = await upload(client, target.id, auth_cookie(hr))
+        assert response.status_code == 200, response.text
+
+        row = (
+            await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == target.id))
+        ).scalar_one()
+        assert row.original is not None, "without the source frame nothing can be re-cropped"
+        assert row.crop_size is not None and row.crop_size > 0
+        # The stored frame must actually decode — a blob that does not would
+        # only be discovered when somebody tried to re-crop, weeks later.
+        Image.open(io.BytesIO(row.original)).load()
+
+    async def test_the_answer_says_where_the_crop_landed(self, client, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+
+        crop = (await upload(client, target.id, auth_cookie(hr))).json()["data"]["crop"]
+
+        assert set(crop) == {"x", "y", "size"}, (
+            "the browser shows this square back and asks «Кадр правильний?» — "
+            "it cannot do that without the coordinates"
+        )
+
+
+class TestChangingTheCropByHand:
+    async def test_hr_moves_the_window_and_the_version_moves_with_it(
+        self, client, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        before = (await upload(client, target.id, auth_cookie(hr))).json()["data"]["version"]
+
+        response = await client.patch(
+            f"/api/v1/admin/workers/{target.id}/photo/crop",
+            headers=auth_cookie(hr),
+            json={"x": 4, "y": 2, "size": 30},
+        )
+
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["crop"] == {"x": 4, "y": 2, "size": 30}
+        assert data["version"] == before + 1, (
+            "the image is served with a month-long cache keyed on the version; "
+            "a re-crop that does not bump it stays invisible until it expires"
+        )
+
+    async def test_a_window_hanging_off_the_edge_is_slid_back_in(
+        self, client, make_worker, auth_cookie
+    ):
+        """The browser computes these from a preview it scaled itself."""
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        await upload(client, target.id, auth_cookie(hr), a_photograph(size=(64, 48)))
+
+        response = await client.patch(
+            f"/api/v1/admin/workers/{target.id}/photo/crop",
+            headers=auth_cookie(hr),
+            json={"x": 60, "y": 40, "size": 40},
+        )
+
+        assert response.status_code == 200, response.text
+        crop = response.json()["data"]["crop"]
+        assert crop["size"] == 40, "the window must keep the size that was asked for"
+        assert crop["x"] + crop["size"] <= 64 and crop["y"] + crop["size"] <= 48
+
+    async def test_re_cropping_reads_the_source_and_not_the_stored_square(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """Cropping a crop compounds the loss; the second pass must not do it."""
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        await upload(client, target.id, auth_cookie(hr), a_photograph(size=(300, 300)))
+
+        row = (
+            await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == target.id))
+        ).scalar_one()
+        source_before = row.original
+
+        await client.patch(
+            f"/api/v1/admin/workers/{target.id}/photo/crop",
+            headers=auth_cookie(hr),
+            json={"x": 10, "y": 10, "size": 100},
+        )
+        await db.refresh(row)
+
+        assert row.original == source_before, (
+            "the source frame must survive a re-crop untouched, or the next "
+            "one works from a picture already cut down once"
+        )
+
+    async def test_a_photograph_from_before_the_source_was_kept_says_so(
+        self, client, db, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        await upload(client, target.id, auth_cookie(hr))
+        row = (
+            await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == target.id))
+        ).scalar_one()
+        row.original = None
+        await db.flush()
+
+        response = await client.patch(
+            f"/api/v1/admin/workers/{target.id}/photo/crop",
+            headers=auth_cookie(hr),
+            json={"x": 0, "y": 0, "size": 20},
+        )
+
+        assert response.status_code == 422, response.text
+        assert "завантажте фото ще раз" in response.json()["detail"], (
+            "the message must name the repair, not the missing column"
+        )
+
+    async def test_a_foreman_cannot_recrop_the_directors_portrait(
+        self, client, make_worker, auth_cookie
+    ):
+        director = await make_worker(role="super_admin")
+        foreman = await make_worker(role="sub_admin")
+        await upload(client, director.id, auth_cookie(director))
+
+        response = await client.patch(
+            f"/api/v1/admin/workers/{director.id}/photo/crop",
+            headers=auth_cookie(foreman),
+            json={"x": 0, "y": 0, "size": 20},
+        )
+
+        assert response.status_code == 403, response.text
+
+
+class TestReadingTheSourceFrame:
+    async def test_hr_gets_the_frame_and_the_current_window(self, client, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        await upload(client, target.id, auth_cookie(hr))
+
+        response = await client.get(
+            f"/api/v1/admin/workers/{target.id}/photo/source", headers=auth_cookie(hr)
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "image/jpeg"
+        x, y, size = (int(part) for part in response.headers["x-photo-crop"].split(","))
+        assert size > 0 and x >= 0 and y >= 0
+        # Never cached: it is only ever fetched to be drawn on, and a stale
+        # copy would be drawn on with coordinates for a different picture.
+        assert "no-store" in response.headers["cache-control"]
+
+    async def test_a_worker_cannot_read_anybodys_source_frame(
+        self, client, make_worker, auth_cookie
+    ):
+        hr = await make_worker(role="hr")
+        target = await make_worker(role="worker")
+        await upload(client, target.id, auth_cookie(hr))
+
+        response = await client.get(
+            f"/api/v1/admin/workers/{target.id}/photo/source", headers=auth_cookie(target)
+        )
+
+        assert response.status_code == 403, response.text

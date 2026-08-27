@@ -2,7 +2,17 @@ import { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { CalendarDays, FileSpreadsheet, Pencil } from 'lucide-react';
 
-import { Badge, Button, Card, EmptyState, Input, StatCard, useToast } from '@/components/ui';
+import {
+    Avatar,
+    Badge,
+    Button,
+    Card,
+    EmptyState,
+    Input,
+    StatCard,
+    useToast,
+} from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import type { BadgeTone } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
@@ -77,6 +87,8 @@ interface Person {
     kind: AttendanceStatusKind;
     workerId: number;
     name: string;
+    /** Which photograph is current, or null for the initials circle. */
+    photoVersion: number | null;
     /** Raw specialization key — `getRoleLabel` names it at render time. */
     role: string;
     specOrder: number;
@@ -166,6 +178,7 @@ export default function HRTab({
                 kind: status.kind,
                 workerId: worker.id,
                 name: worker.full_name,
+                photoVersion: worker.photo_version ?? null,
                 role: worker.specialization,
                 specOrder: worker.spec_order ?? UNORDERED_SPEC,
                 statusLabel: absent
@@ -519,6 +532,19 @@ export default function HRTab({
                                     className={`flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden ${person.kind === 'unmarked' ? 'border-dashed' : ''}`}
                                 >
                                     <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
+                                        {/* No `fullSrc`: an editable card is
+                                            itself a button, and a button inside
+                                            a button is markup the keyboard
+                                            cannot resolve. */}
+                                        <Avatar
+                                            name={person.name}
+                                            src={workerPhotoUrl(
+                                                person.workerId,
+                                                'thumb',
+                                                person.photoVersion,
+                                            )}
+                                            size="sm"
+                                        />
                                         <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
                                             {person.name}
                                         </span>

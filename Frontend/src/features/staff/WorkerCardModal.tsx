@@ -3,9 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { AvatarPicker, Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { postRoleConfirm } from '@/features/staff/postRolePrompt';
-import { adminApi, type StaffMember, type WorkerProfileUpdate } from '@/api/admin.api';
+import {
+    adminApi,
+    type PhotoCrop,
+    type StaffMember,
+    type WorkerProfileUpdate,
+} from '@/api/admin.api';
 import { staffApi } from '@/api/staff.api';
-import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
@@ -59,6 +64,16 @@ export default function WorkerCardModal({
     // upload that did not work. The invalidations below still fire, for every
     // other screen.
     const [photoVersion, setPhotoVersion] = useState<number | null>(worker.photo_version ?? null);
+    /**
+     * The window the photograph was cut at, once this session knows it.
+     *
+     * Undefined for a picture that was already there when the card opened —
+     * the roster carries the version and nothing else, and the editor reads
+     * the window off the source-frame route instead.
+     */
+    const [photoCrop, setPhotoCrop] = useState<PhotoCrop | undefined>(undefined);
+    /** Set by an upload, cleared by «Так» — see AvatarPicker's `crop` prop. */
+    const [cropUnchecked, setCropUnchecked] = useState(false);
 
     const { data: specs = [] } = useQuery({
         queryKey: staffKeys.specializations(),
@@ -110,6 +125,8 @@ export default function WorkerCardModal({
         mutationFn: (file: File) => adminApi.uploadWorkerPhoto(worker.id, file),
         onSuccess: (result) => {
             setPhotoVersion(result.version);
+            setPhotoCrop(result.crop);
+            setCropUnchecked(true);
             setError(null);
             refreshFaces();
             toast.success(
@@ -119,10 +136,26 @@ export default function WorkerCardModal({
         onError: (e: Error) => setError(e.message),
     });
 
+    const photoRecrop = useMutation({
+        mutationFn: (box: PhotoCrop) => adminApi.recropWorkerPhoto(worker.id, box),
+        onSuccess: (result) => {
+            setPhotoVersion(result.version);
+            setPhotoCrop(result.crop);
+            // Answered by doing something about it.
+            setCropUnchecked(false);
+            setError(null);
+            refreshFaces();
+            toast.success('Кадр збережено');
+        },
+        onError: (e: Error) => setError(e.message),
+    });
+
     const photoRemoval = useMutation({
         mutationFn: () => adminApi.deleteWorkerPhoto(worker.id),
         onSuccess: () => {
             setPhotoVersion(null);
+            setPhotoCrop(undefined);
+            setCropUnchecked(false);
             setError(null);
             refreshFaces();
             toast.success('Фото видалено');
@@ -206,7 +239,19 @@ export default function WorkerCardModal({
                     isBusy={photoUpload.isPending || photoRemoval.isPending}
                     onPick={(file) => photoUpload.mutate(file)}
                     {...(photoVersion !== null ? { onRemove: () => void removePhoto() } : {})}
-                    hint="Фон система прибере сама"
+                    awaitingCropCheck={cropUnchecked}
+                    onAcceptCrop={() => setCropUnchecked(false)}
+                    crop={
+                        photoVersion === null
+                            ? undefined
+                            : {
+                                  sourceUrl: workerPhotoSourceUrl(worker.id, photoVersion),
+                                  current: photoCrop,
+                                  isSaving: photoRecrop.isPending,
+                                  onSave: (box: PhotoCrop) => photoRecrop.mutate(box),
+                              }
+                    }
+                    hint="Фон і кадр система підбирає сама"
                 />
 
                 <p className="m-0 text-sm text-ink-muted">

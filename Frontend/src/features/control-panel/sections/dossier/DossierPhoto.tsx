@@ -1,4 +1,4 @@
-import { AvatarPicker } from '@/components/ui';
+import { AvatarPicker, type AvatarPickerProps } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 interface DossierPhotoProps {
@@ -11,6 +11,10 @@ interface DossierPhotoProps {
     isBusy: boolean;
     onPick: (file: File) => void;
     onRemove: () => void;
+    /** Re-framing, straight from the hook. Undefined when there is no photo. */
+    crop?: AvatarPickerProps['crop'];
+    awaitingCropCheck?: boolean;
+    onAcceptCrop?: () => void;
 }
 
 /**
@@ -31,6 +35,9 @@ export default function DossierPhoto({
     isBusy,
     onPick,
     onRemove,
+    crop,
+    awaitingCropCheck = false,
+    onAcceptCrop,
 }: DossierPhotoProps) {
     return (
         <div className="rounded-lg border border-surface-hover bg-canvas p-4">
@@ -41,7 +48,10 @@ export default function DossierPhoto({
                 isBusy={isBusy}
                 onPick={onPick}
                 {...(version !== null ? { onRemove } : {})}
-                hint="Фон система прибере сама. Обличчя видно скрізь, де є ім’я"
+                crop={crop}
+                awaitingCropCheck={awaitingCropCheck}
+                onAcceptCrop={onAcceptCrop}
+                hint="Фон і кадр система підбирає сама. Обличчя видно скрізь, де є ім’я"
             />
         </div>
     );

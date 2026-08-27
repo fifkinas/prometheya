@@ -315,6 +315,18 @@ class WorkerPhoto(Base):
     # 96px, what an attendance row shows — a hundred of them on one screen, so
     # the size the tablet downloads matters more than the detail it keeps.
     thumb: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    # The frame both squares were cut out of: upright, background already
+    # replaced, capped at the segmentation model's own 1600px. Re-cropping
+    # needs pixels outside the kept square, and this is the only place they
+    # survive. NULL on every photograph stored before 27.08.2026 — those can
+    # be replaced but not re-cropped.
+    original: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # The window taken from `original`, in its own pixel coordinates, so the
+    # crop editor opens where the last one left off. NULL means «wherever the
+    # automatic crop decided» — the editor then starts from that same guess.
+    crop_x: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crop_y: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crop_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("1"))
     bg_removed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=sa_text("false")

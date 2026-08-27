@@ -167,11 +167,31 @@ export type WorkerContacts = z.infer<typeof WorkerContactsSchema>;
  * is on the card with whatever was behind the person still behind them (owner
  * decision, 25.08.2026). The screens say so quietly rather than as an error.
  */
+export const PhotoCropSchema = z.object({
+    x: z.number(),
+    y: z.number(),
+    size: z.number(),
+});
+export type PhotoCrop = z.infer<typeof PhotoCropSchema>;
+
 export const WorkerPhotoResultSchema = z.object({
     version: z.number(),
     bg_removed: z.boolean(),
+    /**
+     * The square the server cut, in the source frame's own pixels. What the
+     * editor opens on when «Змінити кадрування» is pressed — without it the
+     * editor would reset to the middle of the picture and undo the automatic
+     * centring the person is being asked to approve.
+     */
+    crop: PhotoCropSchema,
 });
 export type WorkerPhotoResult = z.infer<typeof WorkerPhotoResultSchema>;
+
+export const PhotoRecropResultSchema = z.object({
+    version: z.number(),
+    crop: PhotoCropSchema,
+});
+export type PhotoRecropResult = z.infer<typeof PhotoRecropResultSchema>;
 
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
@@ -217,6 +237,21 @@ export const adminApi = {
             { field: 'photo' },
         );
         return validate(WorkerPhotoResultSchema, res.data, 'admin/worker/photo');
+    },
+
+    /**
+     * Re-cuts a stored photograph at the window somebody dragged out.
+     *
+     * Coordinates are in the source frame's own pixels, not the editor's — the
+     * editor draws the frame at whatever width fits on the screen, and sending
+     * screen pixels would crop a different square on a phone than on a desktop.
+     */
+    recropWorkerPhoto: async (workerId: number, crop: PhotoCrop): Promise<PhotoRecropResult> => {
+        const res = await api.patch<{ status: string; data: unknown }>(
+            `/api/v1/admin/workers/${workerId}/photo/crop`,
+            crop,
+        );
+        return validate(PhotoRecropResultSchema, res.data, 'admin/worker/photo/crop');
     },
 
     /** Takes the photograph off a card; the initials come back in its place. */

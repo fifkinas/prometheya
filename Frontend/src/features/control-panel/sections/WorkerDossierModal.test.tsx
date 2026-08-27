@@ -194,7 +194,11 @@ beforeEach(() => {
     window.localStorage.clear();
     vi.mocked(staffApi.getSpecializations).mockResolvedValue([]);
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
-    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 1, bg_removed: true });
+    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
+        version: 1,
+        bg_removed: true,
+        crop: { x: 0, y: 0, size: 100 },
+    });
     vi.mocked(adminApi.deleteWorkerPhoto).mockResolvedValue({ status: 'success' });
     vi.mocked(staffApi.getSystemRoles).mockResolvedValue(SERVER_ROLES);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
@@ -1079,7 +1083,11 @@ describe('WorkerDossierModal photograph', () => {
     });
 
     it('stores a chosen photograph at once, without waiting for «Зберегти»', async () => {
-        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 6, bg_removed: true });
+        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
+            version: 6,
+            bg_removed: true,
+            crop: { x: 0, y: 0, size: 100 },
+        });
         renderDossier({
             canEditContacts: true,
             worker: { ...worker, photo_version: 5 },

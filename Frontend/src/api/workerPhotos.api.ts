@@ -32,3 +32,18 @@ export function workerPhotoUrl(
     if (version == null) return undefined;
     return `/api/v1/workers/${workerId}/photo?size=${size}&v=${version}`;
 }
+
+/**
+ * The uncropped frame the crop editor draws a box on.
+ *
+ * Behind `/admin/`, unlike the two squares: this is the picture before anybody
+ * chose what part of it to show, and only the people who may change the card
+ * may see it. Relative for the same reason as above — a cross-origin `<img>`
+ * sends no cookie and would get a 401 in development.
+ *
+ * `version` is in the URL only to defeat the browser's own cache between two
+ * uploads for the same person; the route itself sends `no-store`.
+ */
+export function workerPhotoSourceUrl(workerId: number, version: number): string {
+    return `/api/v1/admin/workers/${workerId}/photo/source?v=${version}`;
+}

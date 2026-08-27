@@ -74,6 +74,45 @@ JPEG_QUALITY = 85
 
 WHITE = (255, 255, 255)
 
+# Where the eyes should land, as a fraction of the frame's height. Portraits
+# have put them a little above the middle since before photography, and the
+# reason is not taste: a face centred at 50% leaves as much empty air above the
+# head as there is chest below it, which reads as a passport photo of somebody
+# sinking. 41% is inside the range every ID-photo standard specifies.
+FACE_Y_RATIO = 0.41
+
+# How much of the frame's height the head should fill. Tighter than this and
+# the crop starts cutting ears on anyone who tilts; looser and a 96px roster
+# thumbnail is mostly shoulders.
+HEAD_HEIGHT_RATIO = 0.32
+
+# The silhouette is measured on a copy this many pixels tall. The scan is
+# looking for the neck and the shoulders — features tens of pixels across —
+# so a 1600px original buys nothing but time.
+MASK_SCAN_PX = 240
+
+# A column counts as part of the person above this. Segmentation edges are
+# soft, and counting every faintly-lit pixel would put the head's width at the
+# width of its own halo.
+MASK_THRESHOLD = 128
+
+# The shoulders are the first row markedly wider than the widest row above it.
+# Everything from the crown to the cheekbones grows a few percent per row, so
+# the ratio only fires where the silhouette actually steps out.
+SHOULDER_JUMP = 1.6
+
+# And a row only counts as the neck if it is this much narrower than the face
+# above it. Loose hair and a raised collar fill the neck in completely, and on
+# those the narrowest row is somewhere on the jaw — a landmark that would move
+# the crop for a reason that has nothing to do with where the person's eyes are.
+NECK_NARROWING = 0.8
+
+# Used when the shoulder scan finds nothing — a head-and-shoulders photograph
+# cropped so tightly there is no step to find. The head is then taken as this
+# fraction of the whole silhouette, which is about right for a portrait that
+# ends at the chest and errs towards a wider crop on anything longer.
+HEAD_FALLBACK_RATIO = 0.34
+
 # Set once, on first use, and reused: building a session loads the ONNX graph,
 # which is the expensive half of the whole operation.
 _session: Any = None
@@ -118,6 +157,15 @@ def _remove_background(image: Image.Image) -> Image.Image:
 
 
 @dataclass(frozen=True)
+class CropBox:
+    """A square window into the source frame, in that frame's own pixels."""
+
+    x: int
+    y: int
+    size: int
+
+
+@dataclass(frozen=True)
 class ProcessedPhoto:
     """What comes out of the pipeline, ready to be stored verbatim."""
 
@@ -125,20 +173,168 @@ class ProcessedPhoto:
     thumb: bytes
     #: Whether the background was actually replaced, as opposed to asked about.
     bg_removed: bool
+    #: The frame the two squares were cut from, kept so the crop can be redone.
+    original: bytes
+    #: Which square was taken. Where the editor opens.
+    crop: CropBox
 
 
-def _square(image: Image.Image, size: int) -> bytes:
-    """A centred square crop at `size`, encoded as JPEG.
-
-    `ImageOps.fit` crops rather than squashes. A portrait letterboxed into a
-    square would put white bars beside a white background and leave the face
-    small in the middle of it; cropping to the middle of the frame is what a
-    photograph of one person can afford.
-    """
-    fitted = ImageOps.fit(image, (size, size), method=Image.Resampling.LANCZOS)
+def _crop_to(image: Image.Image, box: CropBox, size: int) -> bytes:
+    """The named square, resampled to `size`, encoded as JPEG."""
+    window = image.crop((box.x, box.y, box.x + box.size, box.y + box.size))
+    scaled = window.resize((size, size), Image.Resampling.LANCZOS)
     buffer = io.BytesIO()
-    fitted.save(buffer, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+    scaled.save(buffer, format="JPEG", quality=JPEG_QUALITY, optimize=True)
     return buffer.getvalue()
+
+
+def centre_box(width: int, height: int) -> CropBox:
+    """The middle square of a frame — what a photograph tells us nothing about.
+
+    The same geometry `ImageOps.fit` applies, named so the crop editor can be
+    handed a starting window for a photograph whose silhouette was never read.
+    """
+    size = min(width, height)
+    return CropBox(x=(width - size) // 2, y=(height - size) // 2, size=size)
+
+
+def clamp_box(box: CropBox, width: int, height: int) -> CropBox:
+    """The nearest square that is the size asked for and lies inside the frame.
+
+    Both a guard and a feature. The automatic crop below computes an ideal
+    window that routinely hangs off the top of the picture — a head near the
+    edge of the frame wants air above it that was never photographed — and the
+    right answer is to slide the window back in, not to shrink it and make the
+    face smaller than every other portrait in the roster. The same call
+    sanitises the coordinates a browser sends to the crop endpoint.
+    """
+    size = max(1, min(box.size, width, height))
+    return CropBox(
+        x=max(0, min(box.x, width - size)),
+        y=max(0, min(box.y, height - size)),
+        size=size,
+    )
+
+
+def _silhouette_rows(alpha: Image.Image) -> tuple[Any, int, int]:
+    """Per-row width of the person, plus the first and last row they occupy.
+
+    Measured on a small copy: the caller scales the answer back up. Widths are
+    the count of columns over the threshold, not the distance between the
+    outermost two — an outstretched arm and the body it belongs to are one row
+    of the silhouette, and the gap between them is not part of anybody's head.
+    """
+    import numpy as np
+
+    mask = np.asarray(alpha, dtype=np.uint8) >= MASK_THRESHOLD
+    widths = mask.sum(axis=1)
+    occupied = np.flatnonzero(widths)
+    if occupied.size == 0:
+        return widths, -1, -1
+    return widths, int(occupied[0]), int(occupied[-1])
+
+
+def _head_height(widths: Any, top: int, bottom: int) -> int:
+    """How many rows the head takes, walking down from the crown.
+
+    A standing person's silhouette has one unmistakable landmark: the shoulders
+    step out, usually to twice the head's width or more. Everything above them
+    widens a few percent a row from the crown to the cheekbones, so the first
+    row markedly wider than the widest row above it is where the body starts.
+
+    The scan does not begin until the running width is a real measurement.
+    Without that guard the first two rows of the crown — two pixels, then eight
+    — are a fourfold jump, and every head would come out four rows tall.
+
+    Then the neck, because the shoulders are not the bottom of the head and
+    the difference shows: taking head-plus-neck as the head puts the eye line
+    a chin too low, and the crop drifts down by exactly that much. The neck is
+    the narrowest row between the forehead and the shoulders — but only when it
+    is genuinely narrow. Long hair and a high collar fill it in, and there the
+    shoulders remain the best answer available.
+    """
+    import numpy as np
+
+    span = bottom - top + 1
+    head_max = int(widths[top : bottom + 1].max())
+    # A quarter of the widest the person ever gets. Below that we are still on
+    # the curve of the skull, where ratios mean nothing.
+    floor = max(3, head_max // 4)
+
+    shoulder = -1
+    running = 0
+    for row in range(top, bottom + 1):
+        width = int(widths[row])
+        if running >= floor and width > SHOULDER_JUMP * running:
+            shoulder = row
+            break
+        running = max(running, width)
+
+    if shoulder < 0:
+        # No step found: a photograph cropped at the collar, or a silhouette
+        # the model read as one smooth shape. A fixed share of it, then.
+        return max(1, round(span * HEAD_FALLBACK_RATIO))
+
+    to_shoulder = shoulder - top
+    # Start a third of the way down. Above that is the crown, which is the
+    # narrowest part of anybody and would win a search for the narrowest row.
+    start = top + max(1, to_shoulder // 3)
+    if start >= shoulder:
+        return max(1, to_shoulder)
+
+    band = widths[start:shoulder]
+    neck = start + int(np.argmin(band))
+    if int(widths[neck]) < NECK_NARROWING * int(widths[top:shoulder].max()):
+        return max(1, neck - top)
+    return max(1, to_shoulder)
+
+
+def _face_crop_box(cutout: Image.Image) -> CropBox | None:
+    """Where to cut so the face lands a little above centre, or None.
+
+    None means «the silhouette did not tell us anything usable» — an empty
+    mask, or a person occupying so little of the frame that the head estimate
+    would be a few pixels of noise. The caller falls back to the centre crop,
+    which is what every photograph got before this existed.
+    """
+    import numpy as np
+
+    width, height = cutout.size
+    scan_h = min(MASK_SCAN_PX, height)
+    scale = height / scan_h
+    small = cutout.split()[-1].resize(
+        (max(1, round(width / scale)), scan_h), Image.Resampling.BILINEAR
+    )
+
+    widths, top, bottom = _silhouette_rows(small)
+    if top < 0:
+        return None
+    # Under a twelfth of the frame is not a portrait — a figure in the distance,
+    # or a stray blob the model kept. Centre-crop it and let a human re-frame.
+    if (bottom - top + 1) < small.height / 12:
+        return None
+
+    head_rows = _head_height(widths, top, bottom)
+
+    # The head's horizontal middle, weighted by how much of the person is in
+    # each column — not the midpoint of its outermost pixels, which a raised
+    # collar or a stray lock of hair would drag sideways.
+    band = np.asarray(small, dtype=np.uint8)[top : top + head_rows] >= MASK_THRESHOLD
+    columns = band.sum(axis=0)
+    total = int(columns.sum())
+    if total == 0:
+        return None
+    face_x = float((columns * np.arange(columns.size)).sum()) / total
+    # Down from the crown by half a head: the eye line, near enough for a crop.
+    face_y = top + head_rows / 2.0
+
+    size = head_rows / HEAD_HEIGHT_RATIO
+    box = CropBox(
+        x=round((face_x - size / 2.0) * scale),
+        y=round((face_y - size * FACE_Y_RATIO) * scale),
+        size=round(size * scale),
+    )
+    return clamp_box(box, width, height)
 
 
 def _decode(raw: bytes) -> Image.Image:
@@ -193,9 +389,10 @@ def process_photo(raw: bytes) -> ProcessedPhoto:
     arrived, because a picture with the shop wall behind it is worth more than
     an error message where a face should be.
     """
-    image = _decode(raw)
+    image = _shrink_for_segmentation(_decode(raw))
 
     bg_removed = False
+    box: CropBox | None = None
     # The timeout has to sit outside the model, which has none of its own: a
     # run that never returns would otherwise hold this thread for the lifetime
     # of the process.
@@ -206,9 +403,14 @@ def process_photo(raw: bytes) -> ProcessedPhoto:
     # nothing, because the patched function answers at once.
     budget = SEGMENT_TIMEOUT_S if _session is not None else FIRST_SEGMENT_TIMEOUT_S
     try:
-        future = pool.submit(_remove_background, _shrink_for_segmentation(image))
-        cutout = future.result(timeout=budget)
-        image = _on_white(cutout.convert("RGBA"))
+        future = pool.submit(_remove_background, image)
+        cutout = future.result(timeout=budget).convert("RGBA")
+        # Read the geometry off the cut-out and not the photograph: the alpha
+        # channel IS a person-shaped mask, which is the one thing a portrait
+        # crop needs and the one thing raw pixels cannot give us. It costs
+        # nothing extra — the expensive part already ran.
+        box = _face_crop_box(cutout)
+        image = _on_white(cutout)
         bg_removed = True
     except Exception as exc:
         # Deliberately broad, and deliberately not re-raised. onnxruntime,
@@ -226,11 +428,39 @@ def process_photo(raw: bytes) -> ProcessedPhoto:
         # on its own; the pool is collected when it does.
         pool.shutdown(wait=False)
 
+    # The frame both squares come out of, and the frame a re-crop will come out
+    # of later. Encoded once, here, so what the editor is handed is byte-for-byte
+    # what these squares were cut from — re-encoding it separately would let the
+    # preview and the stored picture drift apart at the edges.
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+
+    if box is None:
+        box = centre_box(*image.size)
+
     return ProcessedPhoto(
-        full=_square(image, FULL_PX),
-        thumb=_square(image, THUMB_PX),
+        full=_crop_to(image, box, FULL_PX),
+        thumb=_crop_to(image, box, THUMB_PX),
         bg_removed=bg_removed,
+        original=buffer.getvalue(),
+        crop=box,
     )
+
+
+def recrop_photo(original: bytes, box: CropBox) -> tuple[bytes, bytes, CropBox]:
+    """New squares from a stored source frame, at the window a human chose.
+
+    The window is clamped rather than refused. The browser sends coordinates it
+    computed from a preview it scaled itself, so a rounding error of a pixel at
+    the frame's edge is ordinary and not worth a Ukrainian error message about
+    arithmetic. What it must never do is silently produce a different-sized
+    crop, and it does not: `clamp_box` slides the window, and only shrinks it
+    when the caller asked for one larger than the picture.
+    """
+    image = Image.open(io.BytesIO(original))
+    image.load()
+    clamped = clamp_box(box, *image.size)
+    return _crop_to(image, clamped, FULL_PX), _crop_to(image, clamped, THUMB_PX), clamped
 
 
 async def _load_target(db: AsyncSession, worker_id: int, current_user: Worker) -> Worker:
@@ -263,6 +493,10 @@ async def save_worker_photo(
             full=processed.full,
             thumb=processed.thumb,
             bg_removed=processed.bg_removed,
+            original=processed.original,
+            crop_x=processed.crop.x,
+            crop_y=processed.crop.y,
+            crop_size=processed.crop.size,
             version=1,
         )
         .on_conflict_do_update(
@@ -271,6 +505,10 @@ async def save_worker_photo(
                 "full": processed.full,
                 "thumb": processed.thumb,
                 "bg_removed": processed.bg_removed,
+                "original": processed.original,
+                "crop_x": processed.crop.x,
+                "crop_y": processed.crop.y,
+                "crop_size": processed.crop.size,
                 # Computed in SQL from the row being replaced. Read in Python
                 # it would be one more thing two simultaneous uploads could
                 # agree on and both get wrong — and a version that does not
@@ -292,7 +530,92 @@ async def save_worker_photo(
         )
     )
     await db.commit()
-    return {"version": version, "bg_removed": processed.bg_removed}
+    return {
+        "version": version,
+        "bg_removed": processed.bg_removed,
+        # Where the automatic crop landed. The browser shows this square back
+        # and asks «Кадр правильний?»; answering «Змінити кадрування» opens the
+        # editor on exactly this window rather than on a guess of its own.
+        "crop": {"x": processed.crop.x, "y": processed.crop.y, "size": processed.crop.size},
+    }
+
+
+async def set_photo_crop(
+    db: AsyncSession, worker_id: int, box: CropBox, current_user: Worker
+) -> dict:
+    """Re-cut somebody's photograph at the window a human chose.
+
+    Only ever reads `original`, never the stored squares: cropping a crop would
+    compound the loss, and the second pass would be resampling a 480px picture
+    the first pass had already thrown most of the detail out of.
+
+    A photograph stored before the source frame was kept has no `original`, and
+    the refusal says so in the words HR needs — the repair is to upload the
+    picture again, not to try a different window.
+    """
+    worker = await _load_target(db, worker_id, current_user)
+
+    res = await db.execute(select(WorkerPhoto).where(WorkerPhoto.worker_id == worker.id))
+    photo = res.scalar_one_or_none()
+    if not photo:
+        raise NotFoundError("Фото не знайдено")
+    source = photo.original
+    if source is None:
+        raise ValidationError(
+            "Це фото завантажене до того, як зʼявилося кадрування — "
+            "щоб змінити кадр, завантажте фото ще раз"
+        )
+
+    full, thumb, clamped = await asyncio.to_thread(recrop_photo, source, box)
+
+    photo.full = full
+    photo.thumb = thumb
+    photo.crop_x = clamped.x
+    photo.crop_y = clamped.y
+    photo.crop_size = clamped.size
+    # Same reason as the upsert above: an unchanged version is a photograph
+    # every browser in the plant keeps showing the old crop of, for a month.
+    photo.version = photo.version + 1
+    photo.updated_at = func.now()
+
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Фото",
+            description=f"Змінено кадрування фото працівника '{worker.full_name}'",
+        )
+    )
+    await db.commit()
+    return {
+        "version": photo.version,
+        "crop": {"x": clamped.x, "y": clamped.y, "size": clamped.size},
+    }
+
+
+async def get_photo_source(db: AsyncSession, worker_id: int) -> tuple[bytes, CropBox | None]:
+    """The frame the crop editor works on, and where the current crop sits.
+
+    Separate from `get_worker_photo` because it is a different thing with a
+    different audience: the squares are read by every roster on the floor, this
+    is read once, by one person, while they drag a box around a face.
+    """
+    res = await db.execute(
+        select(
+            WorkerPhoto.original,
+            WorkerPhoto.crop_x,
+            WorkerPhoto.crop_y,
+            WorkerPhoto.crop_size,
+        ).where(WorkerPhoto.worker_id == worker_id)
+    )
+    row = res.first()
+    if row is None or row.original is None:
+        raise NotFoundError("Вихідне фото не збережено — завантажте фото ще раз")
+    box = (
+        CropBox(x=row.crop_x, y=row.crop_y, size=row.crop_size)
+        if row.crop_size is not None and row.crop_x is not None and row.crop_y is not None
+        else None
+    )
+    return row.original, box
 
 
 async def delete_worker_photo(db: AsyncSession, worker_id: int, current_user: Worker) -> None:

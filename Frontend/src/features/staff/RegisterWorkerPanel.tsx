@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+    Avatar,
     AvatarPicker,
     Badge,
     Button,
@@ -11,6 +12,7 @@ import {
     useConfirm,
     useToast,
 } from '@/components/ui';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { ApiError } from '@/api/client';
 import { adminApi } from '@/api/admin.api';
 import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
@@ -53,6 +55,24 @@ export default function RegisterWorkerPanel() {
     // write these numbers down, and a toast disappears too fast for that.
     const [justAdded, setJustAdded] = useState<CreatedWorker[]>([]);
 
+    /**
+     * What happened to each new person's photograph, kept per id.
+     *
+     * A failed upload used to be an eight-second toast, and eight seconds is
+     * how long it took HR to type the next name. The person was in the system,
+     * the face was not, and nothing on the screen said so afterwards — twenty
+     * of them were found and re-uploaded by hand the following afternoon
+     * (prod journal, 26.08.2026 14:24–14:29). It is a state on the card now,
+     * and it stays there with the button that fixes it.
+     */
+    const [photoState, setPhotoState] = useState<
+        Record<
+            number,
+            | { status: 'saving' | 'saved'; version?: number }
+            | { status: 'failed'; error: string; file: File }
+        >
+    >({});
+
     // The photograph waits here until the person exists. It cannot ride along
     // in the create request: a namesake is answered with 409 and the form
     // resends the whole payload after the «це інша людина» question, which
@@ -88,33 +108,60 @@ export default function RegisterWorkerPanel() {
     );
 
     /**
-     * The photograph, sent once the person has an id.
-     *
-     * Its failure is not the create's failure (invariant 29): the worker IS in
-     * the system, and saying otherwise would send HR to add them a second
-     * time. The message says exactly that, and where to finish the job.
+     * A new hire shows up in three places: the foreman's crew list (so the
+     * attendance tab picks them up without a reload), the shared roster, and
+     * every director screen — the HR calendar among them.
      */
-    const photoMut = useMutation({
-        mutationFn: ({ id, file }: { id: number; file: File }) =>
-            adminApi.uploadWorkerPhoto(id, file),
-        onSuccess: (result) => {
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+    const refetchEverywhere = () => {
+        void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+        void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+        void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+    };
+
+    /**
+     * The photograph, sent once the person has an id, and awaited before
+     * anything is told to refetch.
+     *
+     * The ordering is the whole point. This used to fire the upload and
+     * invalidate the roster in the same breath, so the refetch asked the
+     * server for the new person while their photograph was still on its way
+     * up — and got back the row as it stood a moment earlier, with no
+     * `photo_version` on it. That answer is what every screen then drew: a set
+     * of initials for somebody HR had just photographed, and no sign anywhere
+     * that a photograph had been sent at all (owner, 27.08.2026).
+     *
+     * Its failure is still not the create's failure (invariant 29): the worker
+     * IS in the system, and saying otherwise would send HR to add them a
+     * second time. What changed is where the failure is said — on the person's
+     * own row in «Додані щойно», next to the button that retries it.
+     */
+    const sendPhoto = async (id: number, file: File) => {
+        setPhotoState((prev) => ({ ...prev, [id]: { status: 'saving' } }));
+        try {
+            const result = await adminApi.uploadWorkerPhoto(id, file);
+            setPhotoState((prev) => ({
+                ...prev,
+                [id]: { status: 'saved', version: result.version },
+            }));
             if (!result.bg_removed) {
                 // Not an error. The owner: a photo the model could not read is
                 // kept as it came in, background and all.
                 toast.info('Фото збережено, але фон прибрати не вдалося', 5000);
             }
-        },
-        onError: (err: Error) => {
-            toast.error(
-                `Працівника додано, але фото не завантажено: ${err.message}. ` +
-                    'Додайте його у картці працівника',
-                8000,
-            );
-        },
-    });
+        } catch (err) {
+            setPhotoState((prev) => ({
+                ...prev,
+                [id]: {
+                    status: 'failed',
+                    error: err instanceof Error ? err.message : "Помилка з'єднання",
+                    // Kept so «Повторити» has something to send. The file the
+                    // form held was cleared the moment the person was created.
+                    file,
+                },
+            }));
+        }
+        refetchEverywhere();
+    };
 
     const { data: specs = [], isLoading: specsLoading } = useQuery({
         queryKey: staffKeys.specializations(),
@@ -133,10 +180,10 @@ export default function RegisterWorkerPanel() {
 
     const createMut = useMutation({
         mutationFn: staffApi.createWorker,
-        onSuccess: (worker) => {
-            // Second request, and only now: until this answered there was no
-            // id to hang a photograph on.
-            if (photo) photoMut.mutate({ id: worker.id, file: photo });
+        onSuccess: async (worker) => {
+            // Read before the form is cleared, and cleared straight away, so
+            // the next person cannot be created carrying this one's face.
+            const file = photo;
             choosePhoto(null);
             setJustAdded((prev) => [worker, ...prev]);
             setFullName('');
@@ -148,12 +195,15 @@ export default function RegisterWorkerPanel() {
             setNameError(null);
             setCodeError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
-            // A new hire shows up in three places: the foreman's crew list
-            // (so the attendance tab picks them up without a reload), the
-            // shared roster, and every director screen.
-            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
-            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+
+            // The second request, and only now: until the first answered there
+            // was no id to hang a photograph on. Awaited, so the refetch that
+            // follows sees a person who already has one.
+            if (file) {
+                await sendPhoto(worker.id, file);
+            } else {
+                refetchEverywhere();
+            }
         },
         onError: (err: Error, sent) => {
             // A namesake is a question, not a verdict: the plant genuinely
@@ -373,17 +423,54 @@ export default function RegisterWorkerPanel() {
                 <Card padding="md" surface="raised" className="md:sticky md:top-4">
                     <h3 className="mb-3 overline">Додані щойно</h3>
                     <ul className="flex flex-col gap-2">
-                        {justAdded.map((w) => (
-                            <li
-                                key={w.id}
-                                className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3"
-                            >
-                                <span className="min-w-0 truncate text-sm font-semibold text-ink">
-                                    {w.full_name}
-                                </span>
-                                <Badge tone="success">№ {w.unique_code}</Badge>
-                            </li>
-                        ))}
+                        {justAdded.map((w) => {
+                            const state = photoState[w.id];
+                            return (
+                                <li
+                                    key={w.id}
+                                    className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface px-4 py-3"
+                                >
+                                    <Avatar
+                                        name={w.full_name}
+                                        src={workerPhotoUrl(
+                                            w.id,
+                                            'thumb',
+                                            state?.status === 'saved' ? state.version : null,
+                                        )}
+                                        size="sm"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
+                                        {w.full_name}
+                                    </span>
+                                    <Badge tone="success">№ {w.unique_code}</Badge>
+
+                                    {state?.status === 'saving' && (
+                                        <span className="w-full text-xs text-ink-subtle">
+                                            Фото завантажується…
+                                        </span>
+                                    )}
+                                    {/* The whole reason this list holds state:
+                                        the person is in the system, the face is
+                                        not, and this is the only place that
+                                        still says so a minute later. */}
+                                    {state?.status === 'failed' && (
+                                        <div className="flex w-full flex-wrap items-center gap-2">
+                                            <span className="min-w-0 flex-1 text-xs text-danger">
+                                                Фото не збереглося: {state.error}
+                                            </span>
+                                            <Button
+                                                type="button"
+                                                variant="secondary"
+                                                size="sm"
+                                                onClick={() => void sendPhoto(w.id, state.file)}
+                                            >
+                                                Повторити
+                                            </Button>
+                                        </div>
+                                    )}
+                                </li>
+                            );
+                        })}
                     </ul>
                 </Card>
             )}

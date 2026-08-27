@@ -781,7 +781,7 @@ MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 @router.post(
     "/workers/{worker_id}/photo",
-    dependencies=[Depends(RateLimit("worker_photo", limit=30, window=600))],
+    dependencies=[Depends(RateLimit("worker_photo", limit=80, window=600))],
 )
 async def upload_worker_photo(
     worker_id: int,
@@ -792,8 +792,18 @@ async def upload_worker_photo(
     """Put a face on somebody's card, replacing whatever was there.
 
     Rate-limited because of what happens behind it: every accepted upload runs
-    a segmentation model for a couple of seconds, and thirty of those arriving
-    together would be the whole backend doing nothing else. The right itself is
+    a segmentation model for a couple of seconds, and a burst of those arriving
+    together would be the whole backend doing nothing else.
+
+    The ceiling was thirty per ten minutes, and that was measured against
+    nobody. What HR actually does is sit down with a stack of photographs and
+    work through the roster: twenty in five minutes on 26.08.2026, which is
+    two thirds of the budget spent by somebody doing their job normally, and
+    the punishment for finishing the stack would have been a 429 in the middle
+    of it. Eighty is still a ceiling — one segmentation every seven seconds
+    sustained — but it is above the way the plant works rather than through it.
+
+    The right itself is
     `register_workers` — the same one that gates the contacts and the payroll
     number — and the rank ladder inside the service decides whose card, so a
     foreman cannot put a photograph on the director's.
@@ -810,6 +820,63 @@ async def upload_worker_photo(
 
     data = await photo_service.save_worker_photo(db, worker_id, raw, current_user)
     return {"status": "success", "data": data}
+
+
+class PhotoCropIn(BaseModel):
+    """A square window into the stored source frame, in that frame's pixels.
+
+    Only the lower bounds are declared. The upper ones depend on the picture
+    this crop belongs to — which this schema cannot see — so the service
+    clamps against the real dimensions instead of guessing at a maximum here.
+    """
+
+    x: int = Field(ge=0)
+    y: int = Field(ge=0)
+    size: int = Field(ge=1)
+
+
+@router.patch("/workers/{worker_id}/photo/crop")
+async def recrop_worker_photo(
+    worker_id: int,
+    body: PhotoCropIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """Re-cut a stored photograph at the window HR dragged out.
+
+    Not rate-limited the way the upload is, and the difference is the work:
+    this reads a JPEG that is already 1600px at most and resamples two squares
+    out of it — milliseconds, no model, no thread pool. What it shares with the
+    upload is the ladder, applied inside the service on the same rule.
+    """
+    data = await photo_service.set_photo_crop(
+        db, worker_id, photo_service.CropBox(x=body.x, y=body.y, size=body.size), current_user
+    )
+    return {"status": "success", "data": data}
+
+
+@router.get("/workers/{worker_id}/photo/source")
+async def get_worker_photo_source(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    _current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The uncropped frame, for the editor to draw a box on.
+
+    Behind `register_workers` rather than open to everyone signed in, unlike
+    the thumbnail: the squares are how the plant recognises each other, and
+    this is the picture before anybody chose what part of it to show. There is
+    no reason for a roster to fetch it and no reason for a foreman to have it.
+
+    The crop window rides in a header rather than the body because the body is
+    the JPEG. `X-Photo-Crop: x,y,size` — three integers, so the editor opens
+    where the last crop left off; absent when nothing has been cropped yet.
+    """
+    data, box = await photo_service.get_photo_source(db, worker_id)
+    headers = {"Cache-Control": "private, no-store"}
+    if box is not None:
+        headers["X-Photo-Crop"] = f"{box.x},{box.y},{box.size}"
+    return Response(content=data, media_type="image/jpeg", headers=headers)
 
 
 @router.delete("/workers/{worker_id}/photo")

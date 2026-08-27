@@ -71,7 +71,11 @@ beforeEach(() => {
         session_refreshed: true,
         needs_password: true,
     });
-    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 1, bg_removed: true });
+    vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
+        version: 1,
+        bg_removed: true,
+        crop: { x: 0, y: 0, size: 100 },
+    });
     vi.mocked(adminApi.deleteWorkerPhoto).mockResolvedValue({ status: 'success' });
 });
 
@@ -215,7 +219,11 @@ describe('WorkerCardModal and the photograph', () => {
     });
 
     it('uploads a chosen file at once and shows the new face without a refetch', async () => {
-        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({ version: 3, bg_removed: true });
+        vi.mocked(adminApi.uploadWorkerPhoto).mockResolvedValue({
+            version: 3,
+            bg_removed: true,
+            crop: { x: 0, y: 0, size: 100 },
+        });
         renderCard(withPhoto);
         await contactsLoaded();
 
