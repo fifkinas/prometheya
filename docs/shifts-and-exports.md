@@ -72,6 +72,16 @@ Which workers a foreman may see is decided by `foreman_service.get_allowed_worke
 - **A senior sees his own trade — and management.** `senior_welder`/`senior_solderer` are narrowed to their trade (keyed off the *specialization*, not the role) so a senior solderer cannot mark a welder. Without the second half that narrowing quietly undid the rule above for exactly the foremen who do the marking: whoever held «Старший зварник» saw welders only, so the director was on nobody's list and nobody could mark his attendance at all (owner report, 19.08.2026). `tests/test_visibility.py`.
 - **A trade is a set of posts, and trial posts join it from the dictionary.** `SENIOR_TRADES` lists the finished posts — soldering is `solderer` and `connector_solderer`, split apart in batch 4 for the pay tier and not because a different person watches them. Which trainees belong to a trade is **not** a second list here: a trial post already records what it ends in (`specializations.trainee_next_posts`), so «Стажер паяльщик» is on the senior solderer's roster because the dictionary says so, and a trial post the plant invents tomorrow lands on the right roster with no deploy. A trainee whose end is undecided is on **every** senior's list — somebody has to be able to mark them. Owner's rule, 27.08.2026; `tests/test_senior_trade_roster.py`.
 
+## An archived person leaves the lists, not the payroll
+
+The owner's rule of 27.08.2026 has two halves that pull against each other: somebody who has left the plant is out of every list and every day's sheet, AND the days they worked before they left are still owed. So `archived_at IS NULL` is the wrong filter for a day's export — it would erase the morning somebody worked on the day they were let go — and no filter is wrong too, because a leaver from March then keeps appearing in every sheet after.
+
+`services/employment_dates.had_left_before(worker, work_date)` is that line, and it is drawn at the START of the day: archived yesterday means gone from today's sheet; archived at lunchtime today means today is still theirs. It is applied where the marks are merged — `export_job._consolidate_shift_attendance` for the 17:40 file and `admin_reports._gather_consolidated_attendance` for the director's download — because those two are one day's payroll in two documents and a rule in only one of them is a divergence waiting to be reported as a bug. A row with no worker at all is left alone: `SET NULL` erased who it was (invariant 3), and the hours still count.
+
+In practice such a row can only be a mark that outlived the employment — a draft nobody submitted, a tablet that still had the person cached — because `get_allowed_workers` stopped offering them the moment they were archived. That is exactly why it is worth a filter rather than a comment: the case is rare enough that nobody would notice the sheet was wrong.
+
+Two things this deliberately does **not** touch. «Зарплата» and the payments panel read `attendances` directly and have no archive filter at all — see «Archived people are paid» above; and the «Працівники» sheet of the manual export now uses `on_the_books()`, so a list handed round the plant as "who works here" stops carrying people who left years ago, and their telephone numbers with them. `tests/test_archived_out_of_lists.py` states both halves, including the one that must NOT be filtered.
+
 ## Reports must not lose people or orders
 
 - **Both report queries must `outerjoin` `Worker`, not `join`.** Workers can still be hard-deleted (`admin_service.remove_worker` with `mode="delete"` — the archive is the other half, see `docs/auth.md`), and `work_logs.worker_id` is `ON DELETE SET NULL` — an inner join silently drops a departed worker's entire output from the daily export and the shop total. Rows with no worker are labelled "Видалений працівник". The single most valuable regression file is `tests/test_daily_export.py`: an inner join on a column the foreman panel never fills made the «Виробіток» sheet ship empty for months, with no error anywhere.
@@ -225,6 +235,9 @@ who has to finish the card.
   them (they have not left), «До заповнення» includes them (their card is the
   one most likely to be half-empty). A plain `archived_at IS NULL` anywhere
   else is now a bug waiting to be found.
+- **`had_left_before(worker, work_date)` is the third of them**, and it is the
+  one the day's paperwork asks. See «An archived person leaves the lists, not
+  the payroll» below.
 - The `hasStarted` date filters on the foremen's screens stay as they were.
   They compare against the **date on screen**, not against today, which is what
   keeps an old day honest — and they are the belt to this job's braces.

@@ -22,6 +22,7 @@ Both are registered in scheduler_service under job_guard, and both re-raise
 person nobody can mark present, on their first day at work.
 """
 
+from datetime import date
 from typing import Any, cast
 
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
@@ -29,7 +30,7 @@ from sqlalchemy.engine import CursorResult
 
 from core.logger import logger
 from core.permissions import Permission
-from core.timeutils import today_kyiv
+from core.timeutils import to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Attendance, Shift, Worker
 from services.role_service import workers_with_permission
@@ -45,6 +46,24 @@ def not_yet_started() -> ColumnElement[bool]:
     them a leaver three weeks before their first shift.
     """
     return and_(Worker.starts_on.isnot(None), Worker.starts_on > today_kyiv())
+
+
+def had_left_before(worker: Worker | None, work_date: date) -> bool:
+    """Was this person already out of the plant before that day started?
+
+    Not `archived_at IS NOT NULL`. The owner's rule is that the days before
+    the archive are paid (27.08.2026), so somebody archived at lunchtime still
+    belongs in the morning they worked — and in no day's sheet after it. The
+    archive is a fact with a date on it, and this is the only reading of it
+    that does not either pay a leaver for March or unpay somebody for the
+    morning of the day they left.
+
+    `None` is a deleted worker, and invariant 3 keeps those rows: `SET NULL`
+    erased who it was, so there is nothing here to judge.
+    """
+    if worker is None or worker.archived_at is None:
+        return False
+    return to_kyiv(worker.archived_at).date() < work_date
 
 
 def on_the_books() -> ColumnElement[bool]:

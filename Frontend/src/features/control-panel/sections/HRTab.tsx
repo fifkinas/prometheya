@@ -17,6 +17,7 @@ import type { BadgeTone } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import DayMarksModal from '@/features/control-panel/sections/widgets/DayMarksModal';
+import ConflictBand from '@/features/control-panel/sections/widgets/ConflictBand';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -582,6 +583,16 @@ export default function HRTab({
                         Показано разом із чернетками — бригади ще можуть змінити ці відмітки.
                     </p>
                 )}
+
+                {/* Above the grid and outside every filter — see ConflictBand.
+                    On a past day the click opens that day rather than the
+                    card, which is the same choice the cards below make. */}
+                <ConflictBand
+                    liveAttendance={liveAttendance}
+                    onSelect={(workerId) =>
+                        isPastDay ? setDayOf(workerId) : setEditingId(workerId)
+                    }
+                />
 
                 {/* No scrollbar-hide here. The class removes the scrollbar
                     outright, so a list capped at 65vh looked like the whole

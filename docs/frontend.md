@@ -103,7 +103,21 @@ of two people may not depend on anything that changes during the day.**
   attendance first, which is «людина телепортується» stated as code.
 - **Attendance, conflicts and output are never sort keys.** They are
   *properties*: a border, a chip, a counter on the tab. Whoever still needs
-  deciding is found by colour, not by position.
+  deciding is found by colour, not by position — and, since 27.08.2026, by a
+  band of its own above the list. `ConflictBand` draws the day's open
+  disagreements over both «Персонал та явка» and the HR calendar, sharpest
+  first: «був чи не був» is an argument about whether the day is paid at all,
+  «різні години» about how much, «різні причини» about the paperwork. It is a
+  second, short list — not a reordering of the long one, which is the whole
+  point. It reads the WHOLE board rather than what the chips left, because a
+  filtered roster hiding a disagreement is how one reaches 17:40 with it
+  unresolved; it counts nothing the list below counts, so the two numbers
+  cannot contradict each other. `has_conflict` from the server stays the
+  authority on whether there IS a conflict — it also knows about the
+  director's lock — and `conflictKind` only names which kind, off the same
+  pool `core.timesheet.records_disagree` uses (a foreman's own auto row is the
+  submit button, not a second opinion). `ConflictBand.test.tsx`, and
+  `attendance-visibility.test.tsx` pins the grid staying put underneath.
 - **Ukrainian collation is not cosmetic.** Python and JS both compare Cyrillic
   by code point, and «і», «ї», «є», «ґ» sit ABOVE «я» in that block — so every
   surname carrying one sank below every other name, in every roster, the live

@@ -184,9 +184,9 @@ async def test_a_correction_consolidates_the_whole_day(
     consolidated = []
     original = export_job._consolidate_shift_attendance
 
-    async def spy(session, shift_ids):
+    async def spy(session, shift_ids, work_date):
         consolidated.append(sorted(shift_ids))
-        return await original(session, shift_ids)
+        return await original(session, shift_ids, work_date)
 
     monkeypatch.setattr(export_job, "_consolidate_shift_attendance", spy)
 

@@ -251,3 +251,93 @@ export const shortenName = (fullName: string) => {
     if (!third) return `${first} ${second.charAt(0)}.`;
     return `${first} ${second.charAt(0)}. ${third.charAt(0)}.`;
 };
+
+/**
+ * How sharp a disagreement is, for the «Конфлікти» band's ordering.
+ *
+ * Three kinds, and they are not equally urgent. Two foremen who disagree about
+ * whether somebody was HERE are arguing about whether the day is paid at all;
+ * two who agree they were here and differ on the hours are arguing about how
+ * much; two who agree they were away and differ on the reason are arguing
+ * about the paperwork. A director with four to settle before 17:40 should
+ * meet them in that order.
+ */
+export type ConflictKind = 'presence' | 'hours' | 'reason' | 'unknown';
+
+export const CONFLICT_LABELS: Record<ConflictKind, string> = {
+    presence: 'Був чи не був',
+    hours: 'Різні години',
+    reason: 'Різні причини',
+    // The server says these marks disagree and this side cannot see how. It
+    // is still listed, and named no more precisely than it is known: the
+    // server is the authority on whether there is a conflict, so dropping the
+    // person would be hiding one, and guessing «різні години» would be
+    // telling the director something nobody checked.
+    unknown: 'Розбіжність у відмітках',
+};
+
+const CONFLICT_ORDER: Record<ConflictKind, number> = {
+    presence: 0,
+    hours: 1,
+    reason: 2,
+    unknown: 3,
+};
+
+/**
+ * The marks somebody actually entered — `core.timesheet.manual_records`, to
+ * the letter, including the tail nobody expects to reach.
+ *
+ * An auto row is written by a foreman submitting his own shift, and it must
+ * not read as a second opinion. But when a row has ONLY auto marks they are
+ * all there is, and the server compares them rather than comparing nothing.
+ * Filtering unconditionally here would leave the band with an empty pool for
+ * a day the server called a conflict.
+ */
+export const manualMarks = (marks: LiveAttendanceMark[]): LiveAttendanceMark[] => {
+    const manual = marks.filter((m) => m.is_auto !== true);
+    return manual.length > 0 ? manual : marks;
+};
+
+/**
+ * What the foremen actually disagree about — or null when they do not.
+ *
+ * Reads the same pool `core.timesheet.records_disagree` does: the auto row a
+ * foreman's own submit writes is the submit button, not a second opinion, so
+ * it is left out. `has_conflict` from the server stays the authority on
+ * WHETHER there is a conflict (it also knows about the director's lock); this
+ * only names the kind, and answers null if the marks no longer show one.
+ */
+export const conflictKind = (record: LiveAttendanceRow): ConflictKind | null => {
+    const pool = manualMarks(record.marks);
+    if (pool.length < 2) return null;
+    if (pool.some((m) => m.is_present) && pool.some((m) => !m.is_present)) return 'presence';
+    if (pool.every((m) => m.is_present)) {
+        const times = new Set(pool.map((m) => `${m.hours}:${m.minutes}`));
+        return times.size > 1 ? 'hours' : null;
+    }
+    const reasons = new Set(pool.map((m) => m.absence_reason || DEFAULT_ABSENCE_REASON));
+    return reasons.size > 1 ? 'reason' : null;
+};
+
+export interface ConflictEntry {
+    record: LiveAttendanceRow;
+    kind: ConflictKind;
+}
+
+/**
+ * The day's open disagreements, sharpest first and then by name.
+ *
+ * Deliberately NOT a sort of the roster (invariant 28): a card that jumps to
+ * the top while somebody is reading it is the fault this band exists instead
+ * of. The list below keeps «посада → прізвище → id», and the conflicts
+ * get a strip of their own above it.
+ */
+export const collectConflicts = (rows: LiveAttendanceRow[]): ConflictEntry[] =>
+    rows
+        .filter((row) => row.has_conflict)
+        .map((row) => ({ record: row, kind: conflictKind(row) ?? 'unknown' }))
+        .sort(
+            (a, b) =>
+                CONFLICT_ORDER[a.kind] - CONFLICT_ORDER[b.kind] ||
+                a.record.worker_name.localeCompare(b.record.worker_name, 'uk'),
+        );

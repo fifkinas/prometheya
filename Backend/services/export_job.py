@@ -27,6 +27,7 @@ from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
+from services.employment_dates import had_left_before
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
 from services.role_service import workers_with_permission
@@ -74,11 +75,14 @@ async def draft_reminder_to_foremen():
             raise
 
 
-async def _consolidate_shift_attendance(db, shift_ids):
+async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
     """Merge every foreman's attendance rows into one record per worker.
 
     Returns (consolidated_att, conflict_flag) — the merged per-worker payroll
     data and whether any foremen disagreed about the same person.
+
+    `work_date` is here for `had_left_before` alone: a leaver has no line in
+    the sheet for a day they were already gone before.
     """
     res_shifts = await db.execute(select(Shift).where(Shift.id.in_(shift_ids)))
     closed_shifts = res_shifts.scalars().all()
@@ -105,6 +109,12 @@ async def _consolidate_shift_attendance(db, shift_ids):
 
     worker_attendances = {}
     for att, worker in attendances:
+        # Somebody who left before this date is not in this date's sheet. The
+        # rosters already refuse to draw them, so the row can only be a mark
+        # that outlived the person's employment — a draft nobody submitted, a
+        # tablet that had them cached. The day they left is still theirs.
+        if had_left_before(worker, work_date):
+            continue
         # Deleted workers pool into one row: SET NULL erases which worker it
         # was, the same convention consolidate_shift_logs uses for work_logs.
         wid = worker.id if worker else f"deleted:{att.worker_id}"
@@ -531,7 +541,9 @@ async def execute_export_for_date(target_date: date, is_catchup: bool = False):
             revision, previous = await _next_revision(db, target_date)
             file_name, worklog_file_name = report_file_names(target_date, revision)
 
-            consolidated_att, conflict_flag = await _consolidate_shift_attendance(db, shift_ids)
+            consolidated_att, conflict_flag = await _consolidate_shift_attendance(
+                db, shift_ids, target_date
+            )
             log_data = await consolidate_shift_logs(db, shift_ids)
             att_data = _attendance_rows(consolidated_att)
 

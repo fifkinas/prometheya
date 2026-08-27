@@ -310,6 +310,72 @@ describe('RosterPanel renders the whole roster', () => {
     });
 });
 
+/**
+ * The conflicts band, from the side the roster cares about: it must not move
+ * anybody.
+ *
+ * Leading the grid with conflicts is the obvious answer and the wrong one —
+ * invariant 28 fixes the order at «посада → прізвище → id», and a card
+ * that jumps while the director is reading it was a fault of its own. The
+ * band is how a conflict gets to the top without the person doing so.
+ */
+describe('RosterPanel conflicts band', () => {
+    const together = (name: string, hours: number) => ({
+        att_id: hours,
+        foreman: name,
+        is_present: true,
+        hours,
+        minutes: 0,
+        live_hours: hours,
+        live_minutes: 0,
+    });
+    const disputed: LiveAttendanceRow = {
+        ...row(TRUANT.id, TRUANT.full_name, [
+            together('Бражник Станіслав', 9),
+            together('Шпак Жанна', 6),
+        ]),
+        has_conflict: true,
+    };
+
+    const renderWithConflict = () =>
+        render(
+            <RosterPanel
+                workers={WORKERS}
+                liveAttendance={[...ATTENDANCE.slice(0, 2), disputed]}
+                onSelectWorker={() => undefined}
+                attDate="2026-08-21"
+                viewerCode={null}
+                statusFilter="all"
+                setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
+            />,
+        );
+
+    it('names the disputed person above the list', () => {
+        renderWithConflict();
+        const band = screen.getByRole('region', { name: 'Конфлікти явки' });
+        expect(within(band).getByText('Конфлікти (1)')).toBeInTheDocument();
+        expect(within(band).getByRole('button', { name: /Прогуляв Микола/ })).toBeInTheDocument();
+    });
+
+    it('leaves the grid in the order it was already in', () => {
+        renderWithConflict();
+        const cards = screen
+            .getAllByRole('button', { name: /^Відкрити досьє:/ })
+            .map((el) => el.getAttribute('aria-label'));
+        // compareWorkers: one post between them, so it is spec_order — and
+        // «Прогуляв Микола» is third with a conflict exactly as he was third
+        // without one.
+        expect(cards).toEqual([
+            'Відкрити досьє: Присутній Петро',
+            'Відкрити досьє: Хворий Іван',
+            'Відкрити досьє: Прогуляв Микола',
+            'Відкрити досьє: Ніхто Не Вирішив',
+        ]);
+    });
+});
+
 describe('RosterPanel stealth cards', () => {
     it('says why the person is hidden and who hid them', () => {
         const director = worker(60, 'Директор Ховайло');
@@ -504,6 +570,26 @@ describe('HRTab lists the whole roster', () => {
     it('has no accessibility violations', async () => {
         const { container } = renderHR();
         await expectNoA11yViolations(container);
+    });
+});
+
+describe('HRTab conflicts band', () => {
+    it('carries the same band as the roster, on the calendar too', () => {
+        // The two screens answer the same question about the same day, so a
+        // disagreement visible on one and not the other is a director who
+        // settles it or does not depending on which tab they opened.
+        const disputed: LiveAttendanceRow = {
+            ...row(SICK.id, SICK.full_name, [
+                { ...mark(), foreman: 'Бражник Станіслав' },
+                { ...mark({ att_id: 7, hours: 4, live_hours: 4 }), foreman: 'Шпак Жанна' },
+            ]),
+            has_conflict: true,
+        };
+        renderHR({ data: { ...HR_DATA, liveAttendance: [...ATTENDANCE.slice(0, 1), disputed] } });
+
+        const band = screen.getByRole('region', { name: 'Конфлікти явки' });
+        expect(within(band).getByText('Конфлікти (1)')).toBeInTheDocument();
+        expect(within(band).getByText(/Бражник С\.: 9г · Шпак Ж\.: 4г/)).toBeInTheDocument();
     });
 });
 

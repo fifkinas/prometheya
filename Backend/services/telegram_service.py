@@ -234,17 +234,6 @@ async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_
     )
 
 
-async def send_conflict_spam(chat_id: str, conflicting_workers: list):
-    workers_list_str = "\n".join([f"❌ <b>{html.escape(str(w))}</b>" for w in conflicting_workers])
-    await send_message(
-        chat_id,
-        f"🚨 <b>КРИТИЧНА УВАГА! РОЗБІЖНОСТІ У ЗВІТАХ!</b> 🚨\n\n"
-        f"У системі виявлено конфлікт даних. Ви та інші бригадири по-різному відмітили цих працівників:\n\n{workers_list_str}\n\n"
-        f"⚠️ <b>НЕГАЙНО узгодьте дані та перезапишіть табель!</b>",
-        context="TG КОНФЛІКТ",
-    )
-
-
 async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_at, other_admins):
     """🔥 CLEANED-UP FUNCTION: NO EXCEL, NO GOOGLE DRIVE ERRORS"""
     if not BOT_TOKEN:

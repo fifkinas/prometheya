@@ -2,6 +2,7 @@ import { memo, useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
 import { Avatar, Button, Card, CardHeader, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import ConflictBand from '@/features/control-panel/sections/widgets/ConflictBand';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -578,6 +579,16 @@ export default function RosterPanel({
                     </button>
                 ))}
             </div>
+
+            {/* Above the grid, and read from the whole board rather than from
+                what the chips above left — see ConflictBand. */}
+            <ConflictBand
+                liveAttendance={liveAttendance}
+                onSelect={(workerId) => {
+                    const person = workers.find((w) => w.id === workerId);
+                    if (person) onSelectWorker(person);
+                }}
+            />
 
             {filteredActiveWorkers.length === 0 ? (
                 <div className="text-ink-subtle text-center p-10 font-semibold text-sm">

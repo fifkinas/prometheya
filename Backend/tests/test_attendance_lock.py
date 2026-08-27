@@ -228,7 +228,9 @@ async def test_the_day_export_pays_the_locked_figure(db, make_worker, make_shift
         db, worker.id, today_kyiv(), _Override(True, 9, 0), director
     )
 
-    consolidated, conflict = await _consolidate_shift_attendance(db, [shift_a.id, shift_b.id])
+    consolidated, conflict = await _consolidate_shift_attendance(
+        db, [shift_a.id, shift_b.id], today_kyiv()
+    )
 
     paid = consolidated[worker.id]
     assert paid["is_present"] is True
@@ -253,7 +255,9 @@ async def test_without_the_override_the_absence_settles_the_day(db, make_worker,
     await _mark(db, shift_a, worker, True, 9, 0)
     await _mark(db, shift_b, worker, False, 0, 0, reason="personal")
 
-    consolidated, conflict = await _consolidate_shift_attendance(db, [shift_a.id, shift_b.id])
+    consolidated, conflict = await _consolidate_shift_attendance(
+        db, [shift_a.id, shift_b.id], today_kyiv()
+    )
 
     paid = consolidated[worker.id]
     assert paid["is_present"] is False

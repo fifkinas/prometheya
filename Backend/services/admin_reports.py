@@ -27,6 +27,7 @@ from database.models import (
     Shift,
     Worker,
 )
+from services.employment_dates import had_left_before, on_the_books
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -110,7 +111,14 @@ async def get_logs_dataframe(db: AsyncSession, start_date=None, end_date=None) -
 
 
 async def get_workers_dataframe(db: AsyncSession) -> pd.DataFrame:
-    res = await db.execute(select(Worker))
+    """The «Працівники» sheet: everybody the office still has a card for.
+
+    `on_the_books`, not the whole table. This sheet used to print every row
+    `workers` had ever held, so a list handed round the plant as "who works
+    here" carried people who left years ago — and carried their telephone
+    numbers with them.
+    """
+    res = await db.execute(select(Worker).where(on_the_books()))
     data = [
         {
             "Унікальний код": w.unique_code,
@@ -167,8 +175,12 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     )
 
 
-async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
-    """One merged attendance record per worker across the day's shifts."""
+async def _gather_consolidated_attendance(db: AsyncSession, shifts, work_date: date) -> dict:
+    """One merged attendance record per worker across the day's shifts.
+
+    `work_date` decides nothing but `had_left_before`, and it is passed rather
+    than read off `shifts[0]` so an empty day still answers.
+    """
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(
         select(Attendance, Worker)
@@ -196,6 +208,10 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts) -> dict:
 
     worker_attendances: dict[int | str, dict[str, Any]] = {}
     for att, worker in attendances:
+        # The same rule as the 17:40 export, and for the same reason: this
+        # download and that file are one day's payroll in two documents.
+        if had_left_before(worker, work_date):
+            continue
         # Deleted workers pool into one row: SET NULL erases which worker it
         # was, the same convention the output sheet uses for work_logs.
         wid = worker.id if worker else f"deleted:{att.worker_id}"
@@ -319,7 +335,7 @@ async def get_attendance_rows(
 ) -> list[dict]:
     """The merged «Явка» sheet rows for one day (the same merge as the exports)."""
     shifts = await _day_shifts(db, target_date, include_drafts)
-    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date)
     return _attendance_sheet_rows(consolidated_att)
 
 
@@ -334,6 +350,6 @@ async def get_output_rows(
 async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
     shifts = await _day_shifts(db, target_date, include_drafts=False)
 
-    consolidated_att = await _gather_consolidated_attendance(db, shifts)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date)
     output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])
     return _attendance_sheet_rows(consolidated_att), output_rows
