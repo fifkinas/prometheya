@@ -103,7 +103,34 @@ export const DeviceSchema = z.object({
 });
 export type Device = z.infer<typeof DeviceSchema>;
 
+/**
+ * «Моя явка сьогодні»: how long the person reading this was here today.
+ *
+ * `allowed` is the server's answer to a question the browser cannot settle on
+ * its own — the per-person «Може відмічати себе» switch AND the rank floor
+ * under it — so the widget asks rather than reimplementing the rule.
+ *
+ * `locked` means a director settled the day with «Перезаписати явку»; the
+ * fields go read-only rather than offering a save that would come back 409.
+ */
+export const SelfAttendanceSchema = z.object({
+    date: z.string(),
+    allowed: z.boolean(),
+    marked: z.boolean(),
+    is_present: z.boolean(),
+    hours: z.number(),
+    minutes: z.number(),
+    absence_reason: z.string().nullable(),
+    locked: z.boolean(),
+    marked_at: z.string().nullable(),
+});
+export type SelfAttendance = z.infer<typeof SelfAttendanceSchema>;
+
 const ProfileEnvelope = z.object({ status: z.string(), profile: ProfileSchema });
+const SelfAttendanceEnvelope = z.object({
+    status: z.string(),
+    attendance: SelfAttendanceSchema,
+});
 const DevicesEnvelope = z.object({ status: z.string(), sessions: z.array(DeviceSchema) });
 
 export const authApi = {
@@ -179,6 +206,28 @@ export const authApi = {
     updateProfile: async (patch: { phone?: string | null; email?: string | null }) => {
         const data = await api.patch<unknown>('/api/v1/auth/profile', patch);
         return validate(ProfileEnvelope, data, 'auth/profile PATCH').profile;
+    },
+
+    /** Today's own mark, and whether it is this person's to write. */
+    getMyAttendance: async (): Promise<SelfAttendance> => {
+        const data = await api.get<unknown>('/api/v1/auth/profile/attendance');
+        return validate(SelfAttendanceEnvelope, data, 'auth/profile/attendance').attendance;
+    },
+
+    /**
+     * Record how long you were here today.
+     *
+     * No worker id and no date in the payload, and that is deliberate on both
+     * sides: the route writes about the cookie's owner, for today, and nothing
+     * on the wire could ask it for anything else.
+     */
+    markMyAttendance: async (payload: {
+        is_present: boolean;
+        hours: number;
+        minutes: number;
+    }): Promise<SelfAttendance> => {
+        const data = await api.put<unknown>('/api/v1/auth/profile/attendance', payload);
+        return validate(SelfAttendanceEnvelope, data, 'auth/profile/attendance PUT').attendance;
     },
 
     /** Every device this account has signed in on, the current one first. */

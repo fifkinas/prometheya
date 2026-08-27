@@ -25,7 +25,6 @@ import { NAV, type TabId } from '@/features/control-panel/nav';
 
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
-import HRTab from '@/features/control-panel/sections/HRTab';
 import BatteriesTab from '@/features/control-panel/sections/BatteriesTab';
 import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
@@ -171,10 +170,27 @@ export default function ControlPanel() {
             onSelect={(id) => setActiveTab(id as TabId)}
             title={NAV.find((n) => n.id === activeTab)?.label ?? 'Панель керування'}
             actions={
-                <>
-                    <Button variant="secondary" size="sm" onClick={openSearch}>
+                /* One row, one height, one gap. The three used to be dropped
+                   straight into the bar's own `gap-1`, so a 36px button, a bare
+                   line of text and a second button sat 4px apart with nothing
+                   lining up — the badge in particular read as a caption on the
+                   button beside it rather than as the connection state. */
+                <div className="flex items-center gap-2">
+                    {/* Below `sm` the two words go and the icons stay, at 44px
+                        instead of 36. Three labelled controls and a menu do not
+                        fit beside a title on a 390px phone, and of the two ways
+                        to lose that fight — dropping a control or dropping its
+                        label — only one keeps the screen usable. Each keeps its
+                        name for a screen reader. */}
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={openSearch}
+                        aria-label="Пошук"
+                        className="px-3 sm:px-4"
+                    >
                         <Search size={16} aria-hidden="true" />
-                        Пошук
+                        <span className="hidden sm:inline">Пошук</span>
                         {/* The hint, not the control: a tablet has no Ctrl. */}
                         <span className="ml-1 hidden rounded border border-line px-1.5 text-xs font-semibold text-ink-muted md:inline">
                             Ctrl+K
@@ -190,12 +206,14 @@ export default function ControlPanel() {
                             variant="secondary"
                             size="sm"
                             onClick={() => setShowSalaryModal(true)}
+                            aria-label="Зарплата"
+                            className="px-3 sm:px-4"
                         >
                             <Banknote size={16} aria-hidden="true" />
-                            Зарплата
+                            <span className="hidden sm:inline">Зарплата</span>
                         </Button>
                     )}
-                </>
+                </div>
             }
             userName={userName}
             roleLabel={systemRoleLabel(role)}
@@ -312,23 +330,6 @@ export default function ControlPanel() {
                         specs={dashboardData.specs}
                         loadData={loadData}
                         permissions={permissions}
-                    />
-                )}
-            </TabPanel>
-            <TabPanel id="hr" active={activeTab}>
-                {dashboardData && (
-                    <HRTab
-                        data={dashboardData}
-                        showDrafts={showDrafts}
-                        // The same day the whole panel is showing. The picker in
-                        // «Огляд» and the one in the calendar are two views of
-                        // one piece of state — a director who changes the date
-                        // here finds the counters above already agreeing.
-                        attDate={attDate}
-                        setAttDate={setAttDate}
-                        canDownload={permissions.includes('download_excel')}
-                        viewerRole={role || ''}
-                        viewerCode={adminCode ?? null}
                     />
                 )}
             </TabPanel>

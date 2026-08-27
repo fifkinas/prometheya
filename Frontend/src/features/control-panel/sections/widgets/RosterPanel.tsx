@@ -1,6 +1,6 @@
 import { memo, useState, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, EyeOff, Lock, MessageSquare, Users } from 'lucide-react';
-import { Avatar, Button, Card, CardHeader } from '@/components/ui';
+import { Avatar, Button, Card, CardHeader, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import {
     ABSENCE_REASONS,
@@ -39,6 +39,17 @@ interface RosterPanelProps {
      * with one name too many.
      */
     viewerCode: string | null;
+    /**
+     * «Показати чернетки» — see useDirectorData.
+     *
+     * It lives in this header because it changes THIS list: with it off, a
+     * brigade that has not pressed «Зберегти зміну» is simply not here. It used
+     * to sit in a card of its own next to the date, where it read as a global
+     * setting and answered a question nobody was asking at that point on the
+     * screen (owner, 27.08.2026).
+     */
+    showDrafts: boolean;
+    setShowDrafts: (show: boolean) => void;
 }
 
 /* Entrance stagger runs 200 ms delay (item 8) + 200 ms animation; the guard
@@ -187,7 +198,11 @@ const WorkerCard = memo(function WorkerCard({
             // card stays keyboard-reachable.
             className={`${staggerDelayMs === null ? '' : 'stagger-item '}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
         >
-            <span className="mb-5 flex w-full items-start justify-between gap-3">
+            {/* Below `sm` the badge takes its own line. The longest of them,
+                «Не потребує відмітки», is most of a phone's card width, and
+                next to it every name was cut to four letters (390px pass,
+                27.08.2026). */}
+            <span className="mb-5 flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 {/* The two markers below used to live INSIDE the truncating span,
                     which carries white-space:nowrap and overflow:hidden — so
                     «Конфлікт даних» was clipped by the very rule meant for the
@@ -228,7 +243,7 @@ const WorkerCard = memo(function WorkerCard({
                         )}
                     </span>
                 </span>
-                <span className="flex shrink-0 items-center gap-1.5">
+                <span className="flex shrink-0 items-center gap-1.5 self-start">
                     {commentTip && (
                         <MessageSquare
                             size={14}
@@ -280,6 +295,8 @@ export default function RosterPanel({
     statusFilter,
     setStatusFilter,
     viewerCode,
+    showDrafts,
+    setShowDrafts,
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
@@ -456,15 +473,22 @@ export default function RosterPanel({
                         {isNarrowed && <span className="text-warning">· фільтр увімкнено</span>}
                     </span>
                 }
-                {...(isNarrowed
-                    ? {
-                          action: (
-                              <Button variant="secondary" size="sm" onClick={resetFilters}>
-                                  Показати всіх
-                              </Button>
-                          ),
-                      }
-                    : {})}
+                action={
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                        <Switch
+                            checked={showDrafts}
+                            onChange={setShowDrafts}
+                            label="Показати чернетки"
+                            description="Явка бригад, які ще не натиснули «Зберегти зміну»"
+                            className="sm:max-w-[320px]"
+                        />
+                        {isNarrowed && (
+                            <Button variant="secondary" size="sm" onClick={resetFilters}>
+                                Показати всіх
+                            </Button>
+                        )}
+                    </div>
+                }
             />
             <div className="mb-6">
                 <div className="flex flex-wrap items-center gap-3 w-full">
@@ -536,7 +560,7 @@ export default function RosterPanel({
                         // alone, which on an office monitor reads as «no filter
                         // is on» — and this one is set by clicking a counter
                         // above the card, not by choosing it here.
-                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? 'border-accent bg-accent/15 text-accent-text' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                        className={`inline-flex min-h-11 items-center rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 md:min-h-0 ${statusFilter === f.id ? 'border-accent bg-accent/15 text-accent-text' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                     >
                         {f.label}
                     </button>
@@ -548,7 +572,7 @@ export default function RosterPanel({
                         type="button"
                         onClick={() => setStatusFilter(f.id)}
                         aria-pressed={statusFilter === f.id}
-                        className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                        className={`inline-flex min-h-11 items-center rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 md:min-h-0 ${statusFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                     >
                         {f.label}
                     </button>
@@ -607,22 +631,27 @@ export default function RosterPanel({
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
                                     className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
-                                    <span className="mb-5 flex w-full items-start justify-between gap-3">
-                                        <Avatar
-                                            name={w.full_name}
-                                            src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                            size="sm"
-                                        />
-                                        <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight text-accent-text">
-                                            {w.full_name}
-                                            {hasConflict && (
-                                                <span className="mt-2 flex items-center gap-1 text-xs text-danger">
-                                                    <AlertTriangle size={14} aria-hidden="true" />
-                                                    Конфлікт
-                                                </span>
-                                            )}
+                                    <span className="mb-5 flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                        <span className="flex min-w-0 items-start gap-3">
+                                            <Avatar
+                                                name={w.full_name}
+                                                src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                                size="sm"
+                                            />
+                                            <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight text-accent-text">
+                                                {w.full_name}
+                                                {hasConflict && (
+                                                    <span className="mt-2 flex items-center gap-1 text-xs text-danger">
+                                                        <AlertTriangle
+                                                            size={14}
+                                                            aria-hidden="true"
+                                                        />
+                                                        Конфлікт
+                                                    </span>
+                                                )}
+                                            </span>
                                         </span>
-                                        <span className="shrink-0">{badge}</span>
+                                        <span className="shrink-0 self-start">{badge}</span>
                                     </span>
                                     <span className="mt-auto flex w-full flex-col gap-1.5">
                                         <span className="truncate overline">

@@ -17,6 +17,7 @@ import {
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
+import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
 import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
 
 /**
@@ -88,6 +89,12 @@ export interface AttendanceRecord {
 
 interface AttendanceTabProps {
     attendance: Record<number, AttendanceRecord>;
+    /**
+     * The person holding the tablet, when the roster contains them — that is,
+     * when «Може відмічати себе» is on. Their day is answered in «Моя явка»
+     * above the crew, never as a row inside it.
+     */
+    me: WorkerInfo | null;
     filteredWorkers: WorkerInfo[];
     /** How many the presence tab holds before the post filter and the search. */
     rosterInTab: number;
@@ -123,6 +130,7 @@ interface AttendanceTabProps {
 
 export default function AttendanceTab({
     attendance,
+    me,
     filteredWorkers,
     rosterInTab,
     tabCounts,
@@ -369,6 +377,20 @@ export default function AttendanceTab({
 
             {/* RIGHT COLUMN (LIST) */}
             <div className="flex-1 min-w-0 flex flex-col gap-4 w-full">
+                {/* The reader's own day, above the search box: it must not be
+                    reachable only by clearing a filter (owner, 27.08.2026). */}
+                {me && (
+                    <MyAttendanceBlock
+                        me={me}
+                        record={attendance[me.id]}
+                        minuteOptions={MINUTE_OPTIONS}
+                        toggleAttendance={toggleAttendance}
+                        handleHoursChange={handleHoursChange}
+                        handleHoursBlur={handleHoursBlur}
+                        handleMinutesChange={handleMinutesChange}
+                    />
+                )}
+
                 {/* SEARCH */}
                 <div className="sticky top-0 z-10 bg-canvas pt-1 pb-3 lg:py-0 lg:static">
                     <div className="relative">

@@ -18,7 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
 from database.models import AdminActionLog, Worker
-from services.admin_people import contact_conflict_detail
+from services.admin_people import (
+    contact_conflict_detail,
+    normalized_email,
+    normalized_phone,
+    unchanged_contact,
+)
 
 
 class ContactEdit(Protocol):
@@ -78,9 +83,15 @@ async def update_own_contacts(
     for field, label in (("phone", "телефон"), ("email", "пошту")):
         if field not in data.model_fields_set:
             continue
-        raw = (getattr(data, field) or "").strip()
-        value = (raw.lower() if field == "email" else raw) or None
-        if value == getattr(worker, field):
+        # The same two normalisers the dossier uses. A person correcting their
+        # own number types it the way they say it out loud, and «066 660 00 07»
+        # must reach the column in the shape `/auth/identify` looks it up by.
+        value = (
+            normalized_phone(getattr(data, field))
+            if field == "phone"
+            else normalized_email(getattr(data, field))
+        )
+        if unchanged_contact(field, getattr(worker, field), value):
             continue
         if value is not None:
             conflict = await contact_conflict_detail(db, field, value, worker.id)

@@ -115,7 +115,7 @@ export default function WarehouseApp() {
                     placeholder="Пошук матеріалів…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-40 bg-canvas text-ink border border-line-strong rounded-md p-2 text-sm font-semibold outline-none focus:border-accent transition-colors md:w-72"
+                    className="min-h-11 w-40 bg-canvas text-ink border border-line-strong rounded-md p-2 text-sm font-semibold outline-none focus:border-accent transition-colors md:min-h-0 md:w-72"
                 />
             }
             userName=""

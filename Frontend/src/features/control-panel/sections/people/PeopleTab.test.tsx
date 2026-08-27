@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import PeopleTab from './PeopleTab';
-import type { StaffMember } from '@/api/admin.api';
+import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 
@@ -250,6 +250,65 @@ describe('the three sections of «Люди»', () => {
         renderTab({ canArchive: false });
 
         expect(within(sectionTabs()).queryByRole('tab', { name: /Архів/ })).not.toBeInTheDocument();
+    });
+
+    it('keeps the card open after a save that worked', async () => {
+        // The owner's report, 27.08.2026: the card disappears after saving.
+        // The dossier hook closed itself on a successful save, which in a modal
+        // is right and here deselects the person — the reader is thrown back to
+        // «Оберіть людину» with no sign that the save landed at all.
+        const user = userEvent.setup();
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({
+            status: 'success',
+            data: { role_suggestion: null },
+        });
+        renderTab();
+
+        await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+        await user.click(within(personTabs()).getByRole('tab', { name: 'Дані' }));
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(screen.getByRole('heading', { name: 'Петренко Петро' })).toBeInTheDocument();
+        expect(screen.queryByText('Оберіть людину')).not.toBeInTheDocument();
+    });
+
+    it('has the foremen in the list like anybody else', async () => {
+        // «Профілі бригадирів» (owner, 27.08.2026). A foreman holds
+        // `sub_admin`, and this list is the whole roster with no role filter —
+        // what used to keep HR out of his card was the authority ladder on the
+        // save, not his absence from here. Pinned so a future «hide management
+        // from the roster» does not quietly take the card away again.
+        const user = userEvent.setup();
+        const workers = [
+            ...WORKERS,
+            person({
+                id: 4,
+                full_name: 'Бражник Сергій',
+                unique_code: '002',
+                specialization: 'foreman',
+                system_role: 'sub_admin',
+            }),
+        ];
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        render(<PeopleTab {...baseProps()} workers={workers} />, {
+            wrapper: ({ children }: { children: ReactNode }) => (
+                <QueryClientProvider client={queryClient}>
+                    <ToastProvider>
+                        <ConfirmProvider>{children}</ConfirmProvider>
+                    </ToastProvider>
+                </QueryClientProvider>
+            ),
+        });
+
+        await user.click(screen.getByRole('button', { name: /Бражник Сергій/ }));
+
+        expect(screen.getByRole('heading', { name: 'Бражник Сергій' })).toBeInTheDocument();
+        // Editable in place, and with a face: the same card everybody else gets.
+        expect(within(personTabs()).getByRole('tab', { name: 'Дані' })).toBeInTheDocument();
+        expect(screen.getByText(/Фон і кадр система підбирає сама/)).toBeInTheDocument();
     });
 
     it('comes back to the person the global search named, whatever section was open', async () => {

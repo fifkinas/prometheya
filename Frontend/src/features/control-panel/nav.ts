@@ -1,7 +1,6 @@
 import {
     AlertTriangle,
     BatteryCharging,
-    CalendarDays,
     Headphones,
     LayoutDashboard,
     Package,
@@ -31,7 +30,6 @@ export const NAV = [
     { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
     { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
     { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
-    { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
     { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
     // export_salary, the same right the payroll workbook is behind: this IS

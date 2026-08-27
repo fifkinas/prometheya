@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { CalendarDays, TrendingUp } from 'lucide-react';
 
-import { Card, CardHeader, Collapsible, Switch } from '@/components/ui';
+import { Card, CardHeader, TabPanel, Tabs } from '@/components/ui';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
 // recharts is ~96 KiB of the director chunk and none of it is needed to paint
@@ -22,6 +22,7 @@ import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRa
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
 import ChangeFeed from '@/features/control-panel/sections/widgets/ChangeFeed';
+import MyAttendanceCard from '@/features/control-panel/sections/widgets/MyAttendanceCard';
 
 interface MainTabProps {
     data: DashboardData;
@@ -64,6 +65,29 @@ interface MainTabProps {
     rateLow: number;
     setRateLow: (rate: number) => void;
 }
+
+/**
+ * The seven questions «Огляд» answers, one tab each.
+ *
+ * Everything below the roster used to be a stack of Collapsible folds — six of
+ * them, all shut, so reading the day's output or changing a rate meant
+ * scrolling past the whole screen and remembering which fold it was in (owner,
+ * 27.08.2026). A tab strip says what the screen contains before anything is
+ * opened, which is the thing a fold cannot do.
+ *
+ * Ordered by how often the plant asks: today's picture first, then what was
+ * built, then the paperwork, then the three settings pages that change once a
+ * season.
+ */
+const OVERVIEW_TABS = [
+    { id: 'today', label: 'Огляд' },
+    { id: 'output', label: 'Виробіток' },
+    { id: 'print', label: 'Друк' },
+    { id: 'export', label: 'Вивантаження й табель' },
+    { id: 'specs', label: 'Посади' },
+    { id: 'rates', label: 'Ставки' },
+    { id: 'broadcast', label: 'Оголошення' },
+];
 
 export default function MainTab({
     data,
@@ -111,12 +135,22 @@ export default function MainTab({
     // every dashboard push — see WorkerCard in RosterPanel.
     const selectWorker = useCallback((worker: StaffMember) => setSelectedWorkerId(worker.id), []);
 
+    // Which of the seven sections is open. Deliberately not persisted: unlike
+    // the folds it replaces, this strip is visible, so a panel that reopened on
+    // «Ставки» because somebody looked at rates last Tuesday would be a screen
+    // that had silently moved.
+    const [section, setSection] = useState('today');
+
     // The roster's attendance filter lives here, not inside RosterPanel: the
     // counters above drive it, and a counter cannot reach state below itself.
     const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
     const rosterRef = useRef<HTMLDivElement>(null);
 
     const focusRoster = useCallback((filter: RosterStatusFilter) => {
+        // The counters live on «Огляд» and so does the roster, but a jump from
+        // a global search can arrive with another section open — scrolling to
+        // a card that is not rendered lands nowhere at all.
+        setSection('today');
         setStatusFilter(filter);
         rosterRef.current?.scrollIntoView({
             // docs/frontend.md: an animated jump is exactly what this setting
@@ -154,75 +188,80 @@ export default function MainTab({
                 />
             )}
 
-            {/* The date used to be buried inside the roster card, though it
-                governs the counters and the HR calendar too. Both controls
-                that decide *which day's data this whole screen shows* now sit
-                together, above the first thing they change. */}
+            {/* The date governs the counters, the roster and the HR calendar
+                alike, so it sits above all of them and outside the section
+                strip: switching to «Виробіток» does not change which day is on
+                screen, and a control that disappeared when it did would say
+                otherwise. «Показати чернетки» moved into the roster's own
+                header, next to the list it narrows. */}
             <Card padding="md">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
-                    <label className="flex min-w-0 flex-col gap-2">
-                        <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                            <CalendarDays size={16} aria-hidden="true" />
-                            Дані за день
-                        </span>
-                        <input
-                            type="date"
-                            value={attDate}
-                            onChange={(e) => setAttDate(e.target.value)}
-                            className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
-                        />
-                    </label>
-                    <Switch
-                        checked={showDrafts}
-                        onChange={setShowDrafts}
-                        label="Показати чернетки"
-                        description="Явка бригад, які ще не натиснули «Зберегти зміну»"
-                        className="sm:max-w-[420px]"
+                <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
+                    <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                        <CalendarDays size={16} aria-hidden="true" />
+                        Дані за день
+                    </span>
+                    <input
+                        type="date"
+                        value={attDate}
+                        onChange={(e) => setAttDate(e.target.value)}
+                        className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
                     />
-                </div>
+                </label>
             </Card>
 
-            <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
+            <MyAttendanceCard />
 
-            {/* The two things that answer «що зараз на заводі»: who is on
-                shift, and who is on the floor. Everything else on this screen
-                is a question somebody comes here to ask, not a thing they need
-                in front of them, so it folds below. */}
-            <LiveShiftsPanel
-                visibleLiveShifts={visibleLiveShifts}
-                canSubmitForForeman={canOverrideAttendance}
+            <Tabs
+                tabs={OVERVIEW_TABS}
+                active={section}
+                onChange={setSection}
+                label="Розділи огляду"
             />
 
-            {/* Directly under the live picture, because it answers the other
-                half of the same question: that panel is «що зараз», this one
-                is «що сталося, поки мене не було» (C-14).
+            <TabPanel id="today" active={section}>
+                <div className="flex flex-col gap-8">
+                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
 
-                Behind canGrantElite — which doubles as «holds manage_system»
-                here, as it does for the final merge below. The journal moved
-                to that right on 26.08.2026 (audit L-1): it carries temporary
-                passwords, stealth reasons and edited phone numbers in plain
-                text, and an elite foreman opening this panel is exactly who
-                ACCESS_CONTROL_PANEL says may see the panel and not the log. */}
-            {canGrantElite && <ChangeFeed goToJournal={goToJournal} />}
+                    {/* The two things that answer «що зараз на заводі»: who is
+                        on shift, and who is on the floor. */}
+                    <LiveShiftsPanel
+                        visibleLiveShifts={visibleLiveShifts}
+                        canSubmitForForeman={canOverrideAttendance}
+                    />
 
-            {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
-                parks the card's title underneath it. */}
-            <div ref={rosterRef} className="scroll-mt-[80px]">
-                <RosterPanel
-                    workers={workers}
-                    liveAttendance={liveAttendance}
-                    onSelectWorker={selectWorker}
-                    attDate={attDate}
-                    statusFilter={statusFilter}
-                    setStatusFilter={setStatusFilter}
-                    viewerCode={viewerCode}
-                />
-            </div>
+                    {/* Directly under the live picture, because it answers the
+                        other half of the same question. That panel says what is
+                        happening now; this one says what happened while the
+                        reader was away (C-14).
 
-            {/* Open by default, because it is the one fold that answers a
-                question about TODAY rather than about how the plant is set
-                up — and it is where the shop's output for the day is read. */}
-            <Collapsible title="Виробіток за день" storageKey="director_fold_output" defaultOpen>
+                        Behind canGrantElite — which doubles as «holds
+                        manage_system» here, as it does for the final merge. The
+                        journal moved to that right on 26.08.2026 (audit L-1): it
+                        carries temporary passwords, stealth reasons and edited
+                        phone numbers in plain text, and an elite foreman opening
+                        this panel is exactly who ACCESS_CONTROL_PANEL says may
+                        see the panel and not the log. */}
+                    {canGrantElite && <ChangeFeed goToJournal={goToJournal} />}
+
+                    {/* scroll-mt: the app's header is sticky, so a bare
+                        scrollIntoView parks the card's title underneath it. */}
+                    <div ref={rosterRef} className="scroll-mt-[80px]">
+                        <RosterPanel
+                            workers={workers}
+                            liveAttendance={liveAttendance}
+                            onSelectWorker={selectWorker}
+                            attDate={attDate}
+                            statusFilter={statusFilter}
+                            setStatusFilter={setStatusFilter}
+                            viewerCode={viewerCode}
+                            showDrafts={showDrafts}
+                            setShowDrafts={setShowDrafts}
+                        />
+                    </div>
+                </div>
+            </TabPanel>
+
+            <TabPanel id="output" active={section}>
                 <div className="flex flex-col gap-8">
                     <div>
                         <CardHeader
@@ -266,34 +305,34 @@ export default function MainTab({
                         waiting for the export. */}
                     <OutputPanel attDate={attDate} />
                 </div>
-            </Collapsible>
+            </TabPanel>
 
-            <Collapsible title="Друк наклейок по типах" storageKey="director_fold_print">
+            <TabPanel id="print" active={section}>
                 <PrintMatrixPanel analytics={analytics} />
-            </Collapsible>
+            </TabPanel>
 
             {/* canGrantElite doubles as "holds manage_system" — the same
                 permission that gates the final merge on the backend. */}
-            <Collapsible title="Вивантаження та табель" storageKey="director_fold_export">
+            <TabPanel id="export" active={section}>
                 <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canGrantElite} />
-            </Collapsible>
+            </TabPanel>
 
-            <Collapsible title="Довідник посад" storageKey="director_fold_specs">
+            <TabPanel id="specs" active={section}>
                 <SpecializationsPanel />
-            </Collapsible>
+            </TabPanel>
 
-            <Collapsible title="Ставки для розрахунку ЗП" storageKey="director_fold_rates">
+            <TabPanel id="rates" active={section}>
                 <SalaryRatesPanel
                     rateHigh={rateHigh}
                     setRateHigh={setRateHigh}
                     rateLow={rateLow}
                     setRateLow={setRateLow}
                 />
-            </Collapsible>
+            </TabPanel>
 
-            <Collapsible title="Оголошення для бригадирів" storageKey="director_fold_broadcast">
+            <TabPanel id="broadcast" active={section}>
                 <BroadcastPanel />
-            </Collapsible>
+            </TabPanel>
         </div>
     );
 }

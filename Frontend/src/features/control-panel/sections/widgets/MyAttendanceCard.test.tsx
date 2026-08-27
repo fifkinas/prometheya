@@ -1,0 +1,144 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ToastProvider } from '@/components/ui';
+import { authApi, type SelfAttendance } from '@/api/authService';
+import MyAttendanceCard from './MyAttendanceCard';
+
+vi.mock('@/api/authService', () => ({
+    authApi: { getMyAttendance: vi.fn(), markMyAttendance: vi.fn() },
+}));
+
+const state = (over: Partial<SelfAttendance> = {}): SelfAttendance => ({
+    date: '2026-08-27',
+    allowed: true,
+    marked: false,
+    is_present: true,
+    hours: 9,
+    minutes: 0,
+    absence_reason: null,
+    locked: false,
+    marked_at: null,
+    ...over,
+});
+
+function renderCard() {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<MyAttendanceCard />, { wrapper });
+}
+
+describe('MyAttendanceCard', () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it('sends the hours that are on screen', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state());
+        vi.mocked(authApi.markMyAttendance).mockResolvedValue(
+            state({ marked: true, hours: 7, minutes: 30, marked_at: '2026-08-27T16:00:00+03:00' }),
+        );
+        renderCard();
+
+        const hours = await screen.findByLabelText('Мої години');
+        await user.clear(hours);
+        await user.type(hours, '7');
+        await user.selectOptions(screen.getByLabelText('Мої хвилини'), '30');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(authApi.markMyAttendance).toHaveBeenCalledWith({
+                is_present: true,
+                hours: 7,
+                minutes: 30,
+            }),
+        );
+    });
+
+    it('says what was recorded, not merely that something was', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state());
+        vi.mocked(authApi.markMyAttendance).mockResolvedValue(
+            state({ marked: true, hours: 9, minutes: 0, marked_at: '2026-08-27T16:00:00+03:00' }),
+        );
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText(/Вашу явку записано: 9 год 0 хв/)).toBeInTheDocument();
+    });
+
+    it('sends no hours for a day somebody was not here', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state());
+        vi.mocked(authApi.markMyAttendance).mockResolvedValue(
+            state({ marked: true, is_present: false, hours: 0, marked_at: '2026-08-27T16:00:00Z' }),
+        );
+        renderCard();
+
+        await user.click(await screen.findByLabelText('Я сьогодні на заводі'));
+        // The hours box goes with the switch: nine hours beside «відсутній» is
+        // a contradiction the timesheet would have to resolve on its own.
+        expect(screen.queryByLabelText('Мої години')).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(authApi.markMyAttendance).toHaveBeenCalledWith({
+                is_present: false,
+                hours: 0,
+                minutes: 0,
+            }),
+        );
+    });
+
+    it('refuses a working day longer than a day', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state());
+        renderCard();
+
+        const hours = await screen.findByLabelText('Мої години');
+        await user.clear(hours);
+        await user.type(hours, '30');
+
+        expect(screen.getByRole('alert')).toHaveTextContent('Годин має бути від 0 до 24');
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        expect(authApi.markMyAttendance).not.toHaveBeenCalled();
+    });
+
+    it('shows a locked day as read-only and says who settled it', async () => {
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+            state({ marked: true, locked: true, hours: 4, marked_at: '2026-08-27T09:00:00Z' }),
+        );
+        renderCard();
+
+        expect(await screen.findByText(/закріпив керівник/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Мої години')).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Зберегти' })).not.toBeInTheDocument();
+    });
+
+    it('is not on the screen at all for somebody who may not mark themselves', async () => {
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state({ allowed: false }));
+        const { container } = renderCard();
+
+        await waitFor(() => expect(authApi.getMyAttendance).toHaveBeenCalled());
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('still shows the day to somebody whose switch was turned off after it was marked', async () => {
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+            state({ allowed: false, marked: true, hours: 6, marked_at: '2026-08-27T09:00:00Z' }),
+        );
+        renderCard();
+
+        expect(await screen.findByText(/день записав хтось інший/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Мої години')).toHaveValue('6');
+    });
+});

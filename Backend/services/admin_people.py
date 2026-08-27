@@ -42,7 +42,11 @@ from services.admin_posts import (
 # people being registered at the same time can never get the same number. The
 # key is taken directly for the manual-number branch, which must serialize
 # against the auto-assignment scan without running it.
-from services.auth_service import _WORKER_CODE_LOCK_KEY, get_next_worker_code_async
+from services.auth_service import (
+    _WORKER_CODE_LOCK_KEY,
+    contact_variants,
+    get_next_worker_code_async,
+)
 from services.role_service import (
     default_role_for_specialization,
 )
@@ -63,6 +67,89 @@ def normalized_worker_code(raw: str) -> str:
     if int(code) == 0:
         raise ValidationError("Табельний номер має бути більшим за нуль")
     return f"{int(code):03d}"
+
+
+# The only country code the plant dials, and how many digits follow it.
+PHONE_PREFIX = "+380"
+PHONE_DIGITS = 9
+
+
+def normalized_phone(raw: str | None) -> str | None:
+    """A typed number as the database stores it: «+380XXXXXXXXX», or None.
+
+    There was no rule at all until 27.08.2026: «+380666600007a» went in exactly
+    as typed, which is a number nobody can dial and a row nothing can repair
+    afterwards. Three things follow from what people actually type:
+
+    - The digits are pulled out of whatever arrived. «+38 (066) 660-00-07» is
+      pasted out of a messenger and refusing it would be pedantry.
+    - «380…», «80…», «0…» and a bare nine digits are the four ways the same
+      handset gets written down, and all four normalise to one string.
+    - Empty stays empty. A worker with no phone is an ordinary worker, and a
+      bare «+380» in the column is a number that looks entered and dials
+      nowhere.
+
+    The browser mirrors this in `lib/validators.ts` so the message appears
+    while somebody types; this is where the rule lives.
+    """
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if not digits:
+        # Something was typed and none of it was a digit: that is a mistake
+        # worth naming rather than silently storing as «no phone».
+        if (raw or "").strip():
+            raise ValidationError("Телефон має складатися з цифр")
+        return None
+
+    tail = digits
+    for prefix in ("380", "80"):
+        if tail.startswith(prefix):
+            tail = tail[len(prefix) :]
+            break
+    else:
+        tail = tail[1:] if tail.startswith("0") else tail
+
+    if len(tail) != PHONE_DIGITS:
+        raise ValidationError(
+            f"Введіть {PHONE_DIGITS} цифр після {PHONE_PREFIX} — зараз {len(tail)}"
+        )
+    return f"{PHONE_PREFIX}{tail}"
+
+
+def normalized_email(raw: str | None) -> str | None:
+    """A typed address, lowercased, or None. Deliberately loose.
+
+    One @, something either side of it, and a dot in the domain. The strict
+    grammar accepts addresses no mail server here will ever see and refuses
+    ones that work; the only real test of an address is sending to it.
+    """
+    email = (raw or "").strip().lower()
+    if not email:
+        return None
+    local, sep, domain = email.partition("@")
+    if not sep or not local or "." not in domain or domain.startswith(".") or " " in email:
+        raise ValidationError("Пошта має виглядати як ivan@example.com")
+    if len(domain.rsplit(".", 1)[-1]) < 2:
+        raise ValidationError("Пошта має виглядати як ivan@example.com")
+    return email
+
+
+def unchanged_contact(field: str, stored: str | None, value: str | None) -> bool:
+    """Is the value being saved the same contact the row already holds?
+
+    Compared like against like. The column is NOT normalised: registration
+    wrote down whatever the foreman typed since the plant opened, and
+    normalisation only arrived on 27.08.2026 — so `0501112206` in the database
+    and `+380501112206` on the way in are one number said twice.
+
+    Without this, every «Зберегти» on an untouched card rewrote the row and put
+    a line in «Журнал дій» saying somebody had changed their phone to the
+    number it already was. The old value is left exactly as it is: the plan for
+    this batch was to validate on the WRITE and not to break what is already
+    stored, and a save that changes nothing is not a write.
+    """
+    if field != "phone":
+        return stored == value
+    return normalized_phone(stored) == value
 
 
 # What a taken contact reads as. Two sentences rather than one with a shared
@@ -87,10 +174,31 @@ async def contact_conflict_detail(
     CONSTRAINT_MESSAGES holds the fallback sentence. This one names the person,
     which is the half that makes the refusal actionable: a contact is almost
     always typed onto the wrong card rather than invented.
+
+    A phone is looked up in EVERY shape it could have been written down in,
+    not only the one being saved. The column is not normalised — registration
+    wrote down whatever the foreman typed since the plant opened, so
+    `0502248506`, `380502248506` and `+380502248506` are all real rows — and
+    since 27.08.2026 a save normalises before it writes. Comparing the
+    normalised form against a raw row therefore found nothing, and two people
+    ended up holding one number: `contact_variants` is the same list
+    `/auth/identify` signs somebody in by, so «taken» here means exactly
+    «would open a login» there.
+
+    `scalars().first()`, not `scalar_one_or_none()`: those legacy shapes mean
+    the query can genuinely return two rows, and a save that answered 500
+    instead of naming the holder would be the worse of the two failures.
     """
-    column = Worker.phone if field == "phone" else Worker.email
-    res = await db.execute(select(Worker).where(column == value, Worker.id != exclude_id))
-    holder = res.scalar_one_or_none()
+    if field == "phone":
+        wanted = contact_variants(value)
+        column = Worker.phone
+    else:
+        wanted = [value]
+        column = Worker.email
+    res = await db.execute(
+        select(Worker).where(column.in_(wanted), Worker.id != exclude_id).order_by(Worker.id)
+    )
+    holder = res.scalars().first()
     if not holder:
         return None
     template = _CONTACT_ARCHIVED if holder.archived_at is not None else _CONTACT_TAKEN
@@ -129,7 +237,7 @@ def normalized_full_name(raw: str | None) -> str:
     """
     full_name = " ".join((raw or "").split())
     if len(full_name) < 3 or len(full_name.split(" ")) < 2:
-        raise ValidationError("Вкажіть прізвище та ім'я працівника")
+        raise ValidationError("Вкажіть прізвище та ім’я працівника")
     return full_name
 
 
@@ -157,8 +265,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     if specialization is not None:
         await assert_assignable_specialization(db, specialization)
 
-    phone = (data.phone or "").strip() or None
-    email = (data.email or "").strip().lower() or None
+    phone = normalized_phone(data.phone)
+    email = normalized_email(data.email)
 
     # Two people called «Петренко» on one floor is ordinary, and
     # ix_workers_full_name_lower is deliberately not unique. So the clash is a
@@ -456,9 +564,15 @@ async def update_worker_profile(
     for field, label in (("phone", "телефон"), ("email", "пошту")):
         if field not in data.model_fields_set:
             continue
-        raw = (getattr(data, field) or "").strip()
-        value = (raw.lower() if field == "email" else raw) or None
-        if value == getattr(worker, field):
+        # Normalised before it is compared, so re-saving «066 660 00 07» over
+        # «+380666600007» is correctly no change at all rather than a journal
+        # line and a needless conflict check.
+        value = (
+            normalized_phone(getattr(data, field))
+            if field == "phone"
+            else normalized_email(getattr(data, field))
+        )
+        if unchanged_contact(field, getattr(worker, field), value):
             continue
         if value is not None:
             conflict = await contact_conflict_detail(db, field, value, worker.id)

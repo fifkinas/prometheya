@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/components/ui';
+import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
 import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
 
@@ -50,8 +51,13 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
     const storedEmail = profile?.email ?? null;
     const phone = phoneDraft ?? storedPhone ?? '';
     const email = emailDraft ?? storedEmail ?? '';
-    const nextPhone = phone.trim() || null;
+    // Normalised on the way out and not while typing: «066 660 00 07» is how
+    // people say their own number out loud, and rewriting the box under their
+    // cursor is a form fighting the person filling it in.
+    const nextPhone = normalizePhone(phone) || null;
     const nextEmail = email.trim().toLowerCase() || null;
+    const phoneProblem = phoneError(phone);
+    const emailProblem = emailError(email);
 
     const canEdit = (field: string) => profile?.editable.includes(field) ?? false;
     const changed =
@@ -97,7 +103,10 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                         className="flex-1"
                         onClick={() => save.mutate()}
                         isLoading={save.isPending}
-                        disabled={!changed}
+                        // A half-typed number is not «nothing changed», so the
+                        // two are separate reasons the button is not pressable
+                        // — and the field underneath says which.
+                        disabled={!changed || Boolean(firstError(phoneProblem, emailProblem))}
                     >
                         Зберегти
                     </Button>
@@ -166,6 +175,7 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                                 inputMode="tel"
                                 placeholder="+380…"
                                 value={phone}
+                                error={phoneProblem || undefined}
                                 onChange={(e) => setPhoneDraft(e.target.value)}
                                 disabled={!canEdit('phone')}
                                 autoComplete="off"
@@ -176,6 +186,7 @@ export default function MyProfileModal({ onClose }: { onClose: () => void }) {
                                 type="email"
                                 placeholder="ivan@example.com"
                                 value={email}
+                                error={emailProblem || undefined}
                                 onChange={(e) => setEmailDraft(e.target.value)}
                                 disabled={!canEdit('email')}
                                 autoComplete="off"

@@ -34,6 +34,7 @@ from database.models import (
     Material,
     MaterialTransaction,
     Shift,
+    Specialization,
     Worker,
     WorkLog,
 )
@@ -121,7 +122,41 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
 # Which trade a senior is senior OF. The narrowing exists so a senior
 # solderer cannot mark a welder; it is keyed off the SPECIALIZATION, not the
 # role (see test_a_senior_solderer_cannot_mark_a_welder).
-SENIOR_TRADES = {"senior_welder": "welder", "senior_solderer": "solderer"}
+# A senior's trade, as the set of posts that trade is done under.
+#
+# It was one code each. The owner's rule of 27.08.2026: a senior sees his own
+# trade and only his own. A connector solderer is a solderer — the post was
+# split off in batch 4 for the pay tier, not because a different person watches
+# them. Trainees are NOT listed here: which trade a trainee post belongs to is
+# already recorded, in `specializations.trainee_next_posts`, and reading it
+# beats keeping a second list in step with the dictionary.
+SENIOR_TRADES: dict[str, frozenset[str]] = {
+    "senior_welder": frozenset({"welder"}),
+    "senior_solderer": frozenset({"solderer", "connector_solderer"}),
+}
+
+
+async def _trade_posts(db: AsyncSession, trade: frozenset[str]) -> set[str]:
+    """The posts a senior of this trade marks: the trade, and its trainees.
+
+    A trainee post feeding `solderer` is a solderer's trainee, so the senior
+    solderer marks them — the dictionary already says so and nothing here has
+    to be told twice.
+
+    A trainee post with NO next post decided (plain `trainee`, «стажер» with no
+    trade attached) goes to EVERY senior. It belongs to no trade, and a person
+    who belongs to no trade being in nobody's list is a person nobody can mark.
+    """
+    rows = await db.execute(
+        select(Specialization.code, Specialization.trainee_next_posts).where(
+            Specialization.is_trainee.is_(True)
+        )
+    )
+    posts = set(trade)
+    for code, next_posts in rows.all():
+        if not next_posts or trade & set(next_posts):
+            posts.add(code)
+    return posts
 
 
 async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]:
@@ -161,6 +196,7 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
 
     trade = SENIOR_TRADES.get(foreman.specialization or "")
     if trade:
+        own_posts = await _trade_posts(db, trade)
         # A senior sees his own trade -- and management, which is not a trade
         # at all. Without the second half the 2026-08 decision above undid
         # itself for exactly the foremen who do the marking: whoever holds
@@ -179,7 +215,7 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
         posts = set(mgmt) | set(LEGACY_MANAGEMENT_SPECIALIZATIONS)
         stmt = stmt.where(
             or_(
-                Worker.specialization == trade,
+                Worker.specialization.in_(own_posts),
                 Worker.system_role.in_(mgmt),
                 Worker.specialization.in_(posts),
             )
@@ -417,7 +453,7 @@ async def deny_session(confirm_token: str):
     return True
 
 
-async def _get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:
+async def get_or_insert_shift(db: AsyncSession, foreman_id: int, day: date) -> Shift:
     """
     This foreman's shift for this day, creating it if it does not exist yet.
 
@@ -601,7 +637,17 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
     allowed_workers = await get_allowed_workers(db, foreman)
 
     try:
-        shift = await _get_or_insert_shift(db, foreman.id, today)
+        shift = await get_or_insert_shift(db, foreman.id, today)
+
+        # Closed, but never handed in: the only writer that produces that is a
+        # self-mark from the control panel («Моя явка сьогодні»), which closes
+        # the shift it had to create so the 17:40 export can claim it. Opening
+        # the panel says a crew is about to go into that shift after all, so it
+        # goes back to draft -- otherwise the export ships a day still being
+        # filled, and the submit at the end of it is refused outright
+        # («Зміну вже вивантажено у звіт»).
+        if shift.status == "closed" and shift.submitted_at is None:
+            shift.status = "draft"
 
         # Management gets no default row (owner decision, 2026-08): a director
         # visible in every roster would otherwise be recorded present 9h in
@@ -1248,7 +1294,7 @@ async def process_offline_sync(
             "і не в майбутньому)"
         )
 
-    shift = await _get_or_insert_shift(db, foreman.id, payload.shift_date)
+    shift = await get_or_insert_shift(db, foreman.id, payload.shift_date)
 
     if payload.attendances:
         await _upsert_attendance(db, shift, payload.attendances)
@@ -1339,13 +1385,35 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
 
 
 async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
-    """Writes one worker's mark for one shift, idempotently.
+    """Writes one worker's mark for one shift, idempotently, and commits.
+
+    The foreman panel's write path. The row itself is written by
+    `write_attendance_row` below, which the self-mark path shares -- one copy of
+    the upsert, because a second one would be a second set of rules about
+    `marked_at`, the lock and the tombstone, and they would drift.
+    """
+    await write_attendance_row(db, shift_id, worker_id, data)
+    await _touch_shift_activity(db, shift_id)
+    await db.commit()
+
+
+async def write_attendance_row(
+    db: AsyncSession, shift_id: int, worker_id: int, data, *, edited_by_id: int | None = None
+) -> None:
+    """One worker's mark for one shift, written but not committed.
 
     Refuses a day the director locked, and says so. The replay path
     (_upsert_attendance) drops such rows in silence because an offline queue has
     nobody to tell — here there is a foreman looking at the switch he just
     flipped, and a mark that quietly springs back is the exact failure this
     whole lock was introduced to end.
+
+    `edited_by_id` names whoever decided, when that is worth recording: the
+    foreman panel leaves it alone (the shift already says whose list this is),
+    and the self-mark sets it to the person themselves.
+
+    No commit and no activity stamp: the caller owns the transaction, and one
+    of them writes a journal line in it (services/self_attendance.py).
     """
     # A person deciding about this worker right now beats a past reset: the
     # tombstone dies, and with it the suppression of auto rows and replays.
@@ -1381,6 +1449,8 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         # This is the moment the HR calendar reports as «відмічено о HH:MM».
         "marked_at": now_kyiv(),
     }
+    if edited_by_id is not None:
+        values["edited_by_id"] = edited_by_id
     # Schema convention: an absent comment leaves the stored note alone, so a
     # switch flip never eats it; "" clears; text sets.
     comment = getattr(data, "comment", None)
@@ -1403,6 +1473,8 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         # stamp, or the calendar reports when they were first decided about.
         "marked_at": stmt.excluded.marked_at,
     }
+    if edited_by_id is not None:
+        set_["edited_by_id"] = stmt.excluded.edited_by_id
     if comment is not None:
         set_["comment"] = stmt.excluded.comment
     res = await db.execute(
@@ -1425,8 +1497,6 @@ async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, dat
         raise AttendanceLockedError(
             "Явку цього працівника закріпив керівник — змінити її може лише він"
         )
-    await _touch_shift_activity(db, shift_id)
-    await db.commit()
 
 
 async def create_work_log(db: AsyncSession, shift_id: int, data) -> int:

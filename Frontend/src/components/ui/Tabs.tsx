@@ -58,7 +58,24 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
 
         const measure = () => {
             const el = list.querySelector<HTMLButtonElement>(`#tab-${CSS.escape(active)}`);
-            if (el) setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+            if (!el) return;
+            setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+            // On a phone this row is wider than the screen and scrolls. A tab
+            // selected by anything other than a tap — the remembered tab on
+            // mount, a «Знайти в ростері» jump, an arrow key — was left
+            // wherever the scroll happened to be, so the panel opened on
+            // «Журнал» with «Огляд» under the thumb off-screen.
+            //
+            // `scrollLeft` by hand and not `scrollIntoView`: that one takes no
+            // axis, and under a sticky header it decides the row is obscured
+            // and scrolls the PAGE to uncover it — the panel opened 360px down
+            // its own «Огляд». This moves the strip and nothing else, and only
+            // when the tab is actually outside it.
+            const pad = 8;
+            const behind = el.offsetLeft - pad;
+            const ahead = el.offsetLeft + el.offsetWidth + pad - list.clientWidth;
+            if (list.scrollLeft > behind) list.scrollLeft = behind;
+            else if (list.scrollLeft < ahead) list.scrollLeft = ahead;
         };
 
         measure();
@@ -121,8 +138,13 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
                         aria-controls={`panel-${tab.id}`}
                         tabIndex={selected ? 0 : -1}
                         onClick={() => onChange(tab.id)}
+                        // `min-h-11 md:min-h-0`: 44px wherever a finger is the
+                        // pointer, and the desktop's own density above that —
+                        // a director's tablist is read at arm's length with a
+                        // mouse, and stretching every one of its ten tabs to
+                        // thumb size there buys nothing and costs a line.
                         className={`relative z-[1] flex shrink-0 items-center gap-2 rounded-sm px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
-                            size === 'lg' ? 'min-h-11 py-2.5' : 'py-2.5'
+                            size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'
                         } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
                     >
                         {tab.label}

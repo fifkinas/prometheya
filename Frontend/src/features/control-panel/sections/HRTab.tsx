@@ -504,7 +504,7 @@ export default function HRTab({
                             aria-label="Посада"
                             value={selectedSpec}
                             onChange={(e) => setSelectedSpec(e.target.value)}
-                            className="min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none"
+                            className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
                         >
                             <option value="">Всі посади</option>
                             {uniqueSpecs.map((s) => (
@@ -522,7 +522,7 @@ export default function HRTab({
                                         e.target.value as '' | 'official' | 'unofficial',
                                     )
                                 }
-                                className="min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none"
+                                className="min-h-11 min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none md:min-h-0"
                             >
                                 <option value="">Будь-яке оформлення</option>
                                 <option value="official">Офіційно</option>
@@ -556,7 +556,7 @@ export default function HRTab({
                             type="button"
                             onClick={() => setStatusFilter(f.id)}
                             aria-pressed={statusFilter === f.id}
-                            className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? 'border-accent bg-accent/15 text-accent-text' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                            className={`inline-flex min-h-11 items-center rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 md:min-h-0 ${statusFilter === f.id ? 'border-accent bg-accent/15 text-accent-text' : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                         >
                             {f.label}
                         </button>
@@ -568,7 +568,7 @@ export default function HRTab({
                             type="button"
                             onClick={() => setStatusFilter(f.id)}
                             aria-pressed={statusFilter === f.id}
-                            className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 ${statusFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                            className={`inline-flex min-h-11 items-center rounded-full border px-3 py-1 text-sm font-semibold transition-colors duration-100 md:min-h-0 ${statusFilter === f.id ? `${f.bg} ${f.color} ${f.border}` : 'border-transparent text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                         >
                             {f.label}
                         </button>
@@ -638,27 +638,36 @@ export default function HRTab({
                                             className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[person.employmentKind]}`}
                                         />
                                     )}
-                                    <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
-                                        {/* No `fullSrc`: an editable card is
-                                            itself a button, and a button inside
-                                            a button is markup the keyboard
-                                            cannot resolve. */}
-                                        <Avatar
-                                            name={person.name}
-                                            src={workerPhotoUrl(
-                                                person.workerId,
-                                                'thumb',
-                                                person.photoVersion,
-                                            )}
-                                            size="sm"
-                                        />
-                                        <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
-                                            {person.name}
+                                    {/* The status drops to its own line below
+                                        `sm`. «Не потребує відмітки» is 200px of
+                                        a 310px card, and beside it every name
+                                        in the plant was cut to «Керівник…» —
+                                        which is the one thing on the card the
+                                        reader came for (390px pass,
+                                        27.08.2026). */}
+                                    <div className="mb-3 flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-start sm:justify-between">
+                                        <span className="flex min-w-0 items-center gap-2">
+                                            {/* No `fullSrc`: an editable card is
+                                                itself a button, and a button
+                                                inside a button is markup the
+                                                keyboard cannot resolve. */}
+                                            <Avatar
+                                                name={person.name}
+                                                src={workerPhotoUrl(
+                                                    person.workerId,
+                                                    'thumb',
+                                                    person.photoVersion,
+                                                )}
+                                                size="sm"
+                                            />
+                                            <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
+                                                {person.name}
+                                            </span>
                                         </span>
                                         <Badge
                                             tone={person.statusTone}
                                             size="sm"
-                                            className="shrink-0"
+                                            className="shrink-0 self-start"
                                         >
                                             {person.statusLabel}
                                         </Badge>

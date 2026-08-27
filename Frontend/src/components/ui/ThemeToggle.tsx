@@ -48,10 +48,23 @@ export const ThemeToggle: React.FC<{ className?: string }> = ({ className = '' }
     );
 };
 
-/** The compact variant -- a single button, for the tablet's header. */
-export const ThemeToggleButton: React.FC<{ className?: string }> = ({ className = '' }) => {
+/**
+ * The compact variant -- a single button, for the tablet's header.
+ *
+ * `labelled` turns the same button into a menu row: glyph on the left, the
+ * sentence spelled out beside it. A bare moon among «Мій профіль» and «Вийти»
+ * is a rebus, and a second control carrying the words would be two tab stops
+ * for one action.
+ */
+export const ThemeToggleButton: React.FC<{ className?: string; labelled?: boolean }> = ({
+    className = '',
+    labelled = false,
+}) => {
     const { resolved, toggle } = useTheme();
     const goingTo = resolved === 'dark' ? 'світлу' : 'темну';
+    const shape = labelled
+        ? 'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-ink-muted transition-colors hover:bg-surface-hover hover:text-ink'
+        : 'flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-lg text-ink-muted transition-colors hover:border-line-strong hover:text-ink';
 
     return (
         <button
@@ -59,9 +72,12 @@ export const ThemeToggleButton: React.FC<{ className?: string }> = ({ className 
             onClick={toggle}
             aria-label={`Перемкнути на ${goingTo} тему`}
             title={`Перемкнути на ${goingTo} тему`}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-lg text-ink-muted transition-colors hover:border-line-strong hover:text-ink ${className}`}
+            className={`${shape} ${className}`}
         >
-            <span aria-hidden="true">{resolved === 'dark' ? '☀' : '☾'}</span>
+            <span aria-hidden="true" className={labelled ? 'w-5 text-center text-lg' : ''}>
+                {resolved === 'dark' ? '☀' : '☾'}
+            </span>
+            {labelled && <span aria-hidden="true">Перемкнути на {goingTo} тему</span>}
         </button>
     );
 };

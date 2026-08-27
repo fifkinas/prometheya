@@ -192,9 +192,13 @@ export default function PeopleTab({
                             onClosed={() => setSelectedId(null)}
                         />
                     ) : (
+                        // No «зліва» and no «праворуч»: the two columns stack
+                        // on a phone, so the list is above this and the card
+                        // opens in its place. Directions that are wrong on the
+                        // device you are holding are worse than no directions.
                         <EmptyState
                             title="Оберіть людину"
-                            description="Знайдіть її у списку зліва — за прізвищем або за табельним номером. Праворуч відкриються дані, явка, виробіток, права та журнал."
+                            description="Знайдіть її у списку за прізвищем або за табельним номером — і побачите дані, явку, виробіток, права та журнал."
                         />
                     )}
                 </div>

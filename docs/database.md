@@ -331,6 +331,33 @@ table costs one call per voice somebody auditions again, which is why
 `downgrade()` may simply drop it. The reasoning, and why the sentence must not
 change, is in `docs/audio-runbook.md`.
 
+## Who may put themselves in a roster (`workers.can_mark_self`, `f1b6d3e9c257`)
+
+The column was already there and already meant one thing: a foreman appears in
+his own crew list. From 27.08.2026 it also gates «Моя явка» — the route on
+which management records its own hours (`docs/auth.md`). Nothing about the
+column changed; what changed is that it now has somewhere to lead, so the
+migration turns it on for the ranks that were the reason for the feature.
+
+Which ranks is read from the database, not written into the migration: the
+`roles` table is queried for every code at `rank >= 1` and those are what the
+`UPDATE` matches. A plant that renamed its bundles, or seated a new one, is
+backfilled correctly without anybody editing this file. `FALLBACK_CODES` — the
+five shipped management codes — is used only if `roles` is missing or empty,
+which is the state a database restored from before `a9f4d21e6b70` is in.
+
+Deliberately **not** touched: `worker`, and every `system_role` that is not a
+row in `roles` at all. `role_rank` answers 0 for an unknown code, and a mark on
+a line worker's card is somebody else's statement about them — that is what
+«Явка» is for. The migration prints how many rows it moved, and
+`check_migration_repairs.py` asserts both halves on a broken database: the
+`sub_admin` fixture reads true, the `worker` and invented-code fixtures read
+false, and so does the row whose `system_role` is `NULL`.
+
+`downgrade()` is deliberately empty, with a comment saying why: the column
+outlives this migration in both directions, and switching it back off would
+also take away the foreman rosters it was serving before any of this.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

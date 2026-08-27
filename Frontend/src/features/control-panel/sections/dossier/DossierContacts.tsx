@@ -5,6 +5,9 @@ import { Input } from '@/components/ui';
 interface DossierContactsProps {
     phone: string;
     email: string;
+    /** What is wrong with the phone as typed, or null. `lib/validators.ts`. */
+    phoneError: string | null;
+    emailError: string | null;
     /** The GET is still in flight — two empty boxes would read as an answer. */
     isLoading: boolean;
     onPhoneChange: (value: string) => void;
@@ -22,6 +25,8 @@ interface DossierContactsProps {
 export default function DossierContacts({
     phone,
     email,
+    phoneError,
+    emailError,
     isLoading,
     onPhoneChange,
     onEmailChange,
@@ -42,6 +47,7 @@ export default function DossierContacts({
                     placeholder={isLoading ? 'Завантаження…' : '+380…'}
                     disabled={isLoading}
                     value={phone}
+                    error={phoneError || undefined}
                     onChange={(e) => onPhoneChange(e.target.value)}
                 />
                 <Input
@@ -52,6 +58,7 @@ export default function DossierContacts({
                     placeholder={isLoading ? 'Завантаження…' : 'ivan@example.com'}
                     disabled={isLoading}
                     value={email}
+                    error={emailError || undefined}
                     onChange={(e) => onEmailChange(e.target.value)}
                 />
             </div>

@@ -654,3 +654,47 @@ from the foreman panel's header, and from the worker's own phone beside «Вий
 anywhere: it is the caller's own account, and a worker with no rights at all
 must still be able to see that their number was used from a phone they do not
 own.
+
+## «Моя явка» — the one timesheet write whose subject is the writer
+
+`GET`/`PUT /auth/profile/attendance` (`services/self_attendance.py`). A senior,
+a foreman, a shift lead, HR and the director record how many hours they were at
+the plant today, themselves. Before this the only writer of an attendance row
+was a foreman submitting a shift, so anybody not in a crew reached the timesheet
+only if somebody else thought of them (owner, 27.08.2026).
+
+**The route carries no worker id and no date, and that is the guard.** There is
+nothing on the wire to point the write at somebody else or at another day: the
+cookie names the person, `today_kyiv()` names the day. Correcting a colleague,
+or any day but today, stays where it was — the dossier and the foreman panel,
+both behind `override_attendance`.
+
+Two conditions, and both must hold:
+
+- **Rank ≥ `SELF_MARK_RANK` (1).** Compared through `role_rank`, not against a
+  list of codes, so a bundle the plant invents at rank 2 is management here
+  without a deploy — the same shape as `SUPERVISOR_RANK`. A line worker is
+  refused even with the switch on: their day is recorded by whoever watched
+  them work, and on a `worker` card `can_mark_self` was a control with nothing
+  behind it.
+- **`can_mark_self` is true.** Still a switch per person, and `f1b6d3e9c257`
+  turned it on for the management ranks that now have somewhere to record it.
+  Turning it off for one person takes the card away and leaves everything else
+  alone.
+
+An exported day is refused like every other timesheet write
+(`assert_day_not_exported`, `ShiftStateError`), the mark lands in «Журнал дій»
+as `action_type="Явка"`, and the row is written by the same
+`write_attendance_row` the foreman panel uses — one copy of the tombstone, the
+lock, `marked_at` and `spec_code`, because a second would be a second set of
+rules and they would drift.
+
+Which shift the row lands in, and why that decides whether it is ever paid, is
+in `docs/shifts-and-exports.md` («A self-mark closes the shift it had to
+create»). On screen: «Моя явка сьогодні» in the panel's «Огляд»
+(`sections/widgets/MyAttendanceCard.tsx`, absent entirely for somebody who may
+not mark themselves) and a «Моя явка» block above the crew on the tablet
+(`TabletApp/components/tabs/MyAttendanceBlock.tsx`). In the roster the mark
+reads as «сам про себе» — `director_live.py` sends `is_self` beside `is_auto`,
+because a day nobody else witnessed is worth reading differently from one a
+foreman recorded. Tests: `test_self_attendance.py`.

@@ -39,6 +39,7 @@ function renderTab(overrides: {
         // WorkerInfoModal inside the tab pulls useConfirm, so the provider wraps it.
         <ConfirmProvider>
             <AttendanceTab
+                me={null}
                 attendance={overrides.attendance ?? {}}
                 filteredWorkers={overrides.workers ?? [worker]}
                 rosterInTab={overrides.rosterInTab ?? 1}
@@ -184,6 +185,7 @@ describe('AttendanceTab and management', () => {
         render(
             <ConfirmProvider>
                 <AttendanceTab
+                    me={null}
                     attendance={{}}
                     filteredWorkers={[director]}
                     rosterInTab={1}

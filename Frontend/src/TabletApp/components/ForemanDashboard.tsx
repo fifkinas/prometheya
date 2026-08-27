@@ -225,13 +225,18 @@ export default function ForemanDashboard({
                 />
 
                 <TabPanel id="ATTENDANCE" active={foremanStep}>
-                    {/* The foreman is excluded from his own roster on purpose:
-                        presence is written by the act of submitting the shift. */}
-                    <p className="mb-2 text-xs text-ink-muted">
-                        Вашу явку буде зараховано автоматично після здачі звіту.
-                    </p>
+                    {/* Only for whoever «Може відмічати себе» is off for: they
+                        have no «Моя явка» block, and the submit still writes
+                        their nine hours for them. With the switch on, saying
+                        this as well would contradict the block above the list. */}
+                    {!computed.me && (
+                        <p className="mb-2 text-xs text-ink-muted">
+                            Вашу явку буде зараховано автоматично після здачі звіту.
+                        </p>
+                    )}
                     <AttendanceTab
                         attendance={state.attendance}
+                        me={computed.me}
                         filteredWorkers={computed.filteredWorkers}
                         rosterInTab={computed.rosterInTab}
                         tabCounts={computed.tabCounts}

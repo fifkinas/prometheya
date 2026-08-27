@@ -1,208 +1,280 @@
-"""
-The foreman's own attendance: written by submitting, never by hand.
+"""«Моя явка»: the one timesheet write whose subject is the person writing it.
 
-A foreman marking himself present was a self-approval loophole: his own roster
-now excludes him, opening his shift creates no row for him, and the only thing
-that writes his presence is the act of submitting the shift -- as an auto row
-(`is_auto_self`) that any deliberate mark from anyone else outranks in the
-payroll merge (core/timesheet.py).
+The rules being pinned here are the three the endpoint has no other way to
+state — yourself, today, and only if the plant said so — plus the one thing
+that decides whether any of it reaches payroll: the shift's status. The 17:40
+export claims `closed` shifts and nothing else (services/export_job.py), so a
+manager's day left in a draft nobody submits is a day that is never paid.
 """
-
-from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
-from core.timeutils import now_kyiv, today_kyiv
-from database.models import Attendance
+from core.errors import ForbiddenError, ShiftStateError
+from core.schemas import AttendanceUpdate
+from core.timeutils import today_kyiv
+from database.models import AdminActionLog, Attendance, Shift
+from services import self_attendance
+from services.foreman_service import get_or_create_shift
 
 pytestmark = pytest.mark.asyncio
 
 
-async def _submit_shift(client, headers, shift_date, attendances=None):
-    """The foreman panel's close: attendance payload, empty work_logs."""
-    return await client.post(
-        "/api/v1/foreman/sync-shift",
-        headers=headers,
-        json={
-            "shift_date": shift_date.isoformat(),
-            "foreman_code": "ignored -- identity comes from the cookie",
-            "attendances": attendances or [],
-            "work_logs": [],
-        },
-    )
+def mark(hours: int = 7, minutes: int = 30, present: bool = True) -> AttendanceUpdate:
+    return AttendanceUpdate(is_present=present, hours=hours, minutes=minutes)
 
 
-async def _self_row(db, shift_id, worker_id):
+async def own_row(db, worker):
     res = await db.execute(
-        select(Attendance).where(Attendance.shift_id == shift_id, Attendance.worker_id == worker_id)
+        select(Attendance)
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .where(Shift.foreman_id == worker.id, Attendance.worker_id == worker.id)
     )
     return res.scalar_one_or_none()
 
 
-async def test_the_foreman_is_not_in_his_own_roster(client, make_worker, auth_cookie):
-    """
-    GET /foreman/workers built the list he can mark -- with himself in it,
-    defaulted to present 9h the moment he opened the panel.
-    """
-    me = await make_worker("sub_admin", full_name="Бригадир Сам")
-    colleague = await make_worker("sub_admin", full_name="Бригадир Колега")
-    worker = await make_worker("worker")
+async def test_a_director_marking_himself_lands_in_a_shift_the_export_will_claim(db, make_worker):
+    director = await make_worker("super_admin", can_mark_self=True)
 
-    response = await client.get("/api/v1/foreman/workers", headers=auth_cookie(me))
-    assert response.status_code == 200, response.text
-    ids = {w["id"] for w in response.json()}
+    await self_attendance.mark_own_attendance(db, director, mark(hours=6, minutes=15))
 
-    assert me.id not in ids, "the foreman can still see himself in his own roster"
-    # Other foremen stay visible and markable -- that is who corrects his day.
-    assert colleague.id in ids
-    assert worker.id in ids
-
-
-async def test_opening_a_shift_creates_no_row_for_the_foreman_himself(
-    db, client, make_worker, auth_cookie
-):
-    foreman = await make_worker("sub_admin")
-    worker = await make_worker("worker")
-
-    response = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
-    assert response.status_code == 200, response.text
-    shift_id = response.json()["shift_id"]
-
-    assert await _self_row(db, shift_id, foreman.id) is None, (
-        "opening the panel wrote a default presence row for the foreman himself"
-    )
-    # The roster auto-fill still covers everyone else.
-    assert await _self_row(db, shift_id, worker.id) is not None
-
-
-async def test_a_senior_still_gets_the_default_presence_row(db, client, make_worker, auth_cookie):
-    """
-    Seniors sign in like management (PASSWORD_2FA_ROLES) but stay line workers
-    on the timesheet: opening a foreman panel must auto-fill their presence
-    exactly like any worker's, while true management stays off the roster.
-    """
-    foreman = await make_worker("sub_admin")
-    senior = await make_worker("senior")
-    boss = await make_worker("super_admin")
-
-    response = await client.get("/api/v1/foreman/shift/current", headers=auth_cookie(foreman))
-    assert response.status_code == 200, response.text
-    shift_id = response.json()["shift_id"]
-
-    assert await _self_row(db, shift_id, senior.id) is not None, (
-        "the senior lost the auto-явка default row"
-    )
-    assert await _self_row(db, shift_id, boss.id) is None, (
-        "management must never receive a default presence row"
-    )
-
-
-async def test_submitting_writes_the_flagged_auto_presence_row(
-    db, client, make_worker, make_shift, auth_cookie
-):
-    foreman = await make_worker("sub_admin")
-    shift = await make_shift(foreman, status="draft")
-
-    response = await _submit_shift(client, auth_cookie(foreman), shift.date)
-    assert response.status_code == 200, response.text
-
-    row = await _self_row(db, shift.id, foreman.id)
-    assert row is not None, "submitting did not record the foreman's presence"
-    assert row.is_present is True
-    assert (row.hours, row.minutes) == (9, 0)
-    assert row.is_auto_self is True, "the row is not flagged as auto -- it would win merges"
-
-
-async def test_a_mark_already_placed_for_him_survives_the_submit(
-    db, client, make_worker, make_shift, auth_cookie
-):
-    """
-    A supervisor marked him absent inside his own shift before he pressed
-    submit. The submit's DO NOTHING must not overwrite a person's judgement
-    with the 9h default.
-    """
-    foreman = await make_worker("sub_admin")
-    shift = await make_shift(foreman, status="draft")
-    db.add(
-        Attendance(
-            shift_id=shift.id,
-            worker_id=foreman.id,
-            is_present=False,
-            hours=0,
-            minutes=0,
-            absence_reason="sick",
-            is_auto_self=False,
-        )
-    )
-    await db.flush()
-
-    response = await _submit_shift(client, auth_cookie(foreman), shift.date)
-    assert response.status_code == 200, response.text
-
-    row = await _self_row(db, shift.id, foreman.id)
-    assert row.is_present is False, "the submit overwrote a supervisor's absence mark"
-    assert row.absence_reason == "sick"
+    row = await own_row(db, director)
+    assert row is not None
+    assert (row.hours, row.minutes, row.is_present) == (6, 15, True)
+    # Not an auto-self row: he decided, and the payroll merge must not let a
+    # foreman's default nine hours quietly outrank what he said about himself.
     assert row.is_auto_self is False
+    assert row.edited_by_id == director.id
+
+    shift = (await db.execute(select(Shift).where(Shift.id == row.shift_id))).scalar_one()
+    assert shift.date == today_kyiv()
+    # The whole point: `draft` here would never reach the 17:40 export.
+    assert shift.status == "closed"
 
 
-async def test_a_manual_mark_clears_the_auto_flag(db, client, make_worker, make_shift, auth_cookie):
-    """A director correcting the row afterwards turns it into a deliberate mark."""
-    foreman = await make_worker("sub_admin")
-    director = await make_worker("super_admin")
-    shift = await make_shift(foreman, status="draft")
+async def test_marking_twice_corrects_the_day_rather_than_doubling_it(db, make_worker):
+    hr = await make_worker("hr", can_mark_self=True)
 
-    submitted = await _submit_shift(client, auth_cookie(foreman), shift.date)
-    assert submitted.status_code == 200, submitted.text
+    await self_attendance.mark_own_attendance(db, hr, mark(hours=4))
+    state = await self_attendance.mark_own_attendance(db, hr, mark(hours=8))
 
-    corrected = await client.put(
-        f"/api/v1/foreman/shift/{shift.id}/attendance/{foreman.id}",
-        headers=auth_cookie(director),
-        json={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "truancy"},
+    rows = (
+        (await db.execute(select(Attendance).where(Attendance.worker_id == hr.id))).scalars().all()
     )
-    assert corrected.status_code == 200, corrected.text
+    assert len(rows) == 1
+    assert rows[0].hours == 8
+    assert state["hours"] == 8
+    assert state["marked"] is True
 
-    row = await _self_row(db, shift.id, foreman.id)
-    assert row.is_present is False
-    assert row.is_auto_self is False, "a hand-placed mark must stop being an auto row"
 
-
-async def test_the_merged_export_pays_the_absent_mark_over_the_auto_presence(
-    db, client, make_worker, make_shift, auth_cookie
+async def test_a_foremans_own_shift_is_not_submitted_out_from_under_him(
+    db, make_worker, make_shift
 ):
-    """
-    End to end through the on-demand export: he submitted (auto-present 9h)
-    AFTER a colleague had marked him absent -- and the absence still wins,
-    which is the owner's «нижча цифра перемагає» for foremen.
-    """
-    from services.admin_service import get_daily_shift_data
+    """The case that decides the design: his crew's day is not his own.
 
-    me = await make_worker("sub_admin", full_name="Бригадир Спірний")
-    colleague = await make_worker("sub_admin")
-
-    their_shift = await make_shift(colleague, status="closed")
-    their_shift.submitted_at = now_kyiv() - timedelta(hours=2)
-    db.add(
-        Attendance(
-            shift_id=their_shift.id,
-            worker_id=me.id,
-            is_present=False,
-            hours=0,
-            minutes=0,
-            absence_reason="truancy",
-            is_auto_self=False,
-        )
-    )
+    He has a draft open with people in it. Closing that shift because he said
+    how long he was here would hand his whole statement in — hours before it is
+    finished, and after that only a supervisor can reopen it.
+    """
+    foreman = await make_worker("sub_admin", can_mark_self=True)
+    worker = await make_worker("worker")
+    shift = await make_shift(foreman)
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9))
     await db.flush()
 
-    my_shift = await make_shift(me, status="draft")
-    response = await _submit_shift(client, auth_cookie(me), my_shift.date)
-    assert response.status_code == 200, response.text
+    await self_attendance.mark_own_attendance(db, foreman, mark())
 
-    attendance_rows, _logs = await get_daily_shift_data(db, today_kyiv())
-    row = next(r for r in attendance_rows if r["Працівник"] == "Бригадир Спірний")
+    await db.refresh(shift)
+    assert shift.status == "draft"
+    row = await own_row(db, foreman)
+    assert row is not None and row.shift_id == shift.id
 
-    assert row["Явка"] == "Прогул", (
-        f"the submit-generated presence outranked a colleague's absence mark: {row}"
+
+async def test_a_shift_closed_by_a_self_mark_reopens_when_the_panel_does(db, make_worker):
+    """The other half of the same rule, at the moment the two cases meet.
+
+    He marks himself from the control panel at 08:00 with no crew entered yet,
+    so the shift is closed and exportable. Then he picks up the tablet. Left
+    closed, the 17:40 export would ship a day he was still filling in, and his
+    own submit at the end of it would be refused outright.
+    """
+    foreman = await make_worker("sub_admin", can_mark_self=True, specialization="foreman")
+
+    await self_attendance.mark_own_attendance(db, foreman, mark())
+    shift = (await db.execute(select(Shift).where(Shift.foreman_id == foreman.id))).scalar_one()
+    assert shift.status == "closed"
+
+    await get_or_create_shift(foreman.unique_code, db)
+
+    await db.refresh(shift)
+    assert shift.status == "draft"
+    # And his own mark is still in it — reopening the day must not lose it.
+    row = await own_row(db, foreman)
+    assert row is not None and row.hours == 7
+
+
+async def test_a_submitted_shift_is_left_submitted(db, make_worker, make_shift):
+    """`submitted_at` is what tells the two kinds of `closed` apart."""
+    foreman = await make_worker("sub_admin", can_mark_self=True)
+    from core.timeutils import now_kyiv
+
+    shift = await make_shift(foreman, status="closed")
+    shift.submitted_at = now_kyiv()
+    await db.flush()
+
+    await get_or_create_shift(foreman.unique_code, db)
+
+    await db.refresh(shift)
+    assert shift.status == "closed"
+
+
+async def test_a_line_worker_is_refused_however_the_switch_is_set(db, make_worker):
+    """Rank is the floor under the switch, not a second copy of it.
+
+    A worker's day is recorded by whoever watched them work. `can_mark_self`
+    exists to put somebody in their OWN roster, and on a `worker` card it was a
+    control with nothing behind it (batch 2), and must not become a way in here.
+    """
+    worker = await make_worker("worker", can_mark_self=True)
+
+    with pytest.raises(ForbiddenError):
+        await self_attendance.mark_own_attendance(db, worker, mark())
+
+    assert await own_row(db, worker) is None
+
+
+async def test_a_manager_whose_switch_was_turned_off_is_refused(db, make_worker):
+    senior = await make_worker("senior", can_mark_self=False)
+
+    with pytest.raises(ForbiddenError):
+        await self_attendance.mark_own_attendance(db, senior, mark())
+
+
+async def test_an_exported_day_is_refused_like_every_other_timesheet_write(
+    db, make_worker, make_shift
+):
+    director = await make_worker("super_admin", can_mark_self=True)
+    other = await make_worker("sub_admin")
+    await make_shift(other, status="exported")
+
+    with pytest.raises(ShiftStateError):
+        await self_attendance.mark_own_attendance(db, director, mark())
+
+
+async def test_the_mark_is_named_in_the_journal(db, make_worker):
+    hr = await make_worker("hr", can_mark_self=True, full_name="Кадрова Олена")
+
+    await self_attendance.mark_own_attendance(db, hr, mark(hours=5, minutes=0))
+
+    logs = (
+        (await db.execute(select(AdminActionLog).where(AdminActionLog.admin_name == hr.full_name)))
+        .scalars()
+        .all()
     )
-    assert row["Відпрацьовані години"] == "-"
+    assert len(logs) == 1
+    assert logs[0].action_type == "Явка"
+    assert "5 год" in logs[0].description
+
+
+async def test_an_absent_day_records_no_hours(db, make_worker):
+    senior = await make_worker("senior", can_mark_self=True)
+
+    state = await self_attendance.mark_own_attendance(
+        db, senior, mark(hours=9, minutes=0, present=False)
+    )
+
+    assert state["is_present"] is False
+    row = await own_row(db, senior)
+    assert row is not None and (row.hours, row.minutes) == (0, 0)
+
+
+async def test_reading_the_day_says_what_is_allowed_without_writing_anything(db, make_worker):
+    senior = await make_worker("senior", can_mark_self=False)
+
+    state = await self_attendance.own_attendance(db, senior)
+
+    assert state["allowed"] is False
+    assert state["marked"] is False
+    assert state["date"] == today_kyiv().isoformat()
+    # Reading must not create the shift a write would have created.
+    assert (
+        await db.execute(select(Shift).where(Shift.foreman_id == senior.id))
+    ).scalar_one_or_none() is None
+
+
+async def test_somebody_elses_mark_for_me_is_not_mine_to_edit(db, make_worker, make_shift):
+    """A foreman marked the director present. That row is the foreman's statement.
+
+    It belongs to the foreman's shift, and «Моя явка» reads and writes only the
+    row in the director's own — otherwise the widget would silently overwrite
+    somebody's judgement about a colleague and call it a self-mark.
+    """
+    director = await make_worker("super_admin", can_mark_self=True)
+    foreman = await make_worker("sub_admin")
+    his_shift = await make_shift(foreman)
+    db.add(Attendance(shift_id=his_shift.id, worker_id=director.id, is_present=True, hours=9))
+    await db.flush()
+
+    state = await self_attendance.own_attendance(db, director)
+    assert state["marked"] is False
+
+    await self_attendance.mark_own_attendance(db, director, mark(hours=3))
+
+    theirs = (
+        await db.execute(
+            select(Attendance).where(
+                Attendance.shift_id == his_shift.id, Attendance.worker_id == director.id
+            )
+        )
+    ).scalar_one()
+    assert theirs.hours == 9
+
+
+async def test_the_route_writes_for_the_cookie_and_for_today(client, make_worker, auth_cookie):
+    """No worker id and no date are expressible on the wire — that IS the guard."""
+    senior = await make_worker("senior", can_mark_self=True)
+
+    read = await client.get("/api/v1/auth/profile/attendance", headers=auth_cookie(senior))
+    assert read.status_code == 200, read.text
+    assert read.json()["attendance"] == {
+        "date": today_kyiv().isoformat(),
+        "allowed": True,
+        "marked": False,
+        "is_present": True,
+        "hours": 9,
+        "minutes": 0,
+        "absence_reason": None,
+        "locked": False,
+        "marked_at": None,
+    }
+
+    wrote = await client.put(
+        "/api/v1/auth/profile/attendance",
+        headers=auth_cookie(senior),
+        json={
+            "is_present": True,
+            "hours": 8,
+            "minutes": 15,
+            "worker_id": 999,
+            "date": "2020-01-01",
+        },
+    )
+    assert wrote.status_code == 200, wrote.text
+    body = wrote.json()["attendance"]
+    assert (body["hours"], body["minutes"], body["marked"]) == (8, 15, True)
+    assert body["date"] == today_kyiv().isoformat()
+
+
+async def test_the_route_refuses_a_line_worker_with_a_sentence_he_can_act_on(
+    client, make_worker, auth_cookie
+):
+    worker = await make_worker("worker", can_mark_self=True)
+
+    refused = await client.put(
+        "/api/v1/auth/profile/attendance",
+        headers=auth_cookie(worker),
+        json={"is_present": True, "hours": 9, "minutes": 0},
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert "зверніться до керівництва" in refused.json()["detail"]

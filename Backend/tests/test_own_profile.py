@@ -43,16 +43,62 @@ async def test_the_profile_says_what_it_holds_and_what_is_yours(client, make_wor
 
 
 async def test_a_worker_may_correct_their_own_phone(client, db, make_worker, auth_cookie):
+    """Stored as it dials, whichever way it was typed (27.08.2026).
+
+    `+380` and nine digits is one shape, and the column had four: the plant
+    types «066 660 00 07», pastes «+38 (066) 660-00-07» and dictates
+    «0666600007», all for the same handset. `/auth/identify` already searched
+    every shape to sign anybody in — normalising here is what stops the list of
+    shapes from growing.
+    """
     worker = await make_worker("worker", phone="0501112201")
 
     resp = await client.patch(
-        "/api/v1/auth/profile", json={"phone": "0509998877"}, headers=auth_cookie(worker)
+        "/api/v1/auth/profile", json={"phone": "050 999 88 77"}, headers=auth_cookie(worker)
     )
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["profile"]["phone"] == "0509998877"
+    assert resp.json()["profile"]["phone"] == "+380509998877"
     await db.refresh(worker)
-    assert worker.phone == "0509998877"
+    assert worker.phone == "+380509998877"
+
+
+async def test_re_saving_the_number_already_on_the_card_changes_nothing(
+    client, db, make_worker, auth_cookie
+):
+    """The old shapes in the database are left exactly where they are.
+
+    Half the plant's numbers were written down before normalisation existed.
+    If «Зберегти» on an untouched card rewrote every one of them, the journal
+    would fill with lines saying somebody changed their phone to the number it
+    already was — and the audit trail on a credential is the one place that
+    must not be noise.
+    """
+    from sqlalchemy import func, select
+
+    from database.models import AdminActionLog
+
+    worker = await make_worker("worker", phone="0501112207")
+    before = (
+        await db.execute(
+            select(func.count(AdminActionLog.id)).where(AdminActionLog.action_type == "Профіль")
+        )
+    ).scalar_one()
+
+    resp = await client.patch(
+        "/api/v1/auth/profile", json={"phone": "+380501112207"}, headers=auth_cookie(worker)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["profile"]["changed"] is False
+    await db.refresh(worker)
+    assert worker.phone == "0501112207"
+    after = (
+        await db.execute(
+            select(func.count(AdminActionLog.id)).where(AdminActionLog.action_type == "Профіль")
+        )
+    ).scalar_one()
+    assert after == before
 
 
 async def test_an_email_is_stored_lowercase(client, db, make_worker, auth_cookie):
@@ -128,7 +174,7 @@ async def test_a_name_sent_to_this_route_changes_nothing(client, db, make_worker
     assert worker.full_name == "Шпак Олег"
     assert worker.unique_code == original_code
     # And the field that IS theirs went through in the same request.
-    assert worker.phone == "0501112204"
+    assert worker.phone == "+380501112204"
 
 
 async def test_the_change_lands_in_the_journal(client, db, make_worker, auth_cookie):

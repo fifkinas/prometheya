@@ -23,6 +23,7 @@ import DossierVisibility from '@/features/control-panel/sections/dossier/Dossier
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import { digitsOnly } from '@/lib/validators';
 
 interface WorkerDossierModalProps {
     worker: StaffMember;
@@ -232,7 +233,10 @@ export default function WorkerDossierModal({
                             inputSize="sm"
                             className="font-semibold"
                             value={d.editData.unique_code}
-                            onChange={(e) => d.patchEdit({ unique_code: e.target.value })}
+                            error={d.codeError || undefined}
+                            onChange={(e) =>
+                                d.patchEdit({ unique_code: digitsOnly(e.target.value) })
+                            }
                         />
                         <Select
                             label="Посада"

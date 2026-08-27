@@ -35,7 +35,10 @@ export function Input({
     const hintId = `${inputId}-hint`;
 
     const sizes = {
-        sm: 'px-4 py-2.5 text-sm rounded-md',
+        // The compact field measured 38px, six short of what a finger needs.
+        // Only below `md`: on a desktop form the density is the point, and
+        // `sm` is what a screen full of fields is built out of.
+        sm: 'min-h-11 px-4 py-2.5 text-sm rounded-md md:min-h-0',
         md: 'px-5 py-3.5 text-base rounded-md',
         lg: 'px-6 py-4 text-lg rounded-lg',
         xl: 'px-8 py-5 text-lg rounded-lg',

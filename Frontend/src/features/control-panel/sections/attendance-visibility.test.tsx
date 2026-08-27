@@ -204,6 +204,8 @@ function RosterHarness() {
             viewerCode={null}
             statusFilter={statusFilter}
             setStatusFilter={setStatusFilter}
+            showDrafts
+            setShowDrafts={() => undefined}
         />
     );
 }
@@ -296,6 +298,8 @@ describe('RosterPanel renders the whole roster', () => {
                 viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -325,6 +329,8 @@ describe('RosterPanel stealth cards', () => {
                 viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -802,6 +808,8 @@ describe('a hire who has not started yet', () => {
                 viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -819,6 +827,8 @@ describe('a hire who has not started yet', () => {
                 viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -845,6 +855,8 @@ describe('a hire who has not started yet', () => {
                 viewerCode={null}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -905,6 +917,8 @@ describe('nobody is in their own attendance list', () => {
                 viewerCode={viewerCode}
                 statusFilter="all"
                 setStatusFilter={() => undefined}
+                showDrafts
+                setShowDrafts={() => undefined}
             />,
         );
 
@@ -959,6 +973,8 @@ describe('nobody is in their own attendance list', () => {
                     viewerCode={VIEWER.unique_code}
                     statusFilter="all"
                     setStatusFilter={() => undefined}
+                    showDrafts
+                    setShowDrafts={() => undefined}
                 />,
             );
 

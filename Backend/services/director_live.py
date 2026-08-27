@@ -213,6 +213,12 @@ async def get_live_attendance_board(
                 # A foreman's own auto row (written by his submit) -- shown with
                 # an «Авто» badge, and outranked by manual marks in the merge.
                 "is_auto": att.is_auto_self,
+                # The mark sits in this person's OWN shift. Together with
+                # is_auto that separates the two ways that happens: the submit
+                # wrote it (auto), or they said so themselves in «Моя явка» --
+                # badged «Сам про себе», because a day nobody else witnessed is
+                # worth reading differently from one a foreman recorded.
+                "is_self": shift.foreman_id == worker.id,
                 # From a shift still in draft: the foreman has not submitted,
                 # so the mark is a work in progress, badged «Попередньо».
                 "is_preliminary": shift.status == "draft",

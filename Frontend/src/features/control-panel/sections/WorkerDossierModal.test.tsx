@@ -43,7 +43,7 @@ vi.mock('@/api/foreman.api', () => ({
 const worker: StaffMember = {
     id: 7,
     full_name: 'Тестовий Працівник',
-    unique_code: 'W-007',
+    unique_code: '007',
     specialization: 'solderer',
     system_role: 'worker',
     is_elite: false,
@@ -909,7 +909,7 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
     beforeEach(() => {
         vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
             status: 'success',
-            data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: 'W-007' },
+            data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: '007' },
         });
     });
 
@@ -931,14 +931,14 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
     it('deletes with the number freed, and says that instead', async () => {
         vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
             status: 'success',
-            data: { mode: 'delete', full_name: 'Тестовий Працівник', unique_code: 'W-007' },
+            data: { mode: 'delete', full_name: 'Тестовий Працівник', unique_code: '007' },
         });
         renderDossier({ canGrantElite: true });
 
         await userEvent.click(await screen.findByRole('button', { name: 'Видалити' }));
 
         // The number and its fate, both in the sentence the director reads.
-        expect(await screen.findByText(/W-007 звільниться/)).toBeInTheDocument();
+        expect(await screen.findByText(/007 звільниться/)).toBeInTheDocument();
         expect(screen.getByText(/оберіть «В архів»/)).toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: 'Видалити назавжди' }));
 

@@ -72,6 +72,31 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         () => (Array.isArray(workersList) ? workersList : []),
         [workersList],
     );
+
+    /**
+     * The person holding the tablet, when the roster contains them at all.
+     *
+     * It contains them only if «Може відмічати себе» is on, which since
+     * f1b6d3e9c257 is the default for every management rank. Their own day is
+     * not a row in the crew list: it is answered above it, in «Моя явка», where
+     * it cannot be scrolled past or lost inside a post filter.
+     */
+    const me = useMemo(
+        () => safeWorkers.find((w: WorkerInfo) => w?.unique_code === foremanCode) ?? null,
+        [safeWorkers, foremanCode],
+    );
+
+    /**
+     * Everyone this roster is ABOUT: the list minus whoever is looking at it.
+     *
+     * Used by the counters and the post chips as well as the list itself,
+     * because «Показано 12 з 13» counting the reader as one of the twelve is
+     * the same mistake said with a number.
+     */
+    const crew = useMemo(
+        () => safeWorkers.filter((w: WorkerInfo) => w?.unique_code !== foremanCode),
+        [safeWorkers, foremanCode],
+    );
     const showStatus = useCallback(
         (text: string, type: 'success' | 'error' | 'warning' | '') => setStatusMsg({ text, type }),
         [],
@@ -599,7 +624,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         // those are two chips for one trade — and neither matches the canonical
         // keys MACRO_CATS sorts chips into, so both land under «Інші».
         const specRank = new Map<string, number>();
-        safeWorkers.forEach((w) => {
+        crew.forEach((w) => {
             if (!w) return;
             const spec = normalizeRoleKey(w.specialization);
             // UNORDERED_SPEC, not a local 9999: dictionary ranks are
@@ -612,7 +637,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         return Array.from(specRank.keys()).sort(
             (a, b) => (specRank.get(a) ?? UNORDERED_SPEC) - (specRank.get(b) ?? UNORDERED_SPEC),
         );
-    }, [safeWorkers]);
+    }, [crew]);
 
     /**
      * Which of those posts are management — read off the people wearing them.
@@ -626,11 +651,11 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
      */
     const managementSpecs = useMemo(() => {
         const specs = new Set<string>();
-        safeWorkers.forEach((w) => {
+        crew.forEach((w) => {
             if (w?.is_management) specs.add(normalizeRoleKey(w.specialization));
         });
         return specs;
-    }, [safeWorkers]);
+    }, [crew]);
 
     /**
      * The roster this foreman is looking at, and how big it would be without
@@ -645,7 +670,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
      * prints.
      */
     const roster = useMemo(() => {
-        const inTab = safeWorkers.filter((w: WorkerInfo) => {
+        const inTab = crew.filter((w: WorkerInfo) => {
             if (!w || w.is_hidden) return false;
             const att = attendance[w.id] || { isPresent: true };
             // The tab a row belongs to, with the linger window applied: for
@@ -669,7 +694,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
         const visible = res.sort(compareWorkers);
 
         return { visible, inTab: inTab.length };
-    }, [safeWorkers, searchQuery, activeFilters, attendance, showPresent, showAbsent, lingering]);
+    }, [crew, searchQuery, activeFilters, attendance, showPresent, showAbsent, lingering]);
 
     /**
      * How many people each tab holds — counted from the attendance itself, so
@@ -680,13 +705,13 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
     const tabCounts = useMemo(() => {
         let present = 0;
         let absent = 0;
-        for (const w of safeWorkers) {
+        for (const w of crew) {
             if (!w || w.is_hidden) continue;
             if (attendance[w.id]?.isPresent ?? true) present += 1;
             else absent += 1;
         }
         return { present, absent };
-    }, [safeWorkers, attendance]);
+    }, [crew, attendance]);
 
     // Plain ids rather than the map: the list only asks «is this row the one
     // that just answered», and a Set rebuilt per render buys nothing on a
@@ -707,6 +732,7 @@ export function useForemanDashboard({ foremanCode }: { foremanCode: string }) {
             saveComment,
         },
         computed: {
+            me,
             filteredWorkers: roster.visible,
             rosterInTab: roster.inTab,
             availableSpecs,

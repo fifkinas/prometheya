@@ -31,6 +31,14 @@ export const authKeys = {
      * setting for every panel in the product.
      */
     managementSession: () => ['auth', 'management-session'] as const,
+    /**
+     * «Моя явка сьогодні» (GET /auth/profile/attendance).
+     *
+     * No worker id and no date, for the same reason `myDevices` carries no id:
+     * the route answers from the cookie about today, and a key that named a
+     * person would invite a screen to ask for somebody else's day.
+     */
+    myAttendance: () => ['auth', 'my-attendance'] as const,
     /** «Мій профіль»: the caller's own card (GET /auth/profile). */
     myProfile: () => ['auth', 'my-profile'] as const,
     /**

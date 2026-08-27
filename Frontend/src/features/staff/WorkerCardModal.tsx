@@ -13,6 +13,15 @@ import { staffApi } from '@/api/staff.api';
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
+import {
+    digitsOnly,
+    emailError,
+    firstError,
+    fullNameError,
+    normalizePhone,
+    phoneError,
+    uniqueCodeError,
+} from '@/lib/validators';
 import { hasStarted, todayLocalISO } from '@/lib/date';
 
 /**
@@ -112,7 +121,9 @@ export default function WorkerCardModal({
     const storedEmail = contacts?.email ?? null;
     const phone = phoneDraft ?? storedPhone ?? '';
     const email = emailDraft ?? storedEmail ?? '';
-    const nextPhone = phone.trim() || null;
+    // Normalised on the way out, never while typing. `lib/validators.ts` — the
+    // same rules the registration form, the dossier and the server apply.
+    const nextPhone = normalizePhone(phone) || null;
     const nextEmail = email.trim().toLowerCase() || null;
     const nextName = fullName.trim().replace(/\s+/g, ' ');
     const nextCode = uniqueCode.trim();
@@ -139,6 +150,15 @@ export default function WorkerCardModal({
     // there is no such state, so it simply means unchanged.
     const nameChanged = nextName !== '' && nextName !== worker.full_name;
     const codeChanged = nextCode !== '' && nextCode !== worker.unique_code;
+    // Only what is actually being changed is checked. This card is opened from
+    // the «До заповнення» worklist precisely BECAUSE a field is missing, and a
+    // save that fills in the phone must not be blocked by a name somebody
+    // entered as one word three years ago.
+    const nameProblem = nameChanged ? fullNameError(nextName) : null;
+    const codeProblem = codeChanged ? uniqueCodeError(nextCode) : null;
+    const phoneProblem = phoneError(phone);
+    const emailProblem = emailError(email);
+    const problem = firstError(nameProblem, codeProblem, phoneProblem, emailProblem);
     const contactsChanged =
         !contactsLoading && (nextPhone !== storedPhone || nextEmail !== storedEmail);
     const startChanged = nextStart !== (worker.starts_on ?? null);
@@ -267,7 +287,7 @@ export default function WorkerCardModal({
                     className="flex-1"
                     onClick={() => save.mutate()}
                     isLoading={save.isPending}
-                    disabled={!changed}
+                    disabled={!changed || Boolean(problem)}
                 >
                     Зберегти
                 </Button>
@@ -315,6 +335,7 @@ export default function WorkerCardModal({
                     label="Прізвище та ім’я"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
+                    error={nameProblem || undefined}
                     highlight={missing('full_name')}
                     hint="Щонайменше два слова — так це друкується в табелі"
                     autoComplete="off"
@@ -346,7 +367,8 @@ export default function WorkerCardModal({
                     inputMode="numeric"
                     highlight={missing('unique_code')}
                     value={uniqueCode}
-                    onChange={(e) => setUniqueCode(e.target.value)}
+                    error={codeProblem || undefined}
+                    onChange={(e) => setUniqueCode(digitsOnly(e.target.value))}
                     hint="Лише цифри. Номер лишається закріпленим за людиною назавжди"
                     autoComplete="off"
                 />
@@ -406,6 +428,7 @@ export default function WorkerCardModal({
                     inputMode="tel"
                     placeholder={contactsLoading ? 'Завантаження…' : '+380…'}
                     value={phone}
+                    error={phoneProblem || undefined}
                     onChange={(e) => setPhoneDraft(e.target.value)}
                     disabled={contactsLoading}
                     autoComplete="off"
@@ -416,6 +439,7 @@ export default function WorkerCardModal({
                     type="email"
                     placeholder={contactsLoading ? 'Завантаження…' : 'ivan@example.com'}
                     value={email}
+                    error={emailProblem || undefined}
                     onChange={(e) => setEmailDraft(e.target.value)}
                     disabled={contactsLoading}
                     autoComplete="off"

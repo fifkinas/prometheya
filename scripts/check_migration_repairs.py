@@ -982,9 +982,17 @@ def verify(conn: psycopg.Connection) -> None:
               "AND column_name = 'can_mark_self'") == "NO",
           "can_mark_self is NOT NULL even though the column was already there, nullable "
           "— every reader asks `.is_(True)`, and a NULL is neither")
-    check(one("SELECT count(*) FROM workers WHERE can_mark_self IS NOT FALSE") == 0,
-          "and every row reads false: the rule the plant already runs on is that nobody "
-          "marks themselves, so deploy day must change nothing")
+    check(one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
+          "«Бригадир Дубль» may mark himself: f1b6d3e9c257 moved the DEFAULT for the "
+          "ranks that have somewhere to record it — until then a senior between shifts "
+          "reached the timesheet only if somebody thought of them")
+    check(one("SELECT count(*) FROM workers WHERE system_role IN ('worker', 'ghost_role') "
+              "AND can_mark_self IS NOT FALSE") == 0,
+          "and a line worker is untouched, an invented bundle at rank 0 with them: their "
+          "day is recorded by whoever watched them work, which is what «Явка» is for")
+    check(one("SELECT can_mark_self FROM workers WHERE id = 9003") is False,
+          "a NULL system_role reads as rank 0 rather than falling through the IN() list "
+          "— two rows in this fixture have no bundle at all")
 
     print("\n who may rewrite somebody else's attendance")
     check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "

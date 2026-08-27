@@ -85,6 +85,10 @@ export default function PersonCard({
         attDate,
         loadData,
         onClose: onClosed,
+        // The card is the page here, not a dialog over one. Deselecting the
+        // person after a save that WORKED is how the card came to disappear on
+        // saving, which is what the owner reported on 27.08.2026.
+        closeOnSave: false,
     });
 
     // Remembered across people on purpose, and NOT per person: a director
@@ -121,7 +125,13 @@ export default function PersonCard({
     }
 
     return (
-        <Card padding="md" className="flex flex-col gap-4">
+        // `min-w-0`: the card is a grid item, and its automatic minimum is
+        // the widest thing inside it. That is the person's own tablist —
+        // «Дані Явка Виробіток Оплати Права Журнал» is 509px of `shrink-0`
+        // buttons, and although the strip scrolls, the width still counted
+        // here and dragged the whole «Люди» grid out to 567px on a 390px
+        // phone. The strip scrolls; the card must be allowed to be narrow.
+        <Card padding="md" className="flex min-w-0 flex-col gap-4">
             {/* The password half of a promotion, over the card: until it is
                 done the promotion does not work, and the person holds a role
                 that signs in with a password and has none. */}
@@ -168,7 +178,9 @@ export default function PersonCard({
                 <div className="flex flex-col gap-4">
                     {canEditContacts && <DossierPhoto workerId={d.worker.id} {...d.photo} />}
 
-                    <div className="grid grid-cols-2 gap-4">
+                    {/* Two fields side by side is 150px each on a phone,
+                        and «Керівник зміни» does not fit in 150px. */}
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <Input
                             label="ID-код"
                             inputSize="sm"

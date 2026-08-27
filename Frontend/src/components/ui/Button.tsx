@@ -40,7 +40,10 @@ export function Button({
     };
 
     const sizes = {
-        sm: 'px-4 h-9 text-sm rounded-md',
+        // 36px is comfortable under a mouse and six short of what the
+        // shop floor promises a finger, so `sm` is only small from `md`
+        // up. Every phone-width management screen picks this up at once.
+        sm: 'px-4 h-11 md:h-9 text-sm rounded-md',
         md: 'px-6 h-11 text-sm rounded-md',
         lg: 'px-8 h-14 text-base rounded-lg w-full',
         // Kiosk buttons: a gloved finger has to hit them without aiming.

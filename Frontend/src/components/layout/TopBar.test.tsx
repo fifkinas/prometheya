@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Boxes, Users } from 'lucide-react';
 import { MemoryRouter } from 'react-router-dom';
@@ -39,13 +39,48 @@ function renderTopBar(props: Partial<Parameters<typeof TopBar>[0]> = {}) {
     );
 }
 
+/** The rail's footer lives behind one button here; open it. */
+async function openMenu(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: 'Меню' }));
+    return within(screen.getByRole('menu', { name: 'Меню' }));
+}
+
 describe('TopBar', () => {
-    it('carries the sidebar footer for a screen that has no sidebar', () => {
+    it('carries the sidebar footer for a screen that has no sidebar', async () => {
+        const user = userEvent.setup();
         renderTopBar();
 
-        expect(screen.getByRole('button', { name: 'Панель бригадира' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Перемкнути на .* тему/ })).toBeInTheDocument();
+        // Four bare icons beside the title came to 176px on a 390px phone and
+        // pushed the title out of the bar entirely. Behind the one button they
+        // are all still here, and with their names spelled out.
+        const menu = await openMenu(user);
+        expect(menu.getByRole('menuitem', { name: 'Панель бригадира' })).toBeInTheDocument();
+        expect(menu.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
+        expect(menu.getByRole('button', { name: /Перемкнути на .* тему/ })).toBeInTheDocument();
+    });
+
+    it('closes the menu once something in it was chosen', async () => {
+        const user = userEvent.setup();
+        const onOpenProfile = vi.fn();
+        renderTopBar({ onOpenProfile });
+
+        const menu = await openMenu(user);
+        await user.click(menu.getByRole('menuitem', { name: 'Мій профіль' }));
+
+        expect(onOpenProfile).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    });
+
+    it('closes the menu on Escape without doing anything', async () => {
+        const user = userEvent.setup();
+        const onLogout = vi.fn();
+        renderTopBar({ onLogout });
+
+        await openMenu(user);
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+        expect(onLogout).not.toHaveBeenCalled();
     });
 
     it('says who is logged in and in what role', () => {
@@ -55,13 +90,15 @@ describe('TopBar', () => {
         expect(screen.getByText(/Директор/)).toBeInTheDocument();
     });
 
-    it('hides the foreman panel from a session that may not submit reports', () => {
+    it('hides the foreman panel from a session that may not submit reports', async () => {
         // Same gate as the rail: an HR manager has no business on a screen
         // that submits a shift, and the server would refuse it anyway.
+        const user = userEvent.setup();
         renderTopBar({ permissions: ['MANAGE_STAFF'] });
 
-        expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
+        const menu = await openMenu(user);
+        expect(menu.queryByRole('menuitem', { name: 'Панель бригадира' })).not.toBeInTheDocument();
+        expect(menu.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
     });
 
     it('logs out through the handler it was given', async () => {
@@ -69,7 +106,8 @@ describe('TopBar', () => {
         const user = userEvent.setup();
         renderTopBar({ onLogout });
 
-        await user.click(screen.getByRole('button', { name: 'Вийти' }));
+        const menu = await openMenu(user);
+        await user.click(menu.getByRole('menuitem', { name: 'Вийти' }));
 
         expect(onLogout).toHaveBeenCalledTimes(1);
     });
@@ -84,7 +122,7 @@ describe('TopBar', () => {
             </MemoryRouter>,
         );
 
-        expect(screen.queryByRole('button', { name: 'Вийти' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('menuitem', { name: 'Вийти' })).not.toBeInTheDocument();
         expect(screen.queryByText('Петренко Іван')).not.toBeInTheDocument();
     });
 

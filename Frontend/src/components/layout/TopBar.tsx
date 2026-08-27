@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { ClipboardCheck, LogOut, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ClipboardCheck, LogOut, Menu, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 import { Tabs, ThemeToggleButton } from '@/components/ui';
@@ -24,6 +24,10 @@ interface TopBarProps {
 const ICON_BUTTON =
     'inline-flex h-11 w-11 items-center justify-center rounded-md text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink';
 
+/** A row of the phone menu: the rail's footer entries, with their labels back. */
+const MENU_ROW =
+    'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink';
+
 export default function TopBar({
     title,
     actions,
@@ -40,6 +44,36 @@ export default function TopBar({
     const visible = (nav ?? []).filter(
         (item) => !item.permission || permissions.includes(item.permission),
     );
+
+    // The rail's footer used to sit in this bar as four bare 44px icons. On a
+    // 390px phone that is 176px of the row, and with the panel's own «Пошук»,
+    // the connection state and «Зарплата» beside them the whole header came to
+    // 544px: the title and the «хто ви» line under it were squeezed to nothing
+    // and the bar scrolled sideways (390px pass, 27.08.2026). One button, and
+    // the four get their names back on the way in.
+    const [menuOpen, setMenuOpen] = useState(false);
+    const menuRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!menuOpen) return;
+        const onDown = (e: PointerEvent) => {
+            if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setMenuOpen(false);
+        };
+        document.addEventListener('pointerdown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('pointerdown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [menuOpen]);
+
+    const chose = (act: () => void) => () => {
+        setMenuOpen(false);
+        act();
+    };
 
     return (
         <header className="sticky top-0 z-10 border-b border-line bg-surface">
@@ -58,45 +92,73 @@ export default function TopBar({
                         </div>
                     )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-2">
                     {actions}
-                    {/* The sidebar footer, rebuilt for <768: same three
-                        controls, same permission gate, icon-only at 44px.
+                    {/* The sidebar footer, rebuilt for <768: same controls,
+                        same permission gate, behind one button.
                         The owner, 21.08.2026: «в мобильной версии этого вообще нет». */}
-                    <div className="flex items-center gap-1 md:hidden">
-                        {permissions.includes('submit_reports') && (
-                            <button
-                                type="button"
-                                title="Панель бригадира"
-                                aria-label="Панель бригадира"
-                                onClick={() => navigate('/foreman-dashboard')}
-                                className={ICON_BUTTON}
+                    <div ref={menuRef} className="relative md:hidden">
+                        <button
+                            type="button"
+                            aria-label="Меню"
+                            aria-haspopup="menu"
+                            aria-expanded={menuOpen}
+                            onClick={() => setMenuOpen((open) => !open)}
+                            className={ICON_BUTTON}
+                        >
+                            <Menu size={20} aria-hidden="true" />
+                        </button>
+                        {menuOpen && (
+                            <div
+                                role="menu"
+                                aria-label="Меню"
+                                className="absolute right-0 z-20 mt-1 flex w-60 flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3"
                             >
-                                <ClipboardCheck size={20} aria-hidden="true" />
-                            </button>
-                        )}
-                        <ThemeToggleButton />
-                        {onOpenProfile && (
-                            <button
-                                type="button"
-                                title="Мій профіль"
-                                aria-label="Мій профіль"
-                                onClick={onOpenProfile}
-                                className={ICON_BUTTON}
-                            >
-                                <UserRound size={20} aria-hidden="true" />
-                            </button>
-                        )}
-                        {onLogout && (
-                            <button
-                                type="button"
-                                title="Вийти"
-                                aria-label="Вийти"
-                                onClick={onLogout}
-                                className={`${ICON_BUTTON} hover:text-danger`}
-                            >
-                                <LogOut size={20} aria-hidden="true" />
-                            </button>
+                                {permissions.includes('submit_reports') && (
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={chose(() => {
+                                            void navigate('/foreman-dashboard');
+                                        })}
+                                        className={MENU_ROW}
+                                    >
+                                        <ClipboardCheck
+                                            size={20}
+                                            aria-hidden="true"
+                                            className="shrink-0"
+                                        />
+                                        Панель бригадира
+                                    </button>
+                                )}
+                                <ThemeToggleButton labelled />
+                                {onOpenProfile && (
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={chose(onOpenProfile)}
+                                        className={MENU_ROW}
+                                    >
+                                        <UserRound
+                                            size={20}
+                                            aria-hidden="true"
+                                            className="shrink-0"
+                                        />
+                                        Мій профіль
+                                    </button>
+                                )}
+                                {onLogout && (
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={chose(onLogout)}
+                                        className={`${MENU_ROW} hover:text-danger`}
+                                    >
+                                        <LogOut size={20} aria-hidden="true" className="shrink-0" />
+                                        Вийти
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </div>
                 </div>

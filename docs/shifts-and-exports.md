@@ -55,10 +55,22 @@ Deliberately unchanged: **output (`Виробіток`) still flows live.** `get
 
 Closing goes through `POST /foreman/sync-shift`, not `POST /shift/{id}/close` — no client calls the latter. Its payload replaces the shift's output **only when it actually carries `work_logs`**; an empty list means "leave the output alone", because the panel records output during the shift via `/shift/{id}/log` and sends `work_logs: []` at close. Treating that empty list as authoritative deleted every output row on the shift, so the act of closing a shift erased what it had produced — and the «Виробіток» sheet came out empty again, this time with the rows genuinely gone rather than merely unjoined. `tests/test_shift_close.py`.
 
+### A self-mark closes the shift it had to create
+
+«Моя явка» (`docs/auth.md`) has no crew and no «Зберегти зміну» behind it, so it has to answer for the shift status itself. The 17:40 export claims `status == "closed"` and nothing else, so a manager's mark left in a `draft` nobody submits is a day that is never paid.
+
+The rule is decided by the shift's **contents**, not by who created it:
+
+- **The shift holds nobody but the marker** → it is closed on the spot, and the export will claim it. `submitted_at` stays `NULL`, which is what tells this kind of `closed` from a handed-in one.
+- **Anybody else is in it** → it is left exactly as it was. A foreman with a crew half-entered saying how long *he* was here must not hand his whole statement in hours early; after the export he could not even submit it — «Зміну вже вивантажено у звіт».
+
+The counterpart lives in `get_or_create_shift`: a shift that is `closed` with `submitted_at IS NULL` goes **back to draft** when the tablet panel opens it. That combination is only ever produced by a self-mark, and opening the panel says a crew is about to go into that day after all. Without it the export would ship a day still being filled in, and the submit at the end of it would be refused. Both halves are pinned in `tests/test_self_attendance.py`.
+
 Which workers a foreman may see is decided by `foreman_service.get_allowed_workers`, and it is the same list `assert_worker_on_roster` checks a mark against. Two rules, in this order:
 
 - **Management is on the roster.** They were filtered out until the owner's 2026-08 decision — a director works shifts like anyone else and is paid from the same timesheet. `is_hidden` is the switch for keeping somebody off it, not their role.
-- **A senior sees his own trade — and management.** `senior_welder`/`senior_solderer` are narrowed to `welder`/`solderer` (keyed off the *specialization*, not the role) so a senior solderer cannot mark a welder. Without the second half that narrowing quietly undid the rule above for exactly the foremen who do the marking: whoever held «Старший зварник» saw welders only, so the director was on nobody's list and nobody could mark his attendance at all (owner report, 19.08.2026). `tests/test_visibility.py`.
+- **A senior sees his own trade — and management.** `senior_welder`/`senior_solderer` are narrowed to their trade (keyed off the *specialization*, not the role) so a senior solderer cannot mark a welder. Without the second half that narrowing quietly undid the rule above for exactly the foremen who do the marking: whoever held «Старший зварник» saw welders only, so the director was on nobody's list and nobody could mark his attendance at all (owner report, 19.08.2026). `tests/test_visibility.py`.
+- **A trade is a set of posts, and trial posts join it from the dictionary.** `SENIOR_TRADES` lists the finished posts — soldering is `solderer` and `connector_solderer`, split apart in batch 4 for the pay tier and not because a different person watches them. Which trainees belong to a trade is **not** a second list here: a trial post already records what it ends in (`specializations.trainee_next_posts`), so «Стажер паяльщик» is on the senior solderer's roster because the dictionary says so, and a trial post the plant invents tomorrow lands on the right roster with no deploy. A trainee whose end is undecided is on **every** senior's list — somebody has to be able to mark them. Owner's rule, 27.08.2026; `tests/test_senior_trade_roster.py`.
 
 ## Reports must not lose people or orders
 

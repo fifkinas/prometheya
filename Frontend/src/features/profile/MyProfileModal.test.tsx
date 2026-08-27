@@ -105,8 +105,11 @@ describe('MyProfileModal', () => {
 
         // Omitting the email is the whole contract: the server reads
         // model_fields_set, so a key sent as null would CLEAR the address.
+        // The number goes out normalised, in the one shape the column is meant
+        // to hold — the field is where «0509998877» becomes a dialable string,
+        // not the database.
         await waitFor(() =>
-            expect(authApi.updateProfile).toHaveBeenCalledWith({ phone: '0509998877' }),
+            expect(authApi.updateProfile).toHaveBeenCalledWith({ phone: '+380509998877' }),
         );
     });
 

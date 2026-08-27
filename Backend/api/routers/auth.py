@@ -13,6 +13,7 @@ from core.netpolicy import (
 )
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import password_2fa_roles, role_label
+from core.schemas import AttendanceUpdate
 from core.security import (
     COOKIE_DELETE_PARAMS,
     COOKIE_PARAMS,
@@ -40,7 +41,7 @@ from core.sessions import (
 )
 from database.config import get_db
 from database.models import AdminActionLog, Worker
-from services import self_profile
+from services import self_attendance, self_profile
 from services.auth_service import (
     get_today_prints,
     identify_contact,
@@ -553,6 +554,44 @@ async def edit_my_profile(
         "status": "success",
         "profile": await self_profile.update_own_contacts(db, current_user, data),
     }
+
+
+@router.get(
+    "/profile/attendance",
+    dependencies=[Depends(RateLimit("my_attendance", limit=240, window=600))],
+)
+async def my_attendance(
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Today's own mark: what it says, and whether it is yours to change."""
+    return {
+        "status": "success",
+        "attendance": await self_attendance.own_attendance(db, current_user),
+    }
+
+
+@router.put(
+    "/profile/attendance",
+    dependencies=[Depends(RateLimit("my_attendance", limit=240, window=600))],
+)
+async def mark_my_attendance(
+    data: AttendanceUpdate,
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Record how long you were here today. Yourself, today, and nothing else.
+
+    No worker id and no date on this route, and that is the guard: the two
+    things a self-mark must not be able to say are «about somebody else» and
+    «about another day», so neither is expressible. Marking another person is
+    the foreman's PUT; correcting an older day is the director's override.
+    """
+    state = await self_attendance.mark_own_attendance(db, current_user, data)
+    # The boards already open learn about it the way any attendance edit is
+    # announced, instead of waiting out the 15-second refetch.
+    await manager.notify_dashboard("attendance")
+    return {"status": "success", "attendance": state}
 
 
 # --------------------------------------------------------------------------

@@ -10,6 +10,13 @@ import { useConfirm, useToast, type SelectOption } from '@/components/ui';
 import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
 import { postRoleConfirm } from '@/features/staff/postRolePrompt';
 import {
+    emailError,
+    firstError,
+    normalizePhone,
+    phoneError,
+    uniqueCodeError,
+} from '@/lib/validators';
+import {
     draftFromRecord,
     type OverrideDraft,
 } from '@/features/control-panel/sections/dossier/attendance.utils';
@@ -54,6 +61,19 @@ export interface WorkerDossierParams {
     loadData: () => void;
     /** What "the dossier is finished with this person" means to the caller. */
     onClose: () => void;
+    /**
+     * Whether a successful «Зберегти» also means «finished with this person».
+     *
+     * True for the dialog: a modal that stays open over a save that worked is
+     * a modal somebody has to dismiss twice. False for «Люди», where the card
+     * IS the page — closing it there deselects the person and throws the
+     * reader back to «Оберіть людину», which is what the owner reported as
+     * «карточка пропадає после сохранения» (27.08.2026). The other exits —
+     * archiving, deleting, a role change that revokes the session — close in
+     * both, because after those the person on screen is no longer the person
+     * in the list.
+     */
+    closeOnSave?: boolean;
 }
 
 /**
@@ -83,6 +103,7 @@ export function useWorkerDossier({
     attDate,
     loadData,
     onClose,
+    closeOnSave = true,
 }: WorkerDossierParams) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -185,8 +206,15 @@ export function useWorkerDossier({
     const storedEmail = contacts?.email ?? null;
     const phone = phoneDraft ?? storedPhone ?? '';
     const email = emailDraft ?? storedEmail ?? '';
-    const nextPhone = phone.trim() || null;
+    // Normalised on the way out and not while typing: rewriting the box under
+    // somebody's cursor as they enter «066…» is a form fighting the person
+    // filling it in. Empty stays null — «no phone» is an ordinary answer.
+    const nextPhone = normalizePhone(phone) || null;
     const nextEmail = email.trim().toLowerCase() || null;
+    // What is wrong with what is on screen right now, from `lib/validators.ts`
+    // — the same rules the registration form and the server apply.
+    const contactProblem = firstError(phoneError(phone), emailError(email));
+    const identityProblem = uniqueCodeError(editData.unique_code ?? '');
 
     // Whether the post this person holds is a management code rather than a
     // trade — the case the owner asked about, «що означає тут директор».
@@ -546,7 +574,7 @@ export function useWorkerDossier({
                 roleMutation.mutate(suggestion.role_code);
                 return;
             }
-            onClose();
+            if (closeOnSave) onClose();
             loadData();
         },
         onError: (e: Error) => setModalError(e.message || "Помилка з'єднання з сервером"),
@@ -652,6 +680,11 @@ export function useWorkerDossier({
 
     const handleSaveWorker = () => {
         setModalError(null);
+        // Refused here rather than by the server, because the fields are on
+        // screen and the person can see which one is wrong. The server still
+        // checks: the API is reachable without this dialog.
+        const problem = firstError(identityProblem, contactProblem);
+        if (problem) return setModalError(problem);
         saveMutation.mutate();
     };
 
@@ -748,10 +781,14 @@ export function useWorkerDossier({
         contacts: {
             phone,
             email,
+            phoneError: phoneError(phone),
+            emailError: emailError(email),
             isLoading: contactsLoading,
             onPhoneChange: setPhoneDraft,
             onEmailChange: setEmailDraft,
         },
+        /** What «ID-код» is wrong about, for the field to say so itself. */
+        codeError: identityProblem,
 
         activeAttRecord,
         attHistory,

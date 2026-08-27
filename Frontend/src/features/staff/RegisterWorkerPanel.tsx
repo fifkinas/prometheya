@@ -18,6 +18,15 @@ import { adminApi } from '@/api/admin.api';
 import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { todayLocalISO } from '@/lib/date';
+import {
+    digitsOnly,
+    emailError,
+    firstError,
+    fullNameError,
+    normalizePhone,
+    phoneError,
+    uniqueCodeError,
+} from '@/lib/validators';
 
 /**
  * Add a person to the staff list without the tablet QR flow.
@@ -52,6 +61,8 @@ export default function RegisterWorkerPanel({
     const [uniqueCode, setUniqueCode] = useState('');
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
+    const [phoneError_, setPhoneError] = useState<string | null>(null);
+    const [emailError_, setEmailError] = useState<string | null>(null);
     const [showContacts, setShowContacts] = useState(false);
     // Empty means «вже працює», and that is the default on purpose: a foreman
     // adding somebody to today's crew is adding somebody standing in front of
@@ -287,16 +298,17 @@ export default function RegisterWorkerPanel({
 
         const code = uniqueCode.trim();
 
-        // The same rule the server applies (admin_service.normalized_full_name),
-        // repeated here so the message appears while you type rather than
-        // after a round trip. Repeated, not replacing it: the API is reachable
-        // without this form.
-        const nameProblem =
-            name.length < 3 || name.split(/\s+/).filter(Boolean).length < 2
-                ? 'Вкажіть прізвище та ім’я працівника'
-                : null;
-        const codeProblem =
-            code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
+        // The same rules the server applies, from `lib/validators.ts` so the
+        // four screens that edit a person cannot drift apart. Repeated here
+        // rather than replacing the server's copy: the API is reachable
+        // without this form, and a message that appears while you type beats
+        // one that arrives after a round trip.
+        const nameProblem = fullNameError(name);
+        // The number is optional here — empty means «assign the next free
+        // one» — so `uniqueCodeError`'s «вкажіть» does not apply.
+        const codeProblem = code ? uniqueCodeError(code) : null;
+        const phoneProblem = phoneError(phone);
+        const emailProblem = emailError(email);
 
         // Only when the field is on screen. A foreman cannot answer this, and
         // refusing his registration over a question he was never asked would
@@ -306,13 +318,20 @@ export default function RegisterWorkerPanel({
         setNameError(nameProblem);
         setCodeError(codeProblem);
         setEmploymentError(employmentProblem);
-        if (nameProblem || codeProblem || employmentProblem) return;
+        setPhoneError(phoneProblem);
+        setEmailError(emailProblem);
+        if (firstError(nameProblem, codeProblem, employmentProblem, phoneProblem, emailProblem)) {
+            return;
+        }
 
         createMut.mutate({
             full_name: name,
             specialization,
-            phone,
-            email,
+            // Normalised on the way out, not while typing: rewriting the field
+            // under somebody's cursor as they enter «066…» is how a form
+            // fights the person filling it in.
+            phone: normalizePhone(phone),
+            email: email.trim().toLowerCase(),
             unique_code: code,
             starts_on: startsOn,
             employment_kind: employmentKind || null,
@@ -382,7 +401,7 @@ export default function RegisterWorkerPanel({
                         inputMode="numeric"
                         value={uniqueCode}
                         onChange={(e) => {
-                            setUniqueCode(e.target.value);
+                            setUniqueCode(digitsOnly(e.target.value));
                             setCodeError(null);
                         }}
                         error={codeError || undefined}
@@ -429,7 +448,11 @@ export default function RegisterWorkerPanel({
                                 inputMode="tel"
                                 placeholder="+380…"
                                 value={phone}
-                                onChange={(e) => setPhone(e.target.value)}
+                                onChange={(e) => {
+                                    setPhone(e.target.value);
+                                    setPhoneError(null);
+                                }}
+                                error={phoneError_ || undefined}
                                 autoComplete="off"
                             />
                             <Input
@@ -437,7 +460,11 @@ export default function RegisterWorkerPanel({
                                 type="email"
                                 placeholder="ivan@example.com"
                                 value={email}
-                                onChange={(e) => setEmail(e.target.value)}
+                                onChange={(e) => {
+                                    setEmail(e.target.value);
+                                    setEmailError(null);
+                                }}
+                                error={emailError_ || undefined}
                                 autoComplete="off"
                             />
                         </div>

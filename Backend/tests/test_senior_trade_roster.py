@@ -1,0 +1,101 @@
+"""Which people a senior sees, and where the answer comes from.
+
+The owner's rule of 27.08.2026: a senior solderer sees solderers -- ordinary,
+connector and trainee alike -- and a senior welder sees welders. The trades
+themselves are two lines in `SENIOR_TRADES`; who counts as a trainee OF a trade
+is not, and must not be -- «Довідник посад» is where the plant invents posts,
+so a second hardcoded list here would go stale the first time it did.
+
+Every assertion is about the ids this test created. The suite runs against the
+real schema and a database that already has people in it, so «no solderer is
+on the list» would be a statement about the fixture data, not about the rule.
+"""
+
+import pytest
+from sqlalchemy import delete
+
+from database.models import Specialization
+from services.foreman_service import get_allowed_workers
+
+pytestmark = pytest.mark.asyncio
+
+
+async def trainee_post(db, code: str, next_posts: list[str] | None):
+    """A trainee row in «Довідник посад», replacing any seeded one for the code."""
+    await db.execute(delete(Specialization).where(Specialization.code == code))
+    db.add(Specialization(code=code, is_trainee=True, trainee_next_posts=next_posts))
+    await db.flush()
+
+
+async def sees(db, senior, worker) -> bool:
+    allowed = await get_allowed_workers(db, senior)
+    return worker.id in {w.id for w in allowed}
+
+
+async def test_a_senior_solderer_sees_the_whole_soldering_trade(db, make_worker):
+    await trainee_post(db, "trainee_solderer", ["solderer", "connector_solderer"])
+    senior = await make_worker("sub_admin", specialization="senior_solderer")
+    solderer = await make_worker("worker", specialization="solderer")
+    connectors = await make_worker("worker", specialization="connector_solderer")
+    trainee = await make_worker("worker", specialization="trainee_solderer")
+    welder = await make_worker("worker", specialization="welder")
+    packer = await make_worker("worker", specialization="packer")
+
+    assert await sees(db, senior, solderer)
+    assert await sees(db, senior, connectors)
+    assert await sees(db, senior, trainee)
+    assert not await sees(db, senior, welder)
+    assert not await sees(db, senior, packer)
+
+
+async def test_a_senior_welder_sees_welders_and_the_trainees_who_will_be_welders(db, make_worker):
+    await trainee_post(db, "trainee_welder", ["welder"])
+    await trainee_post(db, "trainee_solderer", ["solderer", "connector_solderer"])
+    senior = await make_worker("sub_admin", specialization="senior_welder")
+    welder = await make_worker("worker", specialization="welder")
+    his_trainee = await make_worker("worker", specialization="trainee_welder")
+    other_trainee = await make_worker("worker", specialization="trainee_solderer")
+    solderer = await make_worker("worker", specialization="solderer")
+
+    assert await sees(db, senior, welder)
+    assert await sees(db, senior, his_trainee)
+    assert not await sees(db, senior, other_trainee)
+    assert not await sees(db, senior, solderer)
+
+
+async def test_a_trainee_whose_trade_is_undecided_is_on_every_seniors_list(db, make_worker):
+    """`trainee` with no next post is not yet anybody's — so they are everybody's.
+
+    The alternative is worse than a name on two lists: a person nobody is
+    allowed to mark, standing on the floor all day, absent from the timesheet
+    because a dictionary row had an empty column.
+    """
+    await trainee_post(db, "trainee", None)
+    solderers = await make_worker("sub_admin", specialization="senior_solderer")
+    welders = await make_worker("sub_admin", specialization="senior_welder")
+    undecided = await make_worker("worker", specialization="trainee")
+
+    assert await sees(db, solderers, undecided)
+    assert await sees(db, welders, undecided)
+
+
+async def test_an_ordinary_foreman_still_sees_the_whole_plant(db, make_worker):
+    """The narrowing is a property of the two senior posts, not of the panel."""
+    foreman = await make_worker("sub_admin", specialization="foreman")
+    solderer = await make_worker("worker", specialization="solderer")
+    welder = await make_worker("worker", specialization="welder")
+    packer = await make_worker("worker", specialization="packer")
+
+    assert await sees(db, foreman, solderer)
+    assert await sees(db, foreman, welder)
+    assert await sees(db, foreman, packer)
+
+
+async def test_a_senior_still_sees_management_whatever_their_trade(db, make_worker):
+    """Kept from the 19.08.2026 report: whoever holds «Старший зварник» saw
+    welders only, so the director was in nobody's list and nobody could mark
+    him. The trade filter narrows the trade; it does not narrow management."""
+    senior = await make_worker("sub_admin", specialization="senior_welder")
+    director = await make_worker("super_admin", specialization="director")
+
+    assert await sees(db, senior, director)

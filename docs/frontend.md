@@ -42,7 +42,16 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 
 **The page has exactly one scroll container, and it is `<html>`.** Never put `overflow` on `body`, on `#root`, or on a wrapper above `AppShell`. An element with `overflow-y: scroll` becomes a scroll container, and `position: sticky` inside it resolves against that box rather than the window — so on `#root`, which grows with its content and therefore never scrolls itself, every sticky child sticks to nothing. That is what quietly disabled the sidebar footer after it had been written, tested and shipped (owner, 21.08.2026); the classes on `<aside>` were right the whole time. The scrollbar gutter that rule existed for is `overflow-y: scroll` on `<html>` alone, and `src/test/scroll-container.test.ts` fails the build if it spreads again.
 
-Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified by hand in the device toolbar at 360 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken.
+**A management screen is a phone screen too.** The panel, the HR dashboard, the warehouse and every dialog they open were walked at 390px on 27.08.2026 and four rules came out of what was broken:
+
+- **The bar carries the title first.** `TopBar` used to put the rail's whole footer beside it as four bare 44px icons; with the panel's own «Пошук», the connection state and «Зарплата» next to them the header measured 544px on a 390px phone and the title — and the «хто ви» line under it — were squeezed to nothing. Below `md` those four are one «Меню» button, and they get their labels back inside it. A control is never dropped to make room; its label may be (`ConnectionBadge` is a coloured dot below `sm`, with the sentence still in the accessibility tree, and «Пошук»/«Зарплата» are their icons).
+- **A badge takes its own line rather than eating the name.** «Не потребує відмітки» is two thirds of a phone's card width, and beside it every name in the plant rendered as «Керівник…». The roster row and the HR calendar card are `flex-col` below `sm` and `flex-row` above it.
+- **`min-w-0` belongs on a grid item holding a scrolling tablist.** A `Tabs` strip scrolls, but its width still counts towards the automatic minimum of the grid item around it — the person's own «Дані Явка Виробіток…» is 509px of `shrink-0` buttons, and it dragged the whole «Люди» grid out to 567px. The strip scrolls; the card has to be *allowed* to be narrow.
+- **A tap target is 44px below `md` and the desktop's own size above it.** `Button` size `sm` is `h-11 md:h-9`, `Tabs` tabs are `min-h-11 md:min-h-0`, and the `sm` variants of `Input`/`Select` carry `min-h-11 md:min-h-0`. One edit each, and every management screen picked it up at once.
+
+**Directions are not layout-independent.** «Знайдіть її у списку зліва» is false on a phone, where that list is above and the card opens under it. An empty state says what to look for, not which way to look.
+
+Component tests cannot check any of this — jsdom does no layout, so "it fits" is not a thing it can answer. The structural test covers the one mechanically checkable rule; the rest is verified in a real browser at 360 / 390 / 768 / 1280, watching for a horizontal scrollbar on `body`, which is the fastest sign a rule has been broken. A Playwright pass is the quick way to do it over many screens at once: compare `documentElement.scrollWidth` with `clientWidth`, then hide children one level at a time until the page fits — the last element you hid is the one setting the width, which is faster than reading the classes of anything.
 
 ## Long lists must admit what they are hiding
 
@@ -447,6 +456,67 @@ happened until the server says it did.**
   foreman to ignore messages.
 
 Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
+
+## «Огляд» is seven sections, not a page with a cellar
+
+Everything below the roster used to live in a `Collapsible` footer — «Виробіток»,
+«Друк», «Вивантаження», «Довідник посад», «Ставки», «Оголошення» — so reaching
+the rates meant scrolling past the whole plant and opening a drawer. It is a
+`Tabs` strip at the top of «Огляд» now, with the seven sections as
+`TabPanel`s (owner, 27.08.2026).
+
+What stays outside the strip, above it, is what is true of every section: the
+date the screen is showing, and «Моя явка сьогодні». `focusRoster` — the jump
+from the global search — sets the section back to `today` before scrolling, or
+it would scroll to a roster that is not rendered.
+
+«Показати чернетки» moved into the roster's own `CardHeader` action, beside
+«Показати всіх». It is a property of that list, and as a card of its own above
+the list it read as a setting for the screen.
+
+### «Моя явка сьогодні»
+
+`sections/widgets/MyAttendanceCard.tsx`, and the tablet's
+`tabs/MyAttendanceBlock.tsx`. Three things worth keeping:
+
+- **The card is absent, not disabled, for somebody who may not mark
+  themselves.** `allowed: false` with no mark at all renders `null`. A greyed
+  control that will never be usable is a permanent question on the screen. A
+  mark already made stays visible even if the switch is later turned off —
+  hiding a day somebody recorded would be hiding a fact.
+- **No `setState` in an effect.** The draft is keyed on `marked_at`: the local
+  edit counts only while the answer it was typed against is still the current
+  one, and a fresh answer supersedes it without an effect resetting anything.
+- **The tablet block shares the crew's handlers.** `useForemanDashboard` splits
+  `me` out of `safeWorkers` and hands the rest on as `crew`, so the block above
+  the list and the rows in it write through the same path — one set of rules
+  about hours, the switch and the lock.
+
+## Four fields, and the same sentence on both sides of the wire
+
+`lib/validators.ts` — phone, email, full name, payroll number. There was no
+validation anywhere: `+380666600007a` was typed into a phone field and stored
+as typed, which is a number nobody can dial and a row nothing can repair
+afterwards (owner, 27.08.2026).
+
+- **A refusal names its repair.** «Введіть 9 цифр після +380 — зараз 5» tells
+  somebody what to do; «Невірний формат» tells them they are wrong.
+- **Word for word what the server answers.** `services/admin_people.py` holds
+  the rules — `normalized_phone`, `normalized_email`, `normalized_full_name`,
+  `normalized_worker_code` — and every message here is a copy of the sentence
+  it raises. Two wordings for one rule is how somebody comes to wonder whether
+  they broke a second thing while fixing the first.
+- **Count the digits typed, not the digits kept.** `normalizePhone` truncates
+  to nine; `phoneError` must not ask it how long the number is, or a tenth
+  digit is dropped on screen and then refused by the save. Both sides count the
+  same way now.
+- **It validates a WRITE, never a read.** The plant has years of numbers typed
+  before any of this existed. A card that refuses to open because the phone in
+  it is malformed helps nobody, and `unchanged_contact` keeps «Зберегти» on an
+  untouched card from rewriting a legacy row — otherwise every save wrote a
+  journal line saying somebody changed their phone to the number it already
+  was. `/auth/identify` already searched every shape a number could be written
+  in, so normalising on write locks nobody out.
 
 ## A refusal the person can act on
 

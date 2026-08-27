@@ -185,7 +185,11 @@ describe('WorkerCardModal', () => {
         await contactsLoaded();
 
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
-        await userEvent.type(screen.getByLabelText('Телефон'), '4');
+        // Replaced rather than appended: the stored number is already nine
+        // digits long, and a tenth is a typo the field names instead of a
+        // change it offers to save.
+        await userEvent.clear(screen.getByLabelText('Телефон'));
+        await userEvent.type(screen.getByLabelText('Телефон'), '0509998877');
         expect(screen.getByRole('button', { name: 'Зберегти' })).toBeEnabled();
     });
 
@@ -196,7 +200,8 @@ describe('WorkerCardModal', () => {
         renderCard();
         await contactsLoaded();
 
-        await userEvent.type(screen.getByLabelText('Телефон'), '9');
+        await userEvent.clear(screen.getByLabelText('Телефон'));
+        await userEvent.type(screen.getByLabelText('Телефон'), '0509998877');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(

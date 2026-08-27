@@ -43,6 +43,8 @@ function renderRoster(workers: StaffMember[]) {
                 viewerCode={null}
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
+                showDrafts
+                setShowDrafts={() => undefined}
             />
         );
     }

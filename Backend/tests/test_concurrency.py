@@ -46,7 +46,7 @@ from database.models import (
 )
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
-from services.foreman_service import _get_or_insert_shift
+from services.foreman_service import get_or_insert_shift
 from services.warehouse_service import process_transaction
 
 pytestmark = pytest.mark.asyncio
@@ -186,12 +186,12 @@ async def test_two_panels_opening_at_once_create_one_shift(scratch, committed_fo
     day = today_kyiv()
     first, second = scratch.session(), scratch.session()
 
-    mine = await _get_or_insert_shift(first, committed_foreman.id, day)
+    mine = await get_or_insert_shift(first, committed_foreman.id, day)
     scratch.track(mine)
 
     # The second request arrives while the first is still uncommitted, so its
     # insert has to wait on the other transaction rather than succeed or fail.
-    racer = asyncio.create_task(_get_or_insert_shift(second, committed_foreman.id, day))
+    racer = asyncio.create_task(get_or_insert_shift(second, committed_foreman.id, day))
     await asyncio.sleep(BLOCKED)
     assert not racer.done(), "the second insert did not wait for the first"
 
