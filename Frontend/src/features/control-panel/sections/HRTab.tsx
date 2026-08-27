@@ -585,14 +585,14 @@ export default function HRTab({
                 )}
 
                 {/* Above the grid and outside every filter — see ConflictBand.
-                    On a past day the click opens that day rather than the
-                    card, which is the same choice the cards below make. */}
-                <ConflictBand
-                    liveAttendance={liveAttendance}
-                    onSelect={(workerId) =>
-                        isPastDay ? setDayOf(workerId) : setEditingId(workerId)
-                    }
-                />
+                    Always the day modal, on today as much as on a closed date.
+                    A conflict IS the question the day modal answers, and that
+                    modal is readable by anybody the ladder would refuse the
+                    card to: its footer offers the card only to a viewer who
+                    may actually open it. The cards below choose by date
+                    because they are opened to change a post, which is a
+                    different errand. */}
+                <ConflictBand liveAttendance={liveAttendance} onSelect={setDayOf} />
 
                 {/* No scrollbar-hide here. The class removes the scrollbar
                     outright, so a list capped at 65vh looked like the whole

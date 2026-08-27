@@ -591,6 +591,29 @@ describe('HRTab conflicts band', () => {
         expect(within(band).getByText('Конфлікти (1)')).toBeInTheDocument();
         expect(within(band).getByText(/Бражник С\.: 9г · Шпак Ж\.: 4г/)).toBeInTheDocument();
     });
+
+    it('opens the day rather than the card, even on today', async () => {
+        // The card is gated by the ladder and the day modal is not — and a
+        // conflict is a question about the day anyway. `attDate` is today
+        // here, where a card in the grid WOULD open the personnel card.
+        const user = userEvent.setup();
+        const disputed: LiveAttendanceRow = {
+            ...row(SICK.id, SICK.full_name, [
+                { ...mark(), foreman: 'Бражник Станіслав' },
+                { ...mark({ att_id: 7, hours: 4, live_hours: 4 }), foreman: 'Шпак Жанна' },
+            ]),
+            has_conflict: true,
+        };
+        renderHR({
+            attDate: todayLocalISO(),
+            data: { ...HR_DATA, liveAttendance: [disputed] },
+        });
+
+        const band = screen.getByRole('region', { name: 'Конфлікти явки' });
+        await user.click(within(band).getByRole('button', { name: /Хворий Іван/ }));
+
+        expect(await screen.findByRole('dialog', { name: /Явка за / })).toBeInTheDocument();
+    });
 });
 
 describe('HRTab counters', () => {
