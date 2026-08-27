@@ -110,7 +110,7 @@ lived. `tests/test_salary_report.py`.
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, journal cleanup on the 1st at 03:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, journal cleanup on the 1st at 03:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -195,6 +195,37 @@ the plant had this system, is something a person typed and this job does not
 know better. Both jobs re-raise (invariant 22): a hire who quietly failed to
 come out of the archive is a person nobody can mark present, on their first day
 at work. `tests/test_employment_columns.py`.
+
+## End of trial periods (00:15)
+
+`services/trainee_promotions.open_promotions` counts the qualifying days and
+opens one row in `trainee_promotions` per person whose trial has ended — the
+owner's rule of 27.08.2026: **five different days with at least an hour on
+each**, and on the sixth day the person is not a trainee any more.
+
+Night work, and it has to be. The rule is «on the sixth day», so the question
+must already be on the tablet when the first foreman unlocks one; asking
+mid-shift would put a blocking modal in front of somebody halfway through
+marking a roster. 00:15 is the third of the three midnight passes over
+`workers`, after the archive release and the «Працює з» stamp, so their log
+lines do not interleave.
+
+What the job does with a row depends on the dictionary
+(`specializations.trainee_next_posts`, see `docs/database.md`):
+
+- **one named end** — it applies the post change itself, writes the «Посади»
+  journal line under «Система», and nobody is asked.
+- **several, or none named** — the row stays open, and a foreman answers it on
+  the tablet. One Telegram message per night names both groups.
+
+The question then belongs to the plant rather than to a brigade: `GET
+/api/v1/foreman/trainee-promotions` returns every open row to every holder of
+`submit_reports`, and the first foreman to answer closes it for all of them.
+Both routes sit behind `submit_reports`, and the post a trial may end in is
+filtered through `core/trainee_policy.promotion_refusal` on the way out AND on
+the way back in — never a retired post, never another trial post, never one
+whose dictionary entry hands out rank. Re-raises after logging (invariant 22).
+`tests/test_trainee_promotions.py`.
 
 ## Permission-bundle refresh (every 60 s)
 

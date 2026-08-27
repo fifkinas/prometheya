@@ -36,7 +36,7 @@ from database.models import (
     ProductionOrder,
     Worker,
 )
-from services import auth_service, defect_service, foreman_service
+from services import auth_service, defect_service, foreman_service, trainee_promotions
 from services.photo_service import photo_versions
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
@@ -437,3 +437,39 @@ async def get_defect_reasons(
         "reasons": [{"id": r.id, "code": r.code} for r in reasons],
         "stages": list(DEFECT_STAGES),
     }
+
+
+class ResolvePromotionRequest(BaseModel):
+    chosen_spec: str = Field(min_length=1)
+
+
+@router.get("/trainee-promotions")
+async def get_trainee_promotions(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """Trial periods that have ended and nobody has answered for yet.
+
+    Every open row, not only the ones on this foreman's roster: the question is
+    the plant's, brigades swap, and one that only a single tablet could answer
+    would wait for that tablet. Behind SUBMIT_REPORTS because it is the tablet
+    right, and because the answer is a post change the shop floor makes.
+    """
+    return await trainee_promotions.list_open_promotions(db)
+
+
+@router.post("/trainee-promotions/{promotion_id}/resolve")
+async def resolve_trainee_promotion(
+    promotion_id: int,
+    data: ResolvePromotionRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Тепер він зварник» — the post changes and the question is closed."""
+    result = await trainee_promotions.resolve_promotion(
+        db, promotion_id, data.chosen_spec, current_user
+    )
+    # The panels learn immediately, like an attendance edit does: a post change
+    # moves the person in every roster that orders by «посада» (invariant 28).
+    await manager.notify_dashboard("worker_updated")
+    return result

@@ -16,6 +16,7 @@ import PageHeader from '@/components/layout/PageHeader';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
+import { useTraineePromotionsQuery } from '@/features/foreman/api/foremanQueries';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 
 // Tab and modal imports
@@ -23,6 +24,7 @@ import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
+import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotionModal';
 import PrintPanel from '@/features/staff/PrintPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
@@ -88,6 +90,10 @@ export default function ForemanDashboard({
     const confirm = useConfirm();
     const toast = useToast();
     const reopenShiftMut = useReopenShiftMutation();
+    // Trial periods that ended overnight. Gated on the right rather than on
+    // the screen: a director who opened this panel from the control panel is
+    // standing at the same tablet and may answer the same question.
+    const traineePromotions = useTraineePromotionsQuery(permissions.includes('submit_reports'));
 
     const [absenceModalOpen, setAbsenceModalOpen] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
@@ -150,6 +156,14 @@ export default function ForemanDashboard({
                 />
 
                 {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+
+                {/* Over everything, and closed only by an answer. The plant has
+                    been paying a trainee rate to somebody who stopped being a
+                    trainee since the sixth day, and a dialog this one can wave
+                    away is a dialog that is waved away every morning. */}
+                {(traineePromotions.data?.length ?? 0) > 0 && (
+                    <TraineePromotionModal promotions={traineePromotions.data ?? []} />
+                )}
 
                 <PageHeader
                     title="Панель бригадира"

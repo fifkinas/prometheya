@@ -17,6 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import text as sa_text
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
@@ -483,6 +484,21 @@ class Specialization(Base):
         server_default="worker",
         nullable=False,
     )
+
+    # Whether this post is a trial period rather than a job. A flag and not a
+    # prefix match on the label: two of the three trainee posts were typed in
+    # by hand as Ukrainian codes and the third is seeded English, so there is
+    # no spelling to match on — and «Студент» would match most guesses at one.
+    is_trainee: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
+    # What a trial period on this post ends in. One code is automatic, several
+    # are what the foreman chooses between, NULL is «ask, and offer everything
+    # ordinary». See core/trainee_policy.py — the shape of this column IS the
+    # choice logic. No foreign key: PostgreSQL has none for array elements, so
+    # the service filters what it finds here against the live dictionary.
+    trainee_next_posts: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
     __table_args__ = (
         # Named so the central IntegrityError handler can translate a race
@@ -1569,5 +1585,78 @@ class AudioSettings(Base):
         CheckConstraint("id = 1", name="ck_audio_settings_singleton"),
         CheckConstraint(
             "duck_percent >= 0 AND duck_percent <= 100", name="ck_audio_settings_duck_percent"
+        ),
+    )
+
+
+class TraineePromotion(Base):
+    """A trial period that has ended, and what was decided about it.
+
+    Written by the nightly job (`services/trainee_promotions.py`) when somebody
+    reaches five different days of at least an hour each, and closed either by
+    the same job — when the post has exactly one end, «Стажер зварник» into a
+    welder — or by a foreman choosing on the tablet.
+
+    Not a log. The journal already records the post change; what this table
+    adds is the gap between the rule being satisfied and a person deciding,
+    which is the gap the plant pays a trainee rate across. An open row is a
+    question on somebody's screen, and it stops being one the moment anybody
+    answers it — the first foreman to resolve closes it for all of them.
+    """
+
+    __tablename__ = "trainee_promotions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # SET NULL with the name beside it, like every other actor column here:
+    # deleting a card must not erase the record that a trial period ended.
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    worker_name: Mapped[str] = mapped_column(String, nullable=False)
+    # The trial post as it was on the day, not as the dictionary reads now.
+    spec_code: Mapped[str] = mapped_column(String, nullable=False)
+    qualifying_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The working day the fifth qualifying shift fell on, which is not when
+    # this row was written: a night the server was down moves the second and
+    # not the first.
+    ended_on: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    resolved_by_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    chosen_spec: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        # Resolved means all three are filled in; open means none of them are.
+        # In the schema (invariant 9) because two different writers close these
+        # rows, and a half-closed one is a person who is neither promoted nor
+        # on anybody's list.
+        CheckConstraint(
+            "(resolved_at IS NULL AND chosen_spec IS NULL AND resolved_by_name IS NULL) "
+            "OR (resolved_at IS NOT NULL AND chosen_spec IS NOT NULL "
+            "    AND resolved_by_name IS NOT NULL)",
+            name="ck_trainee_promotions_resolved",
+        ),
+        CheckConstraint("qualifying_days > 0", name="ck_trainee_promotions_days"),
+        # One OPEN row per person, any number of closed ones — a rehire a year
+        # later gets a second trial period. Partial, so the rule in the index
+        # is exactly the rule; it is also what lets the nightly job insert with
+        # ON CONFLICT DO NOTHING instead of select-then-insert (invariant 8).
+        Index(
+            "uq_trainee_promotions_open",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("resolved_at IS NULL"),
+        ),
+        # How the tablet reads the table: everything still open, oldest first.
+        Index(
+            "ix_trainee_promotions_open",
+            "ended_on",
+            postgresql_where=sa_text("resolved_at IS NULL"),
         ),
     )

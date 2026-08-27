@@ -24,6 +24,8 @@ ROLE_TRANSLATIONS = {
     "feeder": "Фідер",
     "assembler": "Оператор позиції комплектування",
     "trainee": "Стажер",
+    "connector_solderer": "Паяльник конекторів",
+    "storekeeper": "Комірник",
     "student": "Студент",
     "senior_solderer": "Старший паяльник",
     "senior_welder": "Старший зварник",

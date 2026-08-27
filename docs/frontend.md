@@ -341,6 +341,36 @@ them was the dialog's own content.
   and the «Люди» card be two frames around one subject rather than two
   implementations of it.
 
+## The one dialog a foreman cannot get out of
+
+`TraineePromotionModal` is the only `dismissible={false}` dialog in the product,
+and the reason is not that the question is important — plenty of them are. It is
+that the plant has been paying a trainee rate to somebody who stopped being a
+trainee since the sixth day, and the cost of the question going unanswered is
+money, every day, silently. A dialog that can be waved away is a dialog that is
+waved away every morning.
+
+Four things about it are worth keeping if it is ever touched:
+
+- **The choices are the server's, never the screen's.** `choices` arrives in the
+  payload, already filtered against the live dictionary and against the posts
+  that hand out authority. The screen renders that array and composes nothing;
+  the same filter runs again on the way back in, so a stale tablet is refused
+  rather than obeyed.
+- **The next question opens with nothing selected.** The body is a child
+  component keyed by the promotion's id, so React resets the choice — an effect
+  clearing it would be a cascading render, and carrying it over would be one tap
+  from promoting somebody into a trade nobody picked for them.
+- **The counter counts up.** `«Питання 2 з 3»` is derived from how many this
+  tablet has answered in this sitting plus how many are left, because the list
+  shrinks as they are answered: reading it from the list alone gives «1 з 3»,
+  «1 з 2», «1 з 1», three questions that never appear to advance.
+- **It is polled, not pushed.** `useTraineePromotionsQuery` refetches every 30 s
+  with `staleTime: 0`, because whoever answers first answers for every brigade
+  and the other tablets are standing in front of a modal with no reason left to
+  be there. A cached «yes, still open» is the one answer this query must not
+  give. `TraineePromotionModal.test.tsx`.
+
 ## Window-virtualized lists
 
 **Nothing is virtualized today.** Batch 10 removed the virtualizer from both rosters: with the viewport not overlapping the measured span, `calculateRange` collapses to `startIndex = endIndex = 0` and renders `overscan` rows into a container sized for all of them — which is what the owner saw as twelve cards above an empty band. Two attempts at keeping the offset honest (`0a03caf`, `3d9364b`) did not settle it, and at fifty workers there is nothing worth virtualizing: the re-render cost that justified it is paid by `memo` on the card instead. `useWindowListOffset` and `useVirtualScaleReset` stay in the tree with their tests — they are correct, and past roughly 300 workers the lists will want them again. Everything below is what to do when that day comes.

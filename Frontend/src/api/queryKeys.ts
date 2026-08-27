@@ -53,6 +53,8 @@ export const foremanKeys = {
     activeBatteries: () => ['foreman', 'batteries', 'active'] as const,
     /** The scrap reasons the director maintains, plus the stage list. */
     defectOptions: () => ['foreman', 'defect-options'] as const,
+    /** Trial periods that have ended and nobody has answered for yet. */
+    traineePromotions: () => ['foreman', 'trainee-promotions'] as const,
 };
 
 export const staffKeys = {

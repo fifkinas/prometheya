@@ -39,6 +39,7 @@ from services.shift_cleanup import cleanup_old_shifts
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import management_chat_ids, notify_chats
+from services.trainee_promotions import open_promotions
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -139,6 +140,18 @@ def start_scheduler():
     # `workers`, and one job at a time keeps the log readable.
     scheduler.add_job(
         job_guard("Заповнення «Працює з»")(stamp_employed_since), CronTrigger(hour=0, minute=10)
+    )
+    # And five minutes after THAT, last of the three midnight passes over the
+    # people. It has to be night work: the owner's rule is «on the sixth day
+    # the period is over», so the question must already be on the tablet when
+    # the first foreman unlocks one — asking mid-shift would put a blocking
+    # modal in front of somebody halfway through marking a roster.
+    #
+    # After `stamp_employed_since` and not before it for the same reason that
+    # one runs after `unarchive_started`: one job at a time over `workers`,
+    # and a log that reads in order.
+    scheduler.add_job(
+        job_guard("Закінчення стажувань")(open_promotions), CronTrigger(hour=0, minute=15)
     )
     # The first of the month, and the only job in this file that deletes
     # anything from the journal. It can reach nothing but the rows the database

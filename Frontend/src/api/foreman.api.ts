@@ -44,6 +44,28 @@ export const BatteryOptionSchema = z.object({
     weight: z.string().nullable(),
 });
 
+/**
+ * A trial period that has ended and is waiting for somebody to say what next.
+ *
+ * `choices` is what the server is prepared to accept, computed against the
+ * live dictionary — one entry means the night already applied it and this row
+ * never reaches a tablet, several mean the foreman picks. The screen offers
+ * exactly this list and nothing it composes itself: a post that has since been
+ * retired is not in it, and neither is one that hands out authority.
+ */
+export const TraineePromotionSchema = z.object({
+    id: z.number(),
+    worker_id: z.number().nullable(),
+    worker_name: z.string(),
+    spec_code: z.string(),
+    spec_label: z.string(),
+    qualifying_days: z.number(),
+    ended_on: z.string(),
+    choices: z.array(z.object({ code: z.string(), label: z.string() })),
+});
+
+export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
+
 const ServerAttendanceSchema = z.object({
     id: z.number(),
     worker_id: z.number(),
@@ -332,4 +354,22 @@ export const foremanApi = {
 
     complain: (shiftId: string | number, text: string) =>
         api.post<{ status: string }>(`/api/v1/foreman/shift/${shiftId}/complain`, { text }),
+
+    // --- Trial periods that have ended ------------------------------------
+
+    getTraineePromotions: async (): Promise<TraineePromotion[]> => {
+        const data = await api.get<unknown>('/api/v1/foreman/trainee-promotions');
+        return validateList(TraineePromotionSchema, data, 'foreman/trainee-promotions');
+    },
+
+    /** «Тепер він зварник» — the post changes and the question closes for everybody. */
+    resolveTraineePromotion: (promotionId: number, chosenSpec: string) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            chosen_spec: string;
+            chosen_label: string;
+        }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
+            chosen_spec: chosenSpec,
+        }),
 };

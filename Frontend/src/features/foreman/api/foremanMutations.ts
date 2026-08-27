@@ -113,3 +113,26 @@ export const useDeleteWorkerMutation = () => {
         },
     });
 };
+
+/**
+ * A foreman's answer to «ким тепер буде цей стажер».
+ *
+ * Invalidates the roster as well as the question list: the post is what every
+ * list orders people by (invariant 28), so a promotion moves the person in the
+ * attendance tab standing behind this modal.
+ */
+export const useResolveTraineePromotionMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ promotionId, chosenSpec }: { promotionId: number; chosenSpec: string }) =>
+            foremanApi.resolveTraineePromotion(promotionId, chosenSpec),
+        onSettled: () => {
+            // On failure too, and deliberately: a 409 means somebody else
+            // answered, and the refetch is what takes the question off this
+            // screen instead of leaving it arguing with a closed row.
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.traineePromotions() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.currentShift() });
+        },
+    });
+};

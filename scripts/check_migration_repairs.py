@@ -412,6 +412,38 @@ INSERT INTO admin_action_logs (admin_name, action_type, description, timestamp) 
 
 
 # --------------------------------------------------------------------------
+# The trainee posts, as a real plant types them.
+#
+# c4d8b1f7a293 has to answer «which of these posts is a trial post» on a
+# dictionary nobody filled in with that question in mind. Production holds
+# three: the seeded `trainee`, and two Ukrainian rows — «Стажер паяльщик» and
+# «Стажер зварник» — that `d7f2c5e8a9b4` put in above, duplicating the seeded
+# row without meaning to. The backfill is a prefix match over all of them, and
+# what this block adds is the three cases those two do not cover.
+#
+# Three shapes matter, and each of them is a way a once-only backfill goes
+# wrong:
+#
+#   * a hand-typed row nobody predicted («Стажер пакувальник»). It has to be
+#     marked, because the flag is what the nightly pass reads and a trial post
+#     nobody marked is a trainee who is never promoted.
+#   * «Студент», which must NOT be. A student is here for the summer and goes
+#     back to school; promoting them into a welder on their fifth day is what
+#     an over-eager «%стаж%» would do.
+#   * `connector_solderer` already in the dictionary, at the low rate, because
+#     the director added it himself last week. The seed is ON CONFLICT DO
+#     NOTHING, so his row is the one that counts — rate, order and all — and a
+#     migration that overwrote it would silently reprice everybody on it.
+# --------------------------------------------------------------------------
+TRAINEE_POSTS_BY_HAND = """
+INSERT INTO specializations (code, is_high_rate, display_order, is_retired, default_role_code)
+VALUES ('Стажер пакувальник', false, 93, false, 'worker'),
+       ('Студент',            false, 94, false, 'worker'),
+       ('connector_solderer', false, 95, false, 'worker');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -466,13 +498,15 @@ def main() -> int:
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
-              "two office columns somebody added and a journal nobody had a policy for")
+              "two office columns somebody added, a journal nobody had a policy for and "
+              "trainee posts typed in by hand")
         subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRINTER_REGISTRY_DAMAGE)
             conn.execute(OFFICE_COLUMNS_BY_HAND)
             conn.execute(JOURNAL_BEFORE_THE_POLICY)
+            conn.execute(TRAINEE_POSTS_BY_HAND)
 
         print("[7/9] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -1102,6 +1136,63 @@ def verify(conn: psycopg.Connection) -> None:
               "WHERE indexname = 'ix_admin_action_logs_purgeable'") == 1,
           "the partial index the monthly pass reads is in the schema")
 
+    print("\n which posts end, and what they end in")
+    trial = lambda code: one(  # noqa: E731
+        f"SELECT is_trainee FROM specializations WHERE code = '{code}'")
+    check(trial("trainee") is True and trial("Стажер паяльщик") is True
+          and trial("Стажер зварник") is True,
+          "the three trial posts the plant actually holds are marked")
+    check(trial("Стажер пакувальник") is True,
+          "and so is one nobody predicted — the flag is what the nightly pass reads, and "
+          "an unmarked trial post is a trainee who is never promoted")
+    check(trial("Студент") is False,
+          "«Студент» is not: a student goes back to school in September, and promoting "
+          "them into a trade on the fifth day is what a «%стаж%» match would have done")
+    check(trial("welder") is False and trial("packer") is False,
+          "and neither is any ordinary post")
+    ends = lambda code: one(  # noqa: E731
+        f"SELECT trainee_next_posts FROM specializations WHERE code = '{code}'")
+    check(ends("Стажер зварник") == ["welder"],
+          "a welding trial has one end, so nobody is asked about it")
+    check(ends("Стажер паяльщик") == ["solderer", "connector_solderer"],
+          "a soldering trial has two, and only the foreman who watched knows which")
+    check(ends("trainee") is None,
+          "and a trial in nothing in particular names none — the foreman picks from the "
+          "whole dictionary")
+    check(one("SELECT count(*) FROM specializations WHERE code = 'storekeeper'") == 1,
+          "«Комірник» is in the dictionary")
+    check(one("SELECT count(*) FROM specializations WHERE code = 'connector_solderer'") == 1,
+          "and «Паяльник конекторів» is there exactly once")
+    check(one("SELECT is_high_rate FROM specializations WHERE code = 'connector_solderer'")
+          is False,
+          "at the rate the DIRECTOR typed, not the one the seed carries — his row was "
+          "already there, and ON CONFLICT DO NOTHING is what leaves it alone")
+    check(one("SELECT display_order FROM specializations WHERE code = 'connector_solderer'") == 95,
+          "in the place he put it, too")
+    # The worklist itself. The partial unique index is what lets the nightly
+    # pass insert blindly (invariant 8), so it has to hold exactly one rule:
+    # one OPEN question per person, and any number of closed ones.
+    conn.execute("INSERT INTO trainee_promotions "
+                 "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+                 "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-01')")
+    check(refused(conn, "INSERT INTO trainee_promotions "
+                        "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+                        "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2024-05-02')"),
+          "one open question per person: a second run of the nightly pass cannot put the "
+          "same trainee on a tablet twice")
+    conn.execute("UPDATE trainee_promotions SET resolved_at = now(), "
+                 "resolved_by_name = 'Система', chosen_spec = 'welder' WHERE worker_id = 9005")
+    conn.execute("INSERT INTO trainee_promotions "
+                 "(worker_id, worker_name, spec_code, qualifying_days, ended_on) "
+                 "VALUES (9005, 'Перевірка Індексу', 'trainee', 5, DATE '2025-05-01')")
+    check(one("SELECT count(*) FROM trainee_promotions WHERE worker_id = 9005") == 2,
+          "but somebody rehired onto a trial post a year later gets a second one")
+    check(refused(conn, "UPDATE trainee_promotions SET resolved_at = now() "
+                        "WHERE worker_id = 9005 AND resolved_at IS NULL"),
+          "and a promotion cannot be half-closed — the post, the name and the moment go "
+          "in together or not at all")
+    conn.execute("DELETE FROM trainee_promotions WHERE worker_id = 9005")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -1116,6 +1207,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
         "ck_battery_configs_units_per_box", "uq_battery_label_lines_battery_position",
         "ck_battery_label_lines_no_newlines", "ck_workers_employment_kind",
+        "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

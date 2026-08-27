@@ -159,6 +159,14 @@ CONSTRAINT_MESSAGES = {
     # sentence is a 500 waiting for whoever writes the second way in.
     "ck_audio_settings_singleton": "Налаштування звуку зберігаються одним записом",
     "ck_audio_settings_duck_percent": "Приглушення радіо має бути від 0 до 100 відсотків",
+    # Both are floors under `services/trainee_promotions.py` rather than
+    # anything a foreman can type: the tablet sends a post code and the row is
+    # filled in by the nightly pass. They are here because a half-closed
+    # promotion — resolved with nobody's name on it — is a person who is
+    # neither promoted nor on anybody's list, and a 500 is the worst way to
+    # learn that a second writer got it wrong.
+    "ck_trainee_promotions_resolved": "Підвищення закривають разом: посада, хто і коли",
+    "ck_trainee_promotions_days": "Стажування не може тривати нуль днів",
 }
 
 

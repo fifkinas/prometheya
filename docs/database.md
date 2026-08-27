@@ -234,6 +234,52 @@ older than thirty days.
   write a «Журнал» line about what they did, and that line is itself never
   cosmetic, so the record of a deletion outlives what it recorded.
 
+## When a trial period ends (`specializations.is_trainee`, `trainee_promotions`, `c4d8b1f7a293`)
+
+The plant has had trainee posts since `d7f2c5e8a9b4` and, until 27.08.2026, no
+notion of a trial period ending: somebody stayed «Стажер зварник» until a person
+remembered, which on the shop floor means until payroll noticed. The owner's
+rule is five different days with at least an hour on each, and on the sixth day
+the period is over.
+
+- **Two columns say what the dictionary knows.** `is_trainee` is a flag, not a
+  prefix match: «Стажер паяльщик» and «Стажер зварник» were typed in by hand as
+  Ukrainian codes, `trainee` is seeded English, and the next one will be
+  whatever somebody types. The migration's backfill IS a prefix match, because
+  that is the only evidence the database holds today — but it runs once, and
+  after it the answer is a column somebody can correct. «Студент» is
+  deliberately not caught: a student goes back to school in September.
+- **`trainee_next_posts` is an array, and its shape is the choice logic.** One
+  element means automatic («Стажер зварник» → `welder`, nobody is asked),
+  several mean the foreman picks between exactly those, NULL means the foreman
+  picks from every ordinary post. The plan for this batch called the column
+  `trainee_result` and gave it a single code; it is plural because «Стажер
+  паяльщик» has two ends, and a singular column would have needed a second
+  column beside it to say so.
+- **No foreign key on the array's elements** — PostgreSQL has none for array
+  members. The consequence is handled where it lands: `services/trainee_promotions.py`
+  filters the offered posts against the live dictionary at the moment of asking,
+  so a code since retired or renamed drops out of the list instead of reaching a
+  tablet.
+- **`trainee_promotions` is a worklist, not a log.** The journal already records
+  the post change. What this table adds is the interval between the rule being
+  satisfied and a human deciding — the days the plant would otherwise keep
+  paying a trainee rate to somebody who has stopped being a trainee.
+- **`uq_trainee_promotions_open` is partial**: unique on `worker_id`
+  `WHERE resolved_at IS NULL`. One OPEN question per person and any number of
+  closed ones, so somebody rehired onto a trial post a year later gets a second
+  trial period. It is also what lets the nightly job insert with `ON CONFLICT DO
+  NOTHING` (invariant 8) rather than select-then-insert, which would open a
+  second row for the same person the night a run overlapped.
+- **`ck_trainee_promotions_resolved` is all-three-or-none.** Two different
+  writers close these rows — the nightly job for the automatic ones, a foreman
+  for the rest — and a half-closed row is a person who is neither promoted nor
+  on anybody's list. In the schema (invariant 9) for exactly that reason.
+- **The counting query lives in `_finished_trials_query()`** and reads
+  `attendances.spec_code`, not `workers.specialization`: five days IN the trial
+  post, so a packer of two years moved onto one does not finish it the same
+  night on the strength of days worked as a packer.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.
