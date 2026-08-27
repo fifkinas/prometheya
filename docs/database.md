@@ -151,6 +151,38 @@ shift opens with).
   post to default to, and `ON CONFLICT DO UPDATE` would not apply it anyway
   (see `marked_at` above) — every writer names the column.
 
+## A photograph keeps its source frame (`worker_photos.original`, `a1c4e7b92d50`)
+
+The pipeline used to throw the uploaded picture away: cut the person out,
+composite them on white, take a centred square, store that. Two complaints
+followed from it and they are the same complaint (owner, 27.08.2026) — the face
+was off centre, and it could not be fixed by hand. Re-cropping needs pixels
+outside the square that was kept, and of a 4000px photograph the only thing
+left was a 480px square of the wrong part of it.
+
+- **`original` is the source frame**, decoded, uprighted and
+  background-replaced, capped at the same 1600px the segmentation model already
+  works at. A couple of hundred kilobytes rather than the full phone upload, in
+  a table nothing reads unless a browser asks for an image — the reason
+  `worker_photos` is a table and not two columns on `workers` in the first
+  place.
+- **`crop_x`/`crop_y`/`crop_size` are the window taken from it**, in the
+  original's own pixel coordinates, so the editor opens where the last crop
+  left off instead of resetting to the middle each time.
+- **All four are nullable and stay NULL for every photograph stored before
+  this.** There is nothing to backfill from: those source frames are gone. Such
+  a row keeps the picture it has, the crop button is not drawn on it at all,
+  and the source route answers «Вихідне фото не збережено — завантажте фото ще
+  раз» to anybody who asks anyway. A button that is refused when pressed is
+  worse than no button.
+- **`downgrade()` drops the four and touches neither `full` nor `thumb`.** A
+  downgrade costs the ability to re-crop and no faces.
+
+Where the crop itself comes from is not a database question, and it is in
+«A face is a control» in `docs/frontend.md`: the cut-out's alpha channel is a
+person-shaped mask, and the three landmarks read off it are what put the eye
+line at 41% of the frame.
+
 ## A box count and a label that is a list (`a7d2e4f81c93`)
 
 `battery_configs.units_per_box` is nullable on purpose and `battery_label_lines` is seeded empty on purpose — both are the same rule as everywhere else in this file: a migration may repair, it may not invent. What the columns mean, and why an empty value is an instruction rather than a gap, is in `docs/printing.md`.

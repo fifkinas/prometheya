@@ -84,6 +84,53 @@ rendering. Two rules came out of the fourth look (19.08.2026):
   «Показати всіх», which clears the post filter and the search box together
   (`useForemanStore.clearRosterFilters`). `AttendanceTab.test.tsx`.
 
+## A face is a control
+
+Photographs landed on 25.08.2026 and were finished on the 27th, when the owner
+reported that faces were off centre, could not be fixed by hand, and sometimes
+did not save at all. Four rules came out of it.
+
+**A face opens the person it belongs to — or nothing.** `Avatar` takes a
+`fullSrc`, and passing it turns the picture into a real `<button>` that opens
+the large copy over the screen. It is passed in exactly two places, both on the
+tablet: `WorkerInfoModal` and «Моя явка». Everywhere in the panel it is left
+off, and every one of those sites says why in a comment — the roster row and
+the foreman's attendance row already ARE buttons and a nested one is markup the
+keyboard cannot resolve, and the HR card is a form where a full-screen picture
+is not what the click is for. `fullSrc` is a URL and not a boolean because the
+avatar is the 96px thumbnail: enlarging that fills a monitor with four pixels.
+
+**Initials are a state, not a placeholder for a missing feature.** Most of the
+plant has no photograph, `Avatar` falls back to a tinted circle of initials
+computed from the name, and a broken image falls back the same way rather than
+to the browser's torn-page glyph — a 404 is the normal answer for a picture
+deleted on another screen while this roster was a couple of minutes stale. The
+tint comes from the name so it does not move when a list is re-sorted, and the
+palette is accent and info only: green and red already mean «відмічений» and
+«не відмічений» two centimetres away.
+
+**A crop is offered back before it is accepted.** The server centres the face
+itself — the cut-out's alpha channel is a person-shaped mask, and the crown,
+the neck and the step at the shoulders are enough to put the eye line at 41% of
+the frame's height, which is where portraits have put it since before
+photography. It is still a reading, and hair, hats and a raised hand all move
+it. So the upload answers with the picture and «Кадр правильний?» — «Так», or
+«Змінити кадрування», which opens `PhotoCropEditor`: a square window dragged
+and zoomed over the source frame with pointer events and no third-party
+library. Afterwards the same editor stays available from the card as
+«Кадрування», and only for photographs that have a source frame to re-cut.
+
+**A failed upload is a line on the row, not a toast.** Registration used to
+fire the photograph and invalidate the roster in the same breath, so the
+refetch asked about the new hire while their picture was still going up and
+drew the answer from a moment earlier: initials for somebody HR had just
+photographed, and nothing on screen saying a photograph had been sent. The
+refetch now waits for the upload to finish either way, and a real failure shows
+on that person's own row in «Додані щойно» with the button that retries it,
+holding the file so there is something to retry with. It is still not the
+registration's failure (invariant 29) — the person is in the system, and saying
+otherwise sends HR to add them twice.
+
 ## Порядок людей
 
 > «ЛЮДИ НЕ ДОЛЖНЫ ПЕРЕМЕЩАТЬСЯ В СПИСКЕ НИ ПРИ КАКИХ ОБСТОЯТЕЛЬСТВАХ»
