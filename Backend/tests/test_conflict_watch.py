@@ -12,7 +12,7 @@ from datetime import datetime, time
 
 import pytest
 
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.models import Attendance
 from services import conflict_watch
 
@@ -79,6 +79,7 @@ async def _two_shifts_about_one_worker(db, make_worker, make_shift, *, second_ma
     )
     db.add(Attendance(shift_id=shift_b.id, worker_id=worker.id, **second_mark))
     await db.flush()
+    return worker
 
 
 async def test_silent_outside_the_1700_hour(db, make_worker, make_shift, captured, monkeypatch):
@@ -130,6 +131,50 @@ async def test_agreement_stays_silent(db, make_worker, make_shift, captured, mon
     await conflict_watch.check_and_spam_conflicts()
 
     assert captured == [], "identical marks are not a conflict"
+
+
+async def test_an_archived_person_stops_spamming_the_foremen(
+    db, make_worker, make_shift, captured, monkeypatch
+):
+    """A disagreement about somebody who has left is nobody's to settle.
+
+    The message says «НЕГАЙНО узгодьте дані до 18:00», and to obey it a foreman
+    opens the tablet and re-marks the person. An archived person is on no
+    roster, so there is no such row to touch — the alert arrived every evening
+    asking for something the plant could not do, about four people who had left
+    (owner, 27.08.2026). Their hours are untouched; only the demand stops.
+    """
+    worker = await _two_shifts_about_one_worker(
+        db,
+        make_worker,
+        make_shift,
+        second_mark={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "truancy"},
+    )
+    worker.archived_at = now_kyiv()
+    await db.flush()
+    _freeze_at(monkeypatch, hour=17)
+
+    await conflict_watch.check_and_spam_conflicts()
+
+    assert captured == [], "a conflict about an archived person cannot be acted on"
+
+
+async def test_a_working_person_with_the_same_conflict_still_alerts(
+    db, make_worker, make_shift, captured, monkeypatch
+):
+    """The control for the test above: the filter must not silence the job."""
+    await _two_shifts_about_one_worker(
+        db,
+        make_worker,
+        make_shift,
+        second_mark={"is_present": False, "hours": 0, "minutes": 0, "absence_reason": "truancy"},
+    )
+    _freeze_at(monkeypatch, hour=17)
+
+    await conflict_watch.check_and_spam_conflicts()
+
+    assert len(captured) == 1, "an unarchived person's conflict must still be reported"
+    assert "Спірний Працівник" in captured[0][1]
 
 
 async def test_a_single_closed_shift_never_alerts(

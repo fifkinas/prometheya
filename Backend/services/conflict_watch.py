@@ -38,7 +38,15 @@ async def _collect_worker_marks(db, closed_shifts) -> dict:
         # fix before 18:00. Nobody can re-mark a deleted worker, so their rows
         # are excluded here; the export's merge rule handles them.
         .join(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids))
+        .where(
+            Attendance.shift_id.in_(shift_ids),
+            # And an archived person is the same case as a deleted one, for the
+            # same reason: they are gone from every roster a foreman can open,
+            # so «НЕГАЙНО узгодьте дані до 18:00» asks for something that cannot
+            # be done. Four archived people spammed the foremen every evening
+            # over a disagreement nobody could reach (owner, 27.08.2026).
+            Worker.archived_at.is_(None),
+        )
     )
     attendances = res_att.all()
 
