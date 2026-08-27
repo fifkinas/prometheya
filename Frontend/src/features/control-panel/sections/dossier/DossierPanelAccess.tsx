@@ -36,12 +36,12 @@ export default function DossierPanelAccess({
     onChange,
     isPending,
 }: DossierPanelAccessProps) {
-    // Only bundles that could hold the panel at all: on a rank-and-file worker
-    // the switch would be a promise nothing behind it keeps.
-    if (!['sub_admin', 'hr', 'super_admin'].includes(roleCode)) {
-        return null;
-    }
-
+    // Read the rights before the role name. The list below is a fallback for
+    // the bundles that ship, and it went stale the moment «Програміст» was
+    // added: the code was not on it, so the one bundle that most obviously
+    // opens the panel had nothing to say about the panel at all. Anything
+    // holding the right — a bundle the owner invented this morning included —
+    // gets the sentence explaining where the access comes from.
     if (panelAccessFromRole) {
         return (
             <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4">
@@ -55,6 +55,12 @@ export default function DossierPanelAccess({
                 </p>
             </div>
         );
+    }
+
+    // Only bundles that could hold the panel at all: on a rank-and-file worker
+    // the switch would be a promise nothing behind it keeps.
+    if (!['sub_admin', 'hr', 'super_admin', 'programmer'].includes(roleCode)) {
+        return null;
     }
 
     return (

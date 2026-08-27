@@ -106,9 +106,19 @@ async def test_a_contact_sent_as_null_is_cleared(db, client, make_worker, auth_c
     assert worker.phone is None
 
 
-async def test_hr_may_not_edit_a_foremans_card(db, client, make_worker, auth_cookie):
-    """The ladder, not the field list, is what bounds her: «Бригадир» stands
-    above «HR-Менеджер», so his card is not hers to rewrite."""
+async def test_hr_may_now_edit_a_foremans_card(db, client, make_worker, auth_cookie):
+    """She could not, until 27.08.2026, and the refusal read as a bug.
+
+    «Бригадир» is rank 3 and «HR-Менеджер» was rank 2, so the ladder said no —
+    correctly, by its own rule. But the cards behind that no are the group
+    leader's and the senior solderer's, whose posts hand them the foreman
+    bundle without making them foremen, and from the office there is nothing to
+    distinguish those cards from any other. Their telephone numbers and their
+    photographs went uncorrected because the system looked broken.
+
+    The owner's answer was to move HR to rank 4 rather than to carve out the
+    field list: the ladder is the right instrument, it was pointed at the wrong
+    number. What she still may not touch is the card ABOVE her, below."""
     hr = await make_worker("hr")
     foreman = await make_worker("sub_admin", phone="+380504445566")
 
@@ -118,9 +128,25 @@ async def test_hr_may_not_edit_a_foremans_card(db, client, make_worker, auth_coo
         json=_card(phone="+380500000000"),
     )
 
-    assert response.status_code == 403, response.text
+    assert response.status_code == 200, response.text
     await db.refresh(foreman)
-    assert foreman.phone == "+380504445566"
+    assert foreman.phone == "+380500000000"
+
+
+async def test_but_still_not_the_owners(db, client, make_worker, auth_cookie):
+    """The line the raise moved, and did not erase: rank 6 stays out of reach."""
+    hr = await make_worker("hr")
+    owner = await make_worker("super_admin", phone="+380504445566")
+
+    response = await client.put(
+        f"/api/v1/admin/worker/{owner.id}/specialization",
+        headers=auth_cookie(hr),
+        json=_card(phone="+380500000000"),
+    )
+
+    assert response.status_code == 403, response.text
+    await db.refresh(owner)
+    assert owner.phone == "+380504445566"
 
 
 async def test_letters_are_refused_as_a_payroll_number(db, client, make_worker, auth_cookie):

@@ -634,14 +634,30 @@ describe('opening a worker card from the calendar', () => {
         });
     });
 
-    it('offers nothing on a card the backend would refuse', () => {
-        // A foreman outranks the HR manager, so his card is not hers to open.
+    it('opens a foreman card for the HR manager, which it used not to', () => {
+        // The complaint of 27.08.2026, and the reason for the whole rank
+        // change: «Груп лідер» and the senior solderer hold sub_admin, HR held
+        // rank 2, and the strictly-below rule refused her their photograph and
+        // their telephone number. From her side there was no difference
+        // between those cards and any other, so the refusal read as a broken
+        // screen. She is rank 4 now.
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
         renderHR({ data: { ...HR_DATA, workers: [foreman], liveAttendance: [] } });
 
-        expect(screen.getByText('Бригадир Богдан')).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: /Картка працівника: Бригадир Богдан/ }),
+            screen.getByRole('button', { name: /Картка працівника: Бригадир Богдан/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('and still offers nothing on a card the backend would refuse', () => {
+        // The step that did not move: full authority. Two ranks above her, and
+        // the tier where equals edit equals — neither of which is hers.
+        const owner = worker(32, 'Керівник Купава', { system_role: 'super_admin' });
+        renderHR({ data: { ...HR_DATA, workers: [owner], liveAttendance: [] } });
+
+        expect(screen.getByText('Керівник Купава')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: /Картка працівника: Керівник Купава/ }),
         ).not.toBeInTheDocument();
     });
 

@@ -51,6 +51,28 @@ plant.
 `--no-build` skips rebuilding the migrate image from `Backend/`. Use it only
 when re-running against a checkout that has not changed.
 
+### From a machine that is not the plant's
+
+Step 2 is the one that assumes the live database is on this host. On a
+developer's machine `prometheya_postgres` is a local scratch copy, so the run
+completes, reports cheerfully, and has proved nothing — the whole point is
+contact with the real rows. `--from-dump` replaces step 2 with a file:
+
+```bash
+ssh svob@192.168.0.109 'docker exec prometheya_postgres sh -c     '"'"'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"         --clean --if-exists --no-owner --no-privileges'"'"'' > prod.sql
+python scripts/staging_migrate.py --from-dump prod.sql --down
+```
+
+Everything after it is unchanged: the same restore with `ON_ERROR_STOP=1`, the
+same `alembic upgrade head` in an image built from **this** working tree, the
+same before/after counts. The dump flags in the command above are
+`PG_DUMP_FLAGS` written out by hand — keep them in step with the script, which
+`tests/test_staging_stack.py` keeps in step with the nightly backup.
+
+Delete the file when the run is over. It is every wage, name and telephone
+number in the plant, sitting in a developer's home directory, and nothing will
+clean it up for you.
+
 ## Reading the output
 
 ```

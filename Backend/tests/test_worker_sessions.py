@@ -204,15 +204,26 @@ async def test_a_cookie_from_before_the_device_list_still_signs_you_in(
     assert resp.status_code == 200
 
 
-async def test_such_a_cookie_simply_has_no_devices_to_show(client, make_worker, auth_cookie):
-    """There is nothing honest to say about a device nobody recorded, so the
-    list is empty rather than inventing a line for the session in hand."""
+async def test_and_now_puts_itself_on_the_list(client, db, make_worker, auth_cookie):
+    """It used to show an empty list, which was honest and useless.
+
+    An empty «Пристрої» is the worst answer a screen can give somebody who
+    opened it BECAUSE they suspect a session they did not start -- and the
+    person most likely to hold a pre-sessions cookie is whoever has not had to
+    sign in since, which is the owner. So the cookie is adopted on first sight
+    instead. What that costs and what it must not touch is
+    tests/test_legacy_cookie_adoption.py; here it is only the promise that the
+    list is no longer blank.
+    """
     worker = await make_worker("hr")
+    await db.commit()
 
     resp = await client.get("/api/v1/auth/sessions", headers=auth_cookie(worker))
 
     assert resp.status_code == 200
-    assert resp.json()["sessions"] == []
+    sessions = resp.json()["sessions"]
+    assert len(sessions) == 1
+    assert sessions[0]["is_current"] is True
 
 
 # ---------------------------------------------------------------------------

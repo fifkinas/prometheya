@@ -73,6 +73,22 @@ class Permission(str, Enum):
     # and _assert_usable_as_post_default, which already refuses a post whose
     # default outranks its author.
     MANAGE_POSTS = "manage_posts"
+    # Putting a named bundle on a person, and reading the list of bundles to
+    # pick from. NOT editing what a bundle contains — that is MANAGE_SYSTEM and
+    # stays there.
+    #
+    # Split off MANAGE_SYSTEM on 27.08.2026, when the HR manager was raised to
+    # rank 4 so she could keep a foreman's card. «Keeping the card» includes
+    # the bundle on it, and the only way to give her that was MANAGE_SYSTEM,
+    # which is also the audit log, the printer registry and the button
+    # «скинути явку за день» — the same mistake manage_posts was split off to
+    # avoid.
+    #
+    # The right is a door, not a licence: everything behind it still goes
+    # through the rank ladder in `services/admin_authority.py`, so HR may hand
+    # out bundles strictly below rank 4 and no other. What she can do with it
+    # that «Керівник» could not is nothing at all.
+    ASSIGN_ROLES = "assign_roles"
     MANAGE_SYSTEM = "manage_system"
     # Opens the Control Panel («Панель керування») route. Granted by role to
     # super_admin/director and per-person via workers.is_elite — the "elite
@@ -80,6 +96,19 @@ class Permission(str, Enum):
     # elite foreman may open the panel yet still cannot touch the audit log
     # or system settings.
     ACCESS_CONTROL_PANEL = "access_control_panel"
+    # Erasing one row of the audit journal, and nothing else in it.
+    #
+    # Deliberately not part of MANAGE_SYSTEM, which every «Керівник» holds: the
+    # journal is the record of what management did, and a record its subjects
+    # can edit is not a record. It is seeded to «Програміст» alone — the one
+    # bundle whose job is the system rather than the plant — and the deletion
+    # itself is journalled, so the hole it leaves has a name against it.
+    #
+    # It exists at all because the journal now keeps most of its rows forever
+    # (see the monthly purge in scheduler_service): «tidy it up later» stopped
+    # being an option, so removing one wrong line needs to be possible on
+    # purpose rather than by wiping the table.
+    DELETE_ACTION_LOGS = "delete_action_logs"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -112,6 +141,8 @@ PERMISSION_LABELS = {
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",
     Permission.MANAGE_POSTS: "Керує довідником посад",
+    Permission.ASSIGN_ROLES: "Призначає набори прав людям",
     Permission.MANAGE_SYSTEM: "Керує системою: налаштування, скидання явки за день",
     Permission.ACCESS_CONTROL_PANEL: "Відкриває панель керування",
+    Permission.DELETE_ACTION_LOGS: "Видаляє записи з журналу дій",
 }

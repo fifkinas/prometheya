@@ -29,6 +29,8 @@ import { getRoleLabel } from '@/lib/roles';
 interface PersonCardProps {
     worker: StaffMember;
     canGrantElite: boolean;
+    /** Whether the viewer may put a bundle on this person (`assign_roles`). */
+    canAssignRoles: boolean;
     canOverrideAttendance: boolean;
     /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
     canEditContacts: boolean;
@@ -59,6 +61,7 @@ type PersonTabId = 'data' | 'attendance' | 'output' | 'rights' | 'journal';
 export default function PersonCard({
     worker,
     canGrantElite,
+    canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
     viewerCode,
@@ -70,7 +73,7 @@ export default function PersonCard({
 }: PersonCardProps) {
     const d = useWorkerDossier({
         worker,
-        canGrantElite,
+        canAssignRoles,
         canEditContacts,
         viewerCode,
         viewerRole,
@@ -90,7 +93,9 @@ export default function PersonCard({
         { id: 'data', label: 'Дані' },
         { id: 'attendance', label: 'Явка' },
         { id: 'output', label: 'Виробіток' },
-        ...(canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
+        // See WorkerDossierModal: the tab opens on either right, and each
+        // block inside it is then gated on its own.
+        ...(canAssignRoles || canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
         // «Журнал» reads /director/action-logs, which asks for manage_system
         // since the audit (L-1) — the same flag «Права» is behind.
         ...(canGrantElite ? [{ id: 'journal', label: 'Журнал' }] : []),
@@ -250,35 +255,39 @@ export default function PersonCard({
                 />
             </TabPanel>
 
-            {canGrantElite && (
+            {(canAssignRoles || canGrantElite) && (
                 <TabPanel id="rights" active={activeTab}>
                     <div className="flex flex-col gap-4">
-                        <DossierRights
-                            roleCode={d.worker.system_role}
-                            formSpecialization={d.editData.specialization}
-                            isSelf={d.isSelf}
-                            canChangeRole={d.canChangeRole}
-                            postBundleCode={d.postBundleCode}
-                            rightsMatchPost={d.rightsMatchPost}
-                            canApplyPostBundle={d.canApplyPostBundle}
-                            roleLabelOf={d.roleLabelOf}
-                            roleOptions={d.roleOptions}
-                            showOtherRights={d.showOtherRights}
-                            onToggleOtherRights={d.toggleOtherRights}
-                            onRoleChange={(code) => void d.handleRoleChange(code)}
-                            isRoleChanging={d.isChangingRole}
-                            signsInWithPassword={d.signsInWithPassword}
-                            onIssuePassword={() => void d.handleIssuePassword()}
-                            isIssuingPassword={d.isIssuingPassword}
-                        />
-                        <DossierPanelAccess
-                            roleCode={d.worker.system_role}
-                            roleLabel={d.roleLabelOf(d.worker.system_role)}
-                            isElite={Boolean(d.worker.is_elite)}
-                            panelAccessFromRole={d.panelAccessFromRole}
-                            onChange={d.setElite}
-                            isPending={d.isSettingElite}
-                        />
+                        {canAssignRoles && (
+                            <DossierRights
+                                roleCode={d.worker.system_role}
+                                formSpecialization={d.editData.specialization}
+                                isSelf={d.isSelf}
+                                canChangeRole={d.canChangeRole}
+                                postBundleCode={d.postBundleCode}
+                                rightsMatchPost={d.rightsMatchPost}
+                                canApplyPostBundle={d.canApplyPostBundle}
+                                roleLabelOf={d.roleLabelOf}
+                                roleOptions={d.roleOptions}
+                                showOtherRights={d.showOtherRights}
+                                onToggleOtherRights={d.toggleOtherRights}
+                                onRoleChange={(code) => void d.handleRoleChange(code)}
+                                isRoleChanging={d.isChangingRole}
+                                signsInWithPassword={d.signsInWithPassword}
+                                onIssuePassword={() => void d.handleIssuePassword()}
+                                isIssuingPassword={d.isIssuingPassword}
+                            />
+                        )}
+                        {canGrantElite && (
+                            <DossierPanelAccess
+                                roleCode={d.worker.system_role}
+                                roleLabel={d.roleLabelOf(d.worker.system_role)}
+                                isElite={Boolean(d.worker.is_elite)}
+                                panelAccessFromRole={d.panelAccessFromRole}
+                                onChange={d.setElite}
+                                isPending={d.isSettingElite}
+                            />
+                        )}
                     </div>
                 </TabPanel>
             )}

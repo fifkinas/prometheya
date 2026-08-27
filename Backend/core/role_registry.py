@@ -97,13 +97,24 @@ FULL_AUTHORITY_RANK = 6
 # MORE rights than the old «Керівник зміни» did (DELETE_WORKERS) and still must
 # not be told about every brigade's paperwork.
 #
-# No builtin bundle sits at exactly 4 any more: «Керівник зміни» was the only
-# one and it retired without ever having a holder (e5b2c8a41f36), leaving the
-# step between «Бригадир» (3) and «Керівник» (6) empty. The step stays, because
-# it is a threshold and not a role — a bundle the plant invents next month at
-# rank 4 or 5 starts receiving the alerts without anyone editing this file,
-# which is the whole reason it is a number rather than a list of codes.
-SUPERVISOR_RANK = 4
+# Moved 4 → 5 on 27.08.2026, when «HR-Менеджер» rose to rank 4 so she could
+# edit a foreman's card. Left at 4 that raise would also have made her a
+# supervisor of shifts, silently, in five places nobody was changing: editing
+# any brigade's shift after it closed (`assert_can_edit_shift`), recalling
+# another foreman's shift, disputing a report on a day she never had a shift,
+# and two Telegram audiences — the recall-after-export alert and the unlocked
+# day. None of that is HR's work; correcting a person's attendance is, and that
+# runs on OVERRIDE_ATTENDANCE, which she already holds.
+#
+# So the two things are different axes, and the number is where they part:
+# authority over PEOPLE is the rank ladder, authority over SHIFTS starts here.
+# Today only «Керівник» and «Програміст» (6) clear it, which is exactly who
+# cleared it before the move — nobody's alerts changed.
+#
+# The step stays a threshold rather than a list of codes: a bundle the plant
+# invents next month at rank 5 starts receiving the alerts without anyone
+# editing this file, which is the whole reason it is a number.
+SUPERVISOR_RANK = 5
 
 # Post values that were bundle codes before «Довідник посад» existed, and
 # still sit in `workers.specialization` for four people. They are not bundles
@@ -150,8 +161,47 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
             Permission.MANAGE_POSTS,
+            Permission.ASSIGN_ROLES,
             Permission.MANAGE_SYSTEM,
             Permission.ACCESS_CONTROL_PANEL,
+        ],
+    ),
+    # Whoever keeps this system running, as opposed to whoever runs the plant.
+    #
+    # At FULL_AUTHORITY_RANK rather than above it: the top tier is the one place
+    # where equals may edit equals, so the owner can take this bundle back from
+    # whoever holds it. A rank of 7 would have made the programmer unremovable
+    # by the person paying for the plant, which is the wrong way round.
+    #
+    # It holds every right «Керівник» holds plus DELETE_ACTION_LOGS, and that
+    # one right is the reason the bundle exists at all: erasing a line of the
+    # journal is maintenance, not management, and management should not be able
+    # to edit the record of what management did.
+    "programmer": RoleRecord(
+        code="programmer",
+        label_uk="Програміст",
+        rank=FULL_AUTHORITY_RANK,
+        display_order=30,
+        is_management=True,
+        long_session=True,
+        permissions=[
+            Permission.PRINT_LABELS,
+            Permission.PRINT_TRAINEE_LABELS,
+            Permission.VIEW_OWN_LOGS,
+            Permission.VIEW_ALL_LOGS,
+            Permission.OVERRIDE_ATTENDANCE,
+            Permission.DOWNLOAD_EXCEL,
+            Permission.EXPORT_SALARY,
+            Permission.REGISTER_WORKERS,
+            Permission.DELETE_WORKERS,
+            Permission.SUBMIT_REPORTS,
+            Permission.VIEW_WAREHOUSE,
+            Permission.MANAGE_WAREHOUSE,
+            Permission.MANAGE_POSTS,
+            Permission.ASSIGN_ROLES,
+            Permission.MANAGE_SYSTEM,
+            Permission.ACCESS_CONTROL_PANEL,
+            Permission.DELETE_ACTION_LOGS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -186,10 +236,22 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # «Бригадир»: correcting the calendar IS the HR manager's work, and it was
     # never a capability she had to be given — she has been doing it all along
     # through VIEW_ALL_LOGS, which is exactly the problem the split solves.
+    #
+    # Rank 2 → 4 on 27.08.2026. She registers everybody and keeps their cards,
+    # and «everybody» includes the foremen and the seniors whose posts hand
+    # them `sub_admin` (rank 3) — a group leader, the senior solderer. Under
+    # the old number the ladder in `admin_authority` refused her their photo,
+    # their phone number and their post, and the refusal read as a bug on the
+    # shop floor because from HR's side there is no difference between those
+    # cards and any other. 4 clears rank 3 and still stops below 6, so
+    # «Керівник» and «Програміст» remain hers to look at and not to edit.
+    #
+    # It deliberately does NOT make her a supervisor of shifts — see
+    # SUPERVISOR_RANK above, which moved to 5 in the same change.
     "hr": RoleRecord(
         code="hr",
         label_uk="HR-Менеджер",
-        rank=2,
+        rank=4,
         display_order=50,
         is_management=True,
         long_session=True,
@@ -201,6 +263,11 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.EXPORT_SALARY,
             Permission.REGISTER_WORKERS,
             Permission.MANAGE_POSTS,
+            # The door the rank raise needed. She keeps a foreman's card, and
+            # the bundle is part of it; the ladder still refuses her anything
+            # at rank 4 or above, «Програміст» excepted by name in
+            # services/admin_authority.UPWARD_GRANTABLE_ROLES.
+            Permission.ASSIGN_ROLES,
         ],
     ),
     # A senior's rights are a worker's rights plus the trainee series — the

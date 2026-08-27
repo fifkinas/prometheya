@@ -29,7 +29,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
 from core.role_registry import BUILTIN_ROLES, refresh_roles
-from core.security import PASSWORD_2FA_ROLES, create_access_token, session_expire_minutes
+from core.security import (
+    PASSWORD_2FA_ROLES,
+    create_access_token,
+    create_session_token,
+    session_expire_minutes,
+)
+from core.sessions import open_session
 from core.timeutils import today_kyiv
 from database.config import engine, get_db
 from database.models import Role, RolePermission, Worker
@@ -187,12 +193,30 @@ async def client(db: AsyncSession) -> AsyncClient:
     async def override_get_db():
         yield db
 
+    async def forget_the_cookie_jar(response) -> None:
+        """Nothing the server sets is carried into the next request.
+
+        `auth_cookie` says why: one test acts as several different people, and
+        the client is shared by all of them. It used not to matter, because
+        almost nothing set a cookie -- and then `get_current_user` began
+        adopting pre-sessions cookies, which puts a Set-Cookie on the
+        answer to an ordinary GET. httpx keeps that, and any later request
+        WITHOUT an explicit `Cookie` header would then be signed in as whoever
+        made the earlier one -- turning «signed out» tests green for the worst
+        possible reason.
+
+        Requests that do pass a header are unaffected either way:
+        `http.cookiejar.add_cookie_header` leaves an explicit `Cookie` alone.
+        """
+        ac.cookies.clear()
+
     app.dependency_overrides[get_db] = override_get_db
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://test",
         ) as ac:
+            ac.event_hooks["response"] = [forget_the_cookie_jar]
             yield ac
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -261,6 +285,31 @@ def auth_cookie():
         token = create_access_token(
             {"sub": worker.unique_code}, expires_delta=timedelta(minutes=minutes)
         )
+        return {"Cookie": f"worker_code={token}"}
+
+    return _headers
+
+
+@pytest_asyncio.fixture
+def device_cookie(db: AsyncSession):
+    """A cookie that names a row in `worker_sessions` -- what a login mints.
+
+    `auth_cookie` deliberately mints the other kind, the one the plant was
+    holding the day before 26.08.2026: no `sid` at all. Most of the suite has
+    no opinion about devices, and the older shape is the harder case to keep
+    working, so that stayed the default.
+
+    Use this one where the SUBJECT of the test is the cookie on the response.
+    A sid-less cookie is now adopted on sight (`core.security.get_current_user`)
+    and the Set-Cookie that comes with the adoption is indistinguishable, to an
+    assertion, from one the route itself minted.
+    """
+
+    async def _headers(worker: Worker) -> dict:
+        minutes = session_expire_minutes(worker.system_role)
+        jti = await open_session(db, worker, None, timedelta(minutes=minutes))
+        await db.flush()
+        token = create_session_token(worker, timedelta(minutes=minutes), session_id=jti)
         return {"Cookie": f"worker_code={token}"}
 
     return _headers

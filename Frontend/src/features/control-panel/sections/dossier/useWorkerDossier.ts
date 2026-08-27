@@ -28,8 +28,16 @@ import {
 export interface WorkerDossierParams {
     /** The subject as the roster currently has them — snapshotted on mount. */
     worker: StaffMember;
-    /** Whether the viewer holds manage_system: rights, stealth and the bundles. */
-    canGrantElite: boolean;
+    /**
+     * Whether the viewer holds `assign_roles` — may put a named bundle on this
+     * person, and may therefore read the list of bundles to choose from.
+     *
+     * Split from `canGrantElite` on 27.08.2026. They were one flag because one
+     * right, manage_system, used to answer both questions; the HR manager now
+     * holds the second without the first, and conflating them would have given
+     * her the audit log and the printer registry to get her a Select.
+     */
+    canAssignRoles: boolean;
     /**
      * Whether the viewer holds `register_workers` — the right the contacts
      * endpoint is itself gated on. Without it the block is not drawn: a control
@@ -67,7 +75,7 @@ export interface WorkerDossierParams {
  */
 export function useWorkerDossier({
     worker: liveWorker,
-    canGrantElite,
+    canAssignRoles,
     canEditContacts,
     viewerCode,
     viewerRole,
@@ -120,11 +128,13 @@ export function useWorkerDossier({
     // The bundles as they are RIGHT NOW, not the map compiled into this build:
     // since batch 10 a director can add one from «Довідник посад», and a
     // dossier offering yesterday's list would refuse to hand out today's role.
-    // Both queries need manage_system, which is exactly what canGrantElite is.
+    // Both queries stand behind `assign_roles`: GET /admin/roles moved to it in
+    // the same change, and the posts dictionary is read here only to say what
+    // the person's post would grant — which is a sentence about a bundle.
     const { data: rolesPayload } = useQuery({
         queryKey: staffKeys.systemRoles(),
         queryFn: staffApi.getSystemRoles,
-        enabled: canGrantElite,
+        enabled: canAssignRoles,
         staleTime: 1000 * 60,
     });
     // For one field only: which «набір прав» the person's post hands out. The
@@ -132,7 +142,7 @@ export function useWorkerDossier({
     const { data: postDictionary = [] } = useQuery({
         queryKey: staffKeys.specializationDictionary(),
         queryFn: staffApi.getSpecializationDictionary,
-        enabled: canGrantElite,
+        enabled: canAssignRoles,
         staleTime: 1000 * 60,
     });
     // `null` means «ще не чіпали», so the field shows whatever the query last
@@ -342,7 +352,7 @@ export function useWorkerDossier({
     // is how «Керівник» → «Директор», a swap between two equals, read as a
     // flat refusal (owner report, 19.08.2026).
     const isSelf = viewerCode !== null && worker.unique_code === viewerCode;
-    const canChangeRole = canGrantElite && canManageRank(viewerRank, targetRank);
+    const canChangeRole = canAssignRoles && canManageRank(viewerRank, targetRank);
     // Ordered explicitly, by the server's display_order. The list used to come
     // out in the order the keys of SYSTEM_ROLE_RANK were typed, which put
     // «Керівник» above «Директор» — they share a rank, so nothing was deciding

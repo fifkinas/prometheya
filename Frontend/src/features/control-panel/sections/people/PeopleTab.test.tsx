@@ -68,6 +68,7 @@ const WORKERS = [
 
 interface Overrides {
     canGrantElite?: boolean;
+    canAssignRoles?: boolean;
     canArchive?: boolean;
     focusWorkerId?: number;
 }
@@ -76,6 +77,7 @@ const baseProps = (over: Overrides = {}) => ({
     workers: WORKERS,
     liveAttendance: [],
     canGrantElite: over.canGrantElite ?? false,
+    canAssignRoles: over.canAssignRoles ?? over.canGrantElite ?? false,
     canOverrideAttendance: false,
     canRegister: true,
     canArchive: over.canArchive ?? true,

@@ -670,6 +670,12 @@ def _session_cookie(resp) -> str | None:
     return resp.cookies.get("worker_code")
 
 
+# Where the assertion is «and no cookie came back», the actor signs in with
+# `device_cookie` rather than `auth_cookie`: a sid-less cookie is adopted by
+# `get_current_user` since 27.08.2026, and the adoption sets a cookie of its
+# own, which reads here as the route having minted one.
+
+
 async def test_moving_your_own_role_hands_back_a_working_cookie(
     client, make_worker, auth_cookie, peer_bundle
 ):
@@ -712,13 +718,13 @@ async def test_the_replacement_cookie_carries_the_new_roles_lifetime(
 
 
 async def test_demoting_somebody_else_mints_no_cookie_for_the_actor(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     """The actor's own session is untouched, and the victim's still dies."""
     director = await make_worker("super_admin")
     victim = await make_worker("sub_admin")
 
-    resp = await _change_role(client, auth_cookie(director), victim.id, "worker")
+    resp = await _change_role(client, await device_cookie(director), victim.id, "worker")
     assert resp.status_code == 200, resp.text
     assert resp.json()["session_refreshed"] is False
     assert _session_cookie(resp) is None
@@ -757,7 +763,7 @@ async def test_a_bundle_edit_that_reaches_the_actor_hands_back_a_cookie(
     assert _session_cookie(resp) is not None
 
 
-async def test_a_rename_touches_nobodys_session(client, make_worker, auth_cookie):
+async def test_a_rename_touches_nobodys_session(client, make_worker, device_cookie):
     # Only a revocation bumps the counter. A bundle that merely changed its
     # name has taken nothing from anyone, so nobody is logged out and no
     # replacement cookie is owed -- not even the actor, who is wearing the
@@ -767,7 +773,7 @@ async def test_a_rename_touches_nobodys_session(client, make_worker, auth_cookie
     resp = await client.put(
         "/api/v1/admin/roles/super_admin",
         json={"label": "Керівник виробництва"},
-        headers=auth_cookie(director),
+        headers=await device_cookie(director),
     )
 
     assert resp.status_code == 200, resp.text

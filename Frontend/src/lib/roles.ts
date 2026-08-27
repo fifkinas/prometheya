@@ -243,19 +243,24 @@ export const getWorkerSpec = (w: { specialization?: string | null } | null | und
  * top tier the comparison flips to «not higher than mine», so one «Керівник»
  * can still correct another.
  *
- * Five bundles, not seven, since e5b2c8a41f36: «Директор» was a second name for
- * the same fourteen rights «Керівник» holds, and «Керівник зміни» never had a
- * holder. Ranks 4 and 5 are unoccupied and stay reachable — a bundle the plant
- * invents there is a shift supervisor to every rank comparison in the code.
+ * Six bundles: the original seven, less the two e5b2c8a41f36 retired for
+ * naming nothing («Директор» was a second name for the same rights «Керівник»
+ * holds, «Керівник зміни» never had a holder), plus «Програміст».
+ *
+ * «HR-Менеджер» moved 2 → 4 on 27.08.2026 so that a foreman's card — rank 3 —
+ * is hers to edit. Rank 5 is where SUPERVISOR_RANK sits on the backend now,
+ * and it is deliberately empty: authority over people and authority over
+ * shifts are different axes, and that number is where they part.
  */
 const TOP_TIER = 6;
 
 export const SYSTEM_ROLE_RANK: Record<string, number> = {
     worker: 0,
     senior: 1,
-    hr: 2,
     sub_admin: 3,
+    hr: 4,
     super_admin: TOP_TIER,
+    programmer: TOP_TIER,
 };
 
 /**
@@ -274,6 +279,7 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
  */
 export const SYSTEM_ROLE_ORDER: Record<string, number> = {
     super_admin: 20,
+    programmer: 30,
     sub_admin: 40,
     hr: 50,
     senior: 60,
@@ -325,7 +331,7 @@ export const canAssignRank = (viewer: number, role: number): boolean =>
 /**
  * Ukrainian labels for SYSTEM roles (access), distinct from trade labels.
  *
- * Only the five that ship. A person still holding a retired code would read as
+ * Only the six that ship. A person still holding a retired code would read as
  * that raw code here — which cannot happen, because e5b2c8a41f36 moved every
  * holder before deleting the rows, and `workers.system_role` is a foreign key
  * into `roles` that would refuse the value now.
@@ -336,6 +342,7 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     hr: 'HR-Менеджер',
     sub_admin: 'Бригадир',
     super_admin: 'Керівник',
+    programmer: 'Програміст',
 };
 
 /**

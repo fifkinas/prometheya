@@ -263,9 +263,16 @@ class RoleEdit(BaseModel):
 @router.get("/roles")
 async def list_system_roles(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
 ):
     """The rights matrix: every permission bundle with what it grants.
+
+    Read behind ASSIGN_ROLES rather than MANAGE_SYSTEM since 27.08.2026: the
+    dossier needs this list to fill its «набір прав» Select, and whoever may
+    put a bundle on a person has to be able to see which bundles exist. Every
+    bundle that held MANAGE_SYSTEM was seeded ASSIGN_ROLES in c8f3d1a7b264, so
+    nobody who could read this lost it. The three write routes below did NOT
+    move: editing what a bundle CONTAINS is a different act from choosing one.
 
     Read from `roles`/`role_permissions` rather than from the registry cache —
     this is the screen the director edits, and it must show what was just
@@ -588,7 +595,7 @@ async def update_worker_role(
     response: Response,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
 ):
     """
     Change a person's SYSTEM role — access rights, not their trade.

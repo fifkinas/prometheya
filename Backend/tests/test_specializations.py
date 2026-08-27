@@ -369,10 +369,26 @@ async def test_the_hr_manager_keeps_the_dictionary_without_the_rights_matrix(
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(hr))
     assert manage.status_code == 200, manage.text
 
-    # What did NOT come with it. Which bundle a post grants is still a
-    # MANAGE_SYSTEM question, and /admin/roles is every permission there is.
+    # What did NOT come with it. She may now READ the bundles — since
+    # 27.08.2026 she assigns them, and a Select cannot be filled from a list
+    # she is refused — but the matrix is a screen for EDITING what a bundle
+    # contains, and that stayed behind MANAGE_SYSTEM.
     matrix = await client.get("/api/v1/admin/roles", headers=auth_cookie(hr))
-    assert matrix.status_code == 403, matrix.text
+    assert matrix.status_code == 200, matrix.text
+
+    rewritten = await client.put(
+        "/api/v1/admin/roles/sub_admin",
+        json={"permissions": ["print_labels"]},
+        headers=auth_cookie(hr),
+    )
+    assert rewritten.status_code == 403, rewritten.text
+
+    invented = await client.post(
+        "/api/v1/admin/roles",
+        json={"code": "shlifuvalnyk", "label": "Шліфувальники", "rank": 1, "permissions": []},
+        headers=auth_cookie(hr),
+    )
+    assert invented.status_code == 403, invented.text
 
 
 async def test_the_hr_manager_cannot_arm_a_post_with_a_management_bundle(

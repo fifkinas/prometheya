@@ -59,20 +59,29 @@ describe('system role ladder', () => {
         expect(SYSTEM_ROLE_RANK).toEqual({
             worker: 0,
             senior: 1,
-            hr: 2,
             sub_admin: 3,
+            // Above the foreman since 27.08.2026: she could not open his card,
+            // and «her people» is everybody. 2 is now an empty step.
+            hr: 4,
             super_admin: 6,
+            // Level with «Керівник» on purpose — a bundle nobody can demote is
+            // a bundle the person paying for the plant cannot remove.
+            programmer: 6,
         });
         expect(FULL_AUTHORITY_RANK).toBe(6);
     });
 
-    it('has no bundle left at the two retired steps', () => {
+    it('has no bundle left under the two retired names', () => {
         // «Керівник зміни» sat at 4 and «Директор» at 6 alongside «Керівник».
-        // Both are gone (e5b2c8a41f36); a code reappearing here means the two
+        // Both are gone (e5b2c8a41f36); a CODE reappearing here means the two
         // ladders have drifted apart again.
+        //
+        // The step is not retired with the name: rank 4 is the HR manager's
+        // since c8f3d1a7b264, and SUPERVISOR_RANK moved to 5 to keep her out
+        // of the shift powers that used to sit at that number.
         expect(SYSTEM_ROLE_RANK.shift_supervisor).toBeUndefined();
         expect(SYSTEM_ROLE_RANK.director).toBeUndefined();
-        expect(Object.values(SYSTEM_ROLE_RANK)).not.toContain(4);
+        expect(SYSTEM_ROLE_RANK.hr).toBe(4);
     });
 
     it('every ranked system role has a Ukrainian label', () => {
@@ -114,6 +123,7 @@ describe('system role display order', () => {
     it('mirrors the display_order column of BUILTIN_ROLES', () => {
         expect(SYSTEM_ROLE_ORDER).toEqual({
             super_admin: 20,
+            programmer: 30,
             sub_admin: 40,
             hr: 50,
             senior: 60,
@@ -121,12 +131,14 @@ describe('system role display order', () => {
         });
     });
 
-    it('leaves the retired places empty rather than closing the gaps', () => {
+    it('fills a retired place rather than renumbering the survivors', () => {
         // 10 and 30 are where «Директор» and «Керівник зміни» used to sit.
-        // Renumbering the survivors would defeat the whole point of a column
-        // spaced in tens.
+        // «Програміст» took 30, which is what a column spaced in tens is FOR:
+        // it belongs between «Керівник» and «Бригадир», and putting it there
+        // cost nothing. Renumbering the survivors to make room would have been
+        // the mistake — 10 is still free and every other place is unmoved.
         expect(Object.values(SYSTEM_ROLE_ORDER)).not.toContain(10);
-        expect(Object.values(SYSTEM_ROLE_ORDER)).not.toContain(30);
+        expect(SYSTEM_ROLE_ORDER.programmer).toBe(30);
         expect(Math.min(...Object.values(SYSTEM_ROLE_ORDER))).toBe(20);
     });
 

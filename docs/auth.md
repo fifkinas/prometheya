@@ -274,28 +274,49 @@ Since batch 10 access is **three layers**, and only the middle one is data:
 
 Adding a right is the one thing that still takes a deploy — it is code — but *handing it out* does not. `print_trainee_labels` (batch 11) is the worked example: the enum entry, its Ukrainian label and the five builtin bundles that get it ship together in `b7d1c93a0f45`, and from then on the director grants or revokes it in «Системні ролі» without one. The migration seeds only bundles marked `is_builtin`; a bundle the director invented is theirs, and a later migration must not reach into it.
 
-### The five bundles that ship
+### The six bundles that ship
 
 `BUILTIN_ROLES` in `core/role_registry.py` is the floor the application falls back to when the `roles` table cannot be read, so it is also the shortest honest list of what the plant runs on:
 
 | code | «набір прав» | rank | display_order |
 |---|---|---|---|
 | `super_admin` | Керівник | 6 | 20 |
+| `programmer` | Програміст | 6 | 30 |
+| `hr` | HR-Менеджер | 4 | 50 |
 | `sub_admin` | Бригадир | 3 | 40 |
-| `hr` | HR-Менеджер | 2 | 50 |
 | `senior` | Старший (вхід без QR) | 1 | 60 |
 | `worker` | Працівник | 0 | 70 |
 
 There were seven until 26.08.2026, when `e5b2c8a41f36` retired two of them at the owner's instruction:
 
 - **«Директор»** held byte-for-byte the same fourteen rights as «Керівник», at the same rank. Two names for one bundle is a coin toss in the dropdown, not a hierarchy. Its two holders wear «Керівник» now; because the rights and the rank were identical, nobody gained or lost anything and no session had to be revoked.
-- **«Керівник зміни»** never had a holder. The step it stood on (`SUPERVISOR_RANK = 4`) is kept as a **threshold, not a role** — it is what `supervisor_roles()` compares against, so a bundle the plant creates at rank 4 or above joins the shift-paperwork audience without a deploy.
+- **«Керівник зміни»** never had a holder. The step it stood on is kept as a **threshold, not a role** — it is what `supervisor_roles()` compares against, so a bundle the plant creates at or above it joins the shift-paperwork audience without a deploy. The threshold was rank 4 until `c8f3d1a7b264` moved it to **5**; see «The HR manager one step up» below for why raising a bundle to 4 made the number move.
 
 Both codes survive in exactly one place, on purpose: four people carry `director` or `shift_supervisor` in `workers.specialization`, where they are **job titles**, not bundles (`LEGACY_MANAGEMENT_SPECIALIZATIONS`). Rewriting somebody's post to tidy up a role table would be a lie about what they do, so the union is spelled out in `is_management_worker` and in the senior's roster filter. `admin_posts.MANAGEMENT_SPECIALIZATIONS` still refuses both as dictionary entries, so the list is closed and can only ever shrink.
 
 `workers.is_elite` sits beside all three and is an **override, not a fourth layer**: `core/security.py` adds `ACCESS_CONTROL_PANEL` from it only when the person's bundle has not granted it already. It exists for the one «елітний бригадир» who needs the panel without the rights that normally come with it. The dossier used to draw it as a plain switch reading `is_elite`, so a «Керівник» standing inside the panel was shown «доступ вимкнено» and flipping it changed nothing — «что это за магия такая» (the owner, 19.08.2026). The dossier now reads `permissions` off the person's bundle in `GET /admin/roles`: when the role already opens the panel it says so in words and offers no switch at all, and the switch appears only where it would actually do something.
 
 Note what the right is *not*: `PRINT_LABELS` is held by every worker, for their own labels. A trainee's number belongs to nobody and is typed by hand, which is a different decision about a different person — so it is a right of its own rather than a role check bolted onto the first one.
+
+### The HR manager one step up, and «Програміст» at the top
+
+Two decisions of the owner, 27.08.2026, that are one change to the ladder — `c8f3d1a7b264`.
+
+**The complaint was that HR could not open a foreman's card.** Nothing was broken: «Груп лідер» and the senior solderer hold `sub_admin` (rank 3), HR held rank 2, and the strictly-below rule did exactly what it says. But from the office side there is no difference between those cards and any other, so the refusal read as the system failing rather than as a rule, and the photographs went unfixed. **HR is rank 4 now.** Rank 2 is an empty step; rank 6 is still out of her reach, in both directions.
+
+The raise is one number and four consequences, and each one had to be built:
+
+1. **`SUPERVISOR_RANK` moved 4 → 5.** Authority over people and authority over shifts are different axes that happened to share a number. Left at 4, the raise would silently have handed HR five shift powers nobody asked for: editing any brigade's closed shift and recalling another foreman's (`assert_can_edit_shift`), disputing a report on a day she never worked, and two Telegram audiences. Moving the threshold keeps today's membership exactly as it was — «Керівник» and the bundle added beside it, and nobody else. `tests/test_role_registry.py` and `TestSupervisionDidNotMoveWithHer` pin both halves.
+2. **`ASSIGN_ROLES` was split off `MANAGE_SYSTEM`.** The raise buys nothing without a way to put a bundle on the card, and the only right that did that was `MANAGE_SYSTEM` — which is also the audit log, the printer registry and «скинути явку за день», deliberately withheld from her on 21.08.2026. So «putting a named bundle on a person» became a right of its own, exactly as `manage_posts`, `export_salary` and `override_attendance` were before it. It is **not** «editing what a bundle contains»; that is still `MANAGE_SYSTEM` and the three write routes on `/admin/roles` did not move. `GET /admin/roles` did, because a Select cannot be filled from a list its user is refused.
+    The seed follows the capability, not a roster of names: every bundle already holding `manage_system` gets it, plus `hr` by name. Nobody gained a screen and nobody lost one. «Бригадир» never held `manage_system` and does not get it — a foreman who can hand out bundles below his own rank is a foreman promoting his friends.
+    The right is a door, not a licence. Everything behind it still goes through the rank ladder in `services/admin_authority.py`, so HR may grant bundles strictly below rank 4 and no others.
+3. **«Програміст» — `programmer`, rank 6**, holding every right «Керівник» holds plus `DELETE_ACTION_LOGS` — the right to erase one row of the audit journal, and nothing else in it. The right ships here; the route it guards arrives with the journal batch. It stands at full authority *on purpose*: that is the tier where equals manage equals, and a bundle nobody can demote is a bundle the person paying for the plant cannot remove. `DELETE_ACTION_LOGS` is seeded to this bundle and no other — not to «Керівник», who is who the journal is a record **of**. Like every right it is data, so the owner can still tick it elsewhere from «Системні ролі»; a migration may not.
+4. **HR may hand «Програміст» out, and may not take it back.** The one upward grant in the system, so she can onboard whoever keeps the plant running without waiting for the owner to be at a computer. It is *named*, not computed — `UPWARD_GRANTABLE_ROLES` in `services/admin_authority.py` — so it cannot spread to a foreman by arithmetic. The one-way-ness is not a second rule: `assert_can_manage` runs before `role_grant_refusal` in `set_worker_role`, so the moment the bundle lands the person is rank 6, and their role, their post, their card and their deletion are all out of her reach. `TestGivingItAndNotTakingItBack`.
+
+**Two things in the plan for this batch could not be built as written, and were dropped rather than forced:**
+
+- **`specializations.programmer.default_role_code = 'programmer'`** would have made the post «Програміст» impossible to register anybody onto. `assert_usable_as_post_default` refuses a long-session bundle as a post default and re-checks at every registration, and its reasoning is sound: a password bundle needs a linked Telegram account, a new hire has none, and the account would be created unable to log in. The post still grants «Працівник», and the bundle is handed out from the dossier afterwards. Pinned by `TestThePostStillGrantsWhatItAlwaysDid` and by `check_migration_repairs.py`.
+- **Inserting the bundle over one the plant had already made by hand.** The migration inserts `programmer` only when no row holds that code, and logs it when one does. Overwriting would have silently promoted whoever was wearing the director's own bundle to full authority.
 
 ### Two screens on one right, and what that cost
 
@@ -378,7 +399,7 @@ Rights that are data can be switched off with a click, including the click that 
 
 `MANAGEMENT_ROLES`, `PASSWORD_2FA_ROLES` (a superset — `senior` logs in with a password and is not management) and the rank ladder all read the registry now, so a new bundle takes effect without editing a list.
 
-Notification audiences follow the same rule with one deliberate exception. Most are derived from a **right** (`roles_with(Permission.X)`). Shift paperwork — submitted, recalled, disputed — is derived from **rank** (`SUPERVISOR_RANK = 4`, `supervisor_roles()`), because no right separated «Керівник зміни» from «Бригадир» in that direction: a foreman holds strictly *more* rights (`DELETE_WORKERS`) and still must not be told about every brigade's paperwork. That bundle is retired and rank 4 is an empty step now, so the audience is «Керівник» alone — but the threshold stays, because the next bundle the plant seats between the foreman and the boss joins the audience by standing there, without a deploy. `tests/test_role_registry.py` pins both halves.
+Notification audiences follow the same rule with one deliberate exception. Most are derived from a **right** (`roles_with(Permission.X)`). Shift paperwork — submitted, recalled, disputed — is derived from **rank** (`SUPERVISOR_RANK`, `supervisor_roles()`), because no right separated «Керівник зміни» from «Бригадир» in that direction: a foreman holds strictly *more* rights (`DELETE_WORKERS`) and still must not be told about every brigade's paperwork. That bundle is retired, so the audience is «Керівник» and «Програміст» — but the threshold stays, because the next bundle the plant seats between the foreman and the boss joins the audience by standing there, without a deploy. The number is **5** since `c8f3d1a7b264`: it was 4, and leaving it there while the HR manager rose to that rank would have added her to this audience and to four other things, silently. `tests/test_role_registry.py` pins both halves.
 
 ### The last five hand-kept lists, and why an alarm is not a mailing
 
@@ -522,12 +543,48 @@ Three rules the rest of the code depends on.
 **A token with no `sid` is still valid.** Every cookie in the plant on deploy
 morning was minted before the claim existed, and refusing those would have
 signed the whole shift out at 06:00 — which is not a security improvement.
-They are governed by `token_version` exactly as before, they are invisible in
-anybody's list (there is nothing honest to say about a device nobody recorded),
-and they age out within the week. `session_still_open()` answers `True` for
-`None` for this reason, and the three routes that read the cookie without
-`get_current_user` — `/auth/check`, `/foreman/check-session` and the WebSocket
-dashboard handshake — all call it.
+They are governed by `token_version` exactly as before. `session_still_open()`
+answers `True` for `None` for this reason, and the three routes that read the
+cookie without `get_current_user` — `/auth/check`, `/foreman/check-session` and
+the WebSocket dashboard handshake — all call it.
+
+**And such a cookie is adopted onto the list on sight.** It used to be merely
+invisible, on the reasoning that there is nothing honest to say about a device
+nobody recorded. That is true and it is useless: «Пристрої» is a screen people
+open *because* they suspect a session they did not start, and an empty list is
+the worst possible answer to that question. The person most likely to still
+hold a pre-sessions cookie is whoever has not had to sign in since — a
+management session lasts a week and renews itself on activity — which is the
+owner, and it is the owner who found his own list empty on 27.08.2026.
+
+So `get_current_user`, meeting a valid cookie with no `sid` on a long-session
+bundle, writes the row from the request in hand (`adopt_legacy_cookie`) and
+re-mints the cookie carrying its id. Four things make that safe, and each is a
+test in `tests/test_legacy_cookie_adoption.py`:
+
+- **The `sid` is derived from the cookie**, `blake2s` of the token
+  (`session_id_for_cookie`), with `ON CONFLICT DO NOTHING` behind it. A
+  dashboard fires a handful of requests the moment it loads, all carrying the
+  same cookie and none holding the answer to the others; random ids would have
+  written a row each, and `MAX_LIVE_SESSIONS` trimming would then have revoked
+  the person's real devices to make room for the duplicates.
+- **The clock does not move.** The re-minted cookie carries its predecessor's
+  remaining lifetime and the row's `expires_at` matches, so being adopted is
+  not a quiet week's extension — otherwise never signing in would be the way to
+  live forever. Exactly one `Set-Cookie` goes out either way: the sliding
+  renewal and the adoption are mutually exclusive branches.
+- **Every refusal comes first.** A cookie killed by a `token_version` bump, an
+  archived account, a missing second factor — each still dies exactly as
+  before, and none of them leaves a device behind on the way out. A row written
+  for a login that was refused is this feature inventing evidence.
+- **Workers are left alone.** Their cookie is twelve fixed hours from a QR scan
+  on a shared tablet; they have no device list to appear in, and re-issuing the
+  cookie is the one thing `session_renewal` refuses to do for them — a session
+  that kept sliding forward would end the shift belonging to whoever touched
+  the tablet last.
+
+The whole thing ages out on its own: once no pre-sessions cookie is left alive
+anywhere, the branch is dead code and can go.
 
 **A row is never deleted to end a session.** `revoked_at` and `revoked_reason`
 are stamped instead, because «вийшов о 14:20» beside a device is the answer

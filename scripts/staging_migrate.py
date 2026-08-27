@@ -27,6 +27,18 @@ why it holds no backend and no bot.
 Run from the repo root. Exits non-zero if the migration fails, and also if it
 succeeds while losing rows -- an upgrade that "worked" and emptied a table is
 the failure this whole exercise is looking for.
+
+**Development machines do not run the plant.** The description above assumes
+the live database is on the same host, which is true of the factory server and
+of nowhere else -- so run here as written it rehearses against a developer's
+own scratch data and proves nothing. `--from-dump` takes the file instead:
+
+    ssh svob@192.168.0.109 'docker exec prometheya_postgres sh -c         '"'"'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"             --clean --if-exists --no-owner --no-privileges'"'"'' > prod.sql
+    python scripts/staging_migrate.py --from-dump prod.sql --down
+
+Same flags, same restore, same `alembic upgrade head` in an image built from
+the working tree -- only the dump comes over the wire rather than out of a
+local container. Delete the file afterwards: it is the whole plant's data.
 """
 from __future__ import annotations
 
@@ -166,7 +178,20 @@ def bring_up_staging() -> None:
     die(f"{STAGING_CONTAINER} did not become ready in {READY_TIMEOUT_S}s")
 
 
-def dump_production(dump_path: Path) -> None:
+def dump_production(dump_path: Path, supplied: Path | None) -> None:
+    if supplied is not None:
+        step(f"Using the dump supplied on the command line ({supplied.name})")
+        if not supplied.is_file():
+            die(f"{supplied} not found")
+        size = supplied.stat().st_size
+        if size == 0:
+            die(f"{supplied} is empty")
+        # Copied rather than read in place, so every later step has one path to
+        # care about and nothing can write over the operator's own file.
+        dump_path.write_bytes(supplied.read_bytes())
+        print(f"   {size / 1_048_576:.1f} MB")
+        return
+
     user, password, dbname = prod_credentials()
     step(f"Dumping the live database ({dbname})")
     if not container_is_running(PROD_CONTAINER):
@@ -302,6 +327,15 @@ def main() -> int:
         help="remove the staging stack and its volume afterwards (recommended)",
     )
     parser.add_argument(
+        "--from-dump",
+        metavar="PATH",
+        type=Path,
+        help=(
+            "restore this pg_dump file instead of dumping a local container -- "
+            "for rehearsing from a machine that does not run the plant"
+        ),
+    )
+    parser.add_argument(
         "--no-build",
         action="store_true",
         help="reuse the existing migrate image instead of rebuilding from Backend/",
@@ -314,7 +348,7 @@ def main() -> int:
     bring_up_staging()
     with tempfile.TemporaryDirectory(prefix="prometheya-staging-") as tmp:
         dump_path = Path(tmp) / "production.sql"
-        dump_production(dump_path)
+        dump_production(dump_path, args.from_dump)
         restore_into_staging(dump_path)
 
     before = table_counts()

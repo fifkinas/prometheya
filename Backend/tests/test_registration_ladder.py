@@ -24,12 +24,17 @@ from services import role_service
 pytestmark = pytest.mark.asyncio
 
 
-async def _a_bundle_above_hr(db, director, rank: int = 3) -> str:
+async def _a_bundle_above_hr(db, director, rank: int = 5) -> str:
     """
     A bundle HR must not be able to hand out, built the way a director builds
     one. Deliberately NOT long_session: that is a separate refusal in the same
     guard (a password bundle is never a post default), and a test that tripped
     over it would pass without ever reaching the rank rule.
+
+    Rank 5, not 3: HR rose from 2 to 4 on 27.08.2026 so that a foreman's card
+    would be hers to keep, and rank 3 stopped being above her in the same
+    breath. The rule under test did not change — «at or above the setter's own
+    rank» — only which number satisfies it.
     """
     code = f"nachalnik_{uuid.uuid4().hex[:6]}"
     await role_service.create_role(

@@ -25,6 +25,15 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
     // hide a person from the plant.
     const isStealthed = Boolean(form.is_hidden || form.is_hidden_from_status);
 
+    // «Може відмічати себе» decides one thing: whether a person appears in the
+    // attendance list THEY are looking at (`Worker.id != foreman.id OR
+    // can_mark_self` in foreman_service, and the same rule again in the
+    // roster). Somebody on the «Працівник» bundle never looks at such a list —
+    // no tablet, no panel — so on their card the switch is a control with
+    // nothing behind it, and every one of them is already off. The owner,
+    // 27.08.2026, after finding it on a solderer's card.
+    const marksAnyList = form.system_role !== 'worker';
+
     return (
         <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
             <span className="mb-2 inline-flex items-center gap-2 text-sm font-semibold">
@@ -127,13 +136,15 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
                 presence is written when he submits the shift, and
                 above him nobody is ticked in at all. The owner,
                 22.08.2026: «нужно добавить опцию в досье, может ли он себя отмечать». */}
-            <Switch
-                checked={Boolean(form.can_mark_self)}
-                onChange={(next) => onChange({ can_mark_self: next })}
-                label="Може відмічати себе"
-                description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
-                className="mt-4 border-t border-line-strong pt-4"
-            />
+            {marksAnyList && (
+                <Switch
+                    checked={Boolean(form.can_mark_self)}
+                    onChange={(next) => onChange({ can_mark_self: next })}
+                    label="Може відмічати себе"
+                    description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
+                    className="mt-4 border-t border-line-strong pt-4"
+                />
+            )}
         </div>
     );
 }

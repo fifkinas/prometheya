@@ -26,12 +26,14 @@ Three rules the rest of the code depends on:
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from fastapi import Request
 from sqlalchemy import ColumnElement, CursorResult, delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import client_ip
@@ -159,6 +161,78 @@ async def open_session(
     await db.flush()
     await _trim_to_cap(db, worker.id, keep_jti=session.jti)
     return session.jti
+
+
+def session_id_for_cookie(token: str) -> str:
+    """The `sid` a pre-sessions cookie is adopted under. Derived, not random.
+
+    The one place in this module where an id is not random, and the reason is
+    concurrency rather than cryptography. A dashboard fires ten requests the
+    moment it loads, all carrying the same old cookie; ten random ids would
+    write ten identical device rows, and MAX_LIVE_SESSIONS would then revoke
+    real devices to make room for the duplicates. Derived from the cookie, all
+    ten compute the same value and the insert collapses to one row.
+
+    Unkeyed on purpose: the input is the token, which the holder already has,
+    so the digest tells an attacker nothing they could not compute anyway — and
+    keying it would mean importing SECRET_KEY from core.security, which imports
+    this module.
+    """
+    return hashlib.blake2s(token.encode("utf-8"), digest_size=16).hexdigest()
+
+
+async def adopt_legacy_cookie(
+    db: AsyncSession,
+    worker: Worker,
+    request: Request | None,
+    token: str,
+    expires_at: datetime,
+) -> WorkerSession | None:
+    """Put a cookie that predates this table onto it, without moving its clock.
+
+    Called from `get_current_user` for a valid cookie carrying no `sid`. Such
+    a cookie works — that is the promise at the top of this module — but it is
+    invisible in «Пристрої», and the person most likely to hold one is whoever
+    has not had to sign in recently: the owner, whose week-long cookie left his
+    own device list empty while he was reading it (report, 27.08.2026).
+
+    `expires_at` is the cookie's own expiry, passed in rather than derived from
+    the role, so the row says when the session actually dies. The caller
+    re-mints the cookie for the time it had left, so being adopted is not a
+    quiet extension of anybody's week.
+
+    Returns None when the row could not be established — a concurrent
+    transaction that rolled back is the only way — and None means «carry on as
+    before», which is exactly what the cookie was already doing.
+    """
+    user_agent = request.headers.get("user-agent") if request is not None else None
+    address = client_ip(request) if request is not None else None
+    jti = session_id_for_cookie(token)
+
+    # ON CONFLICT DO NOTHING against uq/unique jti, then read the row back:
+    # the parallel requests described in `session_id_for_cookie` all arrive
+    # here at once, and whichever wins, every one of them must come away with
+    # the same row. Insert-then-select rather than RETURNING because DO NOTHING
+    # returns no row precisely in the case that matters.
+    await db.execute(
+        pg_insert(WorkerSession)
+        .values(
+            worker_id=worker.id,
+            jti=jti,
+            device_label=device_label_from(user_agent),
+            user_agent=(user_agent or "")[:400] or None,
+            ip_address=(address or "")[:45] or None,
+            expires_at=expires_at,
+        )
+        .on_conflict_do_nothing(index_elements=["jti"])
+    )
+    session = (
+        await db.execute(select(WorkerSession).where(WorkerSession.jti == jti))
+    ).scalar_one_or_none()
+    if session is None:
+        return None
+    await _trim_to_cap(db, worker.id, keep_jti=jti)
+    return session
 
 
 async def _trim_to_cap(db: AsyncSession, worker_id: int, keep_jti: str) -> None:

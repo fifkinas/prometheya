@@ -24,7 +24,7 @@ from core.role_registry import (
     password_2fa_roles,
     permissions_for_role,
 )
-from core.sessions import extend_session, live_session, touch_session
+from core.sessions import adopt_legacy_cookie, extend_session, live_session, touch_session
 from database.config import get_db
 from database.models import Worker
 
@@ -361,6 +361,25 @@ def session_renewal(
     return create_session_token(worker, full, session_id=session_id), minutes
 
 
+def token_expiry(token: str) -> datetime | None:
+    """When this cookie dies, or None if it does not say.
+
+    A second decode of a token `verify_token` has already checked, and worth
+    it: the only caller is the legacy-cookie adoption below, which runs for
+    cookies minted before 26.08.2026 and for nothing else. Widening TokenClaims
+    would have put the field on the hot path of every request in the plant to
+    serve a case that ages out within the week.
+    """
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    exp = payload.get("exp")
+    if not isinstance(exp, int | float):
+        return None
+    return datetime.fromtimestamp(float(exp), UTC)
+
+
 def verify_token(token: str) -> TokenClaims:
     """Strict check: raises 401.
 
@@ -642,12 +661,51 @@ async def get_current_user(
     if user.system_role not in long_session_roles and not connection_on_factory_lan(request):
         raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
 
+    # A cookie from before the device list, taken onto it.
+    #
+    # Sessions shipped on 26.08.2026 and every cookie older than that carries
+    # no `sid`. Those keep working — that is the promise a9f4d21e6b70 made and
+    # the `sid is None` branch above keeps — but they are invisible in
+    # «Пристрої», and the people most likely to still hold one are exactly the
+    # people who have not had to sign in: the owner opened his own device list
+    # and found it empty (report, 27.08.2026). «Перезайдіть» is a workaround,
+    # and a poor one for a screen you visit BECAUSE you suspect a session you
+    # did not open.
+    #
+    # Three things make writing the row here safe:
+    #
+    # - the clock does not move. The cookie is re-minted for the time it had
+    #   left, so an upgrade is not a quiet extension of a week-long session.
+    # - the id is derived from the cookie rather than random, so the burst of
+    #   requests a dashboard fires on load all compute the same one and the
+    #   insert collapses to a single row (see `session_id_for_cookie`).
+    # - it is after every refusal above, so a request that is about to be 401'd
+    #   or 403'd never leaves a device behind.
+    #
+    # Long-session roles only. A worker's cookie is twelve fixed hours from a
+    # QR scan, they have no device list to appear in, and re-issuing their
+    # cookie on a shared tablet is the one thing `session_renewal` refuses to
+    # do for good reason.
+    stamped = False
+    session_id = claims.session_id
+    adopted_until: datetime | None = None
+    if session_id is None and user.system_role in long_session_roles:
+        expires_at = token_expiry(worker_code)
+        if expires_at is not None:
+            device = await adopt_legacy_cookie(db, user, request, worker_code, expires_at)
+            if device is not None:
+                session_id = device.jti
+                adopted_until = expires_at
+
     # Activity pushes a management session back (see `session_renewal`). It
     # happens here, after every check above has passed, so a cookie that is
     # about to be refused is never re-issued on the way out — a demoted
     # director does not leave with a fresh week of the role they just lost.
-    stamped = False
-    renewed = session_renewal(user, worker_code, claims.session_id)
+    #
+    # `session_id`, not `claims.session_id`: a cookie adopted a moment ago has
+    # one now, and a renewal that dropped it would undo the adoption in the
+    # same response.
+    renewed = session_renewal(user, worker_code, session_id)
     if renewed is not None:
         token, minutes = renewed
         response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
@@ -658,6 +716,19 @@ async def get_current_user(
             # live login.
             extend_session(device, timedelta(minutes=minutes))
             stamped = True
+    elif adopted_until is not None:
+        # Nothing was due to be renewed, so the adoption hands the cookie back
+        # itself — for exactly the time the old one had left. One Set-Cookie
+        # per response either way: a renewal already carries the new `sid`,
+        # and a second header for the same name would be two answers to one
+        # question.
+        left = adopted_until - datetime.now(UTC)
+        response.set_cookie(
+            value=create_session_token(user, left, session_id=session_id),
+            max_age=max(int(left.total_seconds()), 0),
+            **COOKIE_PARAMS,
+        )
+        stamped = True
 
     if device is not None:
         stamped = touch_session(device) or stamped
@@ -675,7 +746,7 @@ async def get_current_user(
     # signed in (a role change, a bundle edit that reaches the actor). They
     # must carry the SAME `sid` through, or every role change would leave a
     # phantom device in the list and the real one dead.
-    request.state.session_id = claims.session_id
+    request.state.session_id = session_id
 
     return user
 

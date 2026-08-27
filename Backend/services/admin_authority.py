@@ -29,6 +29,30 @@ from database.models import (
 # what stops one foreman from rewriting another's post and walking himself up.
 
 
+# The one place a bundle may be handed out ABOVE the giver's own rank, keyed by
+# who may do it.
+#
+# «Програміст» is whoever keeps this system running, and the owner's decision
+# of 27.08.2026 is that HR onboards them the way she onboards anybody: makes
+# the card, gives it the bundle, without the owner having to be at a computer.
+#
+# Handing out authority you do not hold is normally the definition of
+# escalation, and this is one — an HR manager can put full authority on a card
+# she just created. It is a decision rather than a hole because it only goes
+# one way, and the carve-out is a single code rather than a rank comparison so
+# that it stays that way:
+#
+# - once the bundle lands the target is rank 6, and `assert_can_manage` then
+#   refuses her everything about them: the role back, the post, the card, the
+#   deletion. She can give it and never take it.
+# - she cannot aim it at herself. `self_role_change_refusal` refuses any change
+#   to your own role below the top tier, and `assert_can_manage` runs before
+#   this check, so the target has to be somebody she may already edit.
+# - the grant is journalled under her name like every other role change, and
+#   the victim's sessions are revoked by the same writer.
+UPWARD_GRANTABLE_ROLES: dict[str, frozenset[str]] = {"hr": frozenset({"programmer"})}
+
+
 def has_full_authority(actor: Worker) -> bool:
     return role_rank(actor.system_role) >= FULL_AUTHORITY_RANK
 
@@ -64,7 +88,11 @@ def role_grant_refusal(actor: Worker, new_role: str) -> str | None:
     about the person: full authority may grant up to its own tier, everyone
     below may grant strictly beneath themselves. See the docstring above for
     why this returns a sentence instead of raising it.
+
+    One exception, and it is named rather than computed — UPWARD_GRANTABLE_ROLES.
     """
+    if new_role in UPWARD_GRANTABLE_ROLES.get(actor.system_role or "", frozenset()):
+        return None
     actor_rank = role_rank(actor.system_role)
     if has_full_authority(actor):
         if role_rank(new_role) > actor_rank:

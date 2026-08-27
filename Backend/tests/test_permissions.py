@@ -122,7 +122,7 @@ def test_correcting_the_calendar_is_not_granted_by_reading_it():
     reach across every foreman's shift at once.
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.OVERRIDE_ATTENDANCE in p}
-    assert holders == {"super_admin", "hr"}
+    assert holders == {"super_admin", "hr", "programmer"}
     assert Permission.VIEW_ALL_LOGS in ROLE_PERMISSIONS["sub_admin"]
     assert Permission.OVERRIDE_ATTENDANCE not in ROLE_PERMISSIONS["sub_admin"]
 
@@ -143,12 +143,31 @@ def test_writing_the_warehouse_implies_reading_it():
 
 def test_only_top_roles_manage_the_system():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_SYSTEM in p}
-    assert holders == {"super_admin"}
+    # «Програміст» joined «Керівник» at the top on 27.08.2026 and holds the
+    # same rights plus the journal key. Both are FULL_AUTHORITY_RANK, which is
+    # what «top» means here.
+    assert holders == {"super_admin", "programmer"}
 
 
 def test_access_control_panel_holders():
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
-    assert holders == {"super_admin"}
+    assert holders == {"super_admin", "programmer"}
+
+
+def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
+    """`assign_roles`, split off MANAGE_SYSTEM on 27.08.2026.
+
+    HR was raised to rank 4 so a foreman's card would be hers to keep, and the
+    bundle on it is part of the card. The only key to that door was
+    MANAGE_SYSTEM — which is also the audit log and the printer registry, the
+    two things she has been deliberately refused since 21.08.2026. So the
+    capability was split, exactly as manage_posts and export_salary were.
+    """
+    assigners = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ASSIGN_ROLES in p}
+    assert assigners == {"super_admin", "programmer", "hr"}
+    assert Permission.MANAGE_SYSTEM not in ROLE_PERMISSIONS["hr"]
+    # The foreman registers people; he does not decide what they may do.
+    assert Permission.ASSIGN_ROLES not in ROLE_PERMISSIONS["sub_admin"]
 
 
 def test_permissions_for_elite_override(make_worker_obj):

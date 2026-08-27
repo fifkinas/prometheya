@@ -354,14 +354,24 @@ async def test_todays_shift_supervisors_are_exactly_who_they_were(db):
     ladder, so a bundle the director invents can supervise shifts. That is a
     behavioural change, and this is the line it must not cross today.
 
-    One shipped bundle stands above SUPERVISOR_RANK, not three: e5b2c8a41f36
-    retired «Директор» and «Керівник зміни», and the step at rank 4 the latter
-    used to occupy is now empty — which the second half of this test is exactly
-    what proves is still reachable."""
-    assert set(supervisor_roles()) == {"super_admin"}
+    Two shipped bundles stand above SUPERVISOR_RANK, and they stand at the same
+    place on the ladder: «Керівник», and «Програміст» beside it since
+    27.08.2026. The audience is unchanged in the sense that matters — nobody
+    who was told stopped being told, and nobody new is a person rather than a
+    maintenance account.
 
-    await _make_bundle(db, code="night_boss", label="Нічний керівник", rank=4)
+    The threshold itself moved 4 → 5 in that change, to keep HR's raise to rank
+    4 from making her a supervisor of shifts. The empty step this test proves
+    is still reachable is therefore rank 5, not 4."""
+    assert set(supervisor_roles()) == {"super_admin", "programmer"}
+
+    await _make_bundle(db, code="night_boss", label="Нічний керівник", rank=5)
     assert "night_boss" in supervisor_roles()
+
+    # And one step lower is now outside it, which is the whole point of the
+    # move: rank 4 is where the HR manager stands.
+    await _make_bundle(db, code="day_boss", label="Денний керівник", rank=4)
+    assert "day_boss" not in supervisor_roles()
 
 
 async def test_a_new_bundle_can_be_assigned_to_a_person(client, db, make_worker, auth_cookie):

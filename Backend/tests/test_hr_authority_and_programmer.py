@@ -1,0 +1,313 @@
+"""HR rises to rank 4, and «Програміст» arrives at the top.
+
+Two decisions of the owner, 27.08.2026, that are one change to the ladder.
+
+The complaint behind the first: HR could not open a foreman's card. Nothing
+was broken — «Груп лідер» and the senior solderer hold `sub_admin` (rank 3),
+HR held rank 2, and the strictly-below rule did exactly what it says. But from
+the office side there is no difference between those cards and any other, so
+the refusal read as the system failing rather than as a rule, and the
+photographs went unfixed.
+
+Raising her is one number and four consequences, and the tests below are the
+four:
+
+1.  rank 3 becomes hers to edit, rank 6 does not;
+2.  a raise to 4 would ALSO have made her a supervisor of shifts, because
+    SUPERVISOR_RANK stood at 4 — so that number moved to 5 and nobody's alerts
+    changed;
+3.  the raise buys nothing without a way to hand out a bundle, which used to
+    mean `manage_system` — the audit log and the printer registry included.
+    Hence `assign_roles`, split off;
+4.  and «Програміст» is the one bundle she may hand out ABOVE herself, once,
+    with no way back.
+"""
+
+import pytest
+from fastapi import HTTPException
+
+from core.permissions import Permission
+from core.role_registry import (
+    BUILTIN_ROLES,
+    FULL_AUTHORITY_RANK,
+    SUPERVISOR_RANK,
+    permissions_for_role,
+    role_rank,
+    supervisor_roles,
+)
+from services.admin_authority import (
+    assert_can_manage,
+    role_grant_refusal,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+def refused(actor, target) -> bool:
+    """True when the ladder stops `actor` editing `target`'s card."""
+    try:
+        assert_can_manage(actor, target)
+    except HTTPException as e:
+        assert e.status_code == 403
+        return True
+    return False
+
+
+class TestWhoseCardIsHersNow:
+    async def test_a_foreman_is(self, make_worker):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+
+        assert not refused(hr, foreman)
+
+    async def test_and_so_is_a_senior_on_the_foreman_bundle(self, make_worker):
+        # The real case: «Старший паяльщик» is a post, and the post hands out
+        # sub_admin. He is not a foreman by job, only by bundle, and he was
+        # the card HR most needed and could not open.
+        hr = await make_worker(role="hr")
+        senior_solderer = await make_worker(role="sub_admin", specialization="senior_solderer")
+
+        assert not refused(hr, senior_solderer)
+
+    async def test_the_owner_is_not(self, make_worker):
+        hr = await make_worker(role="hr")
+        owner = await make_worker(role="super_admin")
+
+        assert refused(hr, owner)
+
+    async def test_and_neither_is_another_hr_manager(self, make_worker):
+        # Equal rank below the top tier: the carve-out that lets one «Керівник»
+        # correct another is for full authority only, and two HR managers
+        # rewriting each other's rights is not what it was written for.
+        one = await make_worker(role="hr")
+        other = await make_worker(role="hr")
+
+        assert refused(one, other)
+
+    async def test_the_foreman_cannot_look_back_up(self, make_worker):
+        foreman = await make_worker(role="sub_admin")
+        hr = await make_worker(role="hr")
+
+        assert refused(foreman, hr)
+
+
+class TestTheProgrammerAtTheTop:
+    async def test_stands_level_with_the_owner(self):
+        assert role_rank("programmer") == FULL_AUTHORITY_RANK
+        assert role_rank("super_admin") == FULL_AUTHORITY_RANK
+
+    async def test_so_each_can_still_correct_the_other(self, make_worker):
+        # The whole reason the bundle is at 6 and not above it. A programmer
+        # nobody can demote is a programmer the person paying for the plant
+        # cannot remove.
+        owner = await make_worker(role="super_admin")
+        programmer = await make_worker(role="programmer")
+
+        assert not refused(owner, programmer)
+        assert not refused(programmer, owner)
+
+    async def test_holds_the_journal_key_alone(self):
+        holders = [
+            code
+            for code in BUILTIN_ROLES
+            if Permission.DELETE_ACTION_LOGS in permissions_for_role(code)
+        ]
+
+        # Not «Керівник», deliberately: the journal is the record of what
+        # management did, and a record its subjects can edit is not a record.
+        assert holders == ["programmer"]
+
+    async def test_and_otherwise_everything_the_owner_holds(self):
+        owner_rights = set(permissions_for_role("super_admin"))
+        programmer_rights = set(permissions_for_role("programmer"))
+
+        assert owner_rights - programmer_rights == set()
+        assert programmer_rights - owner_rights == {Permission.DELETE_ACTION_LOGS}
+
+
+class TestSupervisionDidNotMoveWithHer:
+    """Authority over people and authority over shifts are different axes.
+
+    `SUPERVISOR_RANK` decides who may edit any brigade's closed shift, recall
+    another foreman's, dispute a report on a day they never worked, and who is
+    told about the last two. Left at 4, the raise above would have handed HR
+    all of it silently — in five places nobody was editing.
+    """
+
+    async def test_the_threshold_moved_out_of_her_way(self):
+        assert SUPERVISOR_RANK == 5
+        assert role_rank("hr") == 4
+
+    async def test_so_she_hears_nothing_about_shifts(self):
+        assert "hr" not in supervisor_roles()
+
+    async def test_and_the_audience_is_the_one_it_always_was(self):
+        # Before the move: every bundle at rank >= 4, which was «Керівник»
+        # alone. After: every bundle at rank >= 5, which is «Керівник» and the
+        # bundle added beside it. Nobody started or stopped being told.
+        assert set(supervisor_roles()) == {"super_admin", "programmer"}
+
+
+class TestHandingOutABundle:
+    async def test_hr_may_grant_beneath_herself(self, make_worker):
+        hr = await make_worker(role="hr")
+
+        assert role_grant_refusal(hr, "sub_admin") is None
+        assert role_grant_refusal(hr, "senior") is None
+
+    async def test_but_not_her_own_bundle(self, make_worker):
+        hr = await make_worker(role="hr")
+
+        assert role_grant_refusal(hr, "hr") is not None
+
+    async def test_nor_the_owner_s(self, make_worker):
+        hr = await make_worker(role="hr")
+
+        assert role_grant_refusal(hr, "super_admin") is not None
+
+    async def test_the_programmer_is_the_one_exception(self, make_worker):
+        # The owner's decision, 27.08.2026: HR onboards whoever keeps the
+        # system running, without waiting for him to be at a computer.
+        hr = await make_worker(role="hr")
+
+        assert role_grant_refusal(hr, "programmer") is None
+
+    async def test_and_it_is_hers_alone(self, make_worker):
+        # Named by code rather than derived from a rank comparison, so it
+        # cannot spread: a foreman does not get the same door.
+        foreman = await make_worker(role="sub_admin")
+
+        assert role_grant_refusal(foreman, "programmer") is not None
+
+
+class TestGivingItAndNotTakingItBack:
+    ROUTE = "/api/v1/admin/worker/{id}/role"
+
+    async def test_hr_can_make_somebody_the_programmer(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker", tg_chat_id="900001")
+        await db.commit()
+
+        res = await client.put(
+            self.ROUTE.format(id=person.id),
+            json={"system_role": "programmer"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.system_role == "programmer"
+
+    async def test_and_then_cannot_take_it_back(self, client, db, make_worker, auth_cookie):
+        # The whole safety of the carve-out is that it points one way. The
+        # moment the bundle lands the person is rank 6, and the ladder refuses
+        # her their role, their post, their card and their deletion.
+        hr = await make_worker(role="hr")
+        programmer = await make_worker(role="programmer")
+        await db.commit()
+
+        res = await client.put(
+            self.ROUTE.format(id=programmer.id),
+            json={"system_role": "worker"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 403
+        await db.refresh(programmer)
+        assert programmer.system_role == "programmer"
+
+    async def test_she_cannot_promote_herself(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.put(
+            self.ROUTE.format(id=hr.id),
+            json={"system_role": "programmer"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 403
+        await db.refresh(hr)
+        assert hr.system_role == "hr"
+
+    async def test_a_foreman_cannot_reach_the_route_at_all(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # `assign_roles` was seeded to the bundles that held manage_system and
+        # to HR, and to nobody else. Without it the request never reaches the
+        # ladder.
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker")
+        await db.commit()
+
+        res = await client.put(
+            self.ROUTE.format(id=person.id),
+            json={"system_role": "senior"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 403
+
+
+class TestTheDoorTheRaiseNeeded:
+    async def test_assign_roles_is_held_by_exactly_three_bundles(self):
+        holders = [
+            code for code in BUILTIN_ROLES if Permission.ASSIGN_ROLES in permissions_for_role(code)
+        ]
+
+        assert sorted(holders) == ["hr", "programmer", "super_admin"]
+
+    async def test_and_it_did_not_bring_manage_system_with_it(self):
+        # The point of the split. MANAGE_SYSTEM is the audit log, the printer
+        # registry and «скинути явку за день»; HR was refused all three on
+        # 21.08.2026 and is refused them still.
+        assert Permission.MANAGE_SYSTEM not in permissions_for_role("hr")
+
+    async def test_hr_can_read_the_list_of_bundles_to_choose_from(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # GET /admin/roles moved to the same right. A Select with nothing in it
+        # is not a lesser version of the feature, it is the feature missing.
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.get("/api/v1/admin/roles", headers=auth_cookie(hr))
+
+        assert res.status_code == 200
+        codes = {row["role"] for row in res.json()["data"]}
+        assert "programmer" in codes
+
+    async def test_a_foreman_still_cannot(self, client, db, make_worker, auth_cookie):
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await client.get("/api/v1/admin/roles", headers=auth_cookie(foreman))
+
+        assert res.status_code == 403
+
+
+class TestThePostStillGrantsWhatItAlwaysDid:
+    async def test_programmer_is_not_a_post_default(self, db):
+        """The one item of the plan that could not be built as written.
+
+        «Посада programmer: default_role_code='programmer'» would have made the
+        post impossible to register anybody onto:
+        `assert_usable_as_post_default` refuses a long-session bundle as a post
+        default, and refuses it again at every registration. The reason is this
+        bundle exactly — a password bundle needs a linked Telegram account, a
+        new hire has none, and the account would be created unable to log in.
+        """
+        from sqlalchemy import select
+
+        from database.models import Specialization
+
+        row = (
+            await db.execute(select(Specialization).where(Specialization.code == "programmer"))
+        ).scalar_one_or_none()
+
+        # Skipped rather than failed where the dictionary row is absent: the
+        # post is seeded by b4e9a1f2c703, and a database that predates it is a
+        # database this assertion has nothing to say about.
+        if row is None:
+            pytest.skip("посада «programmer» ще не засіяна в цій базі")
+        assert row.default_role_code == "worker"

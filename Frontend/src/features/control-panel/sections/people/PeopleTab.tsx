@@ -14,6 +14,8 @@ interface PeopleTabProps {
     workers: StaffMember[];
     liveAttendance: LiveAttendanceRow[];
     canGrantElite: boolean;
+    /** Whether the viewer holds `assign_roles` — see MainTab for the split. */
+    canAssignRoles: boolean;
     canOverrideAttendance: boolean;
     /** Whether the viewer may add people — «Новий працівник» is absent without it. */
     canRegister: boolean;
@@ -60,6 +62,7 @@ export default function PeopleTab({
     workers,
     liveAttendance,
     canGrantElite,
+    canAssignRoles,
     canOverrideAttendance,
     canRegister,
     canArchive,
@@ -172,6 +175,7 @@ export default function PeopleTab({
                             key={selected.id}
                             worker={selected}
                             canGrantElite={canGrantElite}
+                            canAssignRoles={canAssignRoles}
                             canOverrideAttendance={canOverrideAttendance}
                             canEditContacts={canRegister}
                             viewerCode={viewerCode}

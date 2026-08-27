@@ -29,6 +29,14 @@ interface MainTabProps {
     live: boolean;
     /** Passed to the dossier: only a manage_system holder may grant elite access. */
     canGrantElite: boolean;
+    /**
+     * Whether the viewer may put a «набір прав» on a person — `assign_roles`,
+     * split off manage_system on 27.08.2026 so the HR manager could keep a
+     * foreman's card whole. Separate from `canGrantElite` because the two
+     * answer different questions: this one opens the dossier's «Права» tab,
+     * that one opens the stealth block and the elite switch.
+     */
+    canAssignRoles: boolean;
     /** Passed to the dossier: who may rewrite and erase somebody else's day. */
     canOverrideAttendance: boolean;
     /** Passed to the dossier: who may read and change a person's contacts. */
@@ -53,6 +61,7 @@ export default function MainTab({
     data,
     live,
     canGrantElite,
+    canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
     viewerRole,
@@ -121,6 +130,7 @@ export default function MainTab({
                 <WorkerDossierModal
                     worker={selectedWorker}
                     canGrantElite={canGrantElite}
+                    canAssignRoles={canAssignRoles}
                     canOverrideAttendance={canOverrideAttendance}
                     canEditContacts={canEditContacts}
                     viewerCode={viewerCode}

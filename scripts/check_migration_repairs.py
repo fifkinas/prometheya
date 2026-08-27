@@ -600,10 +600,10 @@ def verify(conn: psycopg.Connection) -> None:
           "the rating flag was backfilled false, not left NULL for a filter to miss")
 
     print("\n roles became data")
-    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 5,
-          "the bundles the code ships with are rows now — five of them, because "
-          "e5b2c8a41f36 retired the two of the original seven that named nothing: a "
-          "duplicate of «Керівник» and a rank the plant never staffed")
+    check(one("SELECT count(*) FROM roles WHERE is_builtin") == 6,
+          "the bundles the code ships with are rows now — six of them: the original "
+          "seven less the two e5b2c8a41f36 retired for naming nothing (a duplicate of "
+          "«Керівник» and a rank the plant never staffed), plus «Програміст»")
     # 10 rights at f2a6c9b4d817, plus print_trainee_labels from b7d1c93a0f45,
     # view_warehouse from d8b3f1c6a742, manage_posts from f7d3a2c8e061,
     # override_attendance from a3f6b2e70c94, and export_salary from
@@ -613,8 +613,10 @@ def verify(conn: psycopg.Connection) -> None:
     # again the day export_salary was, which is what it is for. The last four
     # are splits, not grants: the capability was already inside view_all_logs,
     # manage_system, view_all_logs again, and view_all_logs once more (the
-    # payroll workbook, audit M-4).
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 15,
+    # payroll workbook, audit M-4), and assign_roles from c8f3d1a7b264 is the
+    # sixteenth — the same kind of split again, so that putting a bundle on a
+    # person stopped requiring the right to rewrite what bundles contain.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 16,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
           "trainee labels, the warehouse read, the posts dictionary, the attendance "
           "correction and the payroll export split out of it")
@@ -706,10 +708,11 @@ def verify(conn: psycopg.Connection) -> None:
           "years of print rows pass ck_print_logs_trainee untouched — the CHECK is "
           "NULL-safe, so there was nothing to repair and nothing was invented")
     check(one("SELECT count(*) FROM role_permissions "
-              "WHERE permission_code = 'print_trainee_labels'") == 3,
+              "WHERE permission_code = 'print_trainee_labels'") == 4,
           "the right reached exactly the builtin bundles whose holders meet trainees: "
-          "five when b7d1c93a0f45 handed it out, three since e5b2c8a41f36 retired two "
-          "of the five")
+          "five when b7d1c93a0f45 handed it out, three after e5b2c8a41f36 retired two "
+          "of the five, four since «Програміст» arrived holding everything the owner "
+          "holds")
     check(one("SELECT count(*) FROM role_permissions WHERE permission_code = "
               "'print_trainee_labels' AND role_code IN ('worker', 'hr')") == 0,
           "and not the line worker, who prints only their own labels, nor hr")
@@ -927,6 +930,42 @@ def verify(conn: psycopg.Connection) -> None:
               "AND permission_code = 'export_salary'") == 0,
           "a bundle the director invented without manage_system gains nothing — the "
           "grant follows the capability, not the roster of role names")
+
+    print("\n «Програміст», and HR one step up the ladder")
+    check(one("SELECT rank FROM roles WHERE code = 'hr'") == 4,
+          "the HR manager clears rank 3, so a foreman's card is hers to edit — the "
+          "photograph and the telephone number the ladder used to refuse her")
+    check(one("SELECT rank FROM roles WHERE code = 'sub_admin'") == 3,
+          "and «Бригадир» did not move with her: the point of the raise is the step "
+          "between them, so a migration lifting both would have achieved nothing")
+    check(one("SELECT rank FROM roles WHERE code = 'programmer'") == 6,
+          "«Програміст» sits at full authority — the tier where equals edit equals, so "
+          "the owner can take the bundle back from whoever holds it")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'") == 17,
+          "every right «Керівник» holds, plus delete_action_logs")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE permission_code = 'assign_roles' AND role_code = 'hr'") == 1,
+          "the HR manager can put a bundle on a person — without which the rank raise "
+          "above buys her nothing, because the route was gated on manage_system")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE permission_code = 'assign_roles' AND role_code = 'super_admin'") == 1,
+          "and «Керівник» kept it: the split follows the capability, so every bundle "
+          "holding manage_system was seeded the new right and nobody lost a screen")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE permission_code = 'assign_roles' AND role_code = 'sub_admin'") == 0,
+          "«Бригадир» did not gain it. He never held manage_system, and a foreman who "
+          "could hand out bundles below his own rank is a foreman promoting his friends")
+    check(one("SELECT count(*) FROM role_permissions "
+              "WHERE permission_code = 'delete_action_logs'") == 1,
+          "and that one right went nowhere else — not to «Керівник», who is who the "
+          "journal is a record OF. It is data like every other right, so the owner can "
+          "still tick it elsewhere from «Системні ролі»; a migration may not")
+    check(one("SELECT default_role_code FROM specializations WHERE code = 'programmer'")
+          == "worker",
+          "the post «Програміст» still grants «Працівник». A post default may not be a "
+          "long-session bundle — assert_usable_as_post_default refuses one at every "
+          "registration — so pointing the post at its namesake would have made the post "
+          "impossible to register anybody onto. The bundle is granted from the dossier")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

@@ -77,6 +77,7 @@ function renderDossier(
     overrides: {
         worker?: StaffMember;
         canGrantElite?: boolean;
+        canAssignRoles?: boolean;
         canEditContacts?: boolean;
         canOverrideAttendance?: boolean;
         viewerRole?: string;
@@ -98,6 +99,7 @@ function renderDossier(
         <WorkerDossierModal
             worker={overrides.worker ?? worker}
             canGrantElite={overrides.canGrantElite ?? false}
+            canAssignRoles={overrides.canAssignRoles ?? overrides.canGrantElite ?? false}
             canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             viewerCode={overrides.viewerCode ?? null}
@@ -473,6 +475,91 @@ describe('WorkerDossierModal control-panel access', () => {
 });
 
 /**
+ * «Права» stopped being one right on 27.08.2026.
+ *
+ * The HR manager was raised to rank 4 so a foreman's card would open for her,
+ * and the bundle on that card is part of the card. The only right that handed
+ * a bundle out was manage_system — the audit log and the printer registry with
+ * it — so `assign_roles` was split off it. The tab now opens on either right,
+ * and each block inside answers to its own.
+ */
+describe('WorkerDossierModal rights split in two', () => {
+    const foreman: StaffMember = { ...worker, id: 21, system_role: 'sub_admin' };
+
+    it('gives the HR manager the bundles and not the panel switch', async () => {
+        renderDossier({ worker: foreman, canAssignRoles: true, canGrantElite: false });
+
+        await showTab('Права');
+
+        expect(await screen.findByText('Права доступу')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('switch', { name: /Доступ до Панелі керування/ }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('and the panel switch without the bundles to a viewer holding only the other', async () => {
+        renderDossier({ worker: foreman, canAssignRoles: false, canGrantElite: true });
+
+        await showTab('Права');
+
+        expect(
+            await screen.findByRole('switch', { name: /Доступ до Панелі керування/ }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('Права доступу')).not.toBeInTheDocument();
+    });
+
+    it('does not ask the server for the ladder it is not going to show', async () => {
+        // GET /admin/roles moved to `assign_roles` in the same change, so the
+        // request would come back 403 and put a red line on a working screen.
+        renderDossier({ worker: foreman, canAssignRoles: false, canGrantElite: true });
+        await showTab('Права');
+
+        expect(
+            await screen.findByRole('switch', { name: /Доступ до Панелі керування/ }),
+        ).toBeInTheDocument();
+        expect(staffApi.getSystemRoles).not.toHaveBeenCalled();
+    });
+
+    it('and does ask for it when the viewer may hand one out', async () => {
+        renderDossier({ worker: foreman, canAssignRoles: true, canGrantElite: false });
+        await showTab('Права');
+
+        await waitFor(() => {
+            expect(staffApi.getSystemRoles).toHaveBeenCalled();
+        });
+    });
+});
+
+/**
+ * «Може відмічати себе» on a solderer's card — the owner, 27.08.2026.
+ *
+ * The switch decides whether somebody appears in the attendance list THEY are
+ * looking at. A person on the «Працівник» bundle never looks at one, so on
+ * their card it is a control with nothing behind it.
+ */
+describe('WorkerDossierModal self-marking switch', () => {
+    const selfMark = () => screen.queryByRole('switch', { name: /Може відмічати себе/ });
+
+    it('is not on a line worker card, next to the stealth switch that is', async () => {
+        renderDossier({ canGrantElite: true });
+
+        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(selfMark()).not.toBeInTheDocument();
+    });
+
+    it('stays on a foreman card, whose own row is exactly what it adds', async () => {
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canGrantElite: true,
+        });
+
+        expect(
+            await screen.findByRole('switch', { name: /Може відмічати себе/ }),
+        ).toBeInTheDocument();
+    });
+});
+
+/**
  * «Не можу свою власну роль поміняти на директора» — the owner, 19.08.2026.
  *
  * Two bundles at one rank hand out nothing and take nothing away when you move
@@ -673,8 +760,14 @@ describe('WorkerDossierModal stealth paperwork', () => {
     it('«Може відмічати себе» is a switch, and an untouched one is not sent', async () => {
         // The flags' rule: an absent key means «не чіпати». A save that always
         // carried this one would re-assert it on every rates-only edit.
+        //
+        // On a foreman, because since 27.08.2026 the switch is not drawn at all
+        // on the «Працівник» bundle — see «self-marking switch» above.
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
-        renderDossier({ canGrantElite: true });
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canGrantElite: true,
+        });
 
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());

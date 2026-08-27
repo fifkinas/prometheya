@@ -90,6 +90,7 @@ function renderMainTab(data: DashboardData) {
             data={d}
             live={false}
             canGrantElite
+            canAssignRoles
             canOverrideAttendance
             canEditContacts
             viewerCode={null}
