@@ -147,3 +147,54 @@ describe('RosterPanel shows the day as two counts, each named', () => {
         expect(card).toHaveTextContent('Записано: 0');
     });
 });
+
+/**
+ * «Персонал та явка» gets the same «Оформлення» filter as the HR calendar.
+ *
+ * Two screens, one question: the owner, 27.08.2026, asked for the filter on
+ * both, because whichever one somebody happens to have open is the one they
+ * will look for it on.
+ *
+ * The control appears only when the column has been filled in for somebody.
+ * The whole roster starts NULL — nothing is backfilled, because the database
+ * holds no evidence of how anybody is employed — and a filter whose every
+ * choice empties the screen is worse than no filter.
+ */
+describe('RosterPanel filters by how somebody is employed', () => {
+    it('stays out of the way until the office has said so about somebody', () => {
+        renderRoster(Array.from({ length: 3 }, (_, i) => makeWorker(i + 1)));
+
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+    });
+
+    it('narrows to one kind and counts what it left', async () => {
+        const user = userEvent.setup();
+        renderRoster([
+            makeWorker(1, { employment_kind: 'official' }),
+            makeWorker(2, { employment_kind: 'unofficial' }),
+            makeWorker(3),
+        ]);
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+
+        expect(cards()).toHaveLength(1);
+        expect(screen.getByText('Показано 1 з 3')).toBeInTheDocument();
+    });
+
+    it('is one of the filters «Показати всіх» undoes', async () => {
+        // The reset button is the only way out of a narrowed roster, and a
+        // filter it does not clear is a screen that stays empty for reasons
+        // nobody can see.
+        const user = userEvent.setup();
+        renderRoster([
+            makeWorker(1, { employment_kind: 'official' }),
+            makeWorker(2, { employment_kind: 'unofficial' }),
+        ]);
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        await user.click(screen.getByRole('button', { name: 'Показати всіх' }));
+
+        expect(cards()).toHaveLength(2);
+        expect(screen.getByLabelText('Оформлення')).toHaveValue('');
+    });
+});

@@ -21,6 +21,8 @@ interface PeopleTabProps {
     canRegister: boolean;
     /** Whether the viewer may remove people — HR adds but does not archive. */
     canArchive: boolean;
+    /** Whether «Оформлення» is asked for on the registration form (export_salary). */
+    canSetEmployment: boolean;
     viewerCode: string | null;
     viewerRole: string;
     attDate: string;
@@ -66,6 +68,7 @@ export default function PeopleTab({
     canOverrideAttendance,
     canRegister,
     canArchive,
+    canSetEmployment,
     viewerCode,
     viewerRole,
     attDate,
@@ -196,7 +199,7 @@ export default function PeopleTab({
 
             {canRegister && (
                 <TabPanel id="register" active={section}>
-                    <RegisterWorkerPanel />
+                    <RegisterWorkerPanel canSetEmployment={canSetEmployment} />
                 </TabPanel>
             )}
 

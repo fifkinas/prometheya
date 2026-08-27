@@ -20,7 +20,7 @@ from core.logger import logger
 from core.role_registry import (
     role_label,
 )
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import EMPLOYMENT_KIND_LABELS, ROLE_TRANSLATIONS
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
@@ -220,6 +220,16 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     if starts_on is not None and starts_on <= today_kyiv():
         starts_on = None
 
+    # A future hire waits in the archive rather than in the roster (owner's
+    # choice of variant, 27.08.2026). `starts_on` alone already hid them from
+    # the foremen; the archive is what also keeps them out of «Штат», the HR
+    # calendar and every export, so a person entered three weeks early is not
+    # three weeks of a blank row everybody scrolls past. `unarchive_started`
+    # lets them out at 00:05 on the day.
+    #
+    # Archived BY the registrar, not by nobody: «Хто в архів» is a column HR
+    # reads, and «система» there would be a lie about who made the decision.
+    employed_since = getattr(data, "employed_since", None)
     worker = Worker(
         full_name=full_name,
         unique_code=new_code,
@@ -231,6 +241,14 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         password_hash=None,
         is_hidden=False,
         starts_on=starts_on,
+        employment_kind=getattr(data, "employment_kind", None),
+        # Somebody who starts on Monday has not worked a day yet, so the first
+        # working day is the day they start — the one fact about them the form
+        # actually has. For everybody else it is left for the first attendance
+        # mark to stamp.
+        employed_since=employed_since or starts_on,
+        archived_at=now_kyiv() if starts_on else None,
+        archived_by_id=current_user.id if starts_on else None,
     )
     db.add(worker)
     db.add(
@@ -240,7 +258,15 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
             description=f"Додано працівника '{full_name}' (№{new_code}), посада: "
             f"{ROLE_TRANSLATIONS.get(specialization, specialization) if specialization else 'Без посади'}, "
             f"права: «{role_label(granted_role)}»"
-            + (f", вихід: {starts_on.strftime('%d.%m.%Y')}" if starts_on else ""),
+            # «в архіві до» rather than «вихід», because that is now what the
+            # date does: the person is entered, filed away, and let out on the
+            # morning it names.
+            + (f", в архіві до {starts_on.strftime('%d.%m.%Y')}" if starts_on else "")
+            + (
+                f", оформлення: {EMPLOYMENT_KIND_LABELS[worker.employment_kind].lower()}"
+                if worker.employment_kind
+                else ""
+            ),
         )
     )
 
@@ -323,6 +349,22 @@ async def update_worker_profile(
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
     worker.specialization = new_spec
 
+    # The name, on the same authority as the number below and for the same
+    # reason: HR enters everybody, and «Іван» with no surname prints on every
+    # timesheet exactly as it stands. Omitted is «не чіпати»; sent, it goes
+    # through the one normaliser registration uses, so the two paths cannot
+    # disagree about what a name is.
+    #
+    # No duplicate-name question here. That question exists because a foreman
+    # typing a name may be creating a second card for somebody who already has
+    # one; renaming an EXISTING person into a namesake is a correction, and the
+    # card being corrected is the one in front of them.
+    if data.full_name is not None:
+        new_name = normalized_full_name(data.full_name)
+        if new_name != worker.full_name:
+            changes.append(f"ПІБ з '{worker.full_name}' на '{new_name}'")
+            worker.full_name = new_name
+
     # The payroll number is a REGISTER_WORKERS edit, not a director-only one.
     # It used to sit in the full-authority branch below, beside the pay rates,
     # which left the HR manager unable to correct a number she had typed
@@ -372,6 +414,39 @@ async def update_worker_profile(
             now = new_start.strftime("%d.%m.%Y") if new_start else "вже працює"
             changes.append(f"дата виходу: '{old}' на '{now}'")
             worker.starts_on = new_start
+
+    # The two office columns. Same model_fields_set contract as the contacts
+    # below: omitted is «не чіпати», null is «не вказано» — a state HR reaches
+    # on purpose when a card turns out to have been filled in wrongly, and one
+    # a posts-only save must not reach by accident.
+    if "employment_kind" in data.model_fields_set:
+        new_kind = data.employment_kind
+        if new_kind != worker.employment_kind:
+            changes.append(
+                "оформлення: '{}' на '{}'".format(
+                    EMPLOYMENT_KIND_LABELS.get(worker.employment_kind or "", "не вказано"),
+                    EMPLOYMENT_KIND_LABELS.get(new_kind or "", "не вказано"),
+                )
+            )
+            worker.employment_kind = new_kind
+
+    if "employed_since" in data.model_fields_set:
+        new_since = data.employed_since
+        # Tomorrow is not a first working day that has happened. `starts_on` is
+        # the field for a person who has not started, and letting this one hold
+        # a future date would put «стаж: -3 дні» on a card.
+        if new_since is not None and new_since > today_kyiv():
+            raise HTTPException(
+                status_code=422,
+                detail="«Працює з» не може бути в майбутньому — для майбутнього є дата виходу",
+            )
+        if new_since != worker.employed_since:
+            old_since = (
+                worker.employed_since.strftime("%d.%m.%Y") if worker.employed_since else "невідомо"
+            )
+            now_since = new_since.strftime("%d.%m.%Y") if new_since else "невідомо"
+            changes.append(f"працює з: '{old_since}' на '{now_since}'")
+            worker.employed_since = new_since
 
     # Contacts, on the same authority as the number. Omitted means "leave
     # alone" and null means "clear it" -- the model_fields_set contract the

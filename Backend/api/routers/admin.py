@@ -23,10 +23,11 @@ from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
     password_2fa_roles,
+    permissions_for_role,
     role_label,
     role_rank,
 )
-from core.schemas import ROLE_TRANSLATIONS
+from core.schemas import ROLE_TRANSLATIONS, EmploymentKind
 from core.security import (
     COOKIE_PARAMS,
     RequirePermission,
@@ -39,6 +40,7 @@ from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
 from services import (
+    admin_incomplete,
     admin_service,
     photo_service,
     printer_admin_service,
@@ -54,6 +56,11 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 class SpecUpdate(BaseModel):
     unique_code: str | None = None
     specialization: str | None = None
+    # Editable since 27.08.2026, and only because the «До заповнення» worklist
+    # names «ПІБ повністю» as something to go and fix: an item nobody can act
+    # on is worse than no item. Omitted is «не чіпати» — there is no null here,
+    # because a person with no name is not a state the plant has.
+    full_name: str | None = Field(default=None, min_length=3, max_length=120)
     # Contacts break the "None means unchanged" rule the flags below follow,
     # because null is a real value here: it is how the worker card asks for
     # «стерти контакт». The service reads model_fields_set to tell the two
@@ -92,6 +99,12 @@ class SpecUpdate(BaseModel):
     # Same contract again: null is «вже працює», and it is the only way to
     # cancel a start date that was pushed in by mistake.
     starts_on: date | None = None
+    # «Офіційно/неофіційно» and «Працює з». model_fields_set again, and for the
+    # sharper reason: null is «не вказано» and «не знаю», which is a state HR
+    # reaches deliberately when a card was filled in wrongly. A save from the
+    # posts-only form must not clear either of them by omission.
+    employment_kind: EmploymentKind | None = None
+    employed_since: date | None = None
 
 
 class WorkerCreate(BaseModel):
@@ -112,6 +125,17 @@ class WorkerCreate(BaseModel):
     # field existed, and still the common one: a foreman adding somebody to
     # today's crew is adding somebody who is standing in front of him.
     starts_on: date | None = None
+    # Asked for at registration and not required, deliberately. A foreman
+    # adding somebody to today's crew does not know how the office will employ
+    # them, and refusing the registration over it would put the answer in the
+    # hands of the person least likely to have it. HR sees the blank on the
+    # «До заповнення» worklist the same evening.
+    employment_kind: EmploymentKind | None = None
+    # The first working day, when it is already known — a rehire, or somebody
+    # entered a week late. Omitted is the ordinary case: `employed_since` is
+    # then stamped by the first attendance mark, which is the evidence rather
+    # than a guess.
+    employed_since: date | None = None
     # «Це інша людина» — sent only after the panel showed who the namesake is
     # and the person answered. Default false so the question is always asked
     # once: a name typed twice by accident is the commoner mistake, and the
@@ -542,7 +566,15 @@ async def get_leaderboard(
     # and it is what `full_authority` still gates: the rates themselves are off
     # the payload entirely since M-6, because nothing was reading them.
     full_authority = role_rank(current_user.system_role) >= FULL_AUTHORITY_RANK
-    data = await admin_service.get_leaderboard_data(db, full_authority=full_authority)
+    # «Офіційно/неофіційно» and «Працює з» ride on EXPORT_SALARY, which is the
+    # right that already separates the office from the shop floor — see the
+    # docstring of get_leaderboard_data. Read off the person's live rights
+    # rather than their rank, so the owner can hand the two columns to somebody
+    # else from «Системні ролі» without a deploy.
+    office = Permission.EXPORT_SALARY in permissions_for_role(current_user.system_role)
+    data = await admin_service.get_leaderboard_data(
+        db, full_authority=full_authority, office=office
+    )
     return {"status": "success", "data": data}
 
 
@@ -723,6 +755,27 @@ async def list_archived_workers(
 ):
     """Everyone the plant has parted with, and the number still held by each."""
     return {"status": "success", "data": await admin_service.list_archived_workers(db)}
+
+
+@router.get("/workers/incomplete")
+async def list_incomplete_workers(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«До заповнення»: the cards that are still short of something.
+
+    Behind REGISTER_WORKERS rather than a right of its own, because the list is
+    a worklist: it is only useful to somebody who can go and fill the blanks
+    in, and that is exactly who holds this right.
+
+    The two office columns are checked only for a caller who may see them —
+    the same EXPORT_SALARY gate the roster payload uses. A foreman opening
+    this is told about photographs and telephone numbers and is not told, by
+    omission, how his colleagues are employed.
+    """
+    office = Permission.EXPORT_SALARY in permissions_for_role(current_user.system_role)
+    data = await admin_incomplete.list_incomplete_workers(db, current_user, office=office)
+    return {"status": "success", "data": data}
 
 
 @router.get("/export/logs")

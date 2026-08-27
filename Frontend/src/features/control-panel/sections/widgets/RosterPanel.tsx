@@ -283,6 +283,7 @@ export default function RosterPanel({
 }: RosterPanelProps) {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedSpec, setSelectedSpec] = useState<string>('');
+    const [employmentFilter, setEmploymentFilter] = useState<'' | 'official' | 'unofficial'>('');
 
     // First-mount gate for the entrance stagger. The flip must be async (the
     // compiler lint rejects a bare setState in an effect body) and must land
@@ -330,6 +331,9 @@ export default function RosterPanel({
             }
             if (selectedSpec)
                 res = res.filter((w) => normalizeRoleKey(w.specialization) === selectedSpec);
+            // Undefined and null are the same answer here — «not known» — and
+            // neither passes a filter that asks for one of the two kinds.
+            if (employmentFilter) res = res.filter((w) => w.employment_kind === employmentFilter);
 
             // «Всі» is not a no-op filter that happens to pass everything: it
             // is the default, and it is the one the roster used to lack.
@@ -343,7 +347,7 @@ export default function RosterPanel({
             }
             return res;
         },
-        [searchQuery, selectedSpec, statusFilter, attendanceById],
+        [searchQuery, selectedSpec, employmentFilter, statusFilter, attendanceById],
     );
 
     // A hire entered before their first day is nobody's to mark yet — the
@@ -391,11 +395,16 @@ export default function RosterPanel({
      * ABOVE this card (MainTab.focusRoster), so the director can end up in a
      * narrowed roster without having touched a filter at all.
      */
-    const isNarrowed = Boolean(searchQuery) || Boolean(selectedSpec) || statusFilter !== 'all';
+    const isNarrowed =
+        Boolean(searchQuery) ||
+        Boolean(selectedSpec) ||
+        Boolean(employmentFilter) ||
+        statusFilter !== 'all';
 
     const resetFilters = useCallback(() => {
         setSearchQuery('');
         setSelectedSpec('');
+        setEmploymentFilter('');
         setStatusFilter('all');
     }, [setStatusFilter]);
     const filteredStealthWorkers = useMemo(
@@ -410,6 +419,16 @@ export default function RosterPanel({
             ),
         [workers],
     );
+
+    /**
+     * Is the «Оформлення» filter worth a control at all?
+     *
+     * The column reaches only holders of `export_salary` — a foreman's roster
+     * never carries it — and until HR has answered the question for somebody
+     * it is null for the whole plant. A dropdown that can only ever return an
+     * empty grid is not a filter, so it is not drawn.
+     */
+    const employmentKnown = useMemo(() => workers.some((w) => w.employment_kind), [workers]);
 
     // Who set a stealth. The server ships the author as an id precisely so it
     // does not have to join for a name the client is already holding.
@@ -471,6 +490,22 @@ export default function RosterPanel({
                             </option>
                         ))}
                     </select>
+                    {employmentKnown && (
+                        <select
+                            aria-label="Оформлення"
+                            value={employmentFilter}
+                            onChange={(e) =>
+                                setEmploymentFilter(
+                                    e.target.value as '' | 'official' | 'unofficial',
+                                )
+                            }
+                            className="min-w-0 max-w-full px-4 py-3 rounded-lg bg-surface-raised/50 text-ink border border-line-strong outline-none focus:border-accent text-sm font-semibold transition-colors appearance-none cursor-pointer shadow-sm"
+                        >
+                            <option value="">Будь-яке оформлення</option>
+                            <option value="official">Офіційно</option>
+                            <option value="unofficial">Неофіційно</option>
+                        </select>
+                    )}
                     <input
                         type="text"
                         aria-label="Пошук працівника за іменем або номером"

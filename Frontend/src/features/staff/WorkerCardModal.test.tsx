@@ -35,7 +35,7 @@ const worker = {
 
 const onClose = vi.fn();
 
-function renderCard(subject: StaffMember = worker) {
+function renderCard(subject: StaffMember = worker, highlightFields?: string[]) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -46,7 +46,14 @@ function renderCard(subject: StaffMember = worker) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<WorkerCardModal worker={subject} onClose={onClose} />, { wrapper });
+    return render(
+        <WorkerCardModal
+            worker={subject}
+            onClose={onClose}
+            {...(highlightFields ? { highlightFields } : {})}
+        />,
+        { wrapper },
+    );
 }
 
 /** Wait for the contacts request to land, so the fields stop being disabled. */
@@ -132,16 +139,28 @@ describe('WorkerCardModal', () => {
         expect(payload).toMatchObject({ phone: null });
     });
 
-    it('sends a start date, and sends null to cancel one', async () => {
+    it('does not offer a start date to somebody who already works here', async () => {
+        // Since 27.08.2026 a future hire waits IN the archive until the morning
+        // the date names, so «дата виходу» is a property of somebody who has
+        // not arrived. On everybody else the field was a dated question with no
+        // answer, sitting on every card in the plant (the owner, 27.08.2026).
         renderCard();
         await contactsLoaded();
 
-        await userEvent.type(screen.getByLabelText('Дата виходу'), '2026-09-01');
+        expect(screen.queryByLabelText('Дата виходу')).not.toBeInTheDocument();
+    });
+
+    it('moves a start date that has not arrived yet', async () => {
+        renderCard({ ...worker, starts_on: '2026-09-01' });
+        await contactsLoaded();
+
+        await userEvent.clear(screen.getByLabelText('Дата виходу'));
+        await userEvent.type(screen.getByLabelText('Дата виходу'), '2026-09-15');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
-            starts_on: '2026-09-01',
+            starts_on: '2026-09-15',
         });
     });
 
@@ -351,5 +370,101 @@ describe('WorkerCardModal post change and the rights that come with it', () => {
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(screen.queryByText(/за замовчуванням дає/)).not.toBeInTheDocument();
         expect(adminApi.updateWorkerRole).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * The two columns the office keeps, and the name it sometimes has to correct.
+ *
+ * Whether they appear at all is decided by the payload, not by the card: the
+ * leaderboard ships «оформлення» and «Працює з» only to a holder of
+ * `export_salary`, so on a foreman's copy of the roster the keys are simply not
+ * there. `employed_since !== undefined` is that test — absent, not null, since
+ * null is a real answer meaning «не вказано».
+ */
+describe('WorkerCardModal and the office columns', () => {
+    const officeWorker = {
+        ...worker,
+        employment_kind: null,
+        employed_since: null,
+    } as StaffMember;
+
+    it('draws nothing a foreman was never sent', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Працює з')).not.toBeInTheDocument();
+    });
+
+    it('sends both once the office fills them in', async () => {
+        renderCard(officeWorker);
+        await contactsLoaded();
+
+        await userEvent.selectOptions(screen.getByLabelText('Оформлення'), 'official');
+        await userEvent.type(screen.getByLabelText('Працює з'), '2019-04-01');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            employment_kind: 'official',
+            employed_since: '2019-04-01',
+        });
+    });
+
+    it('leaves an office column it was not asked about out of the payload', async () => {
+        renderCard({ ...officeWorker, employment_kind: 'official' });
+        await contactsLoaded();
+
+        await userEvent.clear(screen.getByLabelText('Табельний номер'));
+        await userEvent.type(screen.getByLabelText('Табельний номер'), '042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1] ?? {};
+        expect(payload).not.toHaveProperty('employment_kind');
+        expect(payload).not.toHaveProperty('employed_since');
+    });
+
+    it('corrects a name, collapsing the spaces somebody typed', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        await userEvent.clear(screen.getByLabelText('Прізвище та ім’я'));
+        await userEvent.type(screen.getByLabelText('Прізвище та ім’я'), 'Петренко  Іван');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            full_name: 'Петренко Іван',
+        });
+    });
+});
+
+/**
+ * Opened from «До заповнення», the card says which blanks sent you here.
+ *
+ * Without it the tab hands over a card with nine fields and the reader has to
+ * remember which of them the row said were empty — which is the click the tab
+ * was built to save.
+ */
+describe('WorkerCardModal marks the blanks it was opened for', () => {
+    it('rings the fields the worklist named, and no others', async () => {
+        renderCard({ ...worker, employment_kind: null, employed_since: null }, [
+            'phone',
+            'employment_kind',
+        ]);
+        await contactsLoaded();
+
+        expect(screen.getByLabelText('Телефон')).toHaveClass('border-warning');
+        expect(screen.getByLabelText('Оформлення')).toHaveClass('border-warning');
+        expect(screen.getByLabelText('Табельний номер')).not.toHaveClass('border-warning');
+    });
+
+    it('says nothing at all when the card was opened the ordinary way', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        expect(screen.getByLabelText('Телефон')).not.toHaveClass('border-warning');
     });
 });

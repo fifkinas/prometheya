@@ -1,0 +1,583 @@
+"""«Офіційно/неофіційно», «Працює з», and a start date that waits in the archive.
+
+Three of the owner's requests of 27.08.2026 that are one change to `workers`:
+two new columns and a new meaning for a column that was already there.
+
+- `employment_kind` is office information. It rides on EXPORT_SALARY, which is
+  the line the plant already drew between the office and the shop floor, and
+  the tests below pin that a foreman's roster does not carry it.
+- `employed_since` is the first day already worked. Backfilled once from the
+  earliest shift somebody was marked present on, and stamped nightly by the
+  same rule afterwards — never guessed, and never in the future.
+- `starts_on` used to hide a future hire from the foremen's lists while they
+  sat in «Штат» and in every export as a blank row. The owner chose variant 2:
+  they wait in the ARCHIVE, and a 00:05 job lets them out. That makes «archived»
+  two different states, and most of what follows is about keeping them apart.
+"""
+
+from datetime import timedelta
+
+import pytest
+from sqlalchemy import select
+
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import AdminActionLog, Attendance, Worker
+from services import employment_dates
+from services.admin_incomplete import list_incomplete_workers
+from services.admin_leaderboard import get_leaderboard_data
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+REGISTER = "/api/v1/admin/workers"
+CARD = "/api/v1/admin/worker/{id}/specialization"
+
+
+class _Handle:
+    """Hands the job the test's session instead of opening its own."""
+
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def job_session(db, monkeypatch):
+    monkeypatch.setattr(employment_dates, "AsyncSessionLocal", lambda: _Handle(db))
+
+
+@pytest.fixture
+def quiet_telegram(monkeypatch):
+    """Captures what the un-archiving job would have sent."""
+    sent: list[tuple[set, str]] = []
+
+    async def capture(chat_ids, text, document=None):
+        sent.append((set(chat_ids), text))
+
+    monkeypatch.setattr(employment_dates, "notify_chats", capture)
+    return sent
+
+
+async def rows_of(db, code: str) -> Worker:
+    return (await db.execute(select(Worker).where(Worker.unique_code == code))).scalar_one()
+
+
+class TestRegisteringSomebody:
+    async def test_the_kind_is_stored_as_it_was_chosen(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5001",
+                "employment_kind": "unofficial",
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        assert (await rows_of(db, "5001")).employment_kind == "unofficial"
+
+    async def test_and_is_simply_absent_when_nobody_was_asked(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # The foreman's path. Null is «не вказано», which is a real state and
+        # the one «До заповнення» exists to work through — not a refusal.
+        foreman = await make_worker(role="sub_admin")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={"full_name": "Петренко Іван", "unique_code": "5002"},
+            headers=auth_cookie(foreman),
+        )
+
+        assert res.status_code == 201, res.text
+        assert (await rows_of(db, "5002")).employment_kind is None
+
+    async def test_a_word_outside_the_vocabulary_is_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # Refused by pydantic before the CHECK constraint is reached, which is
+        # the order that produces a message anybody can read. The constraint is
+        # the floor under it — see test_the_database_refuses_it_too.
+        hr = await make_worker(role="hr")
+        await db.commit()
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5003",
+                "employment_kind": "напівофіційно",
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+
+    async def test_the_database_refuses_it_too(self, db, make_worker):
+        """Invariant 9: the rule is in the schema, not only in the service."""
+        from sqlalchemy.exc import IntegrityError
+
+        worker = await make_worker(role="worker")
+        worker.employment_kind = "напівофіційно"
+
+        with pytest.raises(IntegrityError) as raised:
+            await db.flush()
+
+        assert "ck_workers_employment_kind" in str(raised.value)
+        await db.rollback()
+
+
+class TestAHireEnteredForNextWeek:
+    async def test_waits_in_the_archive(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        await db.commit()
+        monday = today_kyiv() + timedelta(days=4)
+
+        res = await client.post(
+            REGISTER,
+            json={
+                "full_name": "Петренко Іван",
+                "unique_code": "5010",
+                "starts_on": monday.isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 201, res.text
+        person = await rows_of(db, "5010")
+        assert person.starts_on == monday
+        assert person.archived_at is not None
+        # «Працює з» is the day they will start: it is the one date the office
+        # actually knows, and leaving it blank would put a person who has not
+        # started yet on HR's worklist for a fact nobody can supply.
+        assert person.employed_since == monday
+
+    async def test_and_is_still_in_the_staff_list(self, db, make_worker):
+        """The regression variant 2 could easily have shipped.
+
+        The archive is a mechanism here, not a statement. `/admin/leaderboard`
+        is «Штат», and a hire who vanished from it the moment HR pressed save
+        would be the feature deleting its own subject.
+        """
+        await make_worker(
+            role="worker",
+            unique_code="5011",
+            starts_on=today_kyiv() + timedelta(days=4),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        rows = await get_leaderboard_data(db)
+
+        assert "5011" in {row["unique_code"] for row in rows}
+
+    async def test_but_not_in_the_list_of_people_who_left(self, db, make_worker):
+        from services.admin_archive import list_archived_workers
+
+        leaver = await make_worker(role="worker", unique_code="5012")
+        leaver.archived_at = now_kyiv()
+        await make_worker(
+            role="worker",
+            unique_code="5013",
+            starts_on=today_kyiv() + timedelta(days=4),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        codes = {row["unique_code"] for row in await list_archived_workers(db)}
+
+        assert "5012" in codes
+        assert "5013" not in codes
+
+
+class TestTheMorningTheyStart:
+    async def test_the_job_lets_them_out(self, db, make_worker, job_session, quiet_telegram):
+        person = await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5020",
+            starts_on=today_kyiv(),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        await db.refresh(person)
+        assert person.archived_at is None
+        # Cleared with the stamp: the date described a day in the future and
+        # that day is today, so «вийде 27.08» on the card of somebody standing
+        # in the shop would be the screen contradicting itself.
+        assert person.starts_on is None
+
+    async def test_yesterday_s_backlog_comes_out_too(
+        self, db, make_worker, job_session, quiet_telegram
+    ):
+        # `<=`, not `==`. A day the server was off is a day nobody was let out,
+        # and that must not cost somebody their first morning.
+        person = await make_worker(
+            role="worker",
+            unique_code="5021",
+            starts_on=today_kyiv() - timedelta(days=3),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        await db.refresh(person)
+        assert person.archived_at is None
+
+    async def test_somebody_who_actually_left_is_left_alone(
+        self, db, make_worker, job_session, quiet_telegram
+    ):
+        leaver = await make_worker(role="worker", unique_code="5022")
+        leaver.archived_at = now_kyiv()
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        await db.refresh(leaver)
+        assert leaver.archived_at is not None
+
+    async def test_it_is_written_down(self, db, make_worker, job_session, quiet_telegram):
+        await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5023",
+            starts_on=today_kyiv(),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        lines = (
+            (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Архів")))
+            .scalars()
+            .all()
+        )
+        assert any("Петренко Іван" in line.description for line in lines)
+
+    async def test_and_hr_is_told(self, db, make_worker, job_session, quiet_telegram):
+        # By the right, not by the role code — the audience rule since the
+        # audit of 26.08.2026.
+        await make_worker(role="hr", tg_chat_id="777001")
+        await make_worker(
+            role="worker",
+            unique_code="5024",
+            starts_on=today_kyiv(),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        assert quiet_telegram, "очікували повідомлення в Telegram"
+        chats, text = quiet_telegram[0]
+        assert "777001" in chats
+        assert "СЬОГОДНІ ВИХОДЯТЬ НА РОБОТУ" in text
+
+    async def test_a_quiet_morning_says_nothing(self, db, make_worker, job_session, quiet_telegram):
+        await make_worker(role="hr", tg_chat_id="777002")
+        await db.flush()
+
+        await employment_dates.unarchive_started()
+
+        assert quiet_telegram == []
+
+
+class TestStampingWhenSomebodyStarted:
+    async def test_from_the_earliest_shift_they_were_present_on(
+        self, db, make_worker, make_shift, job_session
+    ):
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5030")
+        first = await make_shift(foreman, status="closed", date=today_kyiv() - timedelta(days=9))
+        later = await make_shift(foreman, status="closed", date=today_kyiv() - timedelta(days=2))
+        for shift in (first, later):
+            db.add(Attendance(shift_id=shift.id, worker_id=person.id, is_present=True, hours=8))
+        await db.flush()
+
+        filled = await employment_dates.stamp_employed_since()
+
+        await db.refresh(person)
+        assert filled >= 1
+        assert person.employed_since == today_kyiv() - timedelta(days=9)
+
+    async def test_a_day_marked_absent_is_not_a_first_day(
+        self, db, make_worker, make_shift, job_session
+    ):
+        foreman = await make_worker(role="sub_admin")
+        person = await make_worker(role="worker", unique_code="5031")
+        absent = await make_shift(foreman, status="closed", date=today_kyiv() - timedelta(days=9))
+        present = await make_shift(foreman, status="closed", date=today_kyiv() - timedelta(days=2))
+        db.add(Attendance(shift_id=absent.id, worker_id=person.id, is_present=False, hours=0))
+        db.add(Attendance(shift_id=present.id, worker_id=person.id, is_present=True, hours=8))
+        await db.flush()
+
+        await employment_dates.stamp_employed_since()
+
+        await db.refresh(person)
+        assert person.employed_since == today_kyiv() - timedelta(days=2)
+
+    async def test_somebody_never_marked_stays_unknown(self, db, make_worker, job_session):
+        # And therefore stays in «До заповнення», which is right: for them the
+        # database genuinely does not know, and the tab exists so HR can say.
+        person = await make_worker(role="worker", unique_code="5032")
+        await db.flush()
+
+        await employment_dates.stamp_employed_since()
+
+        await db.refresh(person)
+        assert person.employed_since is None
+
+    async def test_an_answer_already_given_is_not_overwritten(
+        self, db, make_worker, make_shift, job_session
+    ):
+        # HR typed a date the attendance table cannot know — a rehire, or a
+        # month worked before the plant had this system. The job fills blanks;
+        # it does not correct people.
+        foreman = await make_worker(role="sub_admin")
+        typed = today_kyiv() - timedelta(days=400)
+        person = await make_worker(role="worker", unique_code="5033", employed_since=typed)
+        shift = await make_shift(foreman, status="closed", date=today_kyiv() - timedelta(days=9))
+        db.add(Attendance(shift_id=shift.id, worker_id=person.id, is_present=True, hours=8))
+        await db.flush()
+
+        await employment_dates.stamp_employed_since()
+
+        await db.refresh(person)
+        assert person.employed_since == typed
+
+
+class TestEditingTheCard:
+    async def test_hr_can_set_both_columns(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker", specialization="solderer")
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employment_kind": "official",
+                "employed_since": (today_kyiv() - timedelta(days=30)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.employment_kind == "official"
+        assert person.employed_since == today_kyiv() - timedelta(days=30)
+
+    async def test_a_first_day_in_the_future_is_refused(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker", specialization="solderer")
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={
+                "specialization": "solderer",
+                "employed_since": (today_kyiv() + timedelta(days=1)).isoformat(),
+            },
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+        assert "дата виходу" in res.json()["detail"]
+
+    async def test_a_save_that_does_not_mention_them_leaves_them_alone(
+        self, client, db, make_worker, auth_cookie
+    ):
+        # The model_fields_set contract. A posts-only save from a form that
+        # never showed these fields must not blank them by omission.
+        hr = await make_worker(role="hr")
+        person = await make_worker(
+            role="worker",
+            specialization="solderer",
+            employment_kind="official",
+            employed_since=today_kyiv() - timedelta(days=5),
+        )
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "welder"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        assert person.employment_kind == "official"
+        assert person.employed_since == today_kyiv() - timedelta(days=5)
+
+    async def test_the_name_can_be_corrected(self, client, db, make_worker, auth_cookie):
+        # «До заповнення» lists «ПІБ повністю» as something to go and fix, and
+        # until 27.08.2026 there was nowhere to fix it.
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker", specialization="solderer", full_name="Іван")
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "full_name": "Петренко  Іван "},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        await db.refresh(person)
+        # Collapsed and trimmed by the one normaliser registration uses.
+        assert person.full_name == "Петренко Іван"
+
+    async def test_but_not_into_one_word(self, client, db, make_worker, auth_cookie):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker", specialization="solderer")
+        await db.commit()
+
+        res = await client.put(
+            CARD.format(id=person.id),
+            json={"specialization": "solderer", "full_name": "Іван"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 422
+
+
+class TestWhoSeesTheOfficeColumns:
+    async def test_the_office_does(self, db, make_worker):
+        await make_worker(role="worker", unique_code="5040", employment_kind="official")
+        await db.flush()
+
+        rows = await get_leaderboard_data(db, office=True)
+        row = next(r for r in rows if r["unique_code"] == "5040")
+
+        assert row["employment_kind"] == "official"
+        assert "employed_since" in row
+
+    async def test_and_the_shop_floor_does_not(self, db, make_worker):
+        # Not «is null» — ABSENT. A field the screen does not draw is still a
+        # field in the browser, and the network tab is one keystroke away.
+        await make_worker(role="worker", unique_code="5041", employment_kind="official")
+        await db.flush()
+
+        rows = await get_leaderboard_data(db, office=False)
+        row = next(r for r in rows if r["unique_code"] == "5041")
+
+        assert "employment_kind" not in row
+        assert "employed_since" not in row
+
+
+class TestTheWorklist:
+    async def test_a_finished_card_is_not_on_it(self, db, make_worker):
+        hr = await make_worker(role="hr")
+        await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5050",
+            phone="+380501112233",
+            employment_kind="official",
+            employed_since=today_kyiv() - timedelta(days=5),
+        )
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        # The photograph is the one thing the fixture cannot supply, so the
+        # card is on the list for exactly that and nothing else.
+        row = next(r for r in rows if r["unique_code"] == "5050")
+        assert row["missing"] == ["photo"]
+
+    async def test_the_office_is_asked_two_more_questions(self, db, make_worker):
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin")
+        await make_worker(role="worker", full_name="Петренко Іван", unique_code="5051")
+        await db.flush()
+
+        for_hr = await list_incomplete_workers(db, hr, office=True)
+        for_foreman = await list_incomplete_workers(db, foreman, office=False)
+
+        hr_row = next(r for r in for_hr if r["unique_code"] == "5051")
+        foreman_row = next(r for r in for_foreman if r["unique_code"] == "5051")
+        assert set(hr_row["missing"]) - set(foreman_row["missing"]) == {
+            "employment_kind",
+            "employed_since",
+        }
+
+    async def test_the_worst_card_is_first(self, db, make_worker):
+        hr = await make_worker(role="hr")
+        await make_worker(
+            role="worker",
+            full_name="Петренко Іван",
+            unique_code="5052",
+            phone="+380501112233",
+            employment_kind="official",
+            employed_since=today_kyiv() - timedelta(days=5),
+        )
+        await make_worker(role="worker", full_name="Іван", unique_code="Х5053")
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+        codes = [r["unique_code"] for r in rows]
+
+        assert codes.index("Х5053") < codes.index("5052")
+
+    async def test_a_leaver_is_not_on_it(self, db, make_worker):
+        hr = await make_worker(role="hr")
+        leaver = await make_worker(role="worker", full_name="Іван", unique_code="5054")
+        leaver.archived_at = now_kyiv()
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        assert "5054" not in {r["unique_code"] for r in rows}
+
+    async def test_but_a_hire_who_has_not_started_is(self, db, make_worker):
+        # Their card is exactly the one with nothing in it yet, and waiting for
+        # the first day to ask for a photograph wastes the week HR has.
+        hr = await make_worker(role="hr")
+        await make_worker(
+            role="worker",
+            full_name="Іван",
+            unique_code="5055",
+            starts_on=today_kyiv() + timedelta(days=4),
+            archived_at=now_kyiv(),
+        )
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        assert "5055" in {r["unique_code"] for r in rows}
+
+    async def test_a_stealth_card_is_not_on_it(self, db, make_worker):
+        # The route is open to every foreman, and a worklist naming a hidden
+        # person would be the one screen the stealth does not cover.
+        hr = await make_worker(role="hr")
+        await make_worker(role="worker", full_name="Іван", unique_code="5056", is_hidden=True)
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, hr, office=True)
+
+        assert "5056" not in {r["unique_code"] for r in rows}
+
+    async def test_nor_is_a_card_this_viewer_could_not_save(self, db, make_worker):
+        # The ladder, the same one the save enforces. A row that opens a card
+        # and then answers 403 is a task somebody is being asked to fail at.
+        foreman = await make_worker(role="sub_admin")
+        await make_worker(role="super_admin", full_name="Іван", unique_code="5057")
+        await db.flush()
+
+        rows = await list_incomplete_workers(db, foreman, office=False)
+
+        assert "5057" not in {r["unique_code"] for r in rows}

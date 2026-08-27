@@ -40,6 +40,16 @@ export const StaffMemberSchema = z.object({
     // them out of get_allowed_workers, and the screens that show a roster for
     // a chosen DATE compare against that date, not against today.
     starts_on: z.string().nullable().optional(),
+    // «Офіційно» / «неофіційно», or absent. Absent has two causes that look
+    // identical here and must not be conflated on screen: the card really has
+    // no answer yet, or this viewer is not allowed one. The server ships the
+    // pair only to holders of export_salary — the same line that keeps a
+    // foreman out of the payroll workbook — so the tint and the filters are
+    // drawn only where `employment_kind` can be present at all.
+    employment_kind: z.enum(['official', 'unofficial']).nullable().optional(),
+    // The first working day, as a fact. `starts_on` above is the plan and is
+    // cleared once it arrives, so it cannot answer «відколи ця людина працює».
+    employed_since: z.string().nullable().optional(),
     // The author as an id, not a name: they are in this very roster, so the
     // card resolves them locally instead of the server joining for it.
     stealth_set_by_id: z.number().nullable().optional(),
@@ -110,6 +120,12 @@ const FOREMAN_ROLES = new Set(['sub_admin']);
  */
 export interface WorkerProfileUpdate {
     specialization: string;
+    /**
+     * The person's name. Follows the FLAGS' rule, not the contacts' — absent
+     * means «не чіпати» and there is no null: a card with no name is not a
+     * state, so «стерти» is not one of the answers.
+     */
+    full_name?: string;
     // The four pay rates are gone from this payload, and from the server's
     // (audit M-6): nothing calculated from them. The columns keep what was
     // already typed into them, and no screen offers to change it.
@@ -135,6 +151,13 @@ export interface WorkerProfileUpdate {
     email?: string | null;
     /** Same absent-vs-null contract once more: null means «вже працює». */
     starts_on?: string | null;
+    /**
+     * And once more for the two office columns: null is «не вказано», which HR
+     * reaches deliberately when a card was filled in wrongly, so a save from a
+     * form that does not show them must leave the keys out entirely.
+     */
+    employment_kind?: 'official' | 'unofficial' | null;
+    employed_since?: string | null;
 }
 
 /**

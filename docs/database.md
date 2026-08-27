@@ -157,6 +157,42 @@ shift opens with).
 
 The one thing worth repeating here: the CHECK forbidding a carriage return or a newline in `label` and `value` belongs to the schema (invariant 9). Those two characters are commands to a label printer, and the router pattern that also rejects them guards one route, while the constraint guards the table.
 
+## The two office columns (`workers.employment_kind`, `workers.employed_since`, `a3d7f1c9e582`)
+
+Both were kept on paper until 27.08.2026, and they are asked and answered
+differently, which is why one is backfilled and the other is not.
+
+- **`employment_kind` is «офіційно» / «неофіційно» / NULL, with the CHECK in the
+  schema** (invariant 9). Three screens write it — registration, the worker
+  card, the dossier — and a typo in any one of them would tint the HR calendar
+  by a string nobody recognises. NULL is a real answer meaning «не вказано»,
+  drawn as no tint at all.
+- **Nothing about it is backfilled.** This database holds no evidence of how
+  anybody is employed, and guessing «official» for the roster would be
+  inventing a fact about sixty people's paperwork. They land on «До заповнення»
+  instead (`services/admin_incomplete.py`).
+- **`employed_since` IS backfilled**, from the earliest shift the person was
+  marked present on: `is_present IS TRUE` only, through `shifts.date` rather
+  than the mark's own timestamp. An absence is not evidence somebody worked,
+  and a correction typed on Monday about Friday is Friday. Whoever has never
+  been marked present comes out NULL and lands on the same worklist.
+- **`WHERE employed_since IS NULL` in the backfill is load-bearing, not an
+  optimisation.** The correlated MIN returns NULL for somebody with no marks,
+  so without it the UPDATE would erase a date the office had already typed in.
+- **`starts_on` is the plan, `employed_since` is the fact.** The first is
+  cleared the morning it arrives (see «Дата виходу» in `docs/shifts-and-exports.md`),
+  so it can never answer «відколи ця людина працює».
+- **Both columns are added with `ADD COLUMN IF NOT EXISTS`, and the CHECK is
+  dropped before it is created.** These two are the likeliest hand-added
+  columns in the schema, for the reason above: the office was already keeping
+  them, and this schema was built by `create_all()` once. `check_migration_repairs.py`
+  seeds exactly that — a column added by hand carrying «офіційно» in Ukrainian,
+  a legitimate value beside it, and a typed-in first working day — and asserts
+  the first is NULLed, the second survives, and the third is not overwritten.
+- **The columns leave the server only for `EXPORT_SALARY`.** That is the
+  office/shop-floor line the plant already draws (audit M-4); see
+  `get_leaderboard_data`'s `office` argument.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

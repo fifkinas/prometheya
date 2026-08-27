@@ -56,6 +56,8 @@ class SpecUpdate:
 
     def __init__(self, **kwargs):
         self.specialization = kwargs.pop("specialization", "solderer")
+        # None is «не чіпати» — the flags' contract, not the contacts'.
+        self.full_name = kwargs.pop("full_name", None)
         self.unique_code = kwargs.pop("unique_code", None)
         self.hourly_rate = 0
         self.rate_solder = 0

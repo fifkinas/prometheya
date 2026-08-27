@@ -7,6 +7,15 @@ export interface InputProps extends React.ComponentPropsWithRef<'input'> {
     error?: string | undefined;
     /** A hint under the field: format, example and so on. */
     hint?: string;
+    /**
+     * «This is the field you were sent here to fill in.»
+     *
+     * Not an error: nothing the person did is wrong, and the empty value is
+     * the state the screen is asking them to change. Hence warning and not
+     * danger, and hence it yields to `error` — a field that is both missing
+     * and mistyped has a mistake to report first.
+     */
+    highlight?: boolean;
     inputSize?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
@@ -14,6 +23,7 @@ export function Input({
     label,
     error,
     hint,
+    highlight = false,
     inputSize = 'md',
     className = '',
     id,
@@ -52,7 +62,11 @@ export function Input({
                     'w-full border bg-surface-raised text-ink transition-colors',
                     'placeholder:text-ink-subtle disabled:cursor-not-allowed disabled:opacity-50',
                     sizes[inputSize],
-                    error ? 'border-danger' : 'border-line focus:border-accent',
+                    error
+                        ? 'border-danger'
+                        : highlight
+                          ? 'border-warning ring-2 ring-warning/20 focus:border-accent'
+                          : 'border-line focus:border-accent',
                     className,
                 ].join(' ')}
                 {...props}

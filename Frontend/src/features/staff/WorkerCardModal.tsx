@@ -13,7 +13,7 @@ import { staffApi } from '@/api/staff.api';
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import { getRoleLabel, normalizeRoleKey } from '@/lib/roles';
-import { todayLocalISO } from '@/lib/date';
+import { hasStarted, todayLocalISO } from '@/lib/date';
 
 /**
  * «Картка працівника» — what the HR manager opens on a person.
@@ -37,10 +37,22 @@ import { todayLocalISO } from '@/lib/date';
 export default function WorkerCardModal({
     worker: liveWorker,
     onClose,
+    highlightFields = [],
 }: {
     worker: StaffMember;
     onClose: () => void;
+    /**
+     * Field tags from «До заповнення» (`INCOMPLETE_FIELD_LABELS`), ringed in
+     * warning so the person who clicked a row does not have to re-read it.
+     *
+     * A hint, never a rule: the card stays fully editable, and nothing here is
+     * validated differently because a tag arrived. The blanks are gone when
+     * the server says they are, not when this list empties.
+     */
+    highlightFields?: string[];
 }) {
+    const missing = (field: string) => highlightFields.includes(field);
+
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -49,6 +61,7 @@ export default function WorkerCardModal({
     const [specialization, setSpecialization] = useState(() =>
         normalizeRoleKey(worker.specialization),
     );
+    const [fullName, setFullName] = useState(worker.full_name);
     const [uniqueCode, setUniqueCode] = useState(worker.unique_code);
     // `null` means «ще не чіпали»: the field shows whatever the contacts query
     // last answered. Seeding these from an effect instead would be a setState
@@ -57,6 +70,10 @@ export default function WorkerCardModal({
     const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
     const [emailDraft, setEmailDraft] = useState<string | null>(null);
     const [startsOn, setStartsOn] = useState(worker.starts_on ?? '');
+    const [employmentKind, setEmploymentKind] = useState<'' | 'official' | 'unofficial'>(
+        worker.employment_kind ?? '',
+    );
+    const [employedSince, setEmployedSince] = useState(worker.employed_since ?? '');
     const [error, setError] = useState<string | null>(null);
     // Held locally, not read from the roster, for the same reason the rest of
     // this card is a snapshot: the roster refetches on its own schedule, and a
@@ -97,21 +114,43 @@ export default function WorkerCardModal({
     const email = emailDraft ?? storedEmail ?? '';
     const nextPhone = phone.trim() || null;
     const nextEmail = email.trim().toLowerCase() || null;
+    const nextName = fullName.trim().replace(/\s+/g, ' ');
     const nextCode = uniqueCode.trim();
     // An emptied date means «вже працює» — a real answer, and the only way to
     // cancel a start that was pushed in by mistake.
     const nextStart = startsOn || null;
+    const nextEmployment = employmentKind || null;
+    const nextSince = employedSince || null;
+
+    /**
+     * Does this viewer get the two office columns at all?
+     *
+     * `/admin/leaderboard` emits both of them together, or neither: they ride
+     * on `export_salary`, and a foreman's roster simply has no such keys. So
+     * `undefined` is «not yours to see» and `null` is «nobody has said yet» —
+     * two different answers that would collapse into one if this were written
+     * as a truthiness check.
+     */
+    const officeFields = worker.employed_since !== undefined;
 
     // An emptied number field is not «прибрати номер» — there is no such state,
     // every person has one — so it simply means "unchanged".
+    // Same shape as the number below: an emptied name is not «стерти ім'я»,
+    // there is no such state, so it simply means unchanged.
+    const nameChanged = nextName !== '' && nextName !== worker.full_name;
     const codeChanged = nextCode !== '' && nextCode !== worker.unique_code;
     const contactsChanged =
         !contactsLoading && (nextPhone !== storedPhone || nextEmail !== storedEmail);
     const startChanged = nextStart !== (worker.starts_on ?? null);
+    const employmentChanged = officeFields && nextEmployment !== (worker.employment_kind ?? null);
+    const sinceChanged = officeFields && nextSince !== (worker.employed_since ?? null);
     const changed =
         specialization !== normalizeRoleKey(worker.specialization) ||
+        nameChanged ||
         codeChanged ||
         startChanged ||
+        employmentChanged ||
+        sinceChanged ||
         contactsChanged;
 
     /** Every screen that draws this face, after it changes. */
@@ -181,10 +220,13 @@ export default function WorkerCardModal({
                 // exactOptionalPropertyTypes, and the server tells an absent
                 // key («не чіпати») from one sent as null («стерти контакт») by
                 // reading pydantic's model_fields_set.
+                ...(nameChanged && { full_name: nextName }),
                 ...(codeChanged && { unique_code: nextCode }),
                 ...(nextPhone !== storedPhone && { phone: nextPhone }),
                 ...(nextEmail !== storedEmail && { email: nextEmail }),
                 ...(startChanged && { starts_on: nextStart }),
+                ...(employmentChanged && { employment_kind: nextEmployment }),
+                ...(sinceChanged && { employed_since: nextSince }),
             };
             return adminApi.updateWorkerProfile(worker.id, payload);
         },
@@ -251,13 +293,32 @@ export default function WorkerCardModal({
                                   onSave: (box: PhotoCrop) => photoRecrop.mutate(box),
                               }
                     }
-                    hint="Фон і кадр система підбирає сама"
+                    hint={
+                        missing('photo')
+                            ? 'Фото ще немає — додайте, і людину впізнають у списках'
+                            : 'Фон і кадр система підбирає сама'
+                    }
                 />
 
                 <p className="m-0 text-sm text-ink-muted">
                     <b className="text-ink">{worker.full_name}</b> · зараз:{' '}
                     <b className="text-ink">{getRoleLabel(worker.specialization)}</b>
                 </p>
+
+                {/* Editable since 27.08.2026: the «До заповнення» worklist
+                    names «ПІБ повністю» as something to go and fix, and until
+                    now there was nowhere to fix it. The line above still shows the
+                    STORED name, so a mistyped correction is visibly a
+                    correction and not the person quietly becoming somebody
+                    else. */}
+                <Input
+                    label="Прізвище та ім’я"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    highlight={missing('full_name')}
+                    hint="Щонайменше два слова — так це друкується в табелі"
+                    autoComplete="off"
+                />
 
                 {error && (
                     <div
@@ -283,24 +344,65 @@ export default function WorkerCardModal({
                 <Input
                     label="Табельний номер"
                     inputMode="numeric"
+                    highlight={missing('unique_code')}
                     value={uniqueCode}
                     onChange={(e) => setUniqueCode(e.target.value)}
                     hint="Лише цифри. Номер лишається закріпленим за людиною назавжди"
                     autoComplete="off"
                 />
 
-                <Input
-                    label="Дата виходу"
-                    type="date"
-                    min={todayLocalISO()}
-                    value={startsOn}
-                    onChange={(e) => setStartsOn(e.target.value)}
-                    hint="Порожньо — людина вже працює й видима у бригадирів"
-                />
+                {officeFields && (
+                    <Select
+                        label="Оформлення"
+                        placeholder="Не вказано"
+                        highlight={missing('employment_kind')}
+                        value={employmentKind}
+                        onChange={(e) =>
+                            setEmploymentKind(e.target.value as '' | 'official' | 'unofficial')
+                        }
+                        options={[
+                            { value: 'official', label: 'Офіційно' },
+                            { value: 'unofficial', label: 'Неофіційно' },
+                        ]}
+                        hint="Показується в HR-календарі відтінком картки"
+                    />
+                )}
+
+                {officeFields && (
+                    <Input
+                        label="Працює з"
+                        type="date"
+                        highlight={missing('employed_since')}
+                        // No future: «Працює з» is the first day already worked,
+                        // and a first day still to come is «Дата виходу» below.
+                        max={todayLocalISO()}
+                        value={employedSince}
+                        onChange={(e) => setEmployedSince(e.target.value)}
+                        hint="Перший робочий день. Заповнено з першої відмітки явки, якщо вона є"
+                    />
+                )}
+
+                {/* Only for somebody who has not started yet. For everybody
+                    else the field was a date picker offering to postpone a
+                    person who has worked here for two years — and setting it
+                    would put them straight into the archive until that day
+                    (owner, 27.08.2026). A start that was entered by mistake is
+                    still cancellable: the field is here while it is set. */}
+                {!hasStarted(worker.starts_on, todayLocalISO()) && (
+                    <Input
+                        label="Дата виходу"
+                        type="date"
+                        min={todayLocalISO()}
+                        value={startsOn}
+                        onChange={(e) => setStartsOn(e.target.value)}
+                        hint="Людина в архіві до цього дня. Порожньо — вивести на роботу зараз"
+                    />
+                )}
 
                 <Input
                     label="Телефон"
                     type="tel"
+                    highlight={missing('phone')}
                     inputMode="tel"
                     placeholder={contactsLoading ? 'Завантаження…' : '+380…'}
                     value={phone}

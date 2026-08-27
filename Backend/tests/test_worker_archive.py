@@ -48,8 +48,11 @@ class NewWorker:
 
 
 class SpecUpdate:
-    def __init__(self, specialization="solderer", unique_code=None):
+    def __init__(self, specialization="solderer", unique_code=None, full_name=None):
         self.specialization = specialization
+        # None is «не чіпати» — the flags' contract, not the contacts'. There
+        # is no null here: a card with no name is not a state the plant has.
+        self.full_name = full_name
         self.unique_code = unique_code
         self.hourly_rate = 0
         self.rate_solder = 0

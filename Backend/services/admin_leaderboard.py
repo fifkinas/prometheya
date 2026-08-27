@@ -19,6 +19,7 @@ from database.models import (
     Worker,
 )
 from services.director_analytics import worker_output_totals
+from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
 from services.role_service import (
     is_management_worker,
@@ -85,7 +86,9 @@ async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
     return rows
 
 
-async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
+async def get_leaderboard_data(
+    db: AsyncSession, full_authority: bool = False, office: bool = False
+):
     """The roster every management screen is built from.
 
     `full_authority` is not a display preference — it decides what leaves the
@@ -110,15 +113,33 @@ async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
     saying somebody is hidden is not the same disclosure as the paperwork
     saying why, by whom and until when.
 
-    Defaulted to `False` — the safe side. A caller that forgets the argument
-    then ships less than it could, rather than more than it should.
+    `office` is the second such gate, added 27.08.2026 for the employment kind
+    («офіційно» or «неофіційно»). It is not a stealth paper and not a rate, so it needed
+    a line of its own, and the line the owner drew is the office against the
+    shop floor: how the plant employs somebody is the plant's tax exposure, and
+    a foreman marking his crew present has no part in it. `EXPORT_SALARY` is
+    the right that already draws exactly that line — «Керівник» and the HR
+    manager hold it, «Бригадир» was deliberately excluded from it (audit
+    26.08.2026, M-4) — so this rides on it rather than inventing a second
+    vocabulary for the same distinction. «Працює з» travels beside it: it is
+    innocuous by itself, but it is only ever drawn next to the other one, and
+    two gates for one card is how a screen ends up half-populated.
+
+    Both are defaulted to `False` — the safe side. A caller that forgets the
+    argument then ships less than it could, rather than more than it should.
     """
     try:
         # Archived people are gone from every roster this feeds: the director's
         # panel, the HR calendar, the mobile admin panel. They are NOT gone
         # from reports or payroll — those read work_logs with an outer join
         # (invariant 3), which is what keeps a March leaver on March's payslip.
-        w_res = await db.execute(select(Worker).where(Worker.archived_at.is_(None)))
+        #
+        # `on_the_books`, not a plain archive filter: since 27.08.2026 a hire
+        # entered for a future date waits IN the archive, and dropping them
+        # here would take them out of «Штат» the moment HR saved the form. The
+        # screens that must not show them yet — the foremen's rosters, the HR
+        # calendar — already filter by `starts_on` and did so before this.
+        w_res = await db.execute(select(Worker).where(on_the_books()))
         workers = w_res.scalars().all()
         # Aware midnight in Kyiv: a naive value was compared against timestamptz as if it
         # were UTC, which shifted the leaderboard window by 2-3 hours.
@@ -205,6 +226,16 @@ async def get_leaderboard_data(db: AsyncSession, full_authority: bool = False):
                         ),
                     }
                     if full_authority
+                    else {}
+                ),
+                **(
+                    {
+                        "employment_kind": w.employment_kind,
+                        "employed_since": (
+                            w.employed_since.isoformat() if w.employed_since else None
+                        ),
+                    }
+                    if office
                     else {}
                 ),
             }

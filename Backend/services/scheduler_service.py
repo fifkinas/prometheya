@@ -25,6 +25,7 @@ from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
 from services.backup_job import auto_backup_database
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
+from services.employment_dates import stamp_employed_since, unarchive_started
 from services.export_job import (
     catch_up_missed_exports,
     draft_reminder_to_foremen,
@@ -124,6 +125,19 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Очищення записів про пристрої")(cleanup_old_sessions),
         CronTrigger(hour=3, minute=10),
+    )
+    # 00:05, not 03:00 with the rest: this one has a deadline the others do
+    # not. Somebody whose first day is today has to be out of the archive
+    # before anybody can mark them present, and the earliest shift opens well
+    # before three in the morning is not a risk worth taking for tidiness.
+    scheduler.add_job(
+        job_guard("Вихід з архіву за датою")(unarchive_started), CronTrigger(hour=0, minute=5)
+    )
+    # And five minutes after it, so a hire released a moment ago is already in
+    # the roster when their first working day is looked for. Both read
+    # `workers`, and one job at a time keeps the log readable.
+    scheduler.add_job(
+        job_guard("Заповнення «Працює з»")(stamp_employed_since), CronTrigger(hour=0, minute=10)
     )
     # The permission bundles, every minute. The API already refreshes its own
     # registry after each edit, so this is a safety net rather than the path:

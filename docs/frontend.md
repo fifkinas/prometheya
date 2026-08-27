@@ -127,6 +127,57 @@ Pinned by `roles.test.ts`, `useForemanLinger.test.tsx`,
 `AttendanceTab.test.tsx`, `attendance-visibility.test.tsx` and, on the backend,
 `test_worker_order.py` and `test_marking_rules.py`.
 
+## The office columns on a screen the shop floor also opens
+
+Three surfaces landed together on 27.08.2026 and they share one decision: how
+the plant employs somebody is office information, gated on `EXPORT_SALARY`, and
+a foreman's copy of the roster simply does not carry the keys. The card decides
+by absence — `worker.employed_since !== undefined` — because `null` is a real
+answer meaning «не вказано», so it cannot double as «you were not sent this».
+
+- **The employment tint is a wash, not a badge.** «Офіційно» is `bg-success/8`
+  and «неофіційно» `bg-danger/8` on the HR calendar card; no tint means nobody
+  has said. A badge on sixty cards would bury the one thing the calendar is
+  for, which is who is here today. It is drawn as its **own layer** —
+  `pointer-events-none absolute inset-0 -z-10` inside a `relative isolate`
+  Card — and not as a second `bg-*` utility on the card itself: `Card` applies
+  `bg-surface-raised` *before* the caller's `className`, so two backgrounds on
+  one element race on stylesheet order. `isolate` is what makes `-z-10` mean
+  «behind the content» rather than behind the card's own background.
+- **The «Оформлення» filter appears only once the column has been filled in for
+  somebody** — `RosterPanel` and `HRTab` both check that before rendering the
+  control. Nothing is backfilled, so on the day this ships the whole roster is
+  NULL, and a filter whose every choice empties the screen is worse than no
+  filter. It is cleared by «Показати всіх» along with the others.
+- **`highlight` on `Input` and `Select`** rings a field in `border-warning`
+  with a soft ring. It means «this is the field you were sent here to fill in»,
+  it is set only by a card opened from «До заповнення», and it **yields to
+  `error`**: a server refusal is about what you just did, a highlight about
+  what you have not done yet.
+- **`NavItem.badge`** puts a count on a sidebar item or a top-bar tab. Zero and
+  `undefined` both draw nothing — a badge reading «0» is a screen asking to be
+  visited about nothing — and the accessible name carries the number, since the
+  pill itself is `aria-hidden`.
+
+## A closed day answers a different question than today
+
+Clicking a person in the HR calendar opens their card — on **today**. On a date
+that is already over it opens `DayMarksModal` instead: who marked them, at what
+time, for how many hours, with the drafts and the overrides flagged.
+
+The card has room for one marker and shows the one the merge would take, so on
+an old day it answers the wrong question. «Чому стільки годин» is the only
+question anybody opens an old date to ask, and the answer is usually two foremen
+and two different numbers.
+
+- **Every card is clickable on a past date**, including the ones the ladder puts
+  out of reach: reading who marked somebody is not editing them.
+- **The ladder decides the way out**, not the way in — «Відкрити картку
+  працівника» is in the modal's footer only for a viewer who may actually open
+  it. Nesting that button inside the card button would be a button inside a
+  button, which this screen forbids elsewhere for the same reason.
+- Nothing is fetched: every mark is already in `liveAttendance`.
+
 ## Two screens that answer the same question answer it with the same code
 
 The HR calendar and the roster both say who was here today, and they used to

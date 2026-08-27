@@ -1,0 +1,180 @@
+"""The two morning passes over the office columns on `workers`.
+
+Both exist because the answer changes with the calendar rather than with
+anything a person does, so somebody has to look every day.
+
+`unarchive_started` is the second half of «дата виходу». A hire entered before
+their first day waits in the archive (owner's choice of variant, 27.08.2026):
+`starts_on` alone had already hidden them from the foremen, but they still sat
+in «Штат», in the HR calendar and in every export as a blank row three weeks
+early. The archive keeps them out of all of it, and this job is what lets them
+back in on the morning the date names.
+
+`stamp_employed_since` is the going-forward half of «Працює з». The column was
+backfilled once by `a3d7f1c9e582` from the earliest shift somebody was marked
+present on; this repeats exactly that rule, once a day, so a new hire's first
+day is filled in from the evidence rather than from anybody's memory. Doing it
+here rather than in the four code paths that write an attendance mark is
+deliberate: one rule, one statement, no chance of the paths drifting apart.
+
+Both are registered in scheduler_service under job_guard, and both re-raise
+(invariant 22) — a hire who quietly failed to come out of the archive is a
+person nobody can mark present, on their first day at work.
+"""
+
+from typing import Any, cast
+
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy.engine import CursorResult
+
+from core.logger import logger
+from core.permissions import Permission
+from core.timeutils import today_kyiv
+from database.config import AsyncSessionLocal
+from database.models import AdminActionLog, Attendance, Shift, Worker
+from services.role_service import workers_with_permission
+from services.telegram_service import notify_chats
+
+
+def not_yet_started() -> ColumnElement[bool]:
+    """«В архіві, бо ще не вийшов» — as opposed to «в архіві, бо пішов».
+
+    Both are the same two columns, and telling them apart is the whole cost of
+    variant 2. A hire entered for next Monday is archived exactly like somebody
+    who left the plant, and every list that says «архів» would otherwise call
+    them a leaver three weeks before their first shift.
+    """
+    return and_(Worker.starts_on.isnot(None), Worker.starts_on > today_kyiv())
+
+
+def on_the_books() -> ColumnElement[bool]:
+    """Everyone the office still has a card for: working, or about to be.
+
+    `archived_at IS NULL` alone stopped being that test on 27.08.2026. Before
+    variant 2 a future hire was an ordinary un-archived row that the rosters
+    hid by date; now they are archived, and a plain archive filter would drop
+    them out of «Штат» — the very list HR entered them into — the moment they
+    were saved.
+    """
+    return or_(Worker.archived_at.is_(None), not_yet_started())
+
+
+async def unarchive_started() -> None:
+    """Takes today's starters out of the archive and tells HR."""
+    async with AsyncSessionLocal() as db:
+        try:
+            today = today_kyiv()
+            # `<=`, not `==`: a day the server was off is a day nobody was let
+            # out, and «щось пішло не так учора» must not cost somebody their
+            # first morning. The whole backlog comes out at once.
+            #
+            # `archived_at IS NOT NULL` on purpose — somebody HR already
+            # un-archived by hand is not this job's business, and the log line
+            # would be a second announcement of the same event.
+            due = (
+                await db.execute(
+                    select(Worker.id, Worker.full_name, Worker.starts_on).where(
+                        Worker.starts_on.isnot(None),
+                        Worker.starts_on <= today,
+                        Worker.archived_at.isnot(None),
+                    )
+                )
+            ).all()
+            if not due:
+                return
+
+            for _, full_name, starts_on in due:
+                db.add(
+                    AdminActionLog(
+                        admin_name="Система",
+                        action_type="Архів",
+                        description=(
+                            f"'{full_name}' вийшов з архіву: настала дата виходу "
+                            f"{starts_on.strftime('%d.%m.%Y')}"
+                        ),
+                    )
+                )
+
+            # `starts_on` is cleared with the archive stamp. It described a day
+            # in the future and that day is today, so leaving it set would put
+            # «вийде 27.08» on the card of somebody standing in the shop.
+            await db.execute(
+                update(Worker)
+                .where(Worker.id.in_([worker_id for worker_id, _, _ in due]))
+                .values(archived_at=None, archived_by_id=None, starts_on=None)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+            logger.info("[ШТАТ] Released %d starter(s) from the archive", len(due))
+
+            # Told to whoever registers people, because that is who has to
+            # finish the card: the post, the photograph, the paperwork. By the
+            # right rather than the role code, like every other audience since
+            # the audit of 26.08.2026.
+            recipients = await workers_with_permission(db, Permission.REGISTER_WORKERS)
+            chat_ids = {a.tg_chat_id for a in recipients}
+            if not chat_ids:
+                return
+            listed = "\n".join(f"• {name}" for _, name, _ in due)
+            await notify_chats(
+                chat_ids,
+                "🗓 <b>СЬОГОДНІ ВИХОДЯТЬ НА РОБОТУ</b>\n\n"
+                f"Ці працівники повернулися зі стану «вийде пізніше» "
+                f"і вже є в усіх списках:\n{listed}",
+            )
+        except Exception:
+            await db.rollback()
+            logger.exception("[ШТАТ] Failed to release today's starters")
+            raise
+
+
+async def stamp_employed_since() -> int:
+    """Fills «Працює з» from the earliest shift each person was present on.
+
+    The same rule `a3d7f1c9e582` backfilled once, run again nightly: only rows
+    where the column is still empty, only `is_present` marks, and the working
+    day taken from `shifts.date` rather than from when the mark was typed.
+
+    Whoever has never been marked present stays NULL and stays on the
+    «До заповнення» worklist — which is right, because for them the database
+    genuinely does not know, and the tab exists so HR can say. Whoever already has a date is
+    left alone: a rehire, or a month worked before the plant had this system,
+    is something a person typed and this job does not know better.
+
+    Returns how many rows the statement touched, for the log.
+    """
+    async with AsyncSessionLocal() as db:
+        try:
+            first_day = (
+                select(func.min(Shift.date))
+                .select_from(Attendance)
+                .join(Shift, Shift.id == Attendance.shift_id)
+                .where(
+                    Attendance.worker_id == Worker.id,
+                    Attendance.is_present.is_(True),
+                )
+                .correlate(Worker)
+                .scalar_subquery()
+            )
+            # `IS NOT NULL` on the subquery rather than an EXISTS beside it:
+            # one correlated scan instead of two, and — the reason it is here
+            # at all — without it every never-marked person would be "updated"
+            # from NULL to NULL and the rowcount in the log would be the whole
+            # plant every single night.
+            result = await db.execute(
+                update(Worker)
+                .where(Worker.employed_since.is_(None), first_day.isnot(None))
+                .values(employed_since=first_day)
+                .execution_options(synchronize_session=False)
+            )
+            # `Result` has no rowcount in the type stubs; `CursorResult` does,
+            # and an UPDATE always returns one.
+            filled = int(cast("CursorResult[Any]", result).rowcount)
+            await db.commit()
+            if filled:
+                logger.info("[ШТАТ] Stamped «Працює з» on %d worker(s)", filled)
+            return filled
+        except Exception:
+            await db.rollback()
+            logger.exception("[ШТАТ] Failed to stamp «Працює з»")
+            raise

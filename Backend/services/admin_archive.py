@@ -15,7 +15,7 @@ as they answer an unknown one.
 """
 
 from fastapi import HTTPException
-from sqlalchemy import desc
+from sqlalchemy import desc, not_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
@@ -30,6 +30,7 @@ from database.models import (
     Worker,
 )
 from services.admin_authority import assert_can_manage, has_full_authority
+from services.employment_dates import not_yet_started
 
 
 async def remove_worker(
@@ -172,7 +173,11 @@ async def list_archived_workers(db: AsyncSession) -> list[dict]:
     res = await db.execute(
         select(Worker, author.full_name)
         .outerjoin(author, Worker.archived_by_id == author.id)
-        .where(Worker.archived_at.isnot(None))
+        # `not_(not_yet_started())`: a hire entered for next Monday is archived
+        # by exactly the same two columns as somebody who left, and this list
+        # is «з ким завод розпрощався». They stay in «Штат», badged with their
+        # date, and the 00:05 job takes them out of the archive that morning.
+        .where(Worker.archived_at.isnot(None), not_(not_yet_started()))
         .order_by(desc(Worker.archived_at))
     )
     return [

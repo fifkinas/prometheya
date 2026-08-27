@@ -352,6 +352,39 @@ DELETE FROM printers WHERE code = 'batteries';
 
 
 # --------------------------------------------------------------------------
+# Also applied once the printers exist, before a3d7f1c9e582 adds the two office
+# columns: the office already keeping them, in psql, in its own words.
+#
+# This is the likeliest drift in the whole file. «Оформлення» and «Працює з»
+# were kept on paper for years, and the plant's schema was built by create_all()
+# once already — so a bare ADD COLUMN here is a deployment that aborts over a
+# column somebody added themselves, and the backend not starting on a shift
+# morning.
+#
+# Three shapes, and the migration has to answer each differently:
+#
+#   * 9005 carries «офіційно» — the right fact in the wrong vocabulary. It has
+#     to become NULL, because the ADD CONSTRAINT that follows would otherwise
+#     refuse the row and take the upgrade with it. NULL is «не вказано», and
+#     «До заповнення» is where somebody says it properly.
+#   * 9006 carries a value the vocabulary does know. A repair that cleared the
+#     column wholesale would be tidier to write and would throw away the only
+#     paperwork the office had entered.
+#   * 9006 also carries a first working day nobody can derive: he has never
+#     been marked present, so the backfill's correlated MIN returns NULL for
+#     him. Without `WHERE employed_since IS NULL` the UPDATE would overwrite a
+#     typed-in date with nothing — silently, and on every such person at once.
+# --------------------------------------------------------------------------
+OFFICE_COLUMNS_BY_HAND = """
+ALTER TABLE workers ADD COLUMN employment_kind VARCHAR(20);
+ALTER TABLE workers ADD COLUMN employed_since DATE;
+UPDATE workers SET employment_kind = 'офіційно'   WHERE id = 9005;
+UPDATE workers SET employment_kind = 'unofficial' WHERE id = 9006;
+UPDATE workers SET employed_since  = DATE '2019-04-01' WHERE id = 9006;
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -405,11 +438,13 @@ def main() -> int:
             conn.execute(BATCH_19_DRIFT)
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
-        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied")
+        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied "
+              "and two office columns somebody added")
         subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRINTER_REGISTRY_DAMAGE)
+            conn.execute(OFFICE_COLUMNS_BY_HAND)
 
         print("[7/9] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -967,6 +1002,45 @@ def verify(conn: psycopg.Connection) -> None:
           "registration — so pointing the post at its namesake would have made the post "
           "impossible to register anybody onto. The bundle is granted from the dossier")
 
+    print("\n the two columns the office kept on paper")
+    check(one("SELECT employment_kind IS NULL FROM workers WHERE id = 9005"),
+          "«офіційно» typed into a hand-added column came out NULL — the right fact in "
+          "a vocabulary the CHECK does not know, and leaving it would have failed the "
+          "ADD CONSTRAINT and with it the whole upgrade")
+    check(one("SELECT employment_kind FROM workers WHERE id = 9006") == "unofficial",
+          "while a value the vocabulary does know was left alone: clearing the column "
+          "wholesale is easier to write and throws away the only paperwork the office "
+          "had already entered")
+    check(refused(conn, "UPDATE workers SET employment_kind = 'офіційно' WHERE id = 9002"),
+          "and the rule bites now — a fourth spelling reaching this column from any of "
+          "the three screens that write it would tint the HR calendar by a string "
+          "nobody recognises")
+    check(not refused(conn, "UPDATE workers SET employment_kind = NULL WHERE id = 9002"),
+          "NULL still passes: «не вказано» is the state most of the roster is in, not "
+          "an error")
+
+    print("\n «Працює з», backfilled from the timesheet and nowhere else")
+    check(one("SELECT employed_since = DATE '2026-03-02' FROM workers WHERE id = 9002"),
+          "somebody marked present across three days starts on the earliest of them")
+    check(one("SELECT employed_since = DATE '2026-03-03' FROM workers WHERE id = 9003"),
+          "and somebody whose earliest mark says ABSENT starts on the day after it — "
+          "`is_present IS TRUE` is the whole difference between a first working day and "
+          "the first day a foreman typed the person's name")
+    check(one("SELECT employed_since IS NULL FROM workers WHERE id = 9001"),
+          "a foreman who submits shifts but is never marked present in one comes out "
+          "empty, and lands on «До заповнення» — which is honest: the database does "
+          "not know, and the office does")
+    check(one("SELECT employed_since = DATE '2019-04-01' FROM workers WHERE id = 9006"),
+          "a date already typed into the hand-added column survived. The correlated "
+          "MIN returns NULL for somebody with no marks, so without `WHERE "
+          "employed_since IS NULL` this backfill would have erased it")
+    check(one("SELECT count(*) FROM workers w WHERE w.employed_since IS NOT NULL "
+              "AND w.id <> 9006 AND NOT EXISTS (SELECT 1 FROM attendances a "
+              "JOIN shifts s ON s.id = a.shift_id "
+              "WHERE a.worker_id = w.id AND a.is_present IS TRUE)") == 0,
+          "and nobody the timesheet is silent about was given a start date — an "
+          "invented one reads on the card as a fact somebody checked")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -980,7 +1054,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_materials_stock_non_negative",
         "ck_material_transactions_tx_type", "ck_battery_specs_quantity_non_negative",
         "ck_battery_configs_units_per_box", "uq_battery_label_lines_battery_position",
-        "ck_battery_label_lines_no_newlines",
+        "ck_battery_label_lines_no_newlines", "ck_workers_employment_kind",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

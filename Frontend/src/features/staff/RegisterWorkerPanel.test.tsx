@@ -46,7 +46,7 @@ const namesake = () =>
         code: 'duplicate_name',
     });
 
-function renderPanel() {
+function renderPanel(canSetEmployment = false) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -57,7 +57,7 @@ function renderPanel() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<RegisterWorkerPanel />, { wrapper });
+    return render(<RegisterWorkerPanel canSetEmployment={canSetEmployment} />, { wrapper });
 }
 
 async function typeName(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -338,5 +338,68 @@ describe('RegisterWorkerPanel and the photograph', () => {
 
         await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalledTimes(1));
         expect(adminApi.uploadWorkerPhoto).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «Офіційно» or «неофіційно», asked at the moment of hiring.
+ *
+ * This form is mounted twice: in the office, and on the foreman's «Штат» tab.
+ * How the plant carries somebody on the books is the plant's tax exposure and
+ * no part of a foreman's job, so the field rides on `export_salary` — the right
+ * that already draws the office/shop-floor line — and a registration from the
+ * tablet lands with the column empty, which is exactly what «До заповнення»
+ * exists to catch.
+ */
+describe('RegisterWorkerPanel and how the plant employs somebody', () => {
+    beforeEach(() => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
+        ]);
+        vi.mocked(staffApi.createWorker).mockReset();
+        vi.mocked(staffApi.createWorker).mockResolvedValue(created);
+    });
+
+    it('never shows the field to somebody who may not set it', async () => {
+        renderPanel();
+
+        expect(await screen.findByLabelText(NAME_FIELD)).toBeInTheDocument();
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+    });
+
+    it('sends null from the tablet, rather than guessing «офіційно»', async () => {
+        const user = userEvent.setup();
+        renderPanel();
+
+        await typeName(user, 'Петренко Іван');
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            employment_kind: null,
+        });
+    });
+
+    it('refuses to submit the office form until the question is answered', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await typeName(user, 'Петренко Іван');
+
+        expect(await screen.findByText('Оберіть оформлення')).toBeInTheDocument();
+        expect(staffApi.createWorker).not.toHaveBeenCalled();
+    });
+
+    it('sends the answer once it has one', async () => {
+        const user = userEvent.setup();
+        renderPanel(true);
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'unofficial');
+        await user.click(screen.getByRole('button', { name: SUBMIT }));
+
+        await waitFor(() => expect(staffApi.createWorker).toHaveBeenCalled());
+        expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
+            employment_kind: 'unofficial',
+        });
     });
 });

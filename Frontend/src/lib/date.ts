@@ -46,6 +46,19 @@ export function formatStartDate(iso: string): string {
     return day && month ? `${day}.${month}` : iso;
 }
 
+/**
+ * «12.03.2025» — a date the year matters for.
+ *
+ * `formatStartDate` above drops the year on purpose: a start date is always
+ * within the next few weeks, and «з 01.09» is how the staff list has always
+ * written it. «Працює з» is the opposite kind of date — most of them are years
+ * old, and «12.03» would be unreadable.
+ */
+export function formatFullDate(iso: string): string {
+    const [year, month, day] = iso.split('-');
+    return year && month && day ? `${day}.${month}.${year}` : iso;
+}
+
 function toLocalISO(day: Date): string {
     const y = day.getFullYear();
     const m = String(day.getMonth() + 1).padStart(2, '0');

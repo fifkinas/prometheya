@@ -227,6 +227,28 @@ class Worker(Base):
     # compared against today_kyiv().
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 
+    # «Офіційно» or «неофіційно» -- whether the plant carries this person on
+    # the books. NULL is «не вказано», and it is the state most of the roster
+    # is in on the day this ships: there is no way to work it out from anything
+    # already stored, so inventing an answer would be inventing a fact about
+    # somebody's employment. HR fills them in from «До заповнення».
+    #
+    # Office-side only. It is not in any payload the tablet receives: a foreman
+    # marking attendance has no business knowing how his crew is employed, and
+    # the fastest way to leak it would be to add it to a roster row «for
+    # completeness».
+    employment_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
+    # The first working day, as a fact rather than a plan -- `starts_on` above
+    # is the plan, and it is cleared the moment it arrives. Backfilled by
+    # a3d7f1c9e582 from the earliest shift the person was marked present on,
+    # which is the only evidence the database holds; whoever has never been
+    # marked comes out NULL and lands in «До заповнення».
+    #
+    # Static. Nothing recomputes it, because somebody who left and came back
+    # has one date the office cares about and it is the first one.
+    employed_since: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     # «Этот номер 101 по-прежнему закрепляется за этим человеком» (owner,
     # 20.08.2026). NULL means the person works here; a timestamp means they do
     # not, and the row stays so `unique_code` stays theirs — the unique index
@@ -257,6 +279,15 @@ class Worker(Base):
         # Every roster reads `archived_at IS NULL`, which is most of the table.
         # The archive list reads the other side, and that one is small.
         Index("ix_workers_archived_at", "archived_at"),
+        # Two values and NULL, and the schema says so rather than the service
+        # (invariant 9): this column is written from three places -- the
+        # registration form, the dossier and «До заповнення» -- and a typo in
+        # any of them would otherwise tint the calendar by a string nobody
+        # recognises. Message in CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "employment_kind IS NULL OR employment_kind IN ('official', 'unofficial')",
+            name="ck_workers_employment_kind",
+        ),
         # This used to be a CHECK naming the seven roles. Roles became data in
         # batch 10, so the closed set moved into `roles` and the guarantee is
         # now fk_workers_system_role (declared on the column above). It is

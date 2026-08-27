@@ -20,6 +20,7 @@ import {
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceMark, LiveAttendanceRow } from '@/api/director.api';
 import type { StaffMember } from '@/api/admin.api';
+import { todayLocalISO } from '@/lib/date';
 import { expectNoA11yViolations } from '@/test/a11y';
 
 // The calendar's one call to the outside world. Everything else in this file is
@@ -357,6 +358,11 @@ function renderHR(
         canDownload: boolean;
         viewerRole: string;
         viewerCode: string | null;
+        // Which day is on screen, and not a detail: since 27.08.2026 a card on
+        // a CLOSED date opens the day's marks instead of the person's card.
+        // The default is a day in the past because that is what the calendar is
+        // opened on; the tests about the card itself pass today.
+        attDate: string;
     }> = {},
 ) {
     const setAttDate = vi.fn();
@@ -370,7 +376,7 @@ function renderHR(
                     <HRTab
                         data={over.data ?? HR_DATA}
                         showDrafts={over.showDrafts ?? false}
-                        attDate="2026-08-20"
+                        attDate={over.attDate ?? '2026-08-20'}
                         viewerCode={over.viewerCode ?? null}
                         setAttDate={setAttDate}
                         canDownload={over.canDownload ?? true}
@@ -594,9 +600,14 @@ describe('two people sharing a name', () => {
  * 403 would be the screen telling her she has a right she does not have.
  */
 describe('opening a worker card from the calendar', () => {
+    // Today, in every test here. On a date that is already over the same click
+    // opens «Явка за той день» instead — see «a day that is already over»
+    // below — and what is under test in this block is the card, not the day.
+    const TODAY = todayLocalISO();
+
     it('opens the card for a worker and sends the new post', async () => {
         const user = userEvent.setup();
-        renderHR();
+        renderHR({ attDate: TODAY });
 
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
@@ -619,7 +630,7 @@ describe('opening a worker card from the calendar', () => {
         // round trip went (audit M-6) and the payload is now the post itself.
         const user = userEvent.setup();
         const paid = worker(21, 'Оплачений Остап');
-        renderHR({ data: { ...HR_DATA, workers: [paid], liveAttendance: [] } });
+        renderHR({ data: { ...HR_DATA, workers: [paid], liveAttendance: [] }, attDate: TODAY });
 
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Оплачений Остап/ }),
@@ -642,7 +653,10 @@ describe('opening a worker card from the calendar', () => {
         // between those cards and any other, so the refusal read as a broken
         // screen. She is rank 4 now.
         const foreman = worker(31, 'Бригадир Богдан', { system_role: 'sub_admin' });
-        renderHR({ data: { ...HR_DATA, workers: [foreman], liveAttendance: [] } });
+        renderHR({
+            data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },
+            attDate: TODAY,
+        });
 
         expect(
             screen.getByRole('button', { name: /Картка працівника: Бригадир Богдан/ }),
@@ -653,7 +667,7 @@ describe('opening a worker card from the calendar', () => {
         // The step that did not move: full authority. Two ranks above her, and
         // the tier where equals edit equals — neither of which is hers.
         const owner = worker(32, 'Керівник Купава', { system_role: 'super_admin' });
-        renderHR({ data: { ...HR_DATA, workers: [owner], liveAttendance: [] } });
+        renderHR({ data: { ...HR_DATA, workers: [owner], liveAttendance: [] }, attDate: TODAY });
 
         expect(screen.getByText('Керівник Купава')).toBeInTheDocument();
         expect(
@@ -666,6 +680,7 @@ describe('opening a worker card from the calendar', () => {
         renderHR({
             data: { ...HR_DATA, workers: [foreman], liveAttendance: [] },
             viewerRole: 'super_admin',
+            attDate: TODAY,
         });
 
         expect(
@@ -675,13 +690,94 @@ describe('opening a worker card from the calendar', () => {
 
     it('will not save a card nobody changed', async () => {
         const user = userEvent.setup();
-        renderHR();
+        renderHR({ attDate: TODAY });
 
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
         );
 
         expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeDisabled();
+    });
+});
+
+/**
+ * The owner, 27.08.2026: opening somebody on a date that is already over must
+ * say «хто відмітив і о котрій», not offer to edit their post.
+ *
+ * The card has room for one marker and shows the one the merge would take, so
+ * on an old day it answers the wrong question — and «чому стільки годин» is the
+ * only question anybody opens an old date to ask. The answer is usually two
+ * foremen and two different numbers.
+ *
+ * Everything asserted here is already in the payload; the modal fetches
+ * nothing.
+ */
+describe('a day that is already over', () => {
+    it('opens who marked the person and when, not the card', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: /Явка за день: Присутній Петро/ }));
+
+        const day = within(await screen.findByRole('dialog'));
+        expect(day.getByText('Явка за 20.08.2026')).toBeInTheDocument();
+        expect(day.getByText(/Бражник/)).toBeInTheDocument();
+        // The clock the mark carries, rendered by the same helper the card uses.
+        expect(day.getByText(formatMarkClock('2026-08-20T09:14:23+03:00'))).toBeInTheDocument();
+    });
+
+    it('says so plainly when nobody marked the person at all', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: /Явка за день: Ніхто Не Вирішив/ }));
+
+        const day = within(await screen.findByRole('dialog'));
+        expect(day.getByText(/не відмічав ніхто/)).toBeInTheDocument();
+    });
+
+    it('warns when two foremen wrote two different days', async () => {
+        const user = userEvent.setup();
+        const argued = row(PRESENT.id, PRESENT.full_name, [
+            mark(),
+            mark({ att_id: 99, foreman: 'Коваль Тарас', hours: 4, marked_at: null }),
+        ]);
+        renderHR({ data: { ...HR_DATA, workers: [PRESENT], liveAttendance: [argued] } });
+
+        await user.click(screen.getByRole('button', { name: /Явка за день: Присутній Петро/ }));
+
+        const day = within(await screen.findByRole('dialog'));
+        expect(day.getByText(/Бражник/)).toBeInTheDocument();
+        expect(day.getByText(/Коваль/)).toBeInTheDocument();
+        // The merge rule, said out loud on the screen that shows the conflict.
+        expect(day.getByText(/У табель іде найменша/)).toBeInTheDocument();
+    });
+
+    it('is clickable even on a card the ladder puts out of reach, and offers nothing there', async () => {
+        // The deliberate difference from today: reading who marked somebody
+        // is not editing them, so the button exists for everybody. What the
+        // ladder still decides is the way out of the modal.
+        const user = userEvent.setup();
+        const owner = worker(32, 'Керівник Купава', { system_role: 'super_admin' });
+        renderHR({ data: { ...HR_DATA, workers: [owner], liveAttendance: [] } });
+
+        await user.click(screen.getByRole('button', { name: /Явка за день: Керівник Купава/ }));
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити картку працівника' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('hands the card over when the ladder allows it', async () => {
+        const user = userEvent.setup();
+        renderHR();
+
+        await user.click(screen.getByRole('button', { name: /Явка за день: Присутній Петро/ }));
+        await user.click(await screen.findByRole('button', { name: 'Відкрити картку працівника' }));
+
+        const card = within(await screen.findByRole('dialog'));
+        expect(card.getByLabelText('Табельний номер')).toBeInTheDocument();
     });
 });
 

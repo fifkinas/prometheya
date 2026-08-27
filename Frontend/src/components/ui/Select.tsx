@@ -12,6 +12,8 @@ export interface SelectProps extends Omit<React.ComponentPropsWithRef<'select'>,
     label?: string;
     error?: string | undefined;
     hint?: string;
+    /** See Input.highlight: «this is the field you were sent here to fill in». */
+    highlight?: boolean;
     options: SelectOption[];
     placeholder?: string;
     selectSize?: 'sm' | 'md' | 'lg';
@@ -27,6 +29,7 @@ export function Select({
     label,
     error,
     hint,
+    highlight = false,
     options,
     placeholder,
     selectSize = 'md',
@@ -59,7 +62,11 @@ export function Select({
                         'w-full appearance-none border bg-surface-raised text-ink transition-colors',
                         'disabled:cursor-not-allowed disabled:opacity-50',
                         sizes[selectSize],
-                        error ? 'border-danger' : 'border-line focus:border-accent',
+                        error
+                            ? 'border-danger'
+                            : highlight
+                              ? 'border-warning ring-2 ring-warning/20 focus:border-accent'
+                              : 'border-line focus:border-accent',
                         'pr-11',
                         className,
                     ].join(' ')}

@@ -110,7 +110,7 @@ lived. `tests/test_salary_report.py`.
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -129,6 +129,51 @@ A shift reopened for a correction is `closed`, so it lands in that report rather
 ## Stealth expiry (03:05)
 
 `services/stealth_expiry.expire_stealth` is the only writer of `workers.stealth_until`. It clears the stealth flags — and the reason, author and deadline with them — for everyone whose deadline is behind us (`stealth_until < today_kyiv()`, so the deadline day itself is still a hidden day), logs each one to `AdminActionLog` under «Система», and Telegrams the list to director/super_admin. Nothing else reads the deadline: keeping it out of the six visibility filters is the whole reason it is a column. Five minutes after the retention pass so their log lines do not interleave. `tests/test_stealth_metadata.py`.
+
+## «Дата виходу»: a hire waits in the archive (00:05)
+
+Owner's choice of variant, 27.08.2026. Before it, somebody entered for a future
+first day was an ordinary un-archived row that `starts_on` hid from the
+foremen's lists — and sat in «Штат», in the HR calendar and in every export as
+a blank row three weeks early. Now registration with a `starts_on` in the
+future **archives the person**, and `services/employment_dates.unarchive_started`
+takes them back out on the morning the date names: it clears `archived_at`,
+`archived_by_id` and `starts_on` together, writes an «Архів» line per person,
+and Telegrams the list to whoever holds `REGISTER_WORKERS` — because that is
+who has to finish the card.
+
+- **`starts_on <= today`, not `== today`.** A day the server was off is a day
+  nobody was let out, and the whole backlog comes out at once. `archived_at IS
+  NOT NULL` is in the same WHERE so that somebody HR un-archived by hand is not
+  announced a second time.
+- **`starts_on` is cleared with the archive stamp.** It described a day in the
+  future, and that day is today; leaving it set would put «вийде 27.08» on the
+  card of somebody standing in the shop.
+- **Telling a future hire from a leaver is the whole cost of the variant**, and
+  it is two named predicates rather than a repeated boolean:
+  `not_yet_started()` and `on_the_books()` in `services/employment_dates.py`.
+  The leaderboard includes them (they are staff), the archive list excludes
+  them (they have not left), «До заповнення» includes them (their card is the
+  one most likely to be half-empty). A plain `archived_at IS NULL` anywhere
+  else is now a bug waiting to be found.
+- The `hasStarted` date filters on the foremen's screens stay as they were.
+  They compare against the **date on screen**, not against today, which is what
+  keeps an old day honest — and they are the belt to this job's braces.
+
+## «Працює з» stamping (00:10)
+
+`services/employment_dates.stamp_employed_since` repeats nightly the rule
+`a3d7f1c9e582` backfilled once: the earliest shift somebody was marked present
+on, for rows where the column is still empty. One correlated UPDATE, five
+minutes after the release above so their log lines do not interleave.
+
+Doing it here rather than in the four code paths that write an attendance mark
+is deliberate: one rule, one statement, no chance of the paths drifting apart.
+Whoever already has a date is left alone — a rehire, or a month worked before
+the plant had this system, is something a person typed and this job does not
+know better. Both jobs re-raise (invariant 22): a hire who quietly failed to
+come out of the archive is a person nobody can mark present, on their first day
+at work. `tests/test_employment_columns.py`.
 
 ## Permission-bundle refresh (every 60 s)
 

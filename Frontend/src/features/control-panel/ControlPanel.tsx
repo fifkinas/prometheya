@@ -344,6 +344,7 @@ export default function ControlPanel() {
                         // The HR manager adds people but does not remove them,
                         // so the archive is not there to be opened.
                         canArchive={permissions.includes('delete_workers')}
+                        canSetEmployment={permissions.includes('export_salary')}
                         viewerCode={adminCode ?? null}
                         viewerRole={role || ''}
                         attDate={attDate}

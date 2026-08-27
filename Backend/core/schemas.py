@@ -40,6 +40,22 @@ ROLE_TRANSLATIONS = {
 }
 
 
+# Whether the plant carries somebody on the books. The column
+# (`workers.employment_kind`) allows these two and NULL, and the CHECK
+# `ck_workers_employment_kind` says the same thing in the schema — this Literal
+# is what stops a bad value ever reaching it, so the constraint is the floor
+# and not the error message people see.
+EmploymentKind = Literal["official", "unofficial"]
+
+# For the panel and for the journal. Absent is «не вказано», which is a real
+# answer and reads as one — «—» rather than an empty cell, so a card that was
+# never filled in is distinguishable from one still loading.
+EMPLOYMENT_KIND_LABELS: dict[str, str] = {
+    "official": "Офіційно",
+    "unofficial": "Неофіційно",
+}
+
+
 class WorkerRole(str, Enum):
     WELDER = "welder"
     SOLDERER = "solderer"

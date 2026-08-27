@@ -11,6 +11,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -66,12 +67,12 @@ const marked = (workerId: number, isPresent: boolean, reason?: string): LiveAtte
     ],
 });
 
-function renderTab(liveAttendance: LiveAttendanceRow[]) {
+function renderTab(liveAttendance: LiveAttendanceRow[], workers: StaffMember[] = WORKERS) {
     const data: DashboardData = {
         liveShifts: [],
         analytics: null,
         liveAttendance,
-        workers: WORKERS,
+        workers,
         phasesData: [],
         materials: [],
         specs: [],
@@ -159,5 +160,74 @@ describe('the HR calendar once somebody has been marked', () => {
 
         expect(screen.queryByText('Ще ніхто не здав явку')).not.toBeInTheDocument();
         expect(counter('absent')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Офіційно» and «неофіційно», the owner's ask of 27.08.2026.
+ *
+ * The colour is the whole feature: HR reads this screen to find the people
+ * whose paperwork is not done, and a badge saying so on sixty cards would bury
+ * the one thing the calendar is for — who is here today. So it is a wash, and
+ * it is asserted by its class, because a decorative layer is aria-hidden on
+ * purpose and has no accessible name to look it up by.
+ */
+describe('how the plant employs somebody', () => {
+    const OFFICIAL = worker({ id: 1, full_name: 'Іваненко Іван', employment_kind: 'official' });
+    const UNOFFICIAL = worker({
+        id: 2,
+        full_name: 'Петренко Петро',
+        employment_kind: 'unofficial',
+    });
+    const UNSAID = worker({ id: 3, full_name: 'Яременко Юрій' });
+
+    it('washes the card green for one and red for the other', () => {
+        const { container } = renderTab([], [OFFICIAL, UNOFFICIAL]);
+
+        expect(container.querySelectorAll('.bg-success\\/8')).toHaveLength(1);
+        expect(container.querySelectorAll('.bg-danger\\/8')).toHaveLength(1);
+    });
+
+    it('leaves the card alone when nobody has said', () => {
+        // NULL is «не вказано», not «неофіційно». Tinting it red would accuse
+        // the plant of something the database does not know.
+        const { container } = renderTab([], [UNSAID]);
+
+        expect(container.querySelector('.bg-success\\/8')).toBeNull();
+        expect(container.querySelector('.bg-danger\\/8')).toBeNull();
+    });
+
+    it('offers no filter at all on a roster that has never been filled in', () => {
+        // Before HR works through «До заповнення» the column is empty for
+        // everybody, and a filter with nothing to narrow is a control that
+        // answers every choice with an empty screen.
+        renderTab([], [UNSAID]);
+
+        expect(screen.queryByLabelText('Оформлення')).not.toBeInTheDocument();
+    });
+
+    it('narrows the roster to one kind', async () => {
+        const user = userEvent.setup();
+        renderTab([], [OFFICIAL, UNOFFICIAL, UNSAID]);
+
+        await user.selectOptions(screen.getByLabelText('Оформлення'), 'unofficial');
+
+        expect(screen.getByText('Петренко Петро')).toBeInTheDocument();
+        expect(screen.queryByText('Іваненко Іван')).not.toBeInTheDocument();
+        expect(screen.queryByText('Яременко Юрій')).not.toBeInTheDocument();
+    });
+
+    it('writes the first working day out with its year', () => {
+        // «з 01.09» is how a start date is written, because it is always within
+        // the next few weeks. Most of these are years old.
+        renderTab(
+            [],
+            [worker({ id: 4, full_name: 'Старий Степан', employed_since: '2019-04-01' })],
+        );
+
+        // Two queries, because the date is its own element — it is the half
+        // that stays ink-coloured while the label fades.
+        expect(screen.getByText(/Працює з/)).toBeInTheDocument();
+        expect(screen.getByText('01.04.2019')).toBeInTheDocument();
     });
 });

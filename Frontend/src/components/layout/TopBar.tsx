@@ -104,7 +104,11 @@ export default function TopBar({
             {visible.length > 0 && active && onSelect && (
                 <div className="px-3 pb-2 md:hidden">
                     <Tabs
-                        tabs={visible.map(({ id, label }) => ({ id, label }))}
+                        tabs={visible.map(({ id, label, badge }) => ({
+                            id,
+                            label,
+                            ...(badge ? { badge } : {}),
+                        }))}
                         active={active}
                         onChange={onSelect}
                     />

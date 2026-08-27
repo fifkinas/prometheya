@@ -76,6 +76,17 @@ export const staffKeys = {
     /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
     printers: () => ['staff', 'printers'] as const,
     /**
+     * «До заповнення»: the cards still short of something (GET
+     * /admin/workers/incomplete).
+     *
+     * Its own key rather than a derivation of `roster()`, because the roster
+     * payload cannot answer the question: telephone numbers are not in it, and
+     * neither is whether somebody has a photograph beyond a version number.
+     * Invalidated by every card save, which is why it is a sibling of the
+     * roster rather than nested under it.
+     */
+    incompleteWorkers: () => ['staff', 'incomplete-workers'] as const,
+    /**
      * One person's phone and mail (GET /admin/worker/:id/contacts).
      *
      * Per worker, because that is how the server hands them out: the roster is

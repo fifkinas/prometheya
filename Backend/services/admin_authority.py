@@ -103,6 +103,20 @@ def role_grant_refusal(actor: Worker, new_role: str) -> str | None:
     return None
 
 
+def can_manage(actor: Worker, target: Worker) -> bool:
+    """The ladder as a question rather than a refusal.
+
+    Same rule as `assert_can_manage` below, which is written in terms of this
+    one so the two cannot drift. Read by lists that must not offer a card the
+    save would answer with a 403 — «До заповнення» is the first of them.
+    """
+    if actor.id == target.id:
+        return True
+    actor_rank = role_rank(actor.system_role)
+    target_rank = role_rank(target.system_role)
+    return actor_rank > target_rank or (has_full_authority(actor) and actor_rank == target_rank)
+
+
 def assert_can_manage(actor: Worker, target: Worker) -> None:
     """
     Forbids editing superiors, and peers for everyone below the top tier.
@@ -117,11 +131,7 @@ def assert_can_manage(actor: Worker, target: Worker) -> None:
     actors therefore manage equals too; the guards against editing your OWN role
     and deleting yourself stay, and so does the first «Творець» (id=1).
     """
-    if actor.id == target.id:
-        return
-    actor_rank = role_rank(actor.system_role)
-    target_rank = role_rank(target.system_role)
-    if actor_rank > target_rank or (has_full_authority(actor) and actor_rank == target_rank):
+    if can_manage(actor, target):
         return
     raise HTTPException(
         status_code=403,

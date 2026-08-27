@@ -5,4 +5,11 @@ export interface NavItem {
     label: string; // Ukrainian, from reference/strings.md
     icon: LucideIcon;
     permission?: string; // hidden without it (server still enforces)
+    /**
+     * A count on the label — «скільки тут на мене чекає».
+     *
+     * Zero and undefined are the same thing and draw nothing: a badge reading
+     * «0» is a section announcing that it has nothing to say.
+     */
+    badge?: number;
 }

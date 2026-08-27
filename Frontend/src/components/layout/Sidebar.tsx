@@ -66,7 +66,7 @@ export default function Sidebar({
                 aria-label="Розділи панелі"
                 className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 lg:px-3"
             >
-                {visible.map(({ id, label, icon: Icon }) => {
+                {visible.map(({ id, label, icon: Icon, badge }) => {
                     const selected = id === active;
                     return (
                         <button
@@ -77,7 +77,7 @@ export default function Sidebar({
                             // name left — and a touch device never surfaces a
                             // title. On the wide rail it repeats the visible
                             // text, which is exactly what an accessible name is.
-                            aria-label={label}
+                            aria-label={badge ? `${label}: ${badge}` : label}
                             aria-current={selected ? 'page' : undefined}
                             onClick={() => onSelect(id)}
                             className={`flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold transition-colors duration-100 ${
@@ -88,6 +88,17 @@ export default function Sidebar({
                         >
                             <Icon size={20} aria-hidden="true" className="shrink-0" />
                             <span className="hidden lg:inline">{label}</span>
+                            {/* On the narrow rail the label is hidden and only
+                                the icon is left, so the count rides beside the
+                                icon rather than vanishing with the text. */}
+                            {Boolean(badge) && (
+                                <span
+                                    aria-hidden="true"
+                                    className="ml-auto rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold text-warning"
+                                >
+                                    {badge}
+                                </span>
+                            )}
                         </button>
                     );
                 })}

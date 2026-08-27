@@ -16,6 +16,7 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import type { BadgeTone } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
+import DayMarksModal from '@/features/control-panel/sections/widgets/DayMarksModal';
 import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
@@ -36,7 +37,7 @@ import {
     getRoleLabel,
     normalizeRoleKey,
 } from '@/lib/roles';
-import { formatStartDate, hasStarted } from '@/lib/date';
+import { formatFullDate, formatStartDate, hasStarted, todayLocalISO } from '@/lib/date';
 import type { DashboardData } from './useDirectorData';
 import type { LiveAttendanceRow } from '@/api/director.api';
 
@@ -58,9 +59,10 @@ interface HRTabProps {
      * The SYSTEM role of whoever is looking, so the same rank ladder the
      * backend enforces decides which cards offer «Змінити посаду».
      *
-     * An HR manager (rank 2) may re-post a worker or a senior and nobody else;
-     * a card that offered the button and then answered 403 would be the screen
-     * telling her she has a right she does not have.
+     * An HR manager (rank 4 since 27.08.2026) may re-post anybody below a
+     * «Керівник» and nobody else; a card that offered the button and then
+     * answered 403 would be the screen telling her she has a right she does
+     * not have.
      */
     viewerRole: string;
     /**
@@ -70,6 +72,19 @@ interface HRTabProps {
      */
     viewerCode: string | null;
 }
+
+/**
+ * The faint wash that says how somebody is employed.
+ *
+ * Deliberately weaker than anything else on the card — /8 against a raised
+ * surface reads as a shade of the card, not as a status. It is background
+ * information about the person, and it must never compete with the badge that
+ * says whether they are here today, which is what the screen is for.
+ */
+const EMPLOYMENT_TINT: Record<'official' | 'unofficial', string> = {
+    official: 'bg-success/8',
+    unofficial: 'bg-danger/8',
+};
 
 /**
  * One row of the calendar: a person, and what the plant knows about their day.
@@ -92,6 +107,22 @@ interface Person {
     /** Raw specialization key — `getRoleLabel` names it at render time. */
     role: string;
     specOrder: number;
+    /**
+     * «Офіційно» / «неофіційно», or null.
+     *
+     * Null carries two different facts that look the same here: the card has
+     * no answer yet, or this viewer may not have one — the server ships the
+     * column only to holders of export_salary. Both are drawn as no tint,
+     * which is right for each: a foreman sees the calendar he always saw.
+     */
+    employmentKind: 'official' | 'unofficial' | null;
+    /**
+     * The first working day, ISO, or null. Null on two different grounds, the
+     * same two as `employmentKind`: nobody has filled it in (the backfill
+     * found no attendance for this person), or the viewer is not office and
+     * the column never left the server.
+     */
+    employedSince: string | null;
     /** Ready to render: an absence reason, the hours worked, or a dash. */
     statusLabel: string;
     statusTone: BadgeTone;
@@ -122,6 +153,11 @@ export default function HRTab({
     // be «Відсутні», which is the question this tab was born for and stopped
     // being the only one it is asked.
     const [statusFilter, setStatusFilter] = useState<RosterStatusFilter>('all');
+    // '' is «всі», and it is separate from the status pills on purpose: how
+    // somebody is employed and whether they came in today are different
+    // questions, and folding the second into the first row of pills would make
+    // «Офіційно» look like an attendance state.
+    const [employmentFilter, setEmploymentFilter] = useState<'' | 'official' | 'unofficial'>('');
 
     // The owner, 20.08.2026: «поменять ему спецификацию прям на заводе».
     // Trainees become solderers on the day it happens, and the person who has
@@ -133,6 +169,19 @@ export default function HRTab({
     // WorkerCardModal, shared with the «Штат» list on /hr-dashboard.
     const [editingId, setEditingId] = useState<number | null>(null);
     const editing = workers.find((w) => w.id === editingId) ?? null;
+
+    /**
+     * Whose day is open, on a date that is already over.
+     *
+     * On a closed date the question a person opens a card to ask is about the
+     * DAY, not about the person: «чому шість годин, а не вісім», and the
+     * answer is usually that two foremen wrote two different numbers. The card
+     * has room for one marker — the one the merge would take — so the day
+     * itself needs a screen. On today, the click still opens the personnel
+     * card straight away, which is what this calendar has always been for.
+     */
+    const [dayOf, setDayOf] = useState<number | null>(null);
+    const isPastDay = attDate < todayLocalISO();
 
     const download = useMutation({
         mutationFn: () =>
@@ -181,6 +230,8 @@ export default function HRTab({
                 photoVersion: worker.photo_version ?? null,
                 role: worker.specialization,
                 specOrder: worker.spec_order ?? UNORDERED_SPEC,
+                employmentKind: worker.employment_kind ?? null,
+                employedSince: worker.employed_since ?? null,
                 statusLabel: absent
                     ? (status.reason?.label ?? 'Прогул')
                     : present
@@ -220,6 +271,10 @@ export default function HRTab({
         );
     }, [workers, attendanceById, viewerRole, attDate, viewerCode]);
 
+    // From `roster` and not from `visible`: closing a filter while the modal is
+    // open must not close the modal underneath it.
+    const dayPerson = roster.find((p) => p.workerId === dayOf) ?? null;
+
     const visible = useMemo(() => {
         let result = roster;
 
@@ -237,12 +292,21 @@ export default function HRTab({
         if (selectedSpec) {
             result = result.filter((p) => normalizeRoleKey(p.role) === selectedSpec);
         }
+        if (employmentFilter) {
+            result = result.filter((p) => p.employmentKind === employmentFilter);
+        }
         if (searchQuery) {
             const q = searchQuery.toLowerCase();
             result = result.filter((p) => p.name.toLowerCase().includes(q));
         }
         return result;
-    }, [roster, statusFilter, selectedSpec, searchQuery, attendanceById]);
+    }, [roster, statusFilter, selectedSpec, employmentFilter, searchQuery, attendanceById]);
+
+    // Whether to offer the filter at all. Drawn from the data rather than from
+    // a permission prop: the column is absent for a viewer the server does not
+    // ship it to, and a dropdown that can only ever answer «нікого» is worse
+    // than no dropdown.
+    const employmentKnown = useMemo(() => roster.some((p) => p.employmentKind !== null), [roster]);
 
     // Every counter describes the whole day and stays put whatever is filtered:
     // narrowing to «Присутні» does not make today's sick leave stop existing.
@@ -285,10 +349,15 @@ export default function HRTab({
         [roster],
     );
 
-    const isNarrowed = statusFilter !== 'all' || Boolean(selectedSpec) || Boolean(searchQuery);
+    const isNarrowed =
+        statusFilter !== 'all' ||
+        Boolean(selectedSpec) ||
+        Boolean(employmentFilter) ||
+        Boolean(searchQuery);
     const resetFilters = () => {
         setStatusFilter('all');
         setSelectedSpec('');
+        setEmploymentFilter('');
         setSearchQuery('');
     };
 
@@ -420,7 +489,12 @@ export default function HRTab({
                             </span>
                         )}
                     </h2>
-                    <div className="flex flex-wrap items-center gap-3">
+                    {/* `w-full` on the search box made it claim the whole
+                        flex line at every width, so it sat on top of the
+                        «Всі посади» select at the sizes where both nearly fit (owner's
+                        screenshot, 27.08.2026). The three controls now size
+                        themselves and wrap as a unit. */}
+                    <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
                         {isNarrowed && (
                             <Button variant="secondary" size="sm" onClick={resetFilters}>
                                 Показати всіх
@@ -430,7 +504,7 @@ export default function HRTab({
                             aria-label="Посада"
                             value={selectedSpec}
                             onChange={(e) => setSelectedSpec(e.target.value)}
-                            className="min-w-0 max-w-full cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
+                            className="min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none"
                         >
                             <option value="">Всі посади</option>
                             {uniqueSpecs.map((s) => (
@@ -439,7 +513,23 @@ export default function HRTab({
                                 </option>
                             ))}
                         </select>
-                        <div className="w-full max-w-[300px]">
+                        {employmentKnown && (
+                            <select
+                                aria-label="Оформлення"
+                                value={employmentFilter}
+                                onChange={(e) =>
+                                    setEmploymentFilter(
+                                        e.target.value as '' | 'official' | 'unofficial',
+                                    )
+                                }
+                                className="min-w-0 flex-1 cursor-pointer appearance-none rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent sm:flex-none"
+                            >
+                                <option value="">Будь-яке оформлення</option>
+                                <option value="official">Офіційно</option>
+                                <option value="unofficial">Неофіційно</option>
+                            </select>
+                        )}
+                        <div className="w-full sm:w-[240px]">
                             <Input
                                 type="search"
                                 inputSize="sm"
@@ -529,8 +619,25 @@ export default function HRTab({
                                     // `border-*` colour: Card already sets one, and
                                     // two utilities for the same property leave the
                                     // winner to stylesheet order.
-                                    className={`flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden ${person.kind === 'unmarked' ? 'border-dashed' : ''}`}
+                                    className={`relative isolate flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden ${person.kind === 'unmarked' ? 'border-dashed' : ''}`}
                                 >
+                                    {/* The employment wash, as its own layer
+                                        rather than a `bg-*` in the className
+                                        above: Card already sets
+                                        `bg-surface-raised`, and a second
+                                        background utility on the same element
+                                        is the border problem again. `isolate`
+                                        on the card is what makes `-z-10` mean
+                                        «behind the content» — without a
+                                        stacking context the layer would sink
+                                        behind the card's own background and
+                                        disappear. */}
+                                    {person.employmentKind && (
+                                        <span
+                                            aria-hidden="true"
+                                            className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[person.employmentKind]}`}
+                                        />
+                                    )}
                                     <div className="mb-3 flex w-full min-w-0 flex-nowrap items-start justify-between gap-2">
                                         {/* No `fullSrc`: an editable card is
                                             itself a button, and a button inside
@@ -591,21 +698,49 @@ export default function HRTab({
                                                 </span>
                                             )}
                                         </span>
+                                        {/* Only when it is known, and it is
+                                            known only to the office: a foreman
+                                            never receives the column, so his
+                                            calendar keeps the three lines it
+                                            has always had. */}
+                                        {person.employedSince && (
+                                            <span className="block w-full truncate text-[0.7rem] text-ink-subtle">
+                                                Працює з{' '}
+                                                <span className="text-ink">
+                                                    {formatFullDate(person.employedSince)}
+                                                </span>
+                                            </span>
+                                        )}
                                     </div>
                                 </Card>
                             );
 
                             // A real <button>, not a <div onClick>: the card
-                            // opens the worker card, so it has to be reachable
-                            // with Tab and fired with Enter. Management cards
-                            // stay inert rather than offering a button the
-                            // backend would answer with a 403.
-                            return person.canEditSpec ? (
+                            // opens something, so it has to be reachable with
+                            // Tab and fired with Enter.
+                            //
+                            // On a past date EVERY card is a button, including
+                            // the ones the ladder puts out of reach: reading
+                            // who marked somebody is not editing them, and the
+                            // day modal offers «Відкрити картку» only to a
+                            // viewer who may actually open it. On today only
+                            // the editable ones are, exactly as before —
+                            // otherwise the click would be a button the
+                            // backend answers with a 403.
+                            return person.canEditSpec || isPastDay ? (
                                 <button
                                     key={person.workerId}
                                     type="button"
-                                    onClick={() => setEditingId(person.workerId)}
-                                    aria-label={`Картка працівника: ${person.name}`}
+                                    onClick={() =>
+                                        isPastDay
+                                            ? setDayOf(person.workerId)
+                                            : setEditingId(person.workerId)
+                                    }
+                                    aria-label={
+                                        isPastDay
+                                            ? `Явка за день: ${person.name}`
+                                            : `Картка працівника: ${person.name}`
+                                    }
                                     className="min-w-0 cursor-pointer rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                 >
                                     {card}
@@ -619,6 +754,23 @@ export default function HRTab({
                     )}
                 </div>
             </Card>
+
+            {dayPerson && (
+                <DayMarksModal
+                    name={dayPerson.name}
+                    isoDate={attDate}
+                    marks={attendanceById.get(dayPerson.workerId)?.marks ?? []}
+                    {...(dayPerson.canEditSpec
+                        ? {
+                              onOpenCard: () => {
+                                  setDayOf(null);
+                                  setEditingId(dayPerson.workerId);
+                              },
+                          }
+                        : {})}
+                    onClose={() => setDayOf(null)}
+                />
+            )}
 
             {editing && <WorkerCardModal worker={editing} onClose={() => setEditingId(null)} />}
         </div>

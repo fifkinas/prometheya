@@ -1,14 +1,18 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Briefcase, CalendarDays, Users } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, Briefcase, CalendarDays, ClipboardList, Users } from 'lucide-react';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
+import { staffApi } from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 import { formatStartDate, todayLocalISO } from '@/lib/date';
@@ -30,6 +34,9 @@ import {
 const NAV: NavItem[] = [
     { id: 'hr', label: 'HR-календар', icon: CalendarDays },
     { id: 'staff', label: 'Штат', icon: Users },
+    // «До заповнення» — HR's worklist, and the reason the count is on the
+    // label: it is the one section you visit BECAUSE it has something in it.
+    { id: 'todo', label: 'До заповнення', icon: ClipboardList },
 ];
 
 /**
@@ -42,6 +49,7 @@ const POSTS_NAV: NavItem = { id: 'posts', label: 'Посади', icon: Briefcase
 const TITLES: Record<string, string> = {
     hr: 'HR-календар',
     staff: 'Штат',
+    todo: 'До заповнення',
     posts: 'Довідник посад',
 };
 
@@ -64,6 +72,10 @@ export default function HRDashboardDirect() {
     // telling the reader to go and open the calendar instead — a screen
     // pointing at another screen for the one thing it is about.
     const [editingId, setEditingId] = useState<number | null>(null);
+    // Which blanks to ring on the card, when it was opened from the
+    // «До заповнення» worklist. Cleared with the card, so the next person
+    // opened from the staff list has nothing marked.
+    const [highlightFields, setHighlightFields] = useState<string[]>([]);
     const [profileOpen, setProfileOpen] = useState(false);
 
     // Was read-only, so this screen was permanently nailed to today. The
@@ -75,6 +87,20 @@ export default function HRDashboardDirect() {
         isLoading: isDataLoading,
         isError,
     } = useDirectorData(workerCode ?? null, attDate);
+
+    /**
+     * The count on the «До заповнення» label.
+     *
+     * Its own query rather than a number computed from the roster above: two
+     * of the six checks — «оформлення» and «працює з» — are only in the roster
+     * payload for a holder of `export_salary`, and the photograph is in
+     * neither. Counting here from what this screen happens to hold would give
+     * a foreman a different number from the list he then opens.
+     */
+    const incomplete = useQuery({
+        queryKey: staffKeys.incompleteWorkers(),
+        queryFn: staffApi.getIncompleteWorkers,
+    });
 
     /**
      * The staff list as HR is allowed to know it: who works here, under what
@@ -104,7 +130,12 @@ export default function HRDashboardDirect() {
     // would be the screen telling her she has a right she does not have.
     const viewerRank = SYSTEM_ROLE_RANK[role ?? ''] ?? 0;
 
-    const nav = permissions.includes('manage_posts') ? [...NAV, POSTS_NAV] : NAV;
+    const withCount = NAV.map((item) =>
+        item.id === 'todo' && incomplete.data?.length
+            ? { ...item, badge: incomplete.data.length }
+            : item,
+    );
+    const nav = permissions.includes('manage_posts') ? [...withCount, POSTS_NAV] : withCount;
 
     return (
         <AppShell
@@ -144,7 +175,7 @@ export default function HRDashboardDirect() {
 
             {active === 'staff' && (
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
-                    <RegisterWorkerPanel />
+                    <RegisterWorkerPanel canSetEmployment={permissions.includes('export_salary')} />
 
                     <Card padding="md" className="min-w-0">
                         <h2 className="m-0 mb-5 flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
@@ -235,6 +266,17 @@ export default function HRDashboardDirect() {
                 </div>
             )}
 
+            {active === 'todo' && (
+                <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    <IncompleteWorkersPanel
+                        onOpen={(person) => {
+                            setHighlightFields(person.missing);
+                            setEditingId(person.id);
+                        }}
+                    />
+                </div>
+            )}
+
             {/* canEditBundles={false}: the rights matrix is every permission in
                 the system, and it is not what «додати посаду» is about. With
                 the flag off the panel never even asks for it. */}
@@ -244,7 +286,16 @@ export default function HRDashboardDirect() {
                 </div>
             )}
 
-            {editing && <WorkerCardModal worker={editing} onClose={() => setEditingId(null)} />}
+            {editing && (
+                <WorkerCardModal
+                    worker={editing}
+                    highlightFields={highlightFields}
+                    onClose={() => {
+                        setEditingId(null);
+                        setHighlightFields([]);
+                    }}
+                />
+            )}
         </AppShell>
     );
 }

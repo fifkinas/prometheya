@@ -244,7 +244,10 @@ export default function ForemanDashboard({
                     <PrintPanel foremanCode={foremanCode} permissions={permissions} />
                 </TabPanel>
                 <TabPanel id="STAFF" active={foremanStep}>
-                    <RegisterWorkerPanel />
+                    {/* False for a foreman, and true when the owner happens to
+                        be standing at the tablet — the right decides, not the
+                        screen. */}
+                    <RegisterWorkerPanel canSetEmployment={permissions.includes('export_salary')} />
                 </TabPanel>
             </div>
 

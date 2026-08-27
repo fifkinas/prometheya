@@ -27,7 +27,22 @@ import { todayLocalISO } from '@/lib/date';
  * the same tablet knocked each other's sessions out. This panel just posts the
  * name and the post, and shows back the payroll number that was assigned.
  */
-export default function RegisterWorkerPanel() {
+interface RegisterWorkerPanelProps {
+    /**
+     * May this viewer say how the person is employed?
+     *
+     * Gated on `export_salary`, the same office-versus-shop-floor line the two
+     * new columns ride on everywhere else. The form is mounted on the foreman's
+     * tablet as well as in the office, and «офіційно чи ні» is not a foreman's
+     * question — he adds the person, and they land in HR's «До заповнення» with
+     * the answer missing, which is exactly what that tab is for.
+     */
+    canSetEmployment?: boolean;
+}
+
+export default function RegisterWorkerPanel({
+    canSetEmployment = false,
+}: RegisterWorkerPanelProps = {}) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -42,6 +57,9 @@ export default function RegisterWorkerPanel() {
     // adding somebody to today's crew is adding somebody standing in front of
     // him. The field is for HR, who does the hiring days ahead.
     const [startsOn, setStartsOn] = useState('');
+    // Required when the field is shown at all: the whole point of asking is
+    // that «не знаю» is the state HR is trying to get out of.
+    const [employmentKind, setEmploymentKind] = useState<'' | 'official' | 'unofficial'>('');
 
     // Errors are per-field so the message sits under the input it belongs to.
     // A single shared string put one field's problem under another's input.
@@ -50,6 +68,7 @@ export default function RegisterWorkerPanel() {
     // (owner, 21.08.2026), so «без посади» is an answer, not a mistake.
     const [nameError, setNameError] = useState<string | null>(null);
     const [codeError, setCodeError] = useState<string | null>(null);
+    const [employmentError, setEmploymentError] = useState<string | null>(null);
 
     // Everyone added in this sitting. A foreman onboarding a new crew needs to
     // write these numbers down, and a toast disappears too fast for that.
@@ -192,8 +211,13 @@ export default function RegisterWorkerPanel() {
             setEmail('');
             setShowContacts(false);
             setStartsOn('');
+            // Not carried over to the next person: two hires in a row are
+            // often the same kind, but assuming so is how «неофіційно» ends up
+            // on somebody who was never asked about.
+            setEmploymentKind('');
             setNameError(null);
             setCodeError(null);
+            setEmploymentError(null);
             toast.success(`${worker.full_name} — табельний № ${worker.unique_code}`, 6000);
 
             // The second request, and only now: until the first answered there
@@ -274,9 +298,15 @@ export default function RegisterWorkerPanel() {
         const codeProblem =
             code && !/^\d+$/.test(code) ? 'Табельний номер має складатися лише з цифр' : null;
 
+        // Only when the field is on screen. A foreman cannot answer this, and
+        // refusing his registration over a question he was never asked would
+        // be the form failing rather than the person.
+        const employmentProblem = canSetEmployment && !employmentKind ? 'Оберіть оформлення' : null;
+
         setNameError(nameProblem);
         setCodeError(codeProblem);
-        if (nameProblem || codeProblem) return;
+        setEmploymentError(employmentProblem);
+        if (nameProblem || codeProblem || employmentProblem) return;
 
         createMut.mutate({
             full_name: name,
@@ -285,6 +315,7 @@ export default function RegisterWorkerPanel() {
             email,
             unique_code: code,
             starts_on: startsOn,
+            employment_kind: employmentKind || null,
         });
     };
 
@@ -359,13 +390,35 @@ export default function RegisterWorkerPanel() {
                         autoComplete="off"
                     />
 
+                    {/* Above «Дата виходу» on purpose: it is a fact about the
+                        person, and the date below is a fact about the calendar.
+                        Required, so no placeholder «оберіть» that could be
+                        submitted — the empty option is what the error is
+                        about. */}
+                    {canSetEmployment && (
+                        <Select
+                            label="Оформлення"
+                            placeholder="Оберіть"
+                            value={employmentKind}
+                            onChange={(e) => {
+                                setEmploymentKind(e.target.value as '' | 'official' | 'unofficial');
+                                setEmploymentError(null);
+                            }}
+                            options={[
+                                { value: 'official', label: 'Офіційно' },
+                                { value: 'unofficial', label: 'Неофіційно' },
+                            ]}
+                            error={employmentError || undefined}
+                        />
+                    )}
+
                     <Input
                         label="Дата виходу (необов’язково)"
                         type="date"
                         min={todayLocalISO()}
                         value={startsOn}
                         onChange={(e) => setStartsOn(e.target.value)}
-                        hint="Порожнє поле — людина вже працює. З майбутньою датою вона з’явиться у бригадирів того дня"
+                        hint="Порожнє поле — людина вже працює. З майбутньою датою вона чекатиме в архіві й вийде в усі списки того ранку"
                     />
 
                     {showContacts ? (

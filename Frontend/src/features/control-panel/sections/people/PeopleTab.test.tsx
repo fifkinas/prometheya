@@ -81,6 +81,7 @@ const baseProps = (over: Overrides = {}) => ({
     canOverrideAttendance: false,
     canRegister: true,
     canArchive: over.canArchive ?? true,
+    canSetEmployment: false,
     viewerCode: null,
     viewerRole: 'super_admin',
     attDate: '2026-08-14',

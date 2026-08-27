@@ -143,6 +143,39 @@ const CreateWorkerResponseSchema = z.object({
     worker: CreatedWorkerSchema,
 });
 
+/**
+ * The six things «До заповнення» checks for, as the server names them.
+ *
+ * ASCII tags rather than the Ukrainian sentences, so a wording fix is not a
+ * behaviour change (`services/admin_incomplete.py` holds the same list). The
+ * last two arrive only for a viewer holding export_salary — a foreman sees a
+ * shorter list rather than a list with holes in it.
+ */
+export const INCOMPLETE_FIELD_LABELS: Record<string, string> = {
+    photo: 'фото',
+    full_name: 'ПІБ повністю',
+    phone: 'телефон',
+    unique_code: 'табельний номер',
+    employment_kind: 'оформлення',
+    employed_since: 'працює з',
+};
+
+export const IncompleteWorkerSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    specialization: z.string(),
+    /** At least one, always: a complete card is simply not in the list. */
+    missing: z.array(z.string()),
+    photo_version: z.number().nullable().optional(),
+});
+export type IncompleteWorker = z.infer<typeof IncompleteWorkerSchema>;
+
+const IncompleteWorkersResponseSchema = z.object({
+    status: z.string(),
+    data: z.array(IncompleteWorkerSchema),
+});
+
 export interface WorkerCreatePayload {
     full_name: string;
     /** Empty means «без посади» — a legal state, not a missing field. */
@@ -156,6 +189,14 @@ export interface WorkerCreatePayload {
      * registration had before the field existed, and still the usual one.
      */
     starts_on?: string | null;
+    /**
+     * «Офіційно» / «неофіційно». Asked for at registration and not required:
+     * a foreman adding somebody to today's crew does not know how the office
+     * will employ them, and refusing the form over it would put the answer in
+     * the hands of the person least likely to have it. The blank shows up in
+     * «До заповнення» the same evening.
+     */
+    employment_kind?: 'official' | 'unofficial' | null;
     /**
      * «Це інша людина» — sent only on the second attempt, after the server
      * named the namesake and the person confirmed. It lifts the name check
@@ -360,6 +401,11 @@ export const staffApi = {
     deleteSystemRole: (code: string) =>
         api.delete<{ status: string }>(`/api/v1/admin/roles/${encodeURIComponent(code)}`),
 
+    getIncompleteWorkers: async (): Promise<IncompleteWorker[]> => {
+        const data = await api.get<unknown>('/api/v1/admin/workers/incomplete');
+        return validate(IncompleteWorkersResponseSchema, data, 'admin/workers/incomplete').data;
+    },
+
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {
             full_name: payload.full_name,
@@ -368,6 +414,7 @@ export const staffApi = {
             email: payload.email || null,
             unique_code: payload.unique_code || null,
             starts_on: payload.starts_on || null,
+            employment_kind: payload.employment_kind || null,
             allow_duplicate_name: payload.allow_duplicate_name ?? false,
         });
         return validate(CreateWorkerResponseSchema, data, 'admin/workers').worker;
