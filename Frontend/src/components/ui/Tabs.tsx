@@ -40,6 +40,18 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
+    // `badges` and not `tabs`: the array is rebuilt on every render of every
+    // caller, so depending on it would re-measure on each keystroke; depending
+    // on `tabs.length` alone was the bug below. A string of the counts changes
+    // exactly when a tab can have changed width for a reason React knows about.
+    //
+    // Only the primitive ones. A badge can be any node, and an element has no
+    // cheap identity to compare — for those the observer on the button below
+    // is what notices, one frame later instead of in the same layout pass.
+    const badges = tabs
+        .map((t) => `${t.id}:${typeof t.badge === 'object' ? '' : String(t.badge ?? '')}`)
+        .join('|');
+
     useLayoutEffect(() => {
         const list = listRef.current;
         if (!list) return;
@@ -50,10 +62,19 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
         };
 
         measure();
+        // Every button, not only the list. The journal's tabs carry counts —
+        // «Усі 139», «Люди 12» — and clearing the search box takes them from
+        // two digits to three at once. The row itself does not change size (it
+        // is full width), so an observer watching only the container never
+        // fired, the thumb kept the width and offset of a narrower row, and
+        // the pill sat visibly off the tab it belonged to (owner's screenshot,
+        // 27.08.2026). What moves the pill is the button moving, so that is
+        // what is watched.
         const ro = new ResizeObserver(measure);
         ro.observe(list);
+        for (const el of list.querySelectorAll<HTMLButtonElement>('[role="tab"]')) ro.observe(el);
         return () => ro.disconnect();
-    }, [active, tabs.length]);
+    }, [active, tabs.length, badges]);
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
         const idx = tabs.findIndex((t) => t.id === active);

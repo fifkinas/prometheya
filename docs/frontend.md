@@ -159,6 +159,51 @@ answer meaning «не вказано», so it cannot double as «you were not se
   visited about nothing — and the accessible name carries the number, since the
   pill itself is `aria-hidden`.
 
+## A card whose subject is «what changed» draws nothing when nothing did
+
+`ChangeFeed` («Що змінилося», the top of «Огляд») sits directly under the live
+shifts, and it used to render eight rows of the action journal unconditionally.
+On the ordinary morning when nothing had happened since yesterday, that was a
+hundred pixels of yesterday's news between the director and the roster — and an
+empty state saying «Поки без змін» is the same hundred pixels with fewer words
+in it. Since 27.08.2026 the card **returns `null` unless something is new**: it
+is a notification, not a fixture, and pressing «Переглянуто» closes it.
+
+New is measured against a watermark — the highest journal id this browser has
+acknowledged, in `localStorage`. Per browser rather than per account on purpose:
+it records that THIS screen has been read, which is the question a director asks
+of the machine in front of them. A glance is not an acknowledgement, so the mark
+is never cleared on render.
+
+The card shows three lines. «Показати всі» appears only when there are more than
+three, and opens a `Modal` paging five at a time through **the new ones only** —
+that is what the card counts and what «всі» means on it. Anything older is a
+different question with a screen of its own, so the footer carries «Перейти в
+журнал» instead of the window quietly becoming a second, worse journal. The tab
+switch arrives as a `goToJournal` callback threaded down from `ControlPanel`,
+the same way `goToHit` moves the global search between sections: the panel's
+sections are tab state, not URLs.
+
+## A measured indicator needs re-measuring for reasons React cannot see
+
+The `Tabs` pill is one absolutely positioned element moved with a transform, so
+its `left` and `width` come from `offsetLeft` / `offsetWidth` at the moment the
+effect last ran. That effect was keyed on the active tab and the number of tabs,
+with a `ResizeObserver` on the row.
+
+None of those changes when a badge does. The journal's tabs carry counts, so
+clearing the search box takes «Усі 12» to «Усі 139»; the buttons widen, the row
+is full width and does not, the observer never fires — and the pill sits
+visibly off the tab it belongs to (owner's screenshot, 27.08.2026). The fix is
+both halves: the effect also depends on a string of the primitive badge values,
+and **the observer watches every tab button**, not only the row around them.
+Anything whose size is read rather than declared needs the same treatment — a
+badge, a font arriving late, a container squeezed by a sibling.
+
+Note what the bug was NOT: the active tab itself never moved. Search narrows
+what a tab holds; it does not choose the tab, and
+`AuditTab.test.tsx` pins that separately from the geometry.
+
 ## A closed day answers a different question than today
 
 Clicking a person in the HR calendar opens their card — on **today**. On a date

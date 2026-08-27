@@ -457,6 +457,20 @@ export const directorApi = {
         return validateList(ActionLogSchema, res.data ?? [], 'director/action-logs');
     },
 
+    /**
+     * Remove one line from the journal — «Програміст» only (`delete_action_logs`).
+     *
+     * It does not make the line disappear: the server replaces it with a record
+     * saying a line was deleted, by whom, and what kind it was. That is the
+     * whole reason this exists as a single-row operation and not a filter —
+     * the journal stays a journal, and the one entry that should never have
+     * been written can still go.
+     */
+    deleteActionLog: (entryId: number) =>
+        api.delete<{ status: string; deleted_id: number }>(
+            `/api/v1/director/action-logs/${entryId}`,
+        ),
+
     /** The last payroll runs — «за якими ставками ми платили минулого разу». */
     getSalaryRuns: async (): Promise<SalaryRun[]> => {
         const res = await api.get<{ status: string; data: unknown }>(

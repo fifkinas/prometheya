@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
 
+from core.journal_policy import KEEP_FOREVER_SQL
 from database.config import Base
 
 # --- On constraints ---
@@ -1221,10 +1223,29 @@ class AdminActionLog(Base):
     timestamp: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # Computed by the database, never written by anything here: forty-six
+    # places create a journal row and two migrations write them in raw SQL, so
+    # a column a writer must remember to set is a column that will be wrong on
+    # the one row somebody needs. Which action types are cosmetic, and why
+    # «Ролі» and «Доступ» are not, is in core/journal_policy.py; the expression
+    # itself is frozen into the schema by b2e7f4a9c135.
+    keep_forever: Mapped[bool] = mapped_column(
+        Boolean,
+        Computed(KEEP_FOREVER_SQL, persisted=True),
+        nullable=False,
+    )
 
     __table_args__ = (
         # The log is always read as ORDER BY timestamp DESC LIMIT n.
         Index("ix_admin_action_logs_timestamp", "timestamp"),
+        # And the monthly pass reads it the other way round: the oldest of the
+        # rows that may go. Partial, because the rows that may not go are the
+        # majority and have no business in this index.
+        Index(
+            "ix_admin_action_logs_purgeable",
+            "timestamp",
+            postgresql_where=sa_text("NOT keep_forever"),
+        ),
     )
 
 

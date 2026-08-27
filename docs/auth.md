@@ -369,6 +369,21 @@ shown a widget that would answer «Недостатньо прав».
 Neither is a ceiling. Both are ordinary rows in `role_permissions`, so the
 owner puts either back with one tick in «Системні ролі» and no deploy.
 
+**`DELETE_ACTION_LOGS` — erasing one line of it.** The route the right promised
+at `c8f3d1a7b264` is `DELETE /director/action-logs/{id}`, and it is the only
+one in this application a `super_admin` is refused: «Керівник» is who the
+journal is a record **of**. It removes exactly one row, named by id, and refuses
+with a 409 when that row is itself a «Журнал» line — one step, not the whole
+chain, so deleting the record of an OLDER deletion stays possible and only the
+tidy-up-your-own-tracks move is blocked. What it writes in place of the deleted
+row names the id, the type, the author and the day, and deliberately not the
+description: keeping the text would make the deletion a no-op with extra steps,
+keeping everything around it is what lets a reader next year see that a line was
+here and go and ask. In the panel the bin is **absent** rather than disabled for
+anybody without the right. The monthly pass beside it is a different mechanism
+with a different shape — it takes no argument and therefore cannot be aimed;
+`docs/database.md` and `docs/shifts-and-exports.md` have it.
+
 ### What the roster answers with, and to whom
 
 Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.

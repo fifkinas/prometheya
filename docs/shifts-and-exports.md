@@ -110,7 +110,7 @@ lived. `tests/test_salary_report.py`.
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, journal cleanup on the 1st at 03:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
@@ -125,6 +125,27 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 It used to delete by date alone. For an exported shift there is at least an Excel report on Drive; for one still in `draft` there is nothing — the 17:40 export takes `status == 'closed'` only, and so does the catch-up. Backups are kept 30 days. So a shift a foreman never closed left the backup rotation at day 30 and was deleted at day 60, after which it existed nowhere. Anything old enough to delete but unexported is now Telegrammed to the admins instead: it is a payroll day nobody reconciled, not garbage. `tests/test_shift_retention.py`.
 
 A shift reopened for a correction is `closed`, so it lands in that report rather than in the deletion — which is what we want, since its corrected figures exist in no file yet. The alert names those separately: closing the shift is not what is missing there, re-exporting the day is.
+
+## What the journal cleanup may delete (1st of the month, 03:30)
+
+`services/journal_retention.purge_cosmetic_entries` is the only thing in this
+repository that deletes from `admin_action_logs`, and it is deliberately narrow:
+it takes **no argument**, so it cannot be aimed. It removes rows the database
+itself marked cosmetic (`keep_forever IS FALSE`, a generated column — see
+`docs/database.md`) and older than `COSMETIC_RETENTION_DAYS` (30), and nothing
+else. Monthly rather than nightly because the thing it fixes is a journal too
+long to read, which is not a daily problem.
+
+What goes: a replaced photograph, a corrected telephone number, a reset
+password. What stays, however old: every «Явка» and «Табель», every «Архів»,
+«Реєстрація» and «Видалення», all of production — **and «Ролі» and «Доступ»**,
+which in this codebase are role changes and panel grants rather than bundle
+edits. `docs/database.md` has the reasoning and the list.
+
+It writes one «Журнал» line saying how many rows went, and writes nothing at all
+in a month where nothing qualified — a journal that quietly loses rows is not a
+journal, and «видалено 0» is noise. It re-raises after logging, like every other
+job (invariant 22). `tests/test_journal_retention.py`.
 
 ## Stealth expiry (03:05)
 

@@ -32,6 +32,7 @@ from services.export_job import (
     scheduled_daily_export,
 )
 from services.heartbeat import pulse
+from services.journal_retention import purge_cosmetic_entries
 from services.role_service import reload_role_registry
 from services.session_cleanup import cleanup_old_sessions
 from services.shift_cleanup import cleanup_old_shifts
@@ -138,6 +139,15 @@ def start_scheduler():
     # `workers`, and one job at a time keeps the log readable.
     scheduler.add_job(
         job_guard("Заповнення «Працює з»")(stamp_employed_since), CronTrigger(hour=0, minute=10)
+    )
+    # The first of the month, and the only job in this file that deletes
+    # anything from the journal. It can reach nothing but the rows the database
+    # itself marked cosmetic — see services/journal_retention.py — and 03:30
+    # puts it after the retention pass and the stealth expiry, so a night when
+    # all three run reads in order.
+    scheduler.add_job(
+        job_guard("Очищення журналу")(purge_cosmetic_entries),
+        CronTrigger(day=1, hour=3, minute=30),
     )
     # The permission bundles, every minute. The API already refreshes its own
     # registry after each edit, so this is a safety net rather than the path:

@@ -193,6 +193,47 @@ differently, which is why one is backfilled and the other is not.
   office/shop-floor line the plant already draws (audit M-4); see
   `get_leaderboard_data`'s `office` argument.
 
+## What the action journal may forget (`admin_action_logs.keep_forever`, `b2e7f4a9c135`)
+
+Nothing had ever deleted from this table — no job, no route, no policy. Since
+27.08.2026 that is a written rule rather than an accident: **the journal is
+never cleared wholesale**, and a monthly pass removes only cosmetic entries
+older than thirty days.
+
+- **`keep_forever` is a GENERATED column** (`sa.Computed(..., persisted=True)`),
+  not a flag a writer sets. Forty-six places in this codebase create a journal
+  row, and migrations create them in raw SQL past the ORM entirely
+  (`e5b2c8a41f36` records who lost a role on deploy day). A column every writer
+  must remember is a column that will one day be wrong on exactly the row
+  somebody needs.
+- **It is a NOT IN, so the default is «kept».** `core/journal_policy.py` lists
+  the three types that may go — «Профіль», «Паролі», «Фото» — and everything
+  else, including a kind of entry invented next year, is kept without anybody
+  having edited that file.
+- **«Ролі» and «Доступ» are deliberately NOT on the list**, though the owner's
+  own wording grouped them with contact edits. In this codebase «Ролі» is also
+  «Змінено роль 'Іваненко': Бригадир → Керівник» and «Доступ» is «Надано доступ
+  до Панелі керування» — the two lines the audit of 26.08.2026 existed to be
+  able to read. «Фото» takes their place: the owner's list said «Профіль
+  (контакты/аватар)», and an avatar change is logged under its own type here.
+- **The consequence is deliberate: changing the policy is a migration, not an
+  edit.** A generated expression is frozen into the schema, so editing
+  `KEEP_FOREVER_SQL` changes nothing in the database until a migration says so.
+  `tests/test_journal_retention.py` compares the constant against
+  `pg_get_expr(...)` — against what PostgreSQL stored, not against the migration
+  file, which could be edited after it ran.
+- **`ix_admin_action_logs_purgeable` is partial** — `(timestamp) WHERE NOT
+  keep_forever`. This is the one table in the schema that only ever grows, and
+  the monthly pass reads it the opposite way from every other reader: the oldest
+  of a shrinking minority. The majority of rows are `keep_forever` and have no
+  business in that index.
+- **One row can still be deleted by hand**, through `DELETE
+  /director/action-logs/{id}` behind `delete_action_logs` — seeded to
+  «Програміст» and to nobody else, the single right «Керівник» does not hold.
+  It works on `keep_forever` rows too; that is the point of it. Both mechanisms
+  write a «Журнал» line about what they did, and that line is itself never
+  cosmetic, so the record of a deletion outlives what it recorded.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

@@ -285,6 +285,7 @@ export default function ControlPanel() {
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
+                        goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
                         viewerCode={adminCode ?? null}
                         loadData={loadData}
@@ -365,7 +366,7 @@ export default function ControlPanel() {
                 <AudioTab />
             </TabPanel>
             <TabPanel id="audit" active={activeTab}>
-                <AuditTab />
+                <AuditTab canDelete={permissions.includes('delete_action_logs')} />
             </TabPanel>
         </AppShell>
     );

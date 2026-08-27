@@ -385,6 +385,33 @@ UPDATE workers SET employed_since  = DATE '2019-04-01' WHERE id = 9006;
 
 
 # --------------------------------------------------------------------------
+# A journal written long before anybody decided what may be forgotten.
+#
+# b2e7f4a9c135 adds `keep_forever` as a GENERATED column, which means the
+# interesting rows are the ones that were already there: ADD COLUMN computes
+# the expression for every existing row, and if it did not, the monthly pass
+# would see a table of NULLs and the plant's whole history would be one
+# `NOT keep_forever` away from deletion. So the rows go in BEFORE head, in the
+# mixture a real journal is: two kinds that may go, two that never may — and
+# one action type that did not exist when the policy was written, which is the
+# case the NOT IN exists for.
+#
+# The dates matter as much as the types. 2024 is older than any retention
+# window the plant will ever set, so «old enough» is never the reason a row
+# survives here — only its type is.
+# --------------------------------------------------------------------------
+JOURNAL_BEFORE_THE_POLICY = """
+INSERT INTO admin_action_logs (admin_name, action_type, description, timestamp) VALUES
+    ('Директор', 'Фото',    'Замінено фото: Іваненко І.',            TIMESTAMPTZ '2024-03-01 09:00+02'),
+    ('Директор', 'Профіль', 'Телефон: 067... -> 050...',             TIMESTAMPTZ '2024-03-02 09:00+02'),
+    ('Директор', 'Ролі',    'Змінено роль: Бригадир -> Керівник',    TIMESTAMPTZ '2024-03-03 09:00+02'),
+    ('Директор', 'Доступ',  'Надано доступ до Панелі керування',     TIMESTAMPTZ '2024-03-04 09:00+02'),
+    ('Директор', 'Явка',    'Перезаписано явку за 04.03',            TIMESTAMPTZ '2024-03-05 09:00+02'),
+    ('Директор', 'Транспорт', 'Тип, якого ще не існувало',           TIMESTAMPTZ '2024-03-06 09:00+02');
+"""
+
+
+# --------------------------------------------------------------------------
 # Applied at head, for the downgrade. From a4e7c2b9f513 onwards a hidden worker
 # needs no reason, so any plant that runs this build will accumulate rows that
 # ck_workers_stealth_reason would reject on the way back down.
@@ -438,13 +465,14 @@ def main() -> int:
             conn.execute(BATCH_19_DRIFT)
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
-        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied "
-              "and two office columns somebody added")
+        print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
+              "two office columns somebody added and a journal nobody had a policy for")
         subprocess.run(["alembic", "upgrade", PRINTERS_LANDED], cwd=backend, env=env, check=True,
                        stdout=subprocess.DEVNULL)
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(PRINTER_REGISTRY_DAMAGE)
             conn.execute(OFFICE_COLUMNS_BY_HAND)
+            conn.execute(JOURNAL_BEFORE_THE_POLICY)
 
         print("[7/9] alembic upgrade head")
         result = subprocess.run(["alembic", "upgrade", "head"], cwd=backend, env=env,
@@ -1040,6 +1068,39 @@ def verify(conn: psycopg.Connection) -> None:
               "WHERE a.worker_id = w.id AND a.is_present IS TRUE)") == 0,
           "and nobody the timesheet is silent about was given a start date — an "
           "invented one reads on the card as a fact somebody checked")
+
+    print("\n what the journal may forget, decided by the database")
+    kept = lambda action: one(  # noqa: E731
+        "SELECT keep_forever FROM admin_action_logs "
+        f"WHERE action_type = '{action}' AND admin_name = 'Директор'")
+    # The rows above were written before the column existed. ADD COLUMN of a
+    # generated column computes it for every one of them; if it did not, the
+    # whole of the plant's history would arrive NULL — and NULL is not TRUE.
+    check(kept("Фото") is False and kept("Профіль") is False,
+          "a photograph and a corrected telephone number written in 2024 are marked cosmetic")
+    check(kept("Ролі") is True and kept("Доступ") is True,
+          "who got which role, and who was handed the panel, are NOT — the audit of "
+          "26.08.2026 was about exactly these two lines")
+    check(kept("Явка") is True, "and neither is a rewritten attendance mark")
+    check(kept("Транспорт") is True,
+          "an action type nobody had heard of when the policy was written is kept — the "
+          "predicate is a NOT IN, so the default is «назавжди»")
+    check(one("SELECT count(*) FROM admin_action_logs WHERE keep_forever IS NULL") == 0,
+          "and no row is undecided: the database computes this column, nothing writes it")
+    # Not through `refused()`: that helper watches for a rejected VALUE, and
+    # this is a rejected WRITE — PostgreSQL answers a generated column with
+    # errors.GeneratedAlways, which is a different branch of the hierarchy.
+    try:
+        conn.execute("UPDATE admin_action_logs SET keep_forever = true "
+                     "WHERE action_type = 'Фото'")
+        by_hand = False
+    except psycopg.errors.GeneratedAlways:
+        by_hand = True
+    check(by_hand,
+          "nothing can overwrite it by hand either — not psql, not a migration, not the ORM")
+    check(one("SELECT count(*) FROM pg_indexes "
+              "WHERE indexname = 'ix_admin_action_logs_purgeable'") == 1,
+          "the partial index the monthly pass reads is in the schema")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

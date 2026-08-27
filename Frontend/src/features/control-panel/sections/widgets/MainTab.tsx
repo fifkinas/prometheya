@@ -41,6 +41,12 @@ interface MainTabProps {
     canOverrideAttendance: boolean;
     /** Passed to the dossier: who may read and change a person's contacts. */
     canEditContacts: boolean;
+    /**
+     * Switch the panel to «Журнал». Handed down rather than routed because the
+     * panel's sections are tab state, not URLs — the same reason the global
+     * search jumps between them through a callback.
+     */
+    goToJournal?: (() => void) | undefined;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
     /** The viewer's own payroll number, so the dossier knows when it is theirs. */
@@ -64,6 +70,7 @@ export default function MainTab({
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
+    goToJournal,
     viewerRole,
     viewerCode,
     loadData,
@@ -192,7 +199,7 @@ export default function MainTab({
                 passwords, stealth reasons and edited phone numbers in plain
                 text, and an elite foreman opening this panel is exactly who
                 ACCESS_CONTROL_PANEL says may see the panel and not the log. */}
-            {canGrantElite && <ChangeFeed />}
+            {canGrantElite && <ChangeFeed goToJournal={goToJournal} />}
 
             {/* scroll-mt: the app's header is sticky, so a bare scrollIntoView
                 parks the card's title underneath it. */}

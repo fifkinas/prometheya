@@ -1,14 +1,17 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { History } from 'lucide-react';
 
-import { directorApi } from '@/api/director.api';
+import { directorApi, type ActionLog } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, EmptyState } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Modal, Pagination } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
 
-/** How many lines the card shows. «Журнал» is where the rest lives. */
-const SHOWN = 8;
+/** How many lines the card shows. The modal below shows the rest. */
+const SHOWN = 3;
+
+/** Rows per page inside «Показати всі». */
+const PAGE_SIZE = 5;
 
 /**
  * «Що змінилося» — the panel says what it looks like now, this says what moved.
@@ -28,12 +31,21 @@ const SHOWN = 8;
  * above it is marked, counted, and stays marked until «Переглянуто» is pressed
  * — a glance at the screen is not an acknowledgement, and clearing the mark on
  * render would make the card useless to somebody who walked past it.
+ *
+ * **It draws nothing when there is nothing new** (the owner, 27.08.2026). It
+ * was eight rows, always on screen, directly under the live shifts — so on the
+ * ordinary morning when nothing had happened since yesterday it was a hundred
+ * pixels of yesterday's news between the director and the roster. A card whose
+ * whole subject is «what changed» has no content when nothing did, and an
+ * empty state saying so is the same hundred pixels with fewer words in them.
  */
-export default function ChangeFeed() {
+export default function ChangeFeed({ goToJournal }: { goToJournal?: (() => void) | undefined }) {
     // Per browser, not per account: it records that THIS screen has been read,
     // which is exactly the question a director asks of the machine in front of
     // them. A second machine keeps its own answer, and that is correct.
     const [seenId, setSeenId] = usePersistentState<number>('director_seen_log_id', 0);
+    const [showAll, setShowAll] = useState(false);
+    const [page, setPage] = useState(1);
 
     const { data: logs = [] } = useQuery({
         queryKey: directorKeys.actionLogs(),
@@ -43,7 +55,20 @@ export default function ChangeFeed() {
     // Highest id, not the first row's: the journal is ordered by timestamp, and
     // the watermark has to cover everything on the page whatever order it is in.
     const newestId = useMemo(() => logs.reduce((top, log) => Math.max(top, log.id), 0), [logs]);
-    const newCount = useMemo(() => logs.filter((log) => log.id > seenId).length, [logs, seenId]);
+    const fresh = useMemo(() => logs.filter((log) => log.id > seenId), [logs, seenId]);
+
+    if (fresh.length === 0) return null;
+
+    const pageCount = Math.max(1, Math.ceil(fresh.length / PAGE_SIZE));
+    // Clamped rather than reset: «Переглянуто» closes the card outright, but a
+    // refetch landing while page four is open must not leave the modal empty.
+    const current = Math.min(page, pageCount);
+    const from = (current - 1) * PAGE_SIZE;
+
+    const markSeen = () => {
+        setSeenId(newestId);
+        setShowAll(false);
+    };
 
     return (
         <Card padding="md">
@@ -52,69 +77,112 @@ export default function ChangeFeed() {
                     <span className="flex items-center gap-2">
                         <History size={16} aria-hidden="true" />
                         Що змінилося
-                        {newCount > 0 && (
-                            <Badge tone="accent" size="sm">
-                                {newCount} нових
-                            </Badge>
-                        )}
+                        <Badge tone="accent" size="sm">
+                            {fresh.length} нових
+                        </Badge>
                     </span>
                 }
                 subtitle="Дії в панелі — відкликані зміни, перезаписана явка, зміни у довідниках"
                 action={
-                    newCount > 0 && (
-                        <Button variant="secondary" size="sm" onClick={() => setSeenId(newestId)}>
-                            Переглянуто
-                        </Button>
-                    )
+                    <Button variant="secondary" size="sm" onClick={markSeen}>
+                        Переглянуто
+                    </Button>
                 }
             />
 
-            {logs.length === 0 ? (
-                <EmptyState
-                    title="Поки без змін"
-                    description="Тут з’являтиметься все, що роблять у панелі: хто відкликав зміну, кому перезаписали явку, яку батарею вивели з ужитку."
-                />
-            ) : (
-                <ul className="flex flex-col gap-2">
-                    {logs.slice(0, SHOWN).map((log) => {
-                        const isNew = log.id > seenId;
-                        return (
-                            <li
-                                key={log.id}
-                                className={`flex items-start gap-3 rounded-lg border px-3 py-2 ${
-                                    isNew
-                                        ? 'border-accent/40 bg-accent/10'
-                                        : 'border-line bg-canvas'
-                                }`}
+            <ul className="flex flex-col gap-2">
+                {fresh.slice(0, SHOWN).map((log) => (
+                    <FeedRow key={log.id} log={log} />
+                ))}
+            </ul>
+
+            {/* Only when there is something the three lines above do not show.
+                A button that opens a window listing the same three rows is a
+                button that teaches people not to press it. */}
+            {fresh.length > SHOWN && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-2 self-start"
+                    onClick={() => {
+                        setPage(1);
+                        setShowAll(true);
+                    }}
+                >
+                    Показати всі ({fresh.length})
+                </Button>
+            )}
+
+            {showAll && (
+                <Modal
+                    isOpen
+                    onClose={() => setShowAll(false)}
+                    title="Що змінилося"
+                    description={`${fresh.length} нових записів. Старіше — у журналі`}
+                    size="md"
+                    footer={
+                        <>
+                            {goToJournal && (
+                                <Button
+                                    variant="secondary"
+                                    size="lg"
+                                    className="flex-1"
+                                    onClick={() => {
+                                        setShowAll(false);
+                                        goToJournal();
+                                    }}
+                                >
+                                    Перейти в журнал
+                                </Button>
+                            )}
+                            <Button
+                                variant="primary"
+                                size="lg"
+                                className="flex-1"
+                                onClick={markSeen}
                             >
-                                {/* The dot is decoration; «Нове» below is what
-                                    carries the same thing in words, because a
-                                    state told only in colour is a state some
-                                    people on this floor cannot read. */}
-                                <span
-                                    aria-hidden="true"
-                                    className={`mt-2 h-2 w-2 shrink-0 rounded-full ${
-                                        isNew ? 'bg-accent' : 'bg-line-strong'
-                                    }`}
-                                />
-                                <span className="flex min-w-0 flex-1 flex-col">
-                                    <span className="text-sm leading-snug text-ink">
-                                        {log.desc}
-                                    </span>
-                                    <span className="text-xs text-ink-muted">
-                                        {log.admin} · {log.time}
-                                        {isNew && (
-                                            <span className="ml-1.5 font-semibold text-accent-text">
-                                                Нове
-                                            </span>
-                                        )}
-                                    </span>
-                                </span>
-                            </li>
-                        );
-                    })}
-                </ul>
+                                Переглянуто
+                            </Button>
+                        </>
+                    }
+                >
+                    {/* Only the new ones, which is what the card counts and
+                        what «всі» means on it. Everything older is a different
+                        question and has a screen of its own — the button in the
+                        footer goes there rather than this window quietly
+                        becoming a second, worse journal. */}
+                    <ul className="flex flex-col gap-2">
+                        {fresh.slice(from, from + PAGE_SIZE).map((log) => (
+                            <FeedRow key={log.id} log={log} />
+                        ))}
+                    </ul>
+                    <Pagination
+                        page={current}
+                        pageCount={pageCount}
+                        onChange={setPage}
+                        className="mt-4"
+                    />
+                </Modal>
             )}
         </Card>
+    );
+}
+
+/** One line, in the card and in the modal — the same row, so they cannot drift. */
+function FeedRow({ log }: { log: ActionLog }) {
+    return (
+        <li className="flex items-start gap-3 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2">
+            {/* The dot is decoration; «Нове» below is what carries the same
+                thing in words, because a state told only in colour is a state
+                some people on this floor cannot read. */}
+            <span aria-hidden="true" className="mt-2 h-2 w-2 shrink-0 rounded-full bg-accent" />
+            <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm leading-snug text-ink">{log.desc}</span>
+                <span className="text-xs text-ink-muted">
+                    {log.admin} · {log.time}
+                    <span className="ml-1.5 font-semibold text-accent-text">Нове</span>
+                </span>
+            </span>
+        </li>
     );
 }
