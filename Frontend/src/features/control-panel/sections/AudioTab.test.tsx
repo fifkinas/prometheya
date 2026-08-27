@@ -278,8 +278,8 @@ describe('the settings card', () => {
         const user = userEvent.setup();
 
         // The card's header is drawn while the settings are still loading;
-        // the field is what says they have arrived.
-        await screen.findByLabelText('Голос оголошень');
+        // a voice in the list is what says they have arrived.
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10));

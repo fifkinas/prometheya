@@ -66,6 +66,12 @@ export type AnnouncementSlot = z.infer<typeof AnnouncementSlotSchema>;
 export const VoiceSchema = z.object({
     voice_id: z.string(),
     name: z.string(),
+    /**
+     * «чоловічий» / «жіночий», translated on the server from ElevenLabs'
+     * own labels. Optional because the account states it for some voices and
+     * not others, and an invented answer is worse than none.
+     */
+    gender: z.string().optional(),
 });
 export type Voice = z.infer<typeof VoiceSchema>;
 
@@ -118,6 +124,22 @@ export interface SlotSaved {
  */
 export function slotAudioUrl(slotId: number): string {
     return `/api/v1/audio/slots/${slotId}/audio`;
+}
+
+/**
+ * One fixed sentence in one voice, for auditioning it at this desk.
+ *
+ * A path and not a blob, for the same reason as `slotAudioUrl`: the CSP has no
+ * `media-src`, so media falls back to `default-src 'self'` and an object URL
+ * from `createObjectURL` is refused outright. The consequence is that a refusal
+ * arrives as a media error with no words in it — `VoicePicker` re-asks for the
+ * same URL through the API client to learn what the server actually said.
+ *
+ * Cached hard by the server once the clip exists, unlike a slot recording:
+ * these bytes never change, because the sentence never does.
+ */
+export function voicePreviewUrl(voiceId: string): string {
+    return `/api/v1/audio/voices/${encodeURIComponent(voiceId)}/preview`;
 }
 
 export const audioApi = {
@@ -185,6 +207,24 @@ export const audioApi = {
     getVoices: async (): Promise<Voice[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/audio/voices');
         return validateList(VoiceSchema, res.data ?? [], 'audio/voices');
+    },
+
+    /**
+     * Why a preview would not play, in the server's own words.
+     *
+     * Only ever called after the `<audio>` element has already failed: the
+     * element cannot read a 503 body, and «Не налаштовано ключ ElevenLabs» is
+     * the difference between a broken button and a setting somebody can fix.
+     */
+    previewFailure: async (voiceId: string): Promise<string> => {
+        try {
+            await api.get<unknown>(voicePreviewUrl(voiceId), { timeoutMs: 60_000 });
+        } catch (error) {
+            return error instanceof Error && error.message
+                ? error.message
+                : 'Не вдалося озвучити цей голос';
+        }
+        return 'Браузер не зміг відтворити запис';
     },
 
     getSettings: async (): Promise<AudioSettings> => {

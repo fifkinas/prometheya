@@ -320,6 +320,17 @@ tables, added 27.08.2026:
   `services/payments.py`, whose docstrings name that cost — because forgotten
   money is by definition not in the month on screen.
 
+## A voice heard before it is chosen (`voice_previews`, `d9c4e7b1a086`)
+
+One row per ElevenLabs voice, holding that voice reading one fixed sentence.
+The voice id is the primary key with no surrogate beside it, because «this
+voice, that line» is exactly one row and a second would be two answers to one
+question. Nothing is backfilled — an empty table means every voice is simply
+unheard yet, and the first press of the play button fills its row. Dropping the
+table costs one call per voice somebody auditions again, which is why
+`downgrade()` may simply drop it. The reasoning, and why the sentence must not
+change, is in `docs/audio-runbook.md`.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

@@ -253,3 +253,37 @@ async def test_the_voice_list_comes_back_as_id_and_name(monkeypatch):
     monkeypatch.setattr(ap.http, "get_client", lambda: FakeClient(FakeResponse(payload=payload)))
 
     assert await ap.list_voices() == [{"voice_id": "abc", "name": "Оксана"}]
+
+
+@pytest.mark.asyncio
+async def test_the_gender_label_is_translated(monkeypatch):
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    payload = {
+        "voices": [
+            {"voice_id": "a", "name": "Оксана", "labels": {"gender": "female"}},
+            {"voice_id": "b", "name": "Тарас", "labels": {"gender": "MALE"}},
+        ]
+    }
+    monkeypatch.setattr(ap.http, "get_client", lambda: FakeClient(FakeResponse(payload=payload)))
+
+    assert await ap.list_voices() == [
+        {"voice_id": "a", "name": "Оксана", "gender": "жіночий"},
+        {"voice_id": "b", "name": "Тарас", "gender": "чоловічий"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_voice_without_a_stated_gender_carries_none(monkeypatch):
+    # Absent, not empty: the panel draws the badge only when it has something
+    # to put in it, and «unknown» in a column is worse than no column.
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "test-key")
+    payload = {
+        "voices": [
+            {"voice_id": "a", "name": "Голос", "labels": {"accent": "ukrainian"}},
+            {"voice_id": "b", "name": "Інший", "labels": {"gender": "neutral"}},
+            {"voice_id": "c", "name": "Третій"},
+        ]
+    }
+    monkeypatch.setattr(ap.http, "get_client", lambda: FakeClient(FakeResponse(payload=payload)))
+
+    assert [v.get("gender") for v in await ap.list_voices()] == [None, None, None]

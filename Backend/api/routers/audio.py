@@ -18,6 +18,7 @@ from datetime import time
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
@@ -25,7 +26,13 @@ from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequirePermission
 from database.config import get_db
-from database.models import AdminActionLog, AnnouncementSlot, RadioStation, Worker
+from database.models import (
+    AdminActionLog,
+    AnnouncementSlot,
+    RadioStation,
+    VoicePreview,
+    Worker,
+)
 from services import announce_service, audio_pipeline, radio_service
 
 router = APIRouter(prefix="/api/v1/audio", tags=["audio"])
@@ -506,6 +513,78 @@ async def list_voices(
     except audio_pipeline.SynthesisError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"status": "success", "data": voices, "configured": True}
+
+
+@router.get(
+    "/voices/{voice_id}/preview",
+    dependencies=[Depends(RateLimit("voice_preview", limit=30, window=600))],
+)
+async def voice_preview(
+    voice_id: str,
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> Response:
+    """One fixed sentence in this voice, so it can be heard before it is chosen.
+
+    Cached in `voice_previews` because synthesis is a paid call: the first
+    audition of a voice buys the clip, every later one reads it back. The mp3
+    plays in the browser of whoever pressed the button — this is somebody at a
+    desk comparing voices, not an announcement, and it must not come out of the
+    workshop speakers.
+
+    Rate-limited on its own bucket rather than sharing `audio_test`: nothing
+    here reaches the shop floor, so the limit exists to bound spend on a screen
+    where every uncached press costs money.
+    """
+    cached = await db.get(VoicePreview, voice_id)
+    if cached is not None:
+        # A year-long cache would be as correct — the row never changes once
+        # written — but a day is enough for one sitting of auditions and keeps
+        # a deleted-and-resynthesised clip from being stuck in a browser.
+        return Response(
+            content=cached.audio,
+            media_type="audio/mpeg",
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    if not audio_pipeline.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Не налаштовано ключ ElevenLabs — прослухати голос неможливо",
+        )
+
+    try:
+        audio = await audio_pipeline.synthesize(audio_pipeline.PREVIEW_TEXT, voice_id)
+    except audio_pipeline.SynthesisError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    # The name is for the log line only, and a voice list that failed to load
+    # must not stop a preview playing (invariant: the audio is the answer).
+    voice_name: str | None = None
+    try:
+        voice_name = next(
+            (v["name"] for v in await audio_pipeline.list_voices() if v["voice_id"] == voice_id),
+            None,
+        )
+    except audio_pipeline.SynthesisError:
+        logger.warning(f"[ЗВУК] Не вдалося дізнатися назву голосу {voice_id}")
+
+    # ON CONFLICT DO NOTHING (invariant 8): two administrators pressing ▶ on the
+    # same voice at once both paid for a clip, and the second one landing is a
+    # duplicate key rather than a reason to fail the request.
+    await db.execute(
+        pg_insert(VoicePreview)
+        .values(voice_id=voice_id, voice_name=voice_name, audio=audio)
+        .on_conflict_do_nothing(index_elements=["voice_id"])
+    )
+    await db.commit()
+    logger.info(f"[ЗВУК] Прослуховування голосу {voice_name or voice_id} збережено в кеш")
+
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/settings")

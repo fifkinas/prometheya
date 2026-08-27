@@ -27,12 +27,12 @@ import {
     CardHeader,
     Input,
     Modal,
-    Select,
     Skeleton,
     Switch,
     useConfirm,
     useToast,
 } from '@/components/ui';
+import VoicePicker from '@/features/control-panel/sections/audio/VoicePicker';
 import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioStatusPanel';
 
 /**
@@ -673,17 +673,11 @@ function SettingsCard() {
 
             {!isLoading && (
                 <div className="flex flex-col gap-5">
-                    <Select
-                        label="Голос оголошень"
-                        value={voiceId ?? ''}
-                        placeholder="— оберіть голос —"
+                    <VoicePicker
+                        voices={voices}
+                        value={voiceId}
                         disabled={!configured}
-                        options={voices.map((voice) => ({
-                            value: voice.voice_id,
-                            label: voice.name,
-                        }))}
-                        onChange={(e) => setVoiceDraft(e.target.value || null)}
-                        hint="Зміна голосу не перезаписує наявні оголошення — вони позначаться як застарілі."
+                        onChange={(id) => setVoiceDraft(id)}
                     />
 
                     <div>

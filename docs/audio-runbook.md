@@ -144,6 +144,38 @@ panel exists because `/broadcast` deliberately hides its failure text (it
 carries paths and socket details), so for a while the entire diagnosis
 available to the owner was one red toast.
 
+## Choosing the house voice by listening (`voice_previews`)
+
+The voice was picked from a dropdown of names. The account carries dozens of
+them, several plausible Ukrainian women among them, and the only way to hear one
+was to make it the house voice, re-record a slot and play that — a paid call and
+a change to what the workshop hears, per candidate. Since 27.08.2026 every voice
+has a ▶ beside it.
+
+- **One fixed sentence, `audio_pipeline.PREVIEW_TEXT`.** «Увага. Це перевірка
+  голосу оголошень.» It is read to answer «чи розбірливо це буде за верстатом»,
+  and a longer sample would only make the list slower to work through.
+- **Bought once.** The clip is cached in `voice_previews`, keyed by the voice id
+  alone — the row IS «this voice reading that line». So the first audition of a
+  voice costs an ElevenLabs call and every later one costs nothing. Change the
+  sentence and every cached clip becomes a lie about itself, so do not.
+- **It plays in the browser of whoever pressed it, never in the workshop.** The
+  slot test button is the one that goes out loud, and says so. The response is
+  `audio/mpeg` off `GET /audio/voices/{id}/preview` and the panel plays it with
+  `new Audio(url)` — not an object URL, because the CSP in `nginx-ssl.conf` has
+  no `media-src` and `blob:` would be refused under `default-src 'self'`.
+- **A refusal is words next to the row.** An `<audio>` element cannot read a 503
+  body, so `VoicePicker` re-asks for the same URL through the API client to find
+  out what the server said. «Не налаштовано ключ ElevenLabs» is a setting
+  somebody can go and fix; a button that does nothing is not.
+- **Its own rate-limit bucket** (`voice_preview`, 30 per 10 min) rather than
+  sharing `audio_test`: nothing here reaches the shop floor, so the limit is
+  there to bound spend, not noise.
+- **Gender comes from ElevenLabs' own `labels`**, translated to
+  «чоловічий»/«жіночий» and simply absent when the account does not state it.
+  It is a filter, not decoration: it narrows dozens of names before a single
+  audition is paid for.
+
 ## Known behaviour
 
 - **The sink's master volume is never touched.** It used to be: the

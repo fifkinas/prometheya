@@ -56,6 +56,18 @@ TARGET_LRA = 11.0
 
 FFMPEG_TIMEOUT_S = 120
 
+# What every voice says when auditioned. Fixed, and short on purpose: it is
+# read to decide «is this voice understandable over the machines», and a
+# paragraph would only make the list slower to work through. Changing it
+# invalidates every cached preview without saying so — see the VoicePreview
+# docstring.
+PREVIEW_TEXT = "Увага. Це перевірка голосу оголошень."
+
+# ElevenLabs labels its voices in English; the panel is Ukrainian. Anything
+# outside these two is dropped rather than guessed at — «no answer» is a
+# better column than a wrong one.
+GENDER_LABELS = {"male": "чоловічий", "female": "жіночий"}
+
 
 class SynthesisError(Exception):
     """Nothing was produced. The text survives; the caller offers a retry."""
@@ -77,7 +89,13 @@ def is_configured() -> bool:
 
 
 async def list_voices() -> list[dict[str, str]]:
-    """The voices on the plant's ElevenLabs account, as id and name."""
+    """The voices on the plant's ElevenLabs account: id, name, and gender if stated.
+
+    The gender comes out of ElevenLabs' own `labels` and is not always there.
+    It earns its place because the list runs to dozens of names that say
+    nothing about how they sound, and «жіночий» narrows it before a single
+    audition is paid for.
+    """
     key = api_key()
     if not key:
         raise SynthesisError(
@@ -95,11 +113,22 @@ async def list_voices() -> list[dict[str, str]]:
         raise SynthesisError("Сервіс синтезу мовлення недоступний.") from exc
 
     voices = response.json().get("voices", [])
-    return [
-        {"voice_id": voice["voice_id"], "name": voice.get("name", voice["voice_id"])}
-        for voice in voices
-        if voice.get("voice_id")
-    ]
+    listed: list[dict[str, str]] = []
+    for voice in voices:
+        if not voice.get("voice_id"):
+            continue
+        labels = voice.get("labels") or {}
+        entry = {
+            "voice_id": voice["voice_id"],
+            "name": voice.get("name", voice["voice_id"]),
+        }
+        # Absent rather than empty: the panel draws the badge only when there
+        # is something to put in it.
+        gender = GENDER_LABELS.get(str(labels.get("gender", "")).lower())
+        if gender:
+            entry["gender"] = gender
+        listed.append(entry)
+    return listed
 
 
 async def synthesize(text: str, voice_id: str) -> bytes:

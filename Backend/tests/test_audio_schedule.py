@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 import services.announce_service as ann
 from core.redis_client import redis_client
-from database.models import AnnouncementSlot, AudioSettings, RadioStation
+from database.models import AnnouncementSlot, AudioSettings, RadioStation, VoicePreview
 
 MP3 = b"pretend-this-is-speech"
 
@@ -448,3 +448,124 @@ async def test_switching_station_without_a_radio_server_says_so(client, director
 
     assert response.status_code == 503
     assert "Радіосервер недоступний" in response.json()["detail"]
+
+
+# --- auditioning a voice ----------------------------------------------------
+
+
+@pytest.fixture
+def counting_synthesiser(monkeypatch):
+    """Faked ElevenLabs that says how many times it was paid."""
+    calls: list[tuple[str, str]] = []
+
+    async def fake(text: str, voice_id: str) -> bytes:
+        calls.append((text, voice_id))
+        return MP3
+
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "synthesize", fake)
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: True)
+
+    async def no_names() -> list[dict[str, str]]:
+        return [{"voice_id": "voice-7", "name": "Оксана"}]
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "list_voices", no_names)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_a_voice_is_synthesised_once_and_then_served_from_the_cache(
+    client, director, db, counting_synthesiser
+):
+    _worker, headers = director
+
+    first = await client.get("/api/v1/audio/voices/voice-7/preview", headers=headers)
+    second = await client.get("/api/v1/audio/voices/voice-7/preview", headers=headers)
+
+    assert first.status_code == 200
+    assert first.headers["content-type"] == "audio/mpeg"
+    assert first.content == MP3
+    assert second.content == MP3
+    # The whole point of the table: the second audition costs nothing.
+    assert len(counting_synthesiser) == 1
+    assert counting_synthesiser[0][0] == "Увага. Це перевірка голосу оголошень."
+
+    cached = await db.get(VoicePreview, "voice-7")
+    assert cached is not None
+    assert cached.voice_name == "Оксана"
+
+
+@pytest.mark.asyncio
+async def test_a_preview_never_reaches_the_workshop_speakers(
+    client, director, counting_synthesiser, speaker
+):
+    # Somebody at a desk comparing voices must not broadcast to a hundred
+    # people to do it. The slot test button is the one that plays out loud.
+    _worker, headers = director
+
+    await client.get("/api/v1/audio/voices/voice-7/preview", headers=headers)
+
+    assert speaker == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_synthesis_says_so_and_caches_nothing(client, director, db, monkeypatch):
+    _worker, headers = director
+
+    import api.routers.audio as audio_router
+
+    async def broken(text: str, voice_id: str) -> bytes:
+        raise audio_router.audio_pipeline.SynthesisError("Сервіс синтезу мовлення недоступний.")
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "synthesize", broken)
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: True)
+
+    response = await client.get("/api/v1/audio/voices/voice-9/preview", headers=headers)
+
+    assert response.status_code == 503
+    assert "недоступний" in response.json()["detail"]
+    assert await db.get(VoicePreview, "voice-9") is None
+
+
+@pytest.mark.asyncio
+async def test_without_a_key_the_preview_says_which_setting_is_missing(
+    client, director, monkeypatch
+):
+    _worker, headers = director
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: False)
+
+    response = await client.get("/api/v1/audio/voices/voice-7/preview", headers=headers)
+
+    assert response.status_code == 503
+    assert "ключ ElevenLabs" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_cached_preview_plays_even_with_the_key_gone(client, director, db, monkeypatch):
+    # The clip is already bought. Losing the key must not silence the list.
+    _worker, headers = director
+    db.add(VoicePreview(voice_id="voice-7", voice_name="Оксана", audio=MP3))
+    await db.flush()
+
+    import api.routers.audio as audio_router
+
+    monkeypatch.setattr(audio_router.audio_pipeline, "is_configured", lambda: False)
+
+    response = await client.get("/api/v1/audio/voices/voice-7/preview", headers=headers)
+
+    assert response.status_code == 200
+    assert response.content == MP3
+
+
+@pytest.mark.asyncio
+async def test_a_foreman_cannot_audition_voices(client, make_worker, auth_cookie):
+    foreman = await make_worker(role="sub_admin")
+
+    response = await client.get(
+        "/api/v1/audio/voices/voice-7/preview", headers=auth_cookie(foreman)
+    )
+
+    assert response.status_code == 403

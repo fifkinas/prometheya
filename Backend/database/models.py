@@ -1768,3 +1768,33 @@ class PaidDay(Base):
         CheckConstraint("hours > 0", name="ck_paid_days_hours"),
         CheckConstraint("amount >= 0", name="ck_paid_days_amount"),
     )
+
+
+class VoicePreview(Base):
+    """One voice saying one fixed sentence, kept so it is only ever bought once.
+
+    Choosing the house voice used to be choosing from a list of names. There
+    are dozens on the account, several of them plausible Ukrainian women, and
+    the only way to hear one was to make it the house voice and re-record a
+    slot — which costs a call and changes what the workshop hears.
+
+    The sentence is fixed and lives in `audio_pipeline.PREVIEW_TEXT`, which is
+    why `voice_id` alone is the primary key: the row IS «this voice reading
+    that line». Change the sentence and every cached preview becomes a lie
+    about itself, so do not — the text a person is choosing a voice for is
+    their own, and a longer sample would only make the list slower to audition.
+
+    The bytes go through the same loudness normalisation as an announcement, so
+    a voice that sounds right in the preview sounds right on the wall.
+    """
+
+    __tablename__ = "voice_previews"
+
+    voice_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # The voice's name at the moment it was auditioned, for the log line only:
+    # ElevenLabs lets an account rename a voice, and the id is the identity.
+    voice_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    audio: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
