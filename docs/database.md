@@ -280,6 +280,46 @@ the period is over.
   post, so a packer of two years moved onto one does not finish it the same
   night on the strength of days worked as a packer.
 
+## What has already been paid for (`payouts`, `paid_days`, `e5a3c92d17b8`)
+
+Payroll could always say what a period was worth. Nothing said what had been
+handed over — so «за які дні ми йому вже заплатили» was answered from memory,
+and the person most often asked about is the one who has already left. Two
+tables, added 27.08.2026:
+
+- **`paid_days` is the receipt, and `UNIQUE(worker_id, work_date)` is the whole
+  point of it.** A day is paid once. The constraint is in the schema rather than
+  a check in the service (invariant 9) because two directors settling the same
+  arrears from two machines is not a hypothetical — the debt list is exactly the
+  screen two people open when somebody is leaving. Its Ukrainian message is in
+  `CONSTRAINT_MESSAGES`, and `pay_days()` inserts with `ON CONFLICT DO NOTHING
+  … RETURNING work_date` (invariant 8), diffs the dates that came back against
+  the dates asked for, and **rolls the whole payout back** if any is missing. A
+  clash names the days: «Ці дні вже оплачені: 04.08.2026». Half a payout is
+  worse than none — the second attempt would then pay the rest at whatever rates
+  were typed the second time.
+- **`paid_days.hours` and `.amount` are frozen copies, not a view.** A day
+  corrected afterwards — a foreman's override, a resubmitted shift — does not
+  move a figure already handed over in cash. The screens read the receipt for a
+  settled day and recompute only the unsettled ones, so a correction shows up as
+  a NEW debt or an overpayment somebody can see, never as a silently different
+  history.
+- **`payouts` records what it was priced by**: both rates and the totals, the
+  same pair `salary_report_runs` records, because the arrears are paid at a rate
+  somebody typed and «за якою ставкою це рахували» is asked months later.
+  `worker_id` is `SET NULL` with `worker_name` beside it, as everywhere else
+  here: deleting a person must not delete the record that they were paid.
+- **`ck_payouts_rates` (`rate_high > 0 AND rate_low > 0`)** exists because the
+  panel's rate fields can be cleared. The frontend falls back to the last run's
+  figures rather than sending a zero, and the constraint is what makes that a
+  belt rather than the only strap.
+- **The debt is not month-bounded, and the tables are not indexed as if it
+  were.** `ix_paid_days_worker_date` serves the per-person lookup that scans a
+  whole employment; `ix_payouts_worker_paid` serves the history under one name.
+  A grid month is drawn from a full pass over closed shifts — see
+  `services/payments.py`, whose docstrings name that cost — because forgotten
+  money is by definition not in the month on screen.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

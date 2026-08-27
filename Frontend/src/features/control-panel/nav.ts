@@ -6,6 +6,7 @@ import {
     LayoutDashboard,
     Package,
     Printer,
+    Wallet,
     Settings,
     ShieldCheck,
     Users,
@@ -33,6 +34,10 @@ export const NAV = [
     { id: 'hr', label: 'HR-календар', icon: CalendarDays, permission: 'view_all_logs' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
     { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
+    // export_salary, the same right the payroll workbook is behind: this IS
+    // salary information, and the owner hands that right out without a deploy,
+    // from «Системні ролі».
+    { id: 'payments', label: 'Оплати', icon: Wallet, permission: 'export_salary' },
     { id: 'print', label: 'Друк', icon: Printer, permission: 'print_labels' },
     { id: 'printers', label: 'Принтери', icon: Settings, permission: 'manage_system' },
     { id: 'audio', label: 'Звук', icon: Headphones, permission: 'manage_system' },

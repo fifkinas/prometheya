@@ -16,7 +16,14 @@ from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import Shift, Worker
-from services import admin_service, defect_service, director_service, export_job, journal_retention
+from services import (
+    admin_service,
+    defect_service,
+    director_service,
+    export_job,
+    journal_retention,
+    payments,
+)
 from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
@@ -671,4 +678,71 @@ async def delete_action_log(
 ):
     """Removes one journal line, leaving a line saying that it did."""
     data = await journal_retention.delete_entry(db, entry_id, current_user)
+    return {"status": "success", **data}
+
+
+class PayDaysRequest(BaseModel):
+    """The days a person is being paid for, and the rates they were confirmed at.
+
+    No amounts. The client sends dates and the two rates the modal showed;
+    every figure is recomputed on the server from the attendance, because a
+    screen that names its own price is a screen that can be made to name any
+    price.
+    """
+
+    # A month at a time is the realistic shape; the cap is a guard against a
+    # request that would price a decade in one transaction, not a business rule.
+    work_dates: list[date] = Field(min_length=1, max_length=400)
+    # Decimal, not float: these two multiply into money (invariant 5's reason,
+    # from the other side).
+    rate_high: Decimal = Field(gt=0)
+    rate_low: Decimal = Field(gt=0)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+@router.get("/payments")
+async def payments_month(
+    month: date = Query(description="Any day of the month to show; the 1st is the convention"),
+    db: AsyncSession = Depends(get_db),
+    # EXPORT_SALARY throughout this block, on the owner's instruction of
+    # 27.08.2026: this IS salary information, and it is the right he already
+    # hands out in «Системні ролі» without a deploy.
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """People down the side, the month's days across, and what is still owed."""
+    return {"status": "success", "data": await payments.month_grid(db, month)}
+
+
+@router.get("/payments/worker/{worker_id}")
+async def payments_worker(
+    worker_id: int,
+    month: date = Query(description="Any day of the month the calendar should show"),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """One person's «Оплати» tab: the month's calendar and every unpaid day.
+
+    Archived people answer this route exactly like anybody else. Settling
+    somebody who has left is the main thing it is for.
+    """
+    return {"status": "success", "data": await payments.worker_payments(db, worker_id, month)}
+
+
+@router.post("/payments/worker/{worker_id}")
+async def pay_worker_days(
+    worker_id: int,
+    payload: PayDaysRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Records a payment against the days named."""
+    data = await payments.pay_days(
+        db,
+        worker_id,
+        payload.work_dates,
+        payload.rate_high,
+        payload.rate_low,
+        current_user,
+        payload.comment,
+    )
     return {"status": "success", **data}

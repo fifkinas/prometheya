@@ -1193,6 +1193,30 @@ def verify(conn: psycopg.Connection) -> None:
           "in together or not at all")
     conn.execute("DELETE FROM trainee_promotions WHERE worker_id = 9005")
 
+    print("\n a day is paid once")
+    # The whole payments feature rests on one unique constraint. Everything
+    # else about it is arithmetic that can be re-run; this is the rule that
+    # cannot be re-run, because the second run is somebody paid twice.
+    conn.execute("INSERT INTO payouts "
+                 "(worker_id, worker_name, rate_high, rate_low, total_amount) "
+                 "VALUES (9005, 'Перевірка Оплат', 200, 160, 1600)")
+    payout = one("SELECT id FROM payouts WHERE worker_id = 9005")
+    conn.execute("INSERT INTO paid_days "
+                 "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+                 f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)")
+    check(refused(conn, "INSERT INTO paid_days "
+                        "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+                        f"VALUES ({payout}, 9005, DATE '2025-03-03', 8, 'welder', 1600)"),
+          "the same day cannot be paid twice, whichever payout the second line hangs off")
+    check(refused(conn, "INSERT INTO paid_days "
+                        "(payout_id, worker_id, work_date, hours, spec_code, amount) "
+                        f"VALUES ({payout}, 9005, DATE '2025-03-04', 0, 'welder', 0)"),
+          "and a day with no hours in it is not a day anybody was paid for")
+    conn.execute(f"DELETE FROM payouts WHERE id = {payout}")
+    check(one("SELECT count(*) FROM paid_days WHERE worker_id = 9005") == 0,
+          "deleting a payout takes its day lines with it — a paid day whose receipt is "
+          "gone would make a day look settled with nothing behind it")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -1208,6 +1232,8 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_battery_configs_units_per_box", "uq_battery_label_lines_battery_position",
         "ck_battery_label_lines_no_newlines", "ck_workers_employment_kind",
         "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
+        "uq_paid_days_worker_date", "ck_paid_days_hours", "ck_paid_days_amount",
+        "ck_payouts_total", "ck_payouts_rates",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

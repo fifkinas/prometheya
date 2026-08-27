@@ -80,6 +80,7 @@ function renderDossier(
         canAssignRoles?: boolean;
         canEditContacts?: boolean;
         canOverrideAttendance?: boolean;
+        canSeePay?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
@@ -102,6 +103,7 @@ function renderDossier(
             canAssignRoles={overrides.canAssignRoles ?? overrides.canGrantElite ?? false}
             canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
+            canSeePay={overrides.canSeePay ?? false}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}

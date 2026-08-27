@@ -22,6 +22,7 @@ import DossierVisibility from '@/features/control-panel/sections/dossier/Dossier
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import PersonJournal from '@/features/control-panel/sections/people/PersonJournal';
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
+import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { todayLocalISO } from '@/lib/date';
 import { getRoleLabel } from '@/lib/roles';
@@ -34,6 +35,8 @@ interface PersonCardProps {
     canOverrideAttendance: boolean;
     /** Whether the viewer holds register_workers — the right «Контакти» is behind. */
     canEditContacts: boolean;
+    /** export_salary — whether «Оплати» is one of this card's tabs. */
+    canSeePay: boolean;
     viewerCode: string | null;
     viewerRole: string;
     liveAttendance: LiveAttendanceRow[];
@@ -43,7 +46,7 @@ interface PersonCardProps {
     onClosed: () => void;
 }
 
-type PersonTabId = 'data' | 'attendance' | 'output' | 'rights' | 'journal';
+type PersonTabId = 'data' | 'attendance' | 'output' | 'pay' | 'rights' | 'journal';
 
 /**
  * One person, whole, as a page rather than a dialog.
@@ -64,6 +67,7 @@ export default function PersonCard({
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
+    canSeePay,
     viewerCode,
     viewerRole,
     liveAttendance,
@@ -93,6 +97,9 @@ export default function PersonCard({
         { id: 'data', label: 'Дані' },
         { id: 'attendance', label: 'Явка' },
         { id: 'output', label: 'Виробіток' },
+        // The same days as «Явка», read for money. Behind export_salary, like
+        // the payroll workbook and the «Оплати» section of the panel.
+        ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
         // See WorkerDossierModal: the tab opens on either right, and each
         // block inside it is then gated on its own.
         ...(canAssignRoles || canGrantElite ? [{ id: 'rights', label: 'Права' }] : []),
@@ -254,6 +261,12 @@ export default function PersonCard({
                     isToday={attDate === todayLocalISO()}
                 />
             </TabPanel>
+
+            {canSeePay && (
+                <TabPanel id="pay" active={activeTab}>
+                    <WorkerPaymentsPanel workerId={d.worker.id} canPay={canSeePay} />
+                </TabPanel>
+            )}
 
             {(canAssignRoles || canGrantElite) && (
                 <TabPanel id="rights" active={activeTab}>

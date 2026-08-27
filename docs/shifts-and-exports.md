@@ -108,6 +108,42 @@ The workbook itself is not stored. Re-running a period with the same three
 inputs reproduces it from `attendances`, which is where the hours have always
 lived. `tests/test_salary_report.py`.
 
+## Paying the days, and the one place that prices them
+
+«Зарплата» prints what a period is worth; «Оплати» records what was handed over.
+They are two readings of the same evidence, and until 27.08.2026 only the first
+existed — see «What has already been paid for» in `docs/database.md` for the two
+tables the second added.
+
+**Both go through `services/worked_days.py`, and nothing else may reprice a
+day.** The function that turns closed shifts and attendance rows into
+`WorkedDay(worker, date, hours, post)` used to be private to
+`director_salary.py`; `services/payments.py` needed exactly the same answer, and
+a second copy of it is a plant where the workbook and the cash disagree about a
+Tuesday. `day_amount()` beside it applies the rate the post carries that day.
+The one difference between the two callers is deliberate and documented at the
+function: payments rounds **per day**, because each day is a line on a receipt,
+while the workbook quantizes once per person per period.
+
+The consequences worth knowing:
+
+- **A day is priced by the post held that day** — `attendances.spec_code`, as
+  the workbook does. A trainee promoted mid-month is two prices in one debt, and
+  `tests/test_payments.py` pins it.
+- **Only `closed` and `exported` shifts count.** A draft is a foreman still
+  typing; paying against it would settle hours that are about to change.
+- **Archived people are paid.** The owner's rule (27.08.2026) is that days
+  worked before the archive are owed, so `load_worked_days` has no
+  `archived_at` filter and the panel shows the debt of somebody who has left
+  with an «Архів» badge beside it. What archiving removes is the person from
+  daily lists and exports, not the money from the past.
+- **The rates are prefilled from the last `salary_report_runs` row** and
+  confirmed before use, so the cash matches the sheet without either being
+  copied out of the other by hand. With no run yet recorded, the fallback pair
+  in `services/payments.py` is used and the field says so.
+
+`tests/test_payments.py`, `tests/test_salary_report.py`.
+
 ## Background jobs
 
 APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), old-shift cleanup 03:00, stealth expiry 03:05, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, journal cleanup on the 1st at 03:30. Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.

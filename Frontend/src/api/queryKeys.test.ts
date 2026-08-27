@@ -109,6 +109,25 @@ describe('namespaces do not overlap', () => {
     });
 });
 
+describe('directorKeys payments', () => {
+    it('the payments prefix reaches the grid and the one-person tab', () => {
+        // Paying a person from the grid has to move both: the row they were
+        // clicked out of, and the tab that was just used to settle them.
+        for (const key of [
+            directorKeys.payments('2026-08-01'),
+            directorKeys.workerPayments(7, '2026-08-01'),
+        ]) {
+            expect(invalidates(directorKeys.allPayments, key)).toBe(true);
+        }
+    });
+
+    it('the prefix stops at payments and does not sweep the dashboard', () => {
+        expect(
+            invalidates(directorKeys.allPayments, directorKeys.dashboard('2026-08-01', false)),
+        ).toBe(false);
+    });
+});
+
 describe('audioKeys', () => {
     it('the `audio` prefix reaches every part of the «Звук» tab', () => {
         // Saving the house voice invalidates the settings AND the slot list:

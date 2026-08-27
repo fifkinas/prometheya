@@ -1,0 +1,228 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+
+import { directorApi } from '@/api/director.api';
+import { directorKeys } from '@/api/queryKeys';
+import { Badge, Button, Card, CardHeader, EmptyState, Modal, StatCard } from '@/components/ui';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
+import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
+import {
+    money,
+    monthLabel,
+    monthStart,
+    shiftMonth,
+} from '@/features/control-panel/sections/payments/payments.utils';
+import { todayLocalISO } from '@/lib/date';
+
+interface PaymentsTabProps {
+    /** export_salary: the same right that opens the payroll workbook. */
+    canPay: boolean;
+}
+
+/**
+ * The whole plant's month: people down the side, days across, money owed.
+ *
+ * The grid answers «what did August cost and what of it is still owed». The
+ * debt column at the right does NOT belong to the month — it is everything the
+ * person is owed, whenever it was worked — and that is the point of it: money
+ * that was forgotten is by definition not in the month somebody is looking at.
+ *
+ * Archived people are in the list, flagged. Every other screen in the product
+ * hides them; this one must not, because settling somebody who has left is the
+ * case that gets forgotten.
+ */
+export default function PaymentsTab({ canPay }: PaymentsTabProps) {
+    const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
+    const [openWorker, setOpenWorker] = useState<{ id: number; name: string } | null>(null);
+
+    const query = useQuery({
+        queryKey: directorKeys.payments(month),
+        queryFn: () => directorApi.getPaymentsMonth(month),
+    });
+
+    const data = query.data;
+    const dayNumbers = Array.from({ length: data?.days_in_month ?? 0 }, (_, i) => i + 1);
+
+    return (
+        <div className="flex flex-col gap-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <StatCard
+                    label="Борг заводу"
+                    value={data ? money(data.totals.debt_amount) : '—'}
+                    hint={data ? `${data.totals.debt_days} неоплачених днів` : undefined}
+                    tone={data && data.totals.debt_amount > 0 ? 'danger' : 'success'}
+                />
+                <StatCard
+                    label="Нараховано за місяць"
+                    value={data ? money(data.totals.month_amount) : '—'}
+                    hint={data ? monthLabel(data.month) : undefined}
+                />
+                <StatCard
+                    label="Ставки"
+                    value={data ? `${data.rates.rate_high} / ${data.rates.rate_low} ₴` : '—'}
+                    hint={data?.rates.source ?? 'Ще не рахували ЗП'}
+                />
+            </div>
+
+            <Card padding="none">
+                <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setMonth(shiftMonth(month, -1))}
+                        aria-label="Попередній місяць"
+                    >
+                        <ChevronLeft size={16} aria-hidden="true" />
+                    </Button>
+                    <CardHeader
+                        title={monthLabel(data?.month ?? month)}
+                        subtitle="Зелений — оплачено, жовтий — відпрацьовано й не оплачено"
+                    />
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setMonth(shiftMonth(month, 1))}
+                        aria-label="Наступний місяць"
+                    >
+                        <ChevronRight size={16} aria-hidden="true" />
+                    </Button>
+                </div>
+
+                {query.isLoading && (
+                    <div className="flex items-center justify-center gap-2 py-10 text-ink-muted">
+                        <Loader2 size={16} aria-hidden="true" className="animate-spin" />
+                        Рахуємо місяць…
+                    </div>
+                )}
+
+                {query.isError && (
+                    <div className="p-6">
+                        <EmptyState
+                            title="Не вдалося завантажити оплати"
+                            description="Немає зв'язку із сервером. Спробуйте ще раз."
+                            action={
+                                <Button variant="secondary" onClick={() => void query.refetch()}>
+                                    Спробувати ще раз
+                                </Button>
+                            }
+                        />
+                    </div>
+                )}
+
+                {data && data.people.length === 0 && (
+                    <div className="p-6">
+                        <EmptyState
+                            title="За цей місяць ніхто не працював"
+                            description="Дні зʼявляються тут після того, як бригадир здав зміну."
+                        />
+                    </div>
+                )}
+
+                {data && data.people.length > 0 && (
+                    // The month is thirty-one columns wide and the plant is
+                    // read on a laptop: the table scrolls inside its own box
+                    // rather than pushing the page sideways.
+                    <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-sm">
+                            <thead>
+                                <tr className="border-b border-line">
+                                    <th className="sticky left-0 z-10 bg-surface px-3 py-2 text-left font-semibold">
+                                        Працівник
+                                    </th>
+                                    {dayNumbers.map((day) => (
+                                        <th
+                                            key={day}
+                                            className="w-7 px-0 py-2 text-center text-xs font-semibold text-ink-muted"
+                                        >
+                                            {day}
+                                        </th>
+                                    ))}
+                                    <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                        За місяць
+                                    </th>
+                                    <th className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                                        Борг
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {data.people.map((row) => (
+                                    <tr
+                                        key={row.worker_id}
+                                        className="border-b border-line last:border-0 hover:bg-surface-hover"
+                                    >
+                                        <td className="sticky left-0 z-10 bg-surface px-3 py-1.5 whitespace-nowrap">
+                                            <button
+                                                type="button"
+                                                className="text-left font-semibold hover:text-accent-text"
+                                                onClick={() =>
+                                                    setOpenWorker({
+                                                        id: row.worker_id,
+                                                        name: row.full_name,
+                                                    })
+                                                }
+                                            >
+                                                {shortenName(row.full_name)}
+                                            </button>
+                                            {row.is_archived && (
+                                                <Badge tone="neutral" size="sm" className="ml-2">
+                                                    Архів
+                                                </Badge>
+                                            )}
+                                        </td>
+                                        {dayNumbers.map((day) => {
+                                            const cell = row.cells[String(day)];
+                                            let look = '';
+                                            if (cell?.paid) look = 'bg-success/25';
+                                            else if (cell) look = 'bg-warning/30';
+                                            return (
+                                                <td key={day} className="px-0 py-1.5">
+                                                    <div
+                                                        className={`mx-auto h-5 w-5 rounded-sm ${look}`}
+                                                        title={
+                                                            cell
+                                                                ? `${day}: ${cell.hours} год, ${money(cell.amount)}${
+                                                                      cell.paid
+                                                                          ? ' — оплачено'
+                                                                          : ' — не оплачено'
+                                                                  }`
+                                                                : undefined
+                                                        }
+                                                    />
+                                                </td>
+                                            );
+                                        })}
+                                        <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                            {money(row.month_amount)}
+                                        </td>
+                                        <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                            {row.debt_days === 0 ? (
+                                                <span className="text-ink-muted">—</span>
+                                            ) : (
+                                                <span className="font-semibold text-warning">
+                                                    {money(row.debt_amount)}
+                                                </span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </Card>
+
+            {openWorker && (
+                <Modal
+                    isOpen
+                    onClose={() => setOpenWorker(null)}
+                    size="md"
+                    title={`Оплати: ${shortenName(openWorker.name)}`}
+                >
+                    <WorkerPaymentsPanel workerId={openWorker.id} canPay={canPay} />
+                </Modal>
+            )}
+        </div>
+    );
+}

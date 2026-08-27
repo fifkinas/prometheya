@@ -93,6 +93,7 @@ function renderMainTab(data: DashboardData) {
             canAssignRoles
             canOverrideAttendance
             canEditContacts
+            canSeePay
             viewerCode={null}
             viewerRole="super_admin"
             loadData={vi.fn()}

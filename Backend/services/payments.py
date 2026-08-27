@@ -1,0 +1,378 @@
+"""Which working days have been paid for, and settling the ones that have not.
+
+The plant pays in cash. Until 27.08.2026 the record of who had been paid for
+what was a notebook and two people's memory of it, and the question the owner
+actually asked — «оплатити зараз і всі борги покажуться» — had no answer the
+system could give.
+
+Nothing here computes wages from scratch. The hours and the post held on each
+day come out of `services/worked_days.py`, the same module the payroll workbook
+reads, so the panel and the sheet cannot disagree about a day. What this module
+owns is the other half: the fact of payment, and therefore the debt, which is
+defined as **a day worked with no receipt line against it**.
+
+Two consequences worth stating, because they are choices and not accidents:
+
+- **Archived people are not filtered out anywhere in this file.** They are the
+  main case: somebody leaves and the last fortnight still has to be settled.
+  Everything else in the product hides them; payments must not.
+- **A paid day is frozen.** `paid_days` stores the hours and the amount as they
+  were when the money changed hands. If a director later overrides that day,
+  the receipt does not move with it — the difference becomes visible, which is
+  the only way it can be argued about.
+"""
+
+import logging
+from datetime import date, timedelta
+from decimal import Decimal
+
+from sqlalchemy import desc, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.timeutils import today_kyiv
+from database.models import AdminActionLog, PaidDay, Payout, SalaryReportRun, Worker
+from services.spec_order import spec_priority_map, worker_sort_key
+from services.worked_days import (
+    WorkedDay,
+    day_amount,
+    load_high_rate_codes,
+    load_worked_days,
+)
+
+logger = logging.getLogger(__name__)
+
+# What the rate modal starts on when the plant has never run payroll. The same
+# pair the export route has defaulted to since it was written.
+FALLBACK_HIGH = Decimal(180)
+FALLBACK_LOW = Decimal(150)
+
+
+def month_bounds(month: date) -> tuple[date, date]:
+    """The first and last day of the month `month` falls in.
+
+    Computed rather than looked up in a table of lengths: February is the
+    reason, and a leap year is the reason after that.
+    """
+    first = month.replace(day=1)
+    next_first = (
+        first.replace(year=first.year + 1, month=1)
+        if first.month == 12
+        else first.replace(month=first.month + 1)
+    )
+    return first, next_first - timedelta(days=1)
+
+
+async def default_rates(db: AsyncSession) -> dict:
+    """The pair the last payroll run was priced with, for the modal to prefill.
+
+    A suggestion and nothing more — the rates are confirmed before every
+    payment, and what is stored on the payout is what was confirmed, not this.
+    Reading them from `salary_report_runs` rather than from the director's
+    browser is the point: the sheet and the cash should be the same money.
+    """
+    run = (
+        await db.execute(
+            select(SalaryReportRun).order_by(desc(SalaryReportRun.generated_at)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if run is None:
+        return {"rate_high": FALLBACK_HIGH, "rate_low": FALLBACK_LOW, "source": None}
+    return {
+        "rate_high": run.rate_high,
+        "rate_low": run.rate_low,
+        "source": f"розрахунок {run.period_start:%d.%m.%Y}–{run.period_end:%d.%m.%Y}",
+    }
+
+
+async def _paid_by_date(db: AsyncSession, worker_id: int) -> dict[date, PaidDay]:
+    rows = (await db.execute(select(PaidDay).where(PaidDay.worker_id == worker_id))).scalars().all()
+    return {row.work_date: row for row in rows}
+
+
+def _day_view(day: WorkedDay, amount: Decimal, paid: PaidDay | None) -> dict:
+    """One calendar cell: what was worked, what it is worth, whether it is settled.
+
+    A paid day reports the amount from the receipt, not the recomputed one. The
+    two differ exactly when the day was corrected after payment, and the number
+    that was handed over is the true one.
+    """
+    return {
+        "date": day.work_date.isoformat(),
+        "hours": day.hours.quantize(Decimal("0.01")),
+        "spec_code": day.spec_code,
+        "spec_label": day.spec_label,
+        "amount": paid.amount if paid is not None else amount,
+        "paid": paid is not None,
+        "payout_id": paid.payout_id if paid is not None else None,
+    }
+
+
+async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict:
+    """One person's «Оплати» tab: a month of days, and everything still owed.
+
+    The month is what the calendar draws. The debt is not bounded by it — the
+    owner's «всі борги покажуться» means all of them, and an unpaid day from
+    March is the whole reason this screen exists.
+    """
+    worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
+    if worker is None:
+        raise NotFoundError("Працівника не знайдено")
+
+    first, last = month_bounds(month)
+    # One scan of this person's whole history: the debt is unbounded by
+    # definition, and the month view is a slice of the same list. Cheap because
+    # load_worked_days() reads only the shifts this person was marked in.
+    days = await load_worked_days(db, worker_ids=[worker_id])
+    high_codes = await load_high_rate_codes(db)
+    paid = await _paid_by_date(db, worker_id)
+    rates = await default_rates(db)
+
+    month_days = []
+    unpaid = []
+    debt_hours = Decimal(0)
+    debt_amount = Decimal(0)
+
+    for day in days:
+        amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
+        receipt = paid.get(day.work_date)
+        if first <= day.work_date <= last:
+            month_days.append(_day_view(day, amount, receipt))
+        if receipt is None:
+            unpaid.append(_day_view(day, amount, None))
+            debt_hours += day.hours
+            debt_amount += amount
+
+    return {
+        "worker": {
+            "id": worker.id,
+            "full_name": worker.full_name,
+            "specialization": worker.specialization,
+            "is_archived": worker.archived_at is not None,
+        },
+        "month": f"{first:%Y-%m}",
+        "rates": rates,
+        "days": month_days,
+        "unpaid": unpaid,
+        "debt": {
+            "days": len(unpaid),
+            "hours": debt_hours.quantize(Decimal("0.01")),
+            "amount": debt_amount,
+            "oldest": unpaid[0]["date"] if unpaid else None,
+        },
+    }
+
+
+async def pay_days(
+    db: AsyncSession,
+    worker_id: int,
+    work_dates: list[date],
+    rate_high: Decimal,
+    rate_low: Decimal,
+    actor: Worker,
+    comment: str | None = None,
+) -> dict:
+    """Settle the named days at the confirmed rates, or settle none of them.
+
+    The client sends dates and rates; it never sends amounts. Every figure is
+    recomputed here from the attendance, because a screen that could name its
+    own price is a screen that can be made to name any price.
+    """
+    worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
+    if worker is None:
+        raise NotFoundError("Працівника не знайдено")
+    if not work_dates:
+        raise ValidationError("Не обрано жодного дня")
+
+    wanted = sorted(set(work_dates))
+    if wanted[-1] > today_kyiv():
+        raise ValidationError("Не можна оплатити день, який ще не настав")
+
+    days = await load_worked_days(db, wanted[0], wanted[-1], worker_ids=[worker_id])
+    by_date = {day.work_date: day for day in days}
+
+    missing = [d for d in wanted if d not in by_date]
+    if missing:
+        # Named, not counted: «один із днів» sends a person back to the
+        # calendar to work out which one.
+        shown = ", ".join(f"{d:%d.%m}" for d in missing[:5])
+        raise ValidationError(f"Ці дні не відпрацьовані, платити нема за що: {shown}")
+
+    high_codes = await load_high_rate_codes(db)
+    priced = [(by_date[d], day_amount(by_date[d], rate_high, rate_low, high_codes)) for d in wanted]
+    total = sum((amount for _, amount in priced), Decimal(0))
+
+    payout = Payout(
+        worker_id=worker.id,
+        worker_name=worker.full_name,
+        paid_by_id=actor.id,
+        paid_by_name=actor.full_name,
+        rate_high=rate_high,
+        rate_low=rate_low,
+        total_amount=total,
+        comment=comment or None,
+    )
+    db.add(payout)
+    # The id the day rows hang off; the transaction is still open, so a refusal
+    # below takes the payout with it.
+    await db.flush()
+
+    # ON CONFLICT DO NOTHING against the natural key (invariant 8), and then
+    # count what actually landed. Two people pressing «Оплатити зараз» on the
+    # same person at the same second is the case this exists for: the loser
+    # writes nothing and is told which days were already settled, rather than
+    # paying them a second time.
+    landed = (
+        (
+            await db.execute(
+                pg_insert(PaidDay)
+                .values(
+                    [
+                        {
+                            "payout_id": payout.id,
+                            "worker_id": worker.id,
+                            "work_date": day.work_date,
+                            "hours": day.hours.quantize(Decimal("0.01")),
+                            "spec_code": day.spec_code,
+                            "amount": amount,
+                        }
+                        for day, amount in priced
+                    ]
+                )
+                .on_conflict_do_nothing(constraint="uq_paid_days_worker_date")
+                .returning(PaidDay.work_date)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    already = [d for d in wanted if d not in set(landed)]
+    if already:
+        await db.rollback()
+        shown = ", ".join(f"{d:%d.%m.%Y}" for d in already[:5])
+        raise ConflictError(f"Ці дні вже оплачені: {shown}")
+
+    first_day, last_day = wanted[0], wanted[-1]
+    period = (
+        f"{first_day:%d.%m.%Y}"
+        if first_day == last_day
+        else f"{first_day:%d.%m.%Y}–{last_day:%d.%m.%Y}"
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type="Оплати",
+            description=(
+                f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
+                f"{total} ₴ (ставки {rate_high}/{rate_low} ₴/год)"
+            ),
+        )
+    )
+    await db.commit()
+    logger.info(
+        "[ОПЛАТИ] %s оплатив %s дн. працівнику %s на суму %s",
+        actor.full_name,
+        len(wanted),
+        worker.full_name,
+        total,
+    )
+
+    return {
+        "payout_id": payout.id,
+        "days": len(wanted),
+        "total_amount": total,
+        "period": period,
+    }
+
+
+async def month_grid(db: AsyncSession, month: date) -> dict:
+    """The payments panel: everybody down the side, the month's days across.
+
+    The grid is the month. The debt column beside it is NOT — it is everything
+    the person is owed, whenever it was worked, because a fortnight left unpaid
+    in March is invisible in a September grid and is exactly what somebody is
+    looking for when they open this screen.
+
+    That second figure costs a full pass over the plant's closed shifts. It is
+    the same pass the payroll workbook makes for one month, over a longer
+    window; if it ever stops being fast enough, the fix is a materialised
+    balance per person, not a smaller answer.
+    """
+    first, last = month_bounds(month)
+
+    days = await load_worked_days(db)
+    high_codes = await load_high_rate_codes(db)
+    rates = await default_rates(db)
+
+    paid_rows = (await db.execute(select(PaidDay))).scalars().all()
+    paid_keys = {(row.worker_id, row.work_date): row for row in paid_rows}
+
+    # Only people who actually appear in the days: a person with no closed
+    # shift behind them has nothing to be paid for and nothing to show.
+    worker_ids = {day.worker_id for day in days if isinstance(day.worker_id, int)}
+    workers = {
+        w.id: w
+        for w in (await db.execute(select(Worker).where(Worker.id.in_(worker_ids)))).scalars().all()
+    }
+
+    rows: dict[int, dict] = {}
+    for day in days:
+        if not isinstance(day.worker_id, int):
+            continue
+        worker = workers.get(day.worker_id)
+        if worker is None:
+            continue
+        row = rows.setdefault(
+            day.worker_id,
+            {
+                "worker_id": worker.id,
+                "full_name": worker.full_name,
+                "specialization": worker.specialization,
+                "is_archived": worker.archived_at is not None,
+                "cells": {},
+                "month_hours": Decimal(0),
+                "month_amount": Decimal(0),
+                "debt_days": 0,
+                "debt_amount": Decimal(0),
+            },
+        )
+        amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
+        receipt = paid_keys.get((day.worker_id, day.work_date))
+
+        if first <= day.work_date <= last:
+            row["cells"][str(day.work_date.day)] = {
+                "hours": day.hours.quantize(Decimal("0.01")),
+                "amount": receipt.amount if receipt is not None else amount,
+                "paid": receipt is not None,
+            }
+            row["month_hours"] += day.hours
+            row["month_amount"] += receipt.amount if receipt is not None else amount
+
+        if receipt is None:
+            row["debt_days"] += 1
+            row["debt_amount"] += amount
+
+    # Invariant 28 («посада → прізвище → id»), through the one comparator, and
+    # nothing else. Money is no more a sort key here than attendance is
+    # anywhere else — a row must not move because somebody paid it.
+    ranks = await spec_priority_map(db)
+    people = [
+        rows[w.id]
+        for w in sorted((workers[wid] for wid in rows), key=lambda w: worker_sort_key(ranks, w))
+    ]
+    for row in people:
+        row["month_hours"] = row["month_hours"].quantize(Decimal("0.01"))
+
+    return {
+        "month": f"{first:%Y-%m}",
+        "days_in_month": last.day,
+        "rates": rates,
+        "people": people,
+        "totals": {
+            "debt_days": sum(r["debt_days"] for r in people),
+            "debt_amount": sum((r["debt_amount"] for r in people), Decimal(0)),
+            "month_amount": sum((r["month_amount"] for r in people), Decimal(0)),
+        },
+    }

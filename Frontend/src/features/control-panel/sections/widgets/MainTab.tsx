@@ -41,6 +41,8 @@ interface MainTabProps {
     canOverrideAttendance: boolean;
     /** Passed to the dossier: who may read and change a person's contacts. */
     canEditContacts: boolean;
+    /** export_salary — whether the dossier opens its «Оплати» tab. */
+    canSeePay: boolean;
     /**
      * Switch the panel to «Журнал». Handed down rather than routed because the
      * panel's sections are tab state, not URLs — the same reason the global
@@ -70,6 +72,7 @@ export default function MainTab({
     canAssignRoles,
     canOverrideAttendance,
     canEditContacts,
+    canSeePay,
     goToJournal,
     viewerRole,
     viewerCode,
@@ -140,6 +143,7 @@ export default function MainTab({
                     canAssignRoles={canAssignRoles}
                     canOverrideAttendance={canOverrideAttendance}
                     canEditContacts={canEditContacts}
+                    canSeePay={canSeePay}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}
                     onClose={() => setSelectedWorkerId(null)}

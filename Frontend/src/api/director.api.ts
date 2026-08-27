@@ -105,6 +105,91 @@ export const SalaryRunSchema = z.object({
 });
 export type SalaryRun = z.infer<typeof SalaryRunSchema>;
 
+/**
+ * The rates a payment is offered at, and where they came from.
+ *
+ * A suggestion, not a setting: they are read off the last payroll run so the
+ * cash and the sheet are the same money, and the person paying confirms them
+ * before anything is written. `source` is null when the plant has never run
+ * payroll, and the pair is then the route's own fallback.
+ */
+export const PayRatesSchema = z.object({
+    rate_high: z.number(),
+    rate_low: z.number(),
+    source: z.string().nullable(),
+});
+export type PayRates = z.infer<typeof PayRatesSchema>;
+
+/** One day on the «Оплати» calendar. */
+export const PayDaySchema = z.object({
+    date: z.string(),
+    hours: z.number(),
+    spec_code: z.string(),
+    spec_label: z.string(),
+    /**
+     * What the day is worth. For a settled day this is the figure from the
+     * receipt rather than a fresh calculation — if the day was corrected after
+     * it was paid, the amount handed over is the true one.
+     */
+    amount: z.number(),
+    paid: z.boolean(),
+    payout_id: z.number().nullable(),
+});
+export type PayDay = z.infer<typeof PayDaySchema>;
+
+export const WorkerPaymentsSchema = z.object({
+    worker: z.object({
+        id: z.number(),
+        full_name: z.string(),
+        specialization: z.string().nullable(),
+        is_archived: z.boolean(),
+    }),
+    month: z.string(),
+    rates: PayRatesSchema,
+    /** The days of the month on screen — worked days only, absences are not days. */
+    days: z.array(PayDaySchema),
+    /** Every unpaid day ever, oldest first. What «Оплатити зараз» offers. */
+    unpaid: z.array(PayDaySchema),
+    debt: z.object({
+        days: z.number(),
+        hours: z.number(),
+        amount: z.number(),
+        oldest: z.string().nullable(),
+    }),
+});
+export type WorkerPayments = z.infer<typeof WorkerPaymentsSchema>;
+
+export const PaymentsRowSchema = z.object({
+    worker_id: z.number(),
+    full_name: z.string(),
+    specialization: z.string().nullable(),
+    is_archived: z.boolean(),
+    /** Keyed by day-of-month as a string; a missing key means «не працював». */
+    cells: z.record(
+        z.string(),
+        z.object({ hours: z.number(), amount: z.number(), paid: z.boolean() }),
+    ),
+    month_hours: z.number(),
+    month_amount: z.number(),
+    /** NOT bounded by the month on screen — see the panel's own note. */
+    debt_days: z.number(),
+    debt_amount: z.number(),
+});
+export type PaymentsRow = z.infer<typeof PaymentsRowSchema>;
+
+export const PaymentsMonthSchema = z.object({
+    month: z.string(),
+    days_in_month: z.number(),
+    rates: PayRatesSchema,
+    people: z.array(PaymentsRowSchema),
+    totals: z.object({
+        debt_days: z.number(),
+        debt_amount: z.number(),
+        month_amount: z.number(),
+    }),
+});
+export type PaymentsMonth = z.infer<typeof PaymentsMonthSchema>;
+
 export const ShiftLiveStatusSchema = z.object({
     foreman_id: z.number(),
     foreman_name: z.string(),
@@ -605,5 +690,48 @@ export const directorApi = {
             battery_name: batteryName,
             material_id: materialId,
             quantity_per_unit: quantity,
+        }),
+
+    // --- PAYMENTS ---
+
+    getPaymentsMonth: async (month: string): Promise<PaymentsMonth> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/payments?month=${month}`,
+        );
+        return validate(PaymentsMonthSchema, res.data, 'director/payments');
+    },
+
+    getWorkerPayments: async (workerId: number, month: string): Promise<WorkerPayments> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/payments/worker/${workerId}?month=${month}`,
+        );
+        return validate(WorkerPaymentsSchema, res.data, 'director/payments/worker');
+    },
+
+    /**
+     * Settle the named days.
+     *
+     * Dates and the two rates the modal showed, and nothing else — no amounts.
+     * The server prices every day again from the attendance, so a screen
+     * cannot name its own price.
+     */
+    payWorkerDays: (
+        workerId: number,
+        workDates: string[],
+        rateHigh: number,
+        rateLow: number,
+        comment?: string,
+    ) =>
+        api.post<{
+            status: string;
+            payout_id: number;
+            days: number;
+            total_amount: number;
+            period: string;
+        }>(`/api/v1/director/payments/worker/${workerId}`, {
+            work_dates: workDates,
+            rate_high: rateHigh,
+            rate_low: rateLow,
+            ...(comment ? { comment } : {}),
         }),
 };

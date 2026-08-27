@@ -167,6 +167,15 @@ CONSTRAINT_MESSAGES = {
     # learn that a second writer got it wrong.
     "ck_trainee_promotions_resolved": "Підвищення закривають разом: посада, хто і коли",
     "ck_trainee_promotions_days": "Стажування не може тривати нуль днів",
+    # The rule the payments feature rests on: a day is paid once. The service
+    # names the days when it can (it inserts ON CONFLICT and reads back what
+    # landed); this is the sentence for the race it cannot name — two people
+    # pressing «Оплатити зараз» on the same person in the same second.
+    "uq_paid_days_worker_date": "Цей день уже оплачено — оновіть сторінку",
+    "ck_paid_days_hours": "День без годин оплатити не можна",
+    "ck_paid_days_amount": "Сума оплати не може бути відʼємною",
+    "ck_payouts_total": "Сума оплати не може бути відʼємною",
+    "ck_payouts_rates": "Ставка має бути більшою за нуль",
 }
 
 

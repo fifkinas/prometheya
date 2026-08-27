@@ -181,6 +181,9 @@ export default function PeopleTab({
                             canAssignRoles={canAssignRoles}
                             canOverrideAttendance={canOverrideAttendance}
                             canEditContacts={canRegister}
+                            // The same right the payroll workbook is behind;
+                            // «Оплати» in the panel reads the same rows.
+                            canSeePay={canSetEmployment}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}
                             liveAttendance={liveAttendance}

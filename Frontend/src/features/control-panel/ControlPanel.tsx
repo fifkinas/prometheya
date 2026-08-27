@@ -31,6 +31,7 @@ import QualityTab from '@/features/control-panel/sections/QualityTab';
 import PrintersTab from '@/features/control-panel/sections/PrintersTab';
 import AudioTab from '@/features/control-panel/sections/AudioTab';
 import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
+import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel from '@/features/staff/PrintPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
@@ -285,6 +286,7 @@ export default function ControlPanel() {
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
+                        canSeePay={permissions.includes('export_salary')}
                         goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
                         viewerCode={adminCode ?? null}
@@ -353,6 +355,9 @@ export default function ControlPanel() {
                         focusWorkerId={focusWorkerId}
                     />
                 )}
+            </TabPanel>
+            <TabPanel id="payments" active={activeTab}>
+                <PaymentsTab canPay={permissions.includes('export_salary')} />
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}

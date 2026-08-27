@@ -503,6 +503,43 @@ named the person, and the screen ended there.
 
 Pinned by `RegisterWorkerPanel.test.tsx` and `test_registration_namesake.py`.
 
+## A month is for reading; the debt is not a month
+
+«Оплати» is drawn twice from one component — `WorkerPaymentsPanel`, as a tab of
+the dossier and as a dialog opened out of the payments grid — because «скільки
+ми йому винні» is asked from both directions and the owner's «в досьє натиснути
+оплатити зараз» has to work wherever the card is already open.
+
+- **The calendar shows a month and the debt figure beside it does not.** An
+  unpaid fortnight from March is invisible in a September calendar, and it is
+  precisely what somebody opening this screen is looking for. The month is the
+  thing you page through; the line under it is the answer. Same in the grid: the
+  «Борг» column reaches back past the month on screen, and the month total sits
+  in its own column so the two are never read as one number.
+- **Nothing in the browser computes a price.** Every amount arrives from the
+  server, which reprices each unsettled day from the attendance and reads the
+  frozen figure for a settled one. The total under the day list is a sum of what
+  the server sent, so a stale screen shows a stale total rather than an invented
+  one — and the POST carries dates and rates, never an amount.
+- **A cleared rate field is not «0 ₴ per hour».** The two inputs are prefilled
+  from the last payroll run, and their state is `string | null`: `null` until
+  touched, an empty string once it is. Written the obvious way — falling back to
+  the suggestion whenever the field reads empty — clearing the box re-displays
+  «180» under the cursor and typing «200» produces «180200». `usableRate()` is
+  the fallback, applied once, above the early returns, so the confirmation
+  dialog quotes exactly the rates the payment will use.
+- **The refusal is the invalidation.** A 409 means somebody else settled those
+  days, so the list on screen is the thing that is wrong: the mutation
+  invalidates `directorKeys.allPayments` in `onSettled`, on failure as well as
+  success, and reports `error.message` (invariant 29 — «Ці дні вже оплачені:
+  04.08.2026» names the day).
+- **Both screens are behind `export_salary`**, the same right as the payroll
+  workbook, because this is salary information. The nav entry, the «Оплати» tab
+  in the dossier and on a «Люди» card, and the «Оплатити зараз» button are all
+  gated on it; a holder of the right minus the button does not exist, but a
+  reader who can see a debt and not settle it does — `canPay` draws the panel
+  without the rate fields.
+
 ## Offline support
 
 The frontend is a PWA (`vite-plugin-pwa`, `autoUpdate`, `NetworkFirst` for `/api/`). `useTabletCore.ts` keeps a `pending_shifts` queue in IndexedDB via `idb-keyval` and retries it every 30 s and on the `online` event. Kiosk UI state uses `usePersistentState` so a reload mid-shift loses nothing.

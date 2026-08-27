@@ -1660,3 +1660,111 @@ class TraineePromotion(Base):
             postgresql_where=sa_text("resolved_at IS NULL"),
         ),
     )
+
+
+class Payout(Base):
+    """One act of paying somebody: a date, a pair of rates, and a total.
+
+    The plant paid in cash and remembered in a notebook, so «за які дні вже заплатили»
+    had no answer that two people agreed on (owner, 27.08.2026). The hours were
+    never the missing part — `attendances` has held them all along,
+    and the post held on each day too (`spec_code`, H-2). What was missing is
+    the fact of payment.
+
+    The rates are stored per payout rather than read back from the dictionary
+    later, for the same reason `salary_report_runs` stores them: they are typed
+    into a modal, they change, and a receipt that reprices itself when somebody
+    edits a rate is not a receipt.
+    """
+
+    __tablename__ = "payouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+
+    # SET NULL with the name beside it, as everywhere here: the payment
+    # happened, and it keeps having happened after the card is deleted.
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    worker_name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    paid_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+    paid_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    paid_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    # Numeric, never float: these two multiplied into the amounts below.
+    rate_high: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    rate_low: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+    # The sum of this payout's days, stored rather than derived: deleting a
+    # worker nulls the day rows' worker_id but the receipt must still add up.
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    days: Mapped[list["PaidDay"]] = relationship(
+        "PaidDay", back_populates="payout", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint("total_amount >= 0", name="ck_payouts_total"),
+        CheckConstraint("rate_high > 0 AND rate_low > 0", name="ck_payouts_rates"),
+        # How the payments panel reads a person's history: newest first.
+        Index("ix_payouts_worker_paid", "worker_id", "paid_at"),
+    )
+
+
+class PaidDay(Base):
+    """One working day, settled — the row that makes a day stop being a debt.
+
+    A day is unpaid because there is no row here for it, which is why this
+    table is the whole feature: «неоплачений день» is not a column somebody can
+    forget to flip, it is the absence of a receipt line.
+
+    `hours` and `amount` are frozen at the moment of payment on purpose. The
+    merge in `core/timesheet.py` can move afterwards — a director overrides a
+    day in November that was paid in September — and what was handed over does
+    not move with it. A correction is then visible as the difference, which is
+    the only way it can be argued about.
+    """
+
+    __tablename__ = "paid_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+
+    # CASCADE, unlike every other FK here: a paid day without its payout is not
+    # a historical fact, it is an orphan that makes a day look settled with no
+    # receipt behind it.
+    payout_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("payouts.id", ondelete="CASCADE"), nullable=False
+    )
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="SET NULL"), nullable=True
+    )
+    work_date: Mapped[date] = mapped_column(Date, nullable=False)
+
+    hours: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    # The post the day was priced at, kept for the receipt: «8 год паяльщиком»
+    # answers a question about the amount that the amount alone cannot.
+    spec_code: Mapped[str] = mapped_column(String, nullable=False, server_default="")
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    payout: Mapped["Payout"] = relationship("Payout", back_populates="days")
+
+    __table_args__ = (
+        # The rule the whole feature rests on, in the schema (invariant 9): a
+        # day is paid once. Two people pressing «Оплатити зараз» on the same
+        # person at the same moment is exactly how it would otherwise be paid
+        # twice, and the loser gets «Цей день уже оплачено» by name.
+        #
+        # A deleted worker's rows all go worker_id NULL and stop conflicting
+        # with each other, which is correct: they are receipts for somebody who
+        # no longer has days to pay.
+        UniqueConstraint("worker_id", "work_date", name="uq_paid_days_worker_date"),
+        CheckConstraint("hours > 0", name="ck_paid_days_hours"),
+        CheckConstraint("amount >= 0", name="ck_paid_days_amount"),
+    )

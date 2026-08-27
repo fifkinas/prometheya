@@ -136,6 +136,30 @@ export const directorKeys = {
     defectReasons: () => ['director', 'quality', 'reasons'] as const,
     /** Everyone parted with, and the payroll number each still holds. */
     archivedWorkers: () => ['director', 'archived-workers'] as const,
+    /**
+     * Both payment screens at once.
+     *
+     * Settling days changes the person's tab AND the month grid they were
+     * clicked out of, and a payout reaches back past the month on screen — so
+     * the invalidation after paying is the whole branch, never one month of it.
+     */
+    allPayments: ['director', 'payments'] as const,
+    /**
+     * The payments grid for one month: people down the side, days across.
+     *
+     * The month is in the key because switching months is a different answer
+     * and not a filter over one — the grid is built server-side.
+     */
+    payments: (month: string) => ['director', 'payments', month] as const,
+    /**
+     * One person's «Оплати» tab.
+     *
+     * Keyed by the month it draws AND the person, because the debt travelling
+     * in the same payload is not month-bounded: two months of the same person
+     * are two different answers, and neither may serve the other.
+     */
+    workerPayments: (workerId: number, month: string) =>
+        ['director', 'payments', 'worker', workerId, month] as const,
 };
 
 export const audioKeys = {

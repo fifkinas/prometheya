@@ -21,6 +21,7 @@ import DossierPasswordStep from '@/features/control-panel/sections/dossier/Dossi
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
+import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
 
 interface WorkerDossierModalProps {
@@ -40,6 +41,11 @@ interface WorkerDossierModalProps {
      * (batch 19); this keeps the panel from offering a button that 403s.
      */
     canOverrideAttendance: boolean;
+    /**
+     * Whether the viewer holds `export_salary` — the right the «Оплати» tab
+     * and the payroll workbook share.
+     */
+    canSeePay: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
@@ -52,7 +58,7 @@ interface WorkerDossierModalProps {
     attDate: string;
 }
 
-type DossierTabId = 'data' | 'attendance' | 'rights';
+type DossierTabId = 'data' | 'attendance' | 'pay' | 'rights';
 
 /**
  * One person, over a full-screen blur.
@@ -73,6 +79,7 @@ export default function WorkerDossierModal({
     canAssignRoles,
     canEditContacts,
     canOverrideAttendance,
+    canSeePay,
     viewerCode,
     viewerRole,
     onClose,
@@ -101,6 +108,10 @@ export default function WorkerDossierModal({
     const tabs: TabItem[] = [
         { id: 'data', label: 'Дані' },
         { id: 'attendance', label: 'Явка' },
+        // «Оплати» sits next to «Явка» because it is the same days read for
+        // money instead of for hours, and because the question it answers —
+        // «скільки ми йому винні» — is asked with the card already open.
+        ...(canSeePay ? [{ id: 'pay', label: 'Оплати' }] : []),
         // Either right opens the tab; what is INSIDE it is then decided
         // right by right. An HR manager gets the bundle Select and no
         // elite switch; a bundle holding manage_system without
@@ -268,6 +279,12 @@ export default function WorkerDossierModal({
                     isSubmitting={d.isOverriding}
                 />
             </TabPanel>
+
+            {canSeePay && (
+                <TabPanel id="pay" active={activeTab}>
+                    <WorkerPaymentsPanel workerId={d.worker.id} canPay={canSeePay} />
+                </TabPanel>
+            )}
 
             {(canAssignRoles || canGrantElite) && (
                 <TabPanel id="rights" active={activeTab}>

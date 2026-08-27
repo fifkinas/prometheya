@@ -8,9 +8,8 @@ across shifts, rows add up inside one — and never re-derived here.
 
 import asyncio
 import io
-from datetime import date, datetime
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 import xlsxwriter.utility
@@ -18,24 +17,18 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import ROLE_TRANSLATIONS
-from core.timesheet import (
-    consolidate_attendance,
-    manual_records,
-)
 from core.timeutils import now_kyiv
 from database.models import (
-    Attendance,
     SalaryReportRun,
-    Shift,
-    Specialization,
     Worker,
 )
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
-
-# Sort floor for shifts not yet submitted: an aware value, so a naive
-# datetime.min is never mixed with a timestamptz from the database (otherwise
-# sorted() crashes with a TypeError the moment one shift has no submitted_at).
-_EPOCH = datetime.min.replace(tzinfo=ZoneInfo("UTC"))
+from services.worked_days import (
+    WorkedDay,
+    closed_shift_exists,
+    load_high_rate_codes,
+    load_worked_days,
+)
 
 
 def _generate_salary_excel(
@@ -149,69 +142,17 @@ def _generate_salary_excel(
     return output
 
 
-def _daily_attendance_records(shifts, attendances) -> dict:
-    """Group attendance by (worker, day), each entry carrying its report time."""
-    # Look a shift up by id through a dict rather than scanning linearly in a loop.
-    shift_by_id = {s.id: s for s in shifts}
-    shift_time_map = {s.id: s.submitted_at or _EPOCH for s in shifts}
-    daily_records: dict = {}
+def _sum_worker_hours(days: list[WorkedDay]) -> tuple[dict, dict, dict, dict]:
+    """Fold the settled days into totals per (person, post).
 
-    for att, w in attendances:
-        shift = shift_by_id.get(att.shift_id)
-        if not shift:
-            continue
-
-        # Deleted workers pool per day under one id (D-3): SET NULL erases
-        # which worker it was. «Різноробочий» prices them at the LOW rate —
-        # under-guessing pay is recoverable, over-guessing is not.
-        wid = w.id if w else "deleted"
-        # The post stamped on the mark itself, when there is one: the live
-        # workers.specialization moves on promotion, and a raise given on the
-        # 15th must not reprice the 1st (H-2). The live post is the fallback,
-        # for rows older than the stamp.
-        day_code = att.spec_code or (w.specialization if w and w.specialization else "")
-        # A (worker, day) tuple rather than the string it used to be joined
-        # into: the day is now read back out to price each one at the post the
-        # person held THAT day, and parsing a date out of a key is not a thing
-        # worth doing twice.
-        key = (wid, shift.date)
-        if key not in daily_records:
-            daily_records[key] = []
-
-        daily_records[key].append(
-            {
-                "worker_id": wid,
-                "hours": att.hours,
-                "minutes": getattr(att, "minutes", 0),
-                "is_present": att.is_present,
-                # The submitting foreman's own auto row: discarded by
-                # manual_records() the moment anyone marked him by hand.
-                "is_auto": att.is_auto_self,
-                # The director's override stamp. Payroll runs the same merge as
-                # the exports now, so a settled day is paid as settled here too.
-                "locked_at": att.locked_at,
-                "absence_reason": getattr(att, "absence_reason", None),
-                "submitted_at": shift_time_map.get(att.shift_id, _EPOCH),
-                "spec": ROLE_TRANSLATIONS.get(day_code, day_code) if day_code else "Різноробочий",
-                # The RAW dictionary code, kept alongside the translated label:
-                # the pay rate is decided against specializations.is_high_rate,
-                # which stores codes, not labels. Deleted workers price LOW.
-                "spec_code": day_code,
-                "name": w.full_name if w else "Видалений працівник",
-            }
-        )
-
-    return daily_records
-
-
-def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict, dict]:
-    """Resolve each day to one paid figure, kept under the post held THAT day.
-
-    Hours are no longer summed per person but per (person, post). Until
-    26.08.2026 the post came from the most recent record in the whole period --
+    Hours are not summed per person but per (person, post). Until 26.08.2026
+    the post came from the most recent record in the whole period --
     `max(pool, key=submitted_at)` over the month -- so somebody promoted on the
     15th was priced at the new post's rate for the first fourteen days as well
     (audit H-2). A promotion is not retroactive, and neither is a demotion.
+
+    The days themselves are settled in `services/worked_days.py`, which the
+    payments panel reads too: one figure for a day, whichever screen asks.
     """
     hours_by_post: dict = {}
     post_labels: dict = {}
@@ -221,44 +162,16 @@ def _sum_worker_hours(daily_records: dict) -> tuple[dict, dict, dict, dict]:
     post_order: dict = {}
     worker_names: dict = {}
 
-    # Money math in Decimal end-to-end: float accumulation drifted at the
-    # kopiyka level (round(2.675, 2) is 2.67 in binary float), and payroll is
-    # the one report where that difference is a person's pay.
-    #
-    # core.timesheet.consolidate_attendance, not a local variant. This used to
-    # be deliberately different — it paid the minimum over the present marks and
-    # let an absent mark be ignored — on the grounds that changing it would move
-    # historic payslips. The owner decided otherwise on 18.08.2026: the smallest
-    # figure wins everywhere, whoever entered it, and an absence is zero hours.
-    # Payroll and the two exports now answer the same question the same way.
-    # Days in order, oldest first, so the arrow in the sheet reads left to
-    # right and the name kept below is the one from the last day worked. The
-    # worker id is str()-ed only for sorting: it is an int for everybody except
-    # the pooled "deleted" bucket, and int and str do not compare.
-    for key in sorted(daily_records, key=lambda k: (str(k[0]), k[1])):
-        records = daily_records[key]
-        pool = manual_records(records)
-        if not pool:
-            continue
-        paid = consolidate_attendance(records)
-        if not paid or not paid["is_present"]:
-            continue
-        hours_today = Decimal(paid["hours"]) + Decimal(paid["minutes"]) / 60
-
-        # Identity from the most recent record OF THAT DAY, which is a
-        # different question from how much is paid: a person's name and post
-        # are not minimised. Two foremen marking the same person on the same
-        # day is what the max() settles; a post change between two days is not
-        # its business any more.
-        latest = max(pool, key=lambda x: x["submitted_at"])
-        wid = latest["worker_id"]
-        code = latest["spec_code"]
-        segment = (wid, code)
-        hours_by_post[segment] = hours_by_post.get(segment, Decimal(0)) + hours_today
-        post_labels[segment] = latest["spec"]
-        if code not in post_order.setdefault(wid, []):
-            post_order[wid].append(code)
-        worker_names[wid] = latest["name"]
+    # Oldest first, which is the order load_worked_days() returns them in, so
+    # the arrow in the sheet reads left to right and the name kept below is the
+    # one from the last day worked.
+    for day in days:
+        segment = (day.worker_id, day.spec_code)
+        hours_by_post[segment] = hours_by_post.get(segment, Decimal(0)) + day.hours
+        post_labels[segment] = day.spec_label
+        if day.spec_code not in post_order.setdefault(day.worker_id, []):
+            post_order[day.worker_id].append(day.spec_code)
+        worker_names[day.worker_id] = day.worker_name
 
     return hours_by_post, post_labels, post_order, worker_names
 
@@ -381,39 +294,20 @@ async def generate_salary_report(
     # The dates arrive already parsed: FastAPI validates the format at the boundary.
     s_date, e_date = start_date, end_date
 
-    res_shifts = await db.execute(
-        select(Shift).where(
-            Shift.date >= s_date, Shift.date <= e_date, Shift.status.in_(["closed", "exported"])
-        )
-    )
-    shifts = res_shifts.scalars().all()
-    if not shifts:
+    # Asked before the days are loaded, because «the period holds no handed-in
+    # shift» and «it holds them and nobody was present» are two different
+    # answers and the route has a different sentence for each.
+    if not await closed_shift_exists(db, s_date, e_date):
         raise ValueError("Немає закритих змін за цей період")
 
-    shift_ids = [s.id for s in shifts]
-    res_att = await db.execute(
-        select(Attendance, Worker)
-        # Outer join (invariant 3): worker_id goes SET NULL on deletion (D-3).
-        # Payroll is the one report where a dropped row is somebody's pay.
-        # All marks, not only present ones: an absent mark must be able to
-        # outrank a foreman's auto-self presence in _sum_worker_hours -- with
-        # the SQL pre-filter it never even reached the pool, and a foreman
-        # everyone marked absent was still paid his submit-generated 9 hours.
-        .outerjoin(Worker, Attendance.worker_id == Worker.id)
-        .where(Attendance.shift_id.in_(shift_ids))
-    )
-    attendances = res_att.all()
+    days = await load_worked_days(db, s_date, e_date)
 
     # The high-rate set comes from the dictionary the director manages, not
     # from a hardcoded marker list — flipping «Висока ставка» in the panel is
     # all it takes to change how a post is priced.
-    res_rates = await db.execute(
-        select(Specialization.code).where(Specialization.is_high_rate.is_(True))
-    )
-    high_rate_codes = set(res_rates.scalars().all())
+    high_codes = await load_high_rate_codes(db)
 
-    daily_records = _daily_attendance_records(shifts, attendances)
-    hours_by_post, post_labels, post_order, worker_names = _sum_worker_hours(daily_records)
+    hours_by_post, post_labels, post_order, worker_names = _sum_worker_hours(days)
     data, total_hours_sum, total_salary_sum = _salary_rows(
         hours_by_post,
         post_labels,
@@ -421,7 +315,7 @@ async def generate_salary_report(
         worker_names,
         rate_high,
         rate_low,
-        high_rate_codes,
+        high_codes,
     )
     kop = Decimal("0.01")
 
@@ -446,7 +340,7 @@ async def generate_salary_report(
         columns=["Пріоритет", "_Прізвище", "_Посада"]
     )
 
-    stamp = _report_stamp(rate_high, rate_low, high_rate_codes, generated_by)
+    stamp = _report_stamp(rate_high, rate_low, high_codes, generated_by)
 
     output = await asyncio.to_thread(
         _generate_salary_excel,
@@ -472,7 +366,7 @@ async def generate_salary_report(
             rate_low=rate_low,
             # Codes, not labels: this is the dictionary's own answer, and a
             # label can be renamed afterwards.
-            high_rate_codes=", ".join(sorted(high_rate_codes)),
+            high_rate_codes=", ".join(sorted(high_codes)),
             row_count=len(data),
             total_hours=total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP),
             total_salary=total_salary_sum,
