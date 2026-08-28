@@ -297,6 +297,10 @@ export default function WorkerCardModal({
                 <AvatarPicker
                     name={worker.full_name}
                     src={workerPhotoUrl(worker.id, 'full', photoVersion)}
+                    // 64px is a marker beside a name, not a face you can be
+                    // sure of. Nothing here wraps the picture in a button, so
+                    // tapping it opens the picture.
+                    fullSrc={workerPhotoUrl(worker.id, 'full', photoVersion)}
                     size="lg"
                     isBusy={photoUpload.isPending || photoRemoval.isPending}
                     onPick={(file) => photoUpload.mutate(file)}

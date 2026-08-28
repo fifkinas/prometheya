@@ -21,7 +21,18 @@ export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInf
     if (!worker) return null;
 
     return (
-        <Modal isOpen={!!worker} onClose={onClose} size="sm" className="max-w-[360px]">
+        // The name goes in the modal's own title. It used to be an <h2> in the
+        // body, which left the header holding nothing but the × — a bordered
+        // empty strip across the top of the card, which is what the owner
+        // reported on 28.08.2026.
+        <Modal
+            isOpen={!!worker}
+            onClose={onClose}
+            title={worker.full_name}
+            description={`${getWorkerSpec(worker)} · № ${worker.unique_code}`}
+            size="sm"
+            className="max-w-[360px]"
+        >
             <div className="text-center">
                 {/* The big one, not the row's thumbnail: this is the card a
                     foreman opens to be sure he has the right person. Tapping it
@@ -31,19 +42,11 @@ export default function WorkerInfoModal({ worker, onClose, onRemove }: WorkerInf
                     name={worker.full_name}
                     src={workerPhotoUrl(worker.id, 'full', worker.photo_version)}
                     fullSrc={workerPhotoUrl(worker.id, 'full', worker.photo_version)}
-                    size="lg"
-                    className="mx-auto mb-4"
+                    size="xl"
+                    className="mx-auto mb-6"
                 />
-                <h2 className="mb-2 text-xl font-semibold text-ink">{worker.full_name}</h2>
-                <p className="mb-1 text-sm font-semibold text-accent-text">
-                    {getWorkerSpec(worker)}
-                </p>
-                <p className="mb-8 text-sm font-medium text-ink-muted">ID: {worker.unique_code}</p>
 
                 <div className="flex flex-col gap-3">
-                    <Button variant="secondary" size="lg" onClick={onClose} className="w-full">
-                        Закрити
-                    </Button>
                     <Button
                         variant="secondary"
                         size="lg"

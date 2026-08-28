@@ -113,6 +113,28 @@ describe('Avatar, opened full screen', () => {
         expect(screen.queryByRole('button')).not.toBeInTheDocument();
     });
 
+    /**
+     * The class used to land on the `<img>`, which in this mode is not what
+     * the caller can see: it is already filling a button that the caller's
+     * margin, alignment or ring never reached. And only in this mode — an
+     * initials circle IS the outer element — so a card laid out correctly for
+     * most of the plant shifted the moment somebody had a photograph taken.
+     */
+    it('puts the layout classes it is given on the control, not inside it', () => {
+        render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} className="mx-auto" />);
+
+        const control = screen.getByRole('button', { name: 'Фото: Бражник Станіслав' });
+        expect(control.className).toContain('mx-auto');
+        expect(control.querySelector('img')!.className).not.toContain('mx-auto');
+    });
+
+    it('sizes the face by the size it was asked for', () => {
+        render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} size="xl" />);
+
+        const control = screen.getByRole('button', { name: 'Фото: Бражник Станіслав' });
+        expect(control.querySelector('img')!.className).toContain('h-24');
+    });
+
     it('opens the big photograph when the face is clicked', async () => {
         const user = userEvent.setup();
         render(<Avatar name="Бражник Станіслав" src={src} fullSrc={fullSrc} />);

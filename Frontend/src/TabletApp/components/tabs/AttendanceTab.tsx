@@ -542,50 +542,63 @@ export default function AttendanceTab({
                                     }`}
                                 >
                                     {/* Upper storey: who this row is about. */}
-                                    <div className="flex min-w-0 items-center gap-2 sm:flex-1 sm:gap-3">
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="shrink-0"
-                                            aria-label={`Картка працівника: ${w.full_name}`}
+                                    <div className="flex min-w-0 items-center gap-1 sm:flex-1 sm:gap-2">
+                                        {/* Face and name are ONE target, not two.
+                                            They said the same thing and did the
+                                            same thing, and the face was 44px of
+                                            it while the name — the part a foreman
+                                            actually aims at — did nothing at all
+                                            (owner, 28.08.2026). The label spells
+                                            out everything the button now covers
+                                            — an aria-label replaces the content
+                                            it wraps, so the post and the lock
+                                            have to be said here or not at all. */}
+                                        <button
+                                            type="button"
+                                            aria-label={
+                                                `Картка працівника: ${w.full_name}, ${specLabel}` +
+                                                (isLocked ? ', явку закріпило керівництво' : '')
+                                            }
                                             onClick={() => setInfoModalWorker(w)}
+                                            className="-mx-1 flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors duration-100 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:gap-3"
                                         >
-                                            {/* Inside the button that was already
-                                                there, in place of the ⓘ glyph. A
-                                                sixth zone in this row is not
-                                                available: the five it already has
-                                                need ~330px of the ~366px a 360px
-                                                phone gives them, and tapping a face
-                                                to open that person's card is what
-                                                anybody would try anyway. */}
                                             <Avatar
                                                 name={w.full_name}
                                                 src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
                                                 size="sm"
                                             />
-                                        </Button>
 
-                                        <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
-                                            <span className="min-w-0 break-words text-base font-semibold text-ink sm:truncate">
-                                                {w.full_name}
-                                            </span>
-                                            {/* shrink-0 + nowrap: without them the badge
-                                                wrapped inside a container narrower than
-                                                itself and painted over the button beside
-                                                it. */}
-                                            <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
-                                                {specLabel}
-                                            </span>
-                                            {/* Says who decided, so the foreman
-                                                does not spend the shift tapping
-                                                a control that will not move. */}
-                                            {isLocked && (
-                                                <span className="flex w-fit shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
-                                                    <Lock size={12} aria-hidden="true" />
-                                                    Закріплено керівництвом
+                                            <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+                                                <span className="min-w-0 break-words text-base font-semibold text-ink sm:truncate">
+                                                    {w.full_name}
                                                 </span>
-                                            )}
-                                        </div>
+                                                {/* shrink-0 + nowrap: without them the badge
+                                                    wrapped inside a container narrower than
+                                                    itself and painted over the button beside
+                                                    it. */}
+                                                <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
+                                                    {specLabel}
+                                                </span>
+                                                {/* Says who decided, so the foreman
+                                                    does not spend the shift tapping
+                                                    a control that will not move. */}
+                                                {isLocked && (
+                                                    <span className="flex w-fit shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-text">
+                                                        <Lock size={12} aria-hidden="true" />
+                                                        Закріплено керівництвом
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </button>
+
+                                        {/* The seam. Without it the row is one
+                                            long tappable band and nothing says
+                                            where the card ends and the note
+                                            begins. */}
+                                        <span
+                                            aria-hidden="true"
+                                            className="h-6 w-px shrink-0 bg-line"
+                                        />
 
                                         <Button
                                             variant="ghost"
@@ -690,6 +703,11 @@ export default function AttendanceTab({
 
                                         <Switch
                                             className="shrink-0"
+                                            // The track is 48×28 and carries no
+                                            // visible label here, so that was the
+                                            // whole target — in a row where every
+                                            // other control is 44 tall.
+                                            hitArea
                                             label={
                                                 <span className="sr-only">{`Присутність: ${w.full_name}`}</span>
                                             }

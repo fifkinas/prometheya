@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 
 import { Modal } from './Modal';
 
-export type AvatarSize = 'sm' | 'md' | 'lg';
+export type AvatarSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface AvatarProps {
     /** The person's full name. The initials come from it, and so does the tint. */
@@ -15,6 +15,12 @@ export interface AvatarProps {
      */
     src?: string | undefined;
     size?: AvatarSize;
+    /**
+     * Lands on the outermost element this draws — the button when the face
+     * opens full screen, the picture or the initials circle otherwise. It used
+     * to go on the `<img>` in every case, so `mx-auto` from a card centred an
+     * image inside a button that stayed where it was.
+     */
     className?: string;
     /**
      * The same face at `size='full'`, which turns the avatar into a button
@@ -36,6 +42,10 @@ const sizes: Record<AvatarSize, string> = {
     sm: 'h-8 w-8 text-xs',
     md: 'h-12 w-12 text-sm',
     lg: 'h-16 w-16 text-lg',
+    // For the one place the face is the subject rather than a marker beside a
+    // name: the card a foreman opens off a roster row, on a tablet held at
+    // arm's length. 64px there is still a thumbnail of somebody.
+    xl: 'h-24 w-24 text-2xl',
 };
 
 /**
@@ -114,7 +124,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     // new picture because nothing ever reset it.
     const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
     const [expanded, setExpanded] = useState(false);
-    const shape = `shrink-0 overflow-hidden rounded-full ${sizes[size]} ${className}`;
+    const shape = `shrink-0 overflow-hidden rounded-full ${sizes[size]}`;
 
     if (src && brokenSrc !== src) {
         const picture = (
@@ -125,7 +135,9 @@ export const Avatar: React.FC<AvatarProps> = ({
                 loading="lazy"
                 decoding="async"
                 onError={() => setBrokenSrc(src)}
-                className={`${shape} bg-surface-raised object-cover`}
+                // The caller's classes only when this img is what the caller
+                // sees; with `fullSrc` the button below is the outer element.
+                className={`${shape} bg-surface-raised object-cover ${fullSrc ? '' : className}`}
             />
         );
 
@@ -143,7 +155,7 @@ export const Avatar: React.FC<AvatarProps> = ({
                     title={name}
                     aria-label={`Фото: ${name}`}
                     onClick={() => setExpanded(true)}
-                    className="shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    className={`shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${className}`}
                 >
                     {picture}
                 </button>
@@ -161,7 +173,7 @@ export const Avatar: React.FC<AvatarProps> = ({
     return (
         <span
             aria-hidden="true"
-            className={`${shape} inline-flex items-center justify-center font-semibold ${
+            className={`${shape} ${className} inline-flex items-center justify-center font-semibold ${
                 name.trim() ? tintOf(name) : EMPTY_TINT
             }`}
         >

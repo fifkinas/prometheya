@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider } from '@/components/ui';
 import type { WorkerInfo } from '@/types';
@@ -14,6 +14,12 @@ const worker: WorkerInfo = {
     system_role: 'worker',
     specialization: 'solderer',
 };
+
+beforeEach(() => {
+    // The foreman store is a module singleton, so a card one test opened is
+    // still open over the next one's roster and every name is on screen twice.
+    useForemanStore.setState({ infoModalWorker: null });
+});
 
 const markedRecord: AttendanceRecord = {
     isPresent: true,
@@ -429,11 +435,13 @@ describe('AttendanceTab says which emptiness this is', () => {
 describe('AttendanceTab shows who is who', () => {
     const withPhoto: WorkerInfo = { ...worker, id: 5, photo_version: 2 };
 
+    const cardButton = () =>
+        screen.getByRole('button', { name: /Картка працівника: Іван Коментований/ });
+
     it('draws the photograph inside the card button, adding no width to the row', () => {
         renderTab({ workers: [withPhoto] });
 
-        const card = screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' });
-        expect(card.querySelector('img')).toHaveAttribute(
+        expect(cardButton().querySelector('img')).toHaveAttribute(
             'src',
             '/api/v1/workers/5/photo?size=thumb&v=2',
         );
@@ -442,9 +450,8 @@ describe('AttendanceTab shows who is who', () => {
     it('draws initials for somebody with no photograph', () => {
         renderTab({ workers: [worker] });
 
-        const card = screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' });
-        expect(card.querySelector('img')).toBeNull();
-        expect(card).toHaveTextContent('ІК');
+        expect(cardButton().querySelector('img')).toBeNull();
+        expect(cardButton()).toHaveTextContent('ІК');
     });
 
     it('leaves the roster counter alone', () => {
@@ -458,15 +465,67 @@ describe('AttendanceTab shows who is who', () => {
     it('opens that person’s card when the face is tapped', async () => {
         renderTab({ workers: [withPhoto] });
 
-        await userEvent.click(
-            screen.getByRole('button', { name: 'Картка працівника: Іван Коментований' }),
-        );
+        await userEvent.click(cardButton());
 
         // The big photograph, not the row's thumbnail.
-        expect(await screen.findByText('ID: W-5')).toBeInTheDocument();
+        expect(await screen.findByText(/№ W-5/)).toBeInTheDocument();
         expect(document.body.querySelectorAll('img')[1]).toHaveAttribute(
             'src',
             '/api/v1/workers/5/photo?size=full&v=2',
         );
     });
 });
+
+/**
+ * Where the row can be tapped.
+ *
+ * The owner, 28.08.2026: the whole left of the row, face through post, should
+ * be one target that opens the card, and the toggle should take a finger
+ * anywhere near it. What comes after the seam keeps its own actions.
+ */
+describe('AttendanceTab row targets', () => {
+    it('opens the card from the name, not only from the face', async () => {
+        renderTab({ workers: [worker] });
+
+        await userEvent.click(screen.getByText('Іван Коментований'));
+
+        expect(
+            await screen.findByRole('heading', { name: 'Іван Коментований' }),
+        ).toBeInTheDocument();
+    });
+
+    it('opens the card from the post badge too', async () => {
+        renderTab({ workers: [worker] });
+
+        await userEvent.click(screen.getByText('Паяльник'));
+
+        expect(
+            await screen.findByRole('heading', { name: 'Іван Коментований' }),
+        ).toBeInTheDocument();
+    });
+
+    it('keeps the note a control of its own on the other side of the seam', async () => {
+        renderTab({ workers: [worker], attendance: { 5: markedRecord } });
+
+        const note = screen.getByRole('button', { name: 'Коментар: Іван Коментований' });
+        expect(cardButtonOf('Іван Коментований')).not.toContainElement(note);
+
+        await userEvent.click(note);
+
+        expect(await screen.findByLabelText('Текст коментаря')).toBeInTheDocument();
+    });
+
+    it('gives the switch a target bigger than its own track', () => {
+        renderTab({ workers: [worker] });
+
+        const track = screen.getByRole('switch', { name: /Присутність: Іван Коментований/ });
+        // The padding grows what a glove can hit; the equal negative margin
+        // means the row itself does not move.
+        expect(track.closest('label')!.className).toContain('p-2');
+        expect(track.closest('label')!.className).toContain('-m-2');
+    });
+});
+
+function cardButtonOf(name: string) {
+    return screen.getByRole('button', { name: new RegExp(`Картка працівника: ${name}`) });
+}

@@ -44,6 +44,11 @@ export default function DossierPhoto({
             <AvatarPicker
                 name={name}
                 src={workerPhotoUrl(workerId, 'full', version)}
+                // The dossier is a card, not a form: nothing here is a button
+                // row wrapping the face, so tapping it can open the picture.
+                // «Открывать фото любого работника побольше» — the owner,
+                // 28.08.2026, about every screen that draws an avatar.
+                fullSrc={workerPhotoUrl(workerId, 'full', version)}
                 size="lg"
                 isBusy={isBusy}
                 onPick={onPick}

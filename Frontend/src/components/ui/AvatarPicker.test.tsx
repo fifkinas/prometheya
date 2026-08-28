@@ -93,3 +93,32 @@ describe('AvatarPicker, after an upload', () => {
         expect(screen.queryByRole('button', { name: /Кадрування/ })).not.toBeInTheDocument();
     });
 });
+
+describe('AvatarPicker and the face itself', () => {
+    it('opens the picture when the caller has a big one to open', async () => {
+        render(
+            <AvatarPicker
+                name="Бражник Станіслав"
+                src="/api/v1/workers/7/photo?size=full&v=2"
+                fullSrc="/api/v1/workers/7/photo?size=full&v=2"
+                onPick={vi.fn()}
+            />,
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Фото: Бражник Станіслав' }));
+
+        expect(await screen.findByAltText('Фото: Бражник Станіслав')).toBeInTheDocument();
+    });
+
+    it('stays a plain thumbnail on a form that has nothing bigger', () => {
+        render(
+            <AvatarPicker
+                name="Бражник Станіслав"
+                src="/api/v1/workers/7/photo?size=full&v=2"
+                onPick={vi.fn()}
+            />,
+        );
+
+        expect(screen.queryByRole('button', { name: /^Фото:/ })).not.toBeInTheDocument();
+    });
+});

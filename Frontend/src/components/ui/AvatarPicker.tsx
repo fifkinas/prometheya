@@ -18,6 +18,14 @@ export interface AvatarPickerProps {
     /** Whose face it is. Also what the initials fall back to. */
     name: string;
     src?: string | undefined;
+    /**
+     * Passed straight to `Avatar`: the same face at full size, which turns the
+     * thumbnail into a button that opens it. Offer it wherever the picker sits
+     * on a card the person is reading rather than a form they are filling in —
+     * the picture beside «Змінити фото» is 64px, and «is this the right
+     * person» is not a question 64px answers.
+     */
+    fullSrc?: string | undefined;
     size?: AvatarSize;
     /** An upload or a deletion is in flight. */
     isBusy?: boolean;
@@ -77,6 +85,7 @@ export interface AvatarPickerProps {
 export const AvatarPicker: React.FC<AvatarPickerProps> = ({
     name,
     src,
+    fullSrc,
     size = 'lg',
     isBusy = false,
     disabled = false,
@@ -92,9 +101,13 @@ export const AvatarPicker: React.FC<AvatarPickerProps> = ({
 
     return (
         <div className="flex items-center gap-4">
-            <Avatar name={name} src={src} size={size} />
+            <Avatar name={name} src={src} fullSrc={fullSrc} size={size} />
 
-            <div className="flex min-w-0 flex-col gap-2">
+            {/* flex-1, so the buttons and the hint have the rest of the row.
+                Without it the column was sized by its widest button and the
+                hint — one long sentence — wrapped to four lines beside a
+                mostly empty card. */}
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
                 {awaitingCropCheck && crop ? (
                     // In place of the usual buttons, not beside them. The
                     // question has exactly two answers and the person is

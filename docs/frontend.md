@@ -32,6 +32,8 @@ One codebase serves five very different pieces of glass, so "responsive" here is
 
 **A new thing in a full row goes inside something already there.** The attendance row is at its limit — the five zones need about 330px of the ~366px a 360px phone gives them — so when the worker photographs landed (25.08.2026) the avatar did not become a sixth zone. It replaced the ⓘ glyph inside the card button, which costs no width at all, keeps the 44px tap target, and makes the obvious gesture the right one: tapping somebody's face opens that person's card. `Avatar` falls back to initials, so a row looks the same whether or not there is a picture.
 
+**Two zones that do the same thing are one zone.** In that same row the face and the name said the same thing and opened the same card, but only the 44px face was tappable and the name — the part a foreman actually aims at — did nothing (owner, 28.08.2026). They are now a single `<button>` running from the avatar through the post badge, 287px wide on a 390px phone; the note button is a separate neighbour behind a hairline seam, because it has its own action and its own accent. The merged button carries an `aria-label`, which replaces the content it wraps, so that label has to name the post and the lock as well or they are said nowhere. Where a control has no visible label at all — the row's switch — `Switch` takes `hitArea`, which pads the tap target to 44px and cancels the padding with an equal negative margin so no row moves.
+
 **`min-w-0` on the text block, `shrink-0 whitespace-nowrap` on every badge and chip.** A flex item defaults to `min-width: auto`, so without `min-w-0` it refuses to shrink below its content and pushes its neighbours out; without `shrink-0` a badge is squeezed to a box narrower than itself, wraps inside it, and paints over whatever sits next to it — which is precisely how the post badge ended up on top of the comment button. The same applies to `<input>` and `<select>`: an input carries an intrinsic width from its `size` attribute and a select from its widest option, so both need a `min-w-0 flex-1` wrapper to shrink at all. `Input` and `Select` carry `min-w-0` on their own wrappers for this reason.
 
 **Fixed width only as `max-w-*`, or behind a breakpoint.** `w-[180px]` breaks a 360px screen; `w-full max-w-[180px]` does not, and `w-full sm:w-[200px]` is fine because the fixed value only applies where there is room. `src/test/responsive.test.ts` fails the build on an unprefixed `w-[…px]`.
@@ -86,19 +88,33 @@ rendering. Two rules came out of the fourth look (19.08.2026):
 
 ## A face is a control
 
-Photographs landed on 25.08.2026 and were finished on the 27th, when the owner
-reported that faces were off centre, could not be fixed by hand, and sometimes
-did not save at all. Four rules came out of it.
+Photographs landed on 25.08.2026, were finished on the 27th when the owner
+reported that faces were off centre, could not be fixed by hand and sometimes
+did not save at all, and were spread across the rest of the app on the 28th.
+Five rules came out of it.
 
-**A face opens the person it belongs to — or nothing.** `Avatar` takes a
-`fullSrc`, and passing it turns the picture into a real `<button>` that opens
-the large copy over the screen. It is passed in exactly two places, both on the
-tablet: `WorkerInfoModal` and «Моя явка». Everywhere in the panel it is left
-off, and every one of those sites says why in a comment — the roster row and
-the foreman's attendance row already ARE buttons and a nested one is markup the
-keyboard cannot resolve, and the HR card is a form where a full-screen picture
-is not what the click is for. `fullSrc` is a URL and not a boolean because the
-avatar is the 96px thumbnail: enlarging that fills a monitor with four pixels.
+**A face opens the person it belongs to, unless something around it is already
+a button.** `Avatar` takes a `fullSrc`, and passing it turns the picture into a
+real `<button>` that opens the large copy over the screen. The owner asked for
+it everywhere an avatar is drawn (28.08.2026), and «everywhere» has one
+exception with no way round it: where the whole row or card is itself a button,
+a nested one is markup the keyboard cannot resolve. So it is passed on
+`WorkerInfoModal`, «Моя явка», the dossier's own photograph (through
+`AvatarPicker`, which forwards it), the HR «Картка працівника», the archived
+card, «Додані щойно», and the HR calendar's non-editable cards; it is left off
+in `RosterPanel`, `PeopleList`, `IncompleteWorkersPanel`, the foreman's
+attendance row and the editable HR cards, each of which says so in a comment.
+`fullSrc` is a URL and not a boolean because the avatar is the 96px thumbnail:
+enlarging that fills a monitor with four pixels.
+
+**`className` lands on the outermost element `Avatar` draws.** That is the
+button in `fullSrc` mode and the picture or the initials circle otherwise. It
+used to go on the `<img>` in every case, so a card that centred its face was
+correct for most of the plant and shifted the moment somebody was photographed
+— the `<img>` was already filling a button the caller's margin never reached.
+The sizes are `sm`/`md`/`lg` plus `xl` (96px), which exists for the one place
+the face is the subject rather than a marker beside a name: the card a foreman
+opens off a roster row, on a wall tablet at arm's length.
 
 **Initials are a state, not a placeholder for a missing feature.** Most of the
 plant has no photograph, `Avatar` falls back to a tinted circle of initials

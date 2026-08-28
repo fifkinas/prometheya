@@ -528,11 +528,20 @@ export default function RegisterWorkerPanel({
                                     key={w.id}
                                     className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-line bg-surface px-4 py-3"
                                 >
+                                    {/* The row is not a button, so the face can
+                                        be one: this list is where HR checks
+                                        that the picture that just uploaded is
+                                        the picture they meant to upload. */}
                                     <Avatar
                                         name={w.full_name}
                                         src={workerPhotoUrl(
                                             w.id,
                                             'thumb',
+                                            state?.status === 'saved' ? state.version : null,
+                                        )}
+                                        fullSrc={workerPhotoUrl(
+                                            w.id,
+                                            'full',
                                             state?.status === 'saved' ? state.version : null,
                                         )}
                                         size="sm"

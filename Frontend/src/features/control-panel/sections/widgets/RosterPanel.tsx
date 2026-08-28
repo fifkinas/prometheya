@@ -649,13 +649,24 @@ export default function RosterPanel({
                                                 src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
                                                 size="sm"
                                             />
-                                            <span className="min-w-0 flex-1 truncate text-sm font-semibold leading-tight text-accent-text">
-                                                {w.full_name}
+                                            {/* The marker used to sit INSIDE the
+                                                truncating span, which carries
+                                                white-space:nowrap and
+                                                overflow:hidden — so «Конфлікт»
+                                                was clipped by the rule written
+                                                for the name. Same shape as the
+                                                ordinary card above: truncation
+                                                on the name alone. */}
+                                            <span className="flex min-w-0 flex-1 flex-col gap-2">
+                                                <span className="truncate text-sm font-semibold leading-tight text-accent-text">
+                                                    {w.full_name}
+                                                </span>
                                                 {hasConflict && (
-                                                    <span className="mt-2 flex items-center gap-1 text-xs text-danger">
+                                                    <span className="flex items-center gap-1 text-xs text-danger">
                                                         <AlertTriangle
                                                             size={14}
                                                             aria-hidden="true"
+                                                            className="shrink-0"
                                                         />
                                                         Конфлікт
                                                     </span>

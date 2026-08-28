@@ -599,7 +599,10 @@ export default function HRTab({
                     list — «простір виділяється, а карток не видно» (owner
                     report, 19.08.2026). The count above says how many there
                     are; the scrollbar says there are more below. */}
-                <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
+                {/* 240, not 220: the track has to hold a name and the status
+                    badge on one line, and at 220 every card in the plant read
+                    «Керівник…» with «Не потребує відмітки» beside it. */}
+                <div className="-m-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto p-2 md:gap-4 md:[grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
                     {visible.length === 0 ? (
                         <div className="col-span-full">
                             <EmptyState
@@ -621,6 +624,12 @@ export default function HRTab({
                         // deliberately not unique, and a duplicate React key
                         // drops one of the two cards.
                         visible.map((person) => {
+                            // Whether the whole card opens something. It decides
+                            // one thing here and one thing at the bottom of this
+                            // block, and the two must agree: a face that opens
+                            // its own picture is a button, and a button inside
+                            // a button is markup the keyboard cannot resolve.
+                            const cardIsButton = person.canEditSpec || isPastDay;
                             const card = (
                                 <Card
                                     surface="raised"
@@ -657,11 +666,7 @@ export default function HRTab({
                                         reader came for (390px pass,
                                         27.08.2026). */}
                                     <div className="mb-3 flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-start sm:justify-between">
-                                        <span className="flex min-w-0 items-center gap-2">
-                                            {/* No `fullSrc`: an editable card is
-                                                itself a button, and a button
-                                                inside a button is markup the
-                                                keyboard cannot resolve. */}
+                                        <span className="flex min-w-0 flex-1 items-center gap-2">
                                             <Avatar
                                                 name={person.name}
                                                 src={workerPhotoUrl(
@@ -669,6 +674,18 @@ export default function HRTab({
                                                     'thumb',
                                                     person.photoVersion,
                                                 )}
+                                                // Only where the card itself is
+                                                // not a button — see
+                                                // `cardIsButton` above.
+                                                {...(cardIsButton
+                                                    ? {}
+                                                    : {
+                                                          fullSrc: workerPhotoUrl(
+                                                              person.workerId,
+                                                              'full',
+                                                              person.photoVersion,
+                                                          ),
+                                                      })}
                                                 size="sm"
                                             />
                                             <span className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-ink">
@@ -678,7 +695,12 @@ export default function HRTab({
                                         <Badge
                                             tone={person.statusTone}
                                             size="sm"
-                                            className="shrink-0 self-start"
+                                            // A cap and truncation, because the
+                                            // longest of these labels is 200px
+                                            // of a 220px track: shrink-0 alone
+                                            // let it take the whole line and
+                                            // leave the name as «Керівник…».
+                                            className="max-w-[50%] shrink-0 self-start truncate"
                                         >
                                             {person.statusLabel}
                                         </Badge>
@@ -747,7 +769,7 @@ export default function HRTab({
                             // the editable ones are, exactly as before —
                             // otherwise the click would be a button the
                             // backend answers with a 403.
-                            return person.canEditSpec || isPastDay ? (
+                            return cardIsButton ? (
                                 <button
                                     key={person.workerId}
                                     type="button"
