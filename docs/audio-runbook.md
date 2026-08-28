@@ -45,8 +45,9 @@ order.
 4. **Ducking** — every PulseAudio sink-input that was already playing drops to
    `audio_settings.duck_percent` (default 10%), and is restored to its exact
    previous volume afterwards, including when playback failed half way.
-5. **Playback** — `mpg123` decodes to WAV, `paplay` sends it over the host's
-   PulseAudio socket at `--volume=65536`.
+5. **Playback** — `ffmpeg` decodes to WAV applying
+   `audio_settings.announce_gain` (default 250%) behind a limiter, and `paplay`
+   sends the WAV over the host's PulseAudio socket at `--volume=65536`.
 
 The radio is ducked through **PulseAudio, not MPD**, which is why
 announcements work even when the panel cannot reach MPD at all.
@@ -66,6 +67,35 @@ An equaliser would not have helped either case: the problem was level, not
 tone. `loudnorm` fixes both, and a clipped input is handled by a single-pass
 fallback because ffmpeg refuses a `measured_I` above 0 — which is exactly the
 file that most needs fixing.
+
+## «Гучність оголошень» — the second half of that
+
+Normalising the recordings was correct and was not enough: the owner stood on
+the shop floor on 28.08.2026 and asked for two to two and a half times what
+came out. −14 LUFS is a broadcast target for a living room, and the workshop
+is machines and hard walls.
+
+So there is a second gain, `audio_settings.announce_gain` (100–300%, default
+**250**), applied at **playback** rather than at synthesis:
+
+- **The stored mp3 stays the honest −14 LUFS master.** Turning the slider down
+  next month costs nothing. Synthesising louder instead would mean re-recording
+  seventeen slots through a paid API every time the number moves, and leaving
+  them permanently clipped for anyone who later wanted them quieter.
+- **It is applied where the decode already happens.** `_play_mp3` runs
+  `ffmpeg -af "volume=+XdB,alimiter=limit=0.97"`, where X = 20·log₁₀(gain/100)
+  — 250% is +8 dB. This is why the decoder is ffmpeg and no longer mpg123, and
+  why the self-check's «Декодер» row probes `ffmpeg -version`: a row that
+  probes the binary playback does not use is a row that lies in both
+  directions. mpg123 is still in the image so the change is one line to
+  revert.
+- **The limiter is what makes it safe.** +8 dB on a file mastered to −1.5 dBTP
+  is a square wave without it, and that square wave is «звук как из бочки»
+  again. Above roughly 120% the limiter is doing real work, so the extra
+  decibels arrive as a flatter, harder voice rather than more headroom — the
+  slider's hint says exactly that.
+- **The chime is boosted with the words.** A ding-dong quieter than the
+  announcement it introduces is one nobody looks up at.
 
 ## Owner's setup, in order
 
@@ -89,7 +119,8 @@ file that most needs fixing.
 3. **Deploy** (`dev` → `main`, when you decide).
 
 4. **In the panel → «Звук»:**
-   - «Налаштування»: pick a voice, leave ducking at 10%.
+   - «Налаштування»: pick a voice, leave ducking at 10% and the announcement
+     loudness at 250% until you have heard one in the workshop.
    - «Розклад оголошень»: the seventeen times from the old `schedule.json` are
      already there, **switched off and unvoiced**, with draft wording. For
      each: correct the text, «Озвучити», ▶ to hear it at your desk, «У цех» to
@@ -150,13 +181,14 @@ Smoke test the whole path:
 
 ```bash
 docker compose exec backend sh -c \
-  "mpg123 -q -w /tmp/t.wav /app/public/sounds/ding_dong.mp3 && paplay /tmp/t.wav"
+  "ffmpeg -hide_banner -nostdin -y -i /app/public/sounds/ding_dong.mp3 \
+     -af 'volume=+8.0dB,alimiter=limit=0.97' /tmp/t.wav && paplay /tmp/t.wav"
 ```
 
 ## Diagnosing on the screen instead of over SSH
 
 «Звук» ends with **«Гучномовець у цеху»** — four checks, each naming its own
-repair: the PulseAudio socket, `mpg123`, `paplay`, and speech synthesis. This
+repair: the PulseAudio socket, `ffmpeg`, `paplay`, and speech synthesis. This
 panel exists because `/broadcast` deliberately hides its failure text (it
 carries paths and socket details), so for a while the entire diagnosis
 available to the owner was one red toast.

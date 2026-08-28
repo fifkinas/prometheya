@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,6 +92,7 @@ const SLOTS: AnnouncementSlot[] = [
 const SETTINGS: AudioSettings = {
     voice_id: 'voice-7',
     duck_percent: 10,
+    announce_gain: 250,
     elevenlabs_configured: true,
 };
 
@@ -314,16 +315,40 @@ describe('the schedule card', () => {
 });
 
 describe('the settings card', () => {
-    it('saves the ducking on the button, carrying the voice with it', async () => {
+    it('saves both sliders on the button, carrying the voice with it', async () => {
         renderTab();
         const user = userEvent.setup();
 
         // The card's header is drawn while the settings are still loading;
         // a voice in the list is what says they have arrived.
         await screen.findByRole('button', { name: 'Прослухати Оксана' });
-        await user.click(screen.getByRole('button', { name: 'Зберегти приглушення' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
 
-        await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10));
+        await waitFor(() =>
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 250),
+        );
+    });
+
+    /**
+     * The owner, 28.08.2026: the announcements are too quiet in the workshop,
+     * make them at least twice as loud.
+     *
+     * The slider is a percentage of the recording rather than of anything the
+     * synthesiser does, so moving it costs nothing and applies to the seventeen
+     * slots already recorded — which is the whole reason it is a playback
+     * setting and not a synthesis one.
+     */
+    it('sends the loudness the slider is left at', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        const slider = await screen.findByLabelText('Гучність оголошень');
+        fireEvent.change(slider, { target: { value: '180' } });
+        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
+
+        await waitFor(() =>
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 180),
+        );
     });
 
     /**
@@ -346,9 +371,11 @@ describe('the settings card', () => {
         // auditions the voice rather than choosing it.
         await user.click(await screen.findByRole('button', { name: 'Тарас' }));
 
-        // The ducking rides along because the two share one PUT — picking a
-        // voice must not quietly reset the slider to a default.
-        await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10));
+        // Both sliders ride along because all three share one PUT — picking a
+        // voice must not quietly reset either of them to a default.
+        await waitFor(() =>
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10, 250),
+        );
     });
 
     it('says plainly when the server has no ElevenLabs key', async () => {

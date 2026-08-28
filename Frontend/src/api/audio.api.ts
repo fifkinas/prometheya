@@ -79,6 +79,11 @@ export const AudioSettingsSchema = z.object({
     voice_id: z.string().nullable(),
     /** How loud the radio stays while somebody is being announced, in percent. */
     duck_percent: z.number(),
+    /**
+     * How much louder than the recording an announcement leaves the speakers,
+     * in percent. 100 is the file as it was made; the plant runs at 250.
+     */
+    announce_gain: z.number(),
     /** Whether the server has an ElevenLabs key at all. */
     elevenlabs_configured: z.boolean(),
 });
@@ -232,9 +237,17 @@ export const audioApi = {
         return validate(AudioSettingsSchema, res.data, 'audio/settings');
     },
 
-    updateSettings: (voiceId: string | null, duckPercent: number) =>
+    /**
+     * All three settings go over in one PUT, so every caller states all three.
+     *
+     * The server writes what it is given and journals only what moved, which
+     * is what lets the voice save itself the moment it is picked without a
+     * journal line claiming the sliders changed too.
+     */
+    updateSettings: (voiceId: string | null, duckPercent: number, announceGain: number) =>
         api.put<{ status: string }>('/api/v1/audio/settings', {
             voice_id: voiceId,
             duck_percent: duckPercent,
+            announce_gain: announceGain,
         }),
 };

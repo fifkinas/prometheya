@@ -17,7 +17,7 @@ import services.broadcast_service as bs
 
 SOUNDS_DIR = Path(bs.__file__).resolve().parent.parent / "public" / "sounds"
 
-# Any bytes will do: mpg123 is faked, and what is being tested is that the
+# Any bytes will do: ffmpeg is faked, and what is being tested is that the
 # bytes reach a file that gets played and then removed.
 SPEECH = b"not-really-mp3"
 
@@ -86,9 +86,9 @@ def test_the_happy_path_brackets_playback_with_ducking_and_restore(audio):
         "pactl",  # info
         "pactl",  # duck 7
         "pactl",  # duck 9
-        "mpg123",
+        "ffmpeg",
         "paplay",  # the chime
-        "mpg123",
+        "ffmpeg",
         "paplay",  # the voice
         "pactl",  # restore 7
         "pactl",  # restore 9
@@ -126,6 +126,50 @@ def test_the_announcement_goes_out_at_full_scale(audio):
     played = [c for c in audio.calls if c[0] == "paplay"]
     assert played, "nothing was played"
     assert all(c[1] == "--volume=65536" for c in played)
+
+
+def _filters(calls: list[tuple[str, ...]]) -> list[str]:
+    """The `-af` value of every ffmpeg call, which is where the gain lives."""
+    return [c[c.index("-af") + 1] for c in calls if c[0] == "ffmpeg" and "-af" in c]
+
+
+def test_the_configured_loudness_becomes_decibels_on_the_filter(audio):
+    """Percent is what the panel shows; dB is what the filter takes.
+
+    The two are not the same scale, and getting the conversion wrong is not a
+    crash — it is a shop floor that is quietly the wrong loudness, which is
+    exactly the class of defect this setting exists to end. 250 % is +8 dB.
+    """
+    bs.play_announcement_audio(SPEECH, chime=False, announce_gain=250)
+
+    assert _filters(audio.calls) == ["volume=+8.0dB,alimiter=limit=0.97"]
+
+
+def test_a_hundred_percent_is_the_recording_as_it_was_made(audio):
+    bs.play_announcement_audio(SPEECH, chime=False, announce_gain=100)
+
+    assert _filters(audio.calls) == ["volume=+0.0dB,alimiter=limit=0.97"]
+
+
+def test_the_chime_is_raised_with_the_words_it_introduces(audio):
+    """A ding-dong quieter than the announcement is one nobody looks up at."""
+    bs.play_announcement_audio(SPEECH, chime=True, announce_gain=200)
+
+    applied = _filters(audio.calls)
+    assert len(applied) == 2, "the chime and the voice"
+    assert applied == ["volume=+6.0dB,alimiter=limit=0.97"] * 2
+
+
+def test_the_limiter_is_what_makes_the_boost_safe(audio):
+    """+8 dB on a file mastered to -1.5 dBTP is a square wave without it.
+
+    That square wave has a name in this project: «звук как из бочки», reported
+    by the owner on 25.08.2026 about the ×10 workaround. The gain arrived four
+    days later and must not bring it back.
+    """
+    bs.play_announcement_audio(SPEECH, chime=False, announce_gain=300)
+
+    assert all("alimiter=limit=0.97" in f for f in _filters(audio.calls))
 
 
 def test_a_duck_of_zero_is_a_mute(audio):
@@ -234,10 +278,10 @@ def test_a_missing_pulse_socket_names_the_real_problem(audio):
     assert all(c[0] != "paplay" for c in audio.calls)
 
 
-def test_missing_mpg123_is_reported_as_a_deploy_problem(audio):
-    audio.rules = {"mpg123": 127}
+def test_missing_ffmpeg_is_reported_as_a_deploy_problem(audio):
+    audio.rules = {"ffmpeg": 127}
 
-    with pytest.raises(Exception, match="mpg123 не встановлено"):
+    with pytest.raises(Exception, match="ffmpeg не встановлено"):
         bs.play_announcement_audio(SPEECH)
 
 
@@ -272,6 +316,31 @@ def test_a_healthy_server_reports_all_four_green(audio):
     assert len(rows) == 4
     assert all(row["ok"] for row in rows.values())
     assert rows[bs.CHECK_SPEECH]["detail"]
+
+
+def test_the_decoder_row_asks_the_binary_that_actually_decodes(audio):
+    """The self-check has to follow `_play_mp3`, not the binary it used to use.
+
+    A row that probes mpg123 while playback runs ffmpeg is worse than no row:
+    it goes green on an image where announcements cannot play, and — the way
+    round this actually landed — it would go red for good on an image where
+    they play fine, once mpg123 is eventually dropped.
+    """
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_DECODER]["ok"] is True
+    assert "ffmpeg" in rows[bs.CHECK_DECODER]["detail"]
+    # `--version` is an unknown option to ffmpeg; one dash is the right ask.
+    assert ("ffmpeg", "-version") in audio.calls
+
+
+def test_a_missing_decoder_is_the_row_that_says_deploy(audio):
+    audio.rules = {"ffmpeg": 127}
+
+    rows = _by_name(bs.audio_selfcheck())
+
+    assert rows[bs.CHECK_DECODER]["ok"] is False
+    assert "образі бекенда" in rows[bs.CHECK_DECODER]["detail"]
 
 
 def test_a_missing_socket_is_the_row_that_goes_red(audio):

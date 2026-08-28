@@ -68,6 +68,10 @@ class SettingsIn(BaseModel):
     # 0 is a mute and 100 is no ducking at all; both are legitimate answers to
     # "how loud should the radio be while somebody is talking".
     duck_percent: int = Field(ge=0, le=100)
+    # 100 is the recording as made; the plant runs at 250. The bounds match
+    # ck_audio_settings_announce_gain, so the panel is refused here with a
+    # field error rather than by the database with a constraint name.
+    announce_gain: int = Field(ge=100, le=300)
 
 
 class VolumeIn(BaseModel):
@@ -599,6 +603,7 @@ async def get_settings(
         "data": {
             "voice_id": settings.voice_id,
             "duck_percent": settings.duck_percent,
+            "announce_gain": settings.announce_gain,
             "elevenlabs_configured": audio_pipeline.is_configured(),
         },
     }
@@ -610,7 +615,7 @@ async def update_settings(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict:
-    """Change the house voice or how far the radio ducks.
+    """Change the house voice, how far the radio ducks, or how loud the words are.
 
     Changing the voice does not re-record anything. Seventeen slots is
     seventeen paid calls and a minute of waiting, and it should be a decision
@@ -628,9 +633,12 @@ async def update_settings(
         changed.append(f"голос оголошень — {payload.voice_id or 'не обрано'}")
     if settings.duck_percent != payload.duck_percent:
         changed.append(f"приглушення радіо — {payload.duck_percent}%")
+    if settings.announce_gain != payload.announce_gain:
+        changed.append(f"гучність оголошень — {payload.announce_gain}%")
 
     settings.voice_id = payload.voice_id
     settings.duck_percent = payload.duck_percent
+    settings.announce_gain = payload.announce_gain
     if changed:
         db.add(
             AdminActionLog(

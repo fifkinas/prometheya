@@ -1559,10 +1559,10 @@ class AnnouncementSlot(Base):
 
 
 class AudioSettings(Base):
-    """The two knobs that apply to every announcement, in a single row.
+    """The knobs that apply to every announcement, in a single row.
 
     A one-row table (`id = 1`, enforced by a CHECK) rather than environment
-    variables, because both of these are things the owner tunes by standing in
+    variables, because all of these are things the owner tunes by standing in
     the workshop and listening — and a deploy to try 15 % instead of 10 % is
     not a thing anyone would do.
     """
@@ -1577,6 +1577,15 @@ class AudioSettings(Base):
     # percent of its current volume. The old systemd announcer used 35 and the
     # owner could not make out the words over it (25.08.2026).
     duck_percent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("10"))
+    # How much louder than the recording itself the announcement leaves the
+    # speakers, in percent — 100 is the file as `audio_pipeline` made it. The
+    # recordings are correct (-14 LUFS, EBU R128) and the workshop is still a
+    # workshop: the owner asked for two to two and a half times that on
+    # 28.08.2026, so the boost lives here rather than in the synthesis, where
+    # it would mean re-buying seventeen slots to change one number.
+    announce_gain: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("250")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -1585,6 +1594,15 @@ class AudioSettings(Base):
         CheckConstraint("id = 1", name="ck_audio_settings_singleton"),
         CheckConstraint(
             "duck_percent >= 0 AND duck_percent <= 100", name="ck_audio_settings_duck_percent"
+        ),
+        # The floor is 100 because there is no reason to play an announcement
+        # quieter than it was recorded — that is what the ducking is for. The
+        # ceiling is 300 because beyond it the limiter is doing all the work
+        # and the extra decibels arrive as distortion, which is the exact
+        # complaint («звук как из бочки») that loudnorm was introduced to end.
+        CheckConstraint(
+            "announce_gain >= 100 AND announce_gain <= 300",
+            name="ck_audio_settings_announce_gain",
         ),
     )
 

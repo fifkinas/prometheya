@@ -63,7 +63,7 @@ async def get_settings(db: AsyncSession) -> AudioSettings:
     """
     await db.execute(
         pg_insert(AudioSettings)
-        .values(id=1, duck_percent=10)
+        .values(id=1, duck_percent=10, announce_gain=250)
         .on_conflict_do_nothing(index_elements=["id"])
     )
     settings = await db.get(AudioSettings, 1)
@@ -111,14 +111,20 @@ def is_stale(slot: AnnouncementSlot, house_voice: str | None) -> bool:
 async def play_audio(db: AsyncSession, mp3: bytes, chime: bool) -> None:
     """Put an mp3 out of the speakers, one announcement at a time.
 
-    Playback is subprocesses from end to end (mpg123, paplay, pactl), so it
+    Playback is subprocesses from end to end (ffmpeg, paplay, pactl), so it
     goes to a thread — invariant 21, and the event loop here is also serving
     the tablets.
+
+    Both numbers come out of the settings row rather than being passed in: how
+    far the radio ducks and how loud the announcement is are properties of the
+    plant, not of the thing being said, and every caller here would otherwise
+    have to read the same row to say the same thing.
     """
     settings = await get_settings(db)
     duck = settings.duck_percent
+    gain = settings.announce_gain
     async with _speaking:
-        await asyncio.to_thread(broadcast_service.play_announcement_audio, mp3, chime, duck)
+        await asyncio.to_thread(broadcast_service.play_announcement_audio, mp3, chime, duck, gain)
 
 
 async def speak_text(db: AsyncSession, text: str, chime: bool = True) -> None:

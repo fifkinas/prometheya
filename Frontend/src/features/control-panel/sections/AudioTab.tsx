@@ -52,8 +52,9 @@ import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastP
  *    it would have looked: it is an announcement, and this is the screen about
  *    announcements.
  * 2. «Розклад оголошень» — the day, in the order it happens.
- * 3. «Налаштування звуку» — the voice, and how far the radio ducks under it.
- *    Directly under the two cards whose output it governs.
+ * 3. «Налаштування звуку» — the voice, how loud an announcement is, and how far
+ *    the radio ducks under it. Directly under the two cards whose output it
+ *    governs.
  * 4. «Радіо» — what is playing and how loudly. Last of the four because it is
  *    set once and left alone. MPD stays on the server on purpose, so the music
  *    survives a deploy; the price is that the container reaches it over a port
@@ -624,6 +625,7 @@ function SettingsCard() {
     // — that is a legitimate saved value, and null is what carries it.
     const [voiceDraft, setVoiceDraft] = useState<string | null | undefined>(undefined);
     const [duckDraft, setDuckDraft] = useState<number | null>(null);
+    const [gainDraft, setGainDraft] = useState<number | null>(null);
 
     const { data: settings, isLoading } = useQuery({
         queryKey: audioKeys.settings(),
@@ -643,22 +645,23 @@ function SettingsCard() {
 
     const voiceId = voiceDraft === undefined ? (settings?.voice_id ?? null) : voiceDraft;
     const duckPercent = duckDraft ?? settings?.duck_percent ?? 10;
+    const announceGain = gainDraft ?? settings?.announce_gain ?? 250;
 
     /**
-     * Both settings go over one PUT, so every save states both values.
+     * All three settings go over one PUT, so every save states all three.
      *
      * `done` is what the toast says. Picking a voice saves it on the spot —
      * the row paints a tick the moment it is tapped, and for as long as the
      * only way to keep it was a «Зберегти» button below the ducking slider,
      * that tick was a lie: the choice died on the next reload, and on merely
      * leaving the tab, because an inactive `TabPanel` is unmounted (owner,
-     * 28.08.2026). The slider keeps the button — a range input fires on every
+     * 28.08.2026). The sliders keep the button — a range input fires on every
      * pixel of the drag, and each one of those would be a PUT and a journal
      * line.
      */
     const saveMutation = useMutation({
-        mutationFn: (vars: { voice: string | null; duck: number; done: string }) =>
-            audioApi.updateSettings(vars.voice, vars.duck),
+        mutationFn: (vars: { voice: string | null; duck: number; gain: number; done: string }) =>
+            audioApi.updateSettings(vars.voice, vars.duck, vars.gain),
         onSuccess: (_data, vars) => {
             toast.success(vars.done);
             void queryClient.invalidateQueries({ queryKey: audioKeys.settings() });
@@ -679,7 +682,7 @@ function SettingsCard() {
                         Налаштування звуку
                     </span>
                 }
-                subtitle="Голос оголошень і наскільки тихішає радіо, поки він говорить"
+                subtitle="Голос оголошень, наскільки вони гучні й наскільки тихішає радіо під ними"
             />
 
             {isLoading && <Skeleton lines={3} />}
@@ -702,10 +705,40 @@ function SettingsCard() {
                             saveMutation.mutate({
                                 voice: id,
                                 duck: duckPercent,
+                                gain: announceGain,
                                 done: 'Голос оголошень збережено',
                             });
                         }}
                     />
+
+                    <div>
+                        <div className="mb-2 flex items-baseline gap-3 text-sm">
+                            <span className="font-medium text-ink">Гучність оголошень</span>
+                            <span className="font-semibold text-ink">{announceGain}%</span>
+                        </div>
+                        <input
+                            type="range"
+                            min={100}
+                            max={300}
+                            step={10}
+                            value={announceGain}
+                            aria-label="Гучність оголошень"
+                            className="w-full accent-accent"
+                            onChange={(e) => setGainDraft(Number(e.target.value))}
+                        />
+                        {/* The honest version of «louder». The recordings are
+                            already normalised to −14 LUFS with a peak at
+                            −1.5 dBTP, so almost everything above unity is the
+                            limiter holding the tops down rather than the
+                            announcement genuinely gaining headroom — which is
+                            audible as a flatter, harder voice, and is the
+                            trade the person moving this slider is making. */}
+                        <p className="mt-2 text-sm text-ink-subtle">
+                            Наскільки гучніше за сам запис лунає оголошення. 100% — як записано,
+                            250% — заводське значення. Вище ≈120% починає працювати обмежувач: голос
+                            стає гучнішим, але пласкішим.
+                        </p>
+                    </div>
 
                     <div>
                         <div className="mb-2 flex items-baseline gap-3 text-sm">
@@ -734,12 +767,13 @@ function SettingsCard() {
                                 saveMutation.mutate({
                                     voice: voiceId,
                                     duck: duckPercent,
-                                    done: 'Приглушення радіо збережено',
+                                    gain: announceGain,
+                                    done: 'Гучність оголошень і приглушення радіо збережено',
                                 })
                             }
                             isLoading={saveMutation.isPending}
                         >
-                            Зберегти приглушення
+                            Зберегти гучність
                         </Button>
                     </div>
                 </div>

@@ -1,4 +1,5 @@
 import html
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -71,16 +72,48 @@ def _sink_input_volumes() -> dict[str, str]:
     return volumes
 
 
-def _play_mp3(mp3_path: Path) -> None:
+# What the plant's announcements play at, in percent of the recording. Mirrors
+# `audio_settings.announce_gain`'s server default: the settings row is the
+# truth, and this is what a caller that did not read it should sound like —
+# too quiet is the defect this whole knob exists to fix.
+DEFAULT_ANNOUNCE_GAIN = 250
+
+# Just under full scale, in ffmpeg's 0..1 sample units. The limiter is what
+# makes a gain of 250 % safe: without it, +8 dB on a file mastered to -1.5 dBTP
+# is a square wave, which is precisely the «звук как из бочки» of 25.08.2026.
+LIMITER_CEILING = 0.97
+
+
+def _gain_filter(gain_percent: int) -> str:
+    """The ffmpeg filter chain for «play this N percent louder».
+
+    Percent is what the panel shows and what a person standing in the workshop
+    can reason about — «вдвічі гучніше» is 200. Decibels are what the filter
+    takes, and the two are not the same scale: 200 % is +6 dB, not +100.
+
+    The limiter is unconditional even at 100 %, where it has nothing to do:
+    one filter chain means one thing to get wrong, and the recordings sit at
+    -1.5 dBTP, so at unity it never engages.
     """
-    Decode the mp3 to WAV with mpg123, then hand the WAV to paplay.
+    ratio = max(gain_percent, 1) / 100
+    return f"volume={20 * math.log10(ratio):+.1f}dB,alimiter=limit={LIMITER_CEILING}"
+
+
+def _play_mp3(mp3_path: Path, gain_percent: int = 100) -> None:
+    """
+    Decode the mp3 to WAV with ffmpeg, applying the gain, then hand it to paplay.
 
     Two steps on purpose: `paplay` talks the native PulseAudio protocol over the
     socket mounted from the host (PULSE_SERVER), which is the ONLY way out of the
     container to the workshop speakers — the sink lives in the host's audio
-    session, not in the container. Playing through mpg123 directly would depend
-    on its pulse output module being compiled in; decoding needs no audio
-    backend at all.
+    session, not in the container. Playing through ffmpeg directly would depend
+    on its pulse output being available; decoding needs no audio backend at all.
+
+    ffmpeg replaced mpg123 here on 28.08.2026, and the reason is the gain: the
+    decode step is the only place in the chain where the bytes can be made
+    louder without re-buying the recording, and mpg123 has no limiter to make
+    that safe. ffmpeg was already in the image for `loudnorm`. mpg123 stays
+    installed for now so this is one line to revert.
 
     `--volume=65536` is PA_VOLUME_NORM, the full scale for this stream alone.
     It makes the announcement independent of whatever per-stream volume the
@@ -88,10 +121,20 @@ def _play_mp3(mp3_path: Path) -> None:
     """
     wav_path = mp3_path.with_suffix(".wav")
     try:
-        res = _run_audio("mpg123", "-q", "-w", str(wav_path), str(mp3_path))
+        res = _run_audio(
+            "ffmpeg",
+            "-hide_banner",
+            "-nostdin",
+            "-y",
+            "-i",
+            str(mp3_path),
+            "-af",
+            _gain_filter(gain_percent),
+            str(wav_path),
+        )
         if res == 127:
             raise RuntimeError(
-                "Утиліту mpg123 не встановлено в образі бекенда — потрібен деплой з оновленим образом."
+                "Утиліту ffmpeg не встановлено в образі бекенда — потрібен деплой з оновленим образом."
             )
         if res != 0:
             raise RuntimeError("Не вдалося декодувати звуковий файл для відтворення.")
@@ -148,11 +191,15 @@ def audio_selfcheck() -> list[dict]:
             }
         )
 
-    for name, binary, label in (
-        (CHECK_DECODER, "mpg123", "Декодер mpg123"),
-        (CHECK_PLAYER, "paplay", "Програвач paplay"),
+    # Each binary is asked for its version its own way: ffmpeg answers
+    # `-version` with one dash, and asking it the other way is an unknown
+    # option, which is a non-zero exit that looks nothing like «not installed»
+    # but would still be the wrong thing to report.
+    for name, binary, flag, label in (
+        (CHECK_DECODER, "ffmpeg", "-version", "Декодер ffmpeg"),
+        (CHECK_PLAYER, "paplay", "--version", "Програвач paplay"),
     ):
-        if _run_audio(binary, "--version") == 127:
+        if _run_audio(binary, flag) == 127:
             results.append(
                 {
                     "name": name,
@@ -202,7 +249,12 @@ def audio_selfcheck() -> list[dict]:
 
 
 # 🔥 SHOP-FLOOR ANNOUNCEMENT
-def play_announcement_audio(mp3: bytes, chime: bool = True, duck_percent: int = 10) -> None:
+def play_announcement_audio(
+    mp3: bytes,
+    chime: bool = True,
+    duck_percent: int = 10,
+    announce_gain: int = DEFAULT_ANNOUNCE_GAIN,
+) -> None:
     """Turn the radio down, say the thing at full volume, put the radio back.
 
     It used to duck `@DEFAULT_SINK@` to 20 % — the whole output. The
@@ -227,6 +279,13 @@ def play_announcement_audio(mp3: bytes, chime: bool = True, duck_percent: int = 
     The bytes are played, not synthesised: by the time anything reaches this
     function the mp3 exists and has been through `audio_pipeline`, which is
     what makes it loud enough to be heard over the radio it is ducking.
+
+    `announce_gain` is the second half of that, added on 28.08.2026. The
+    recording is correct at -14 LUFS and the workshop is still a workshop —
+    machines, and a room with nothing soft in it. The gain is applied to the
+    bytes on the way out, so turning it down tomorrow costs nothing, and it
+    covers the chime too: an announcement whose ding-dong is quieter than the
+    words it introduces is a ding-dong that stops making anybody look up.
     """
     snapshot: dict[str, str] = {}
     try:
@@ -251,11 +310,11 @@ def play_announcement_audio(mp3: bytes, chime: bool = True, duck_percent: int = 
         if chime:
             ding_dong_path = sounds_dir / "ding_dong.mp3"
             if ding_dong_path.exists():
-                _play_mp3(ding_dong_path)
+                _play_mp3(ding_dong_path, announce_gain)
             else:
                 logger.warning(f"[AUDIO] Файл не знайдено: {ding_dong_path}")
 
-        # 3. The words themselves, from a temporary file: mpg123 reads a path,
+        # 3. The words themselves, from a temporary file: ffmpeg reads a path,
         # and this way two announcements can never share one on disk.
         if not mp3:
             # A truncated answer from a synthesiser used to «play» silently and
@@ -267,7 +326,7 @@ def play_announcement_audio(mp3: bytes, chime: bool = True, duck_percent: int = 
             handle.write(mp3)
             speech_path = Path(handle.name)
         try:
-            _play_mp3(speech_path)
+            _play_mp3(speech_path, announce_gain)
         finally:
             speech_path.unlink(missing_ok=True)
 

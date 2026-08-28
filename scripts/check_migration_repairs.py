@@ -1251,6 +1251,19 @@ def verify(conn: psycopg.Connection) -> None:
           "while «Бригадир Дубль» keeps his: the UPDATE is keyed on the one code, so the "
           "ranks either side of HR are untouched")
 
+    print("\n how loud the workshop is told things")
+    check(one("SELECT announce_gain FROM audio_settings WHERE id = 1") == 250,
+          "a database built from scratch announces at 250% of the recording. The default "
+          "is not 100 on purpose: the level the recordings are mastered at is the level "
+          "the owner could not hear over the machines, so a deploy landing at unity is a "
+          "deploy that changed nothing until somebody goes and moves a slider")
+    check(refused(conn, "UPDATE audio_settings SET announce_gain = 99 WHERE id = 1"),
+          "quieter than the recording is refused — turning the announcement down is what "
+          "the ducking percentage is for, and this knob only ever goes up")
+    check(refused(conn, "UPDATE audio_settings SET announce_gain = 301 WHERE id = 1"),
+          "and so is louder than 300%, past which the limiter is doing all the work and "
+          "the extra decibels arrive as the distortion loudnorm was introduced to end")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -1267,7 +1280,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_battery_label_lines_no_newlines", "ck_workers_employment_kind",
         "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
         "uq_paid_days_worker_date", "ck_paid_days_hours", "ck_paid_days_amount",
-        "ck_payouts_total", "ck_payouts_rates",
+        "ck_payouts_total", "ck_payouts_rates", "ck_audio_settings_announce_gain",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

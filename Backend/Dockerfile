@@ -25,10 +25,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
     && rm -rf /var/lib/apt/lists/*
 
 # System dependencies (tzdata is what makes ZoneInfo and local time work).
-# mpg123 + pulseaudio-utils serve the shop-floor announcements: mpg123 decodes
-# the TTS mp3 to WAV, paplay/pactl talk to the HOST's PulseAudio over the
-# socket mounted in docker-compose.yml — the Bluetooth speakers belong to the
-# host's audio session and are unreachable any other way (docs/audio-runbook.md).
+# pulseaudio-utils serves the shop-floor announcements: paplay/pactl talk to
+# the HOST's PulseAudio over the socket mounted in docker-compose.yml — the
+# speakers belong to the host's audio session and are unreachable any other way
+# (docs/audio-runbook.md).
+#
+# mpg123 used to be the decoder in front of paplay. ffmpeg took that over on
+# 28.08.2026, because the decode is where the announcement is made louder than
+# its recording and mpg123 has no limiter to do it safely. mpg123 is still
+# installed so the change is one line to revert; drop it once the loudness has
+# lived on the plant's speakers for a while.
 #
 # fonts-dejavu-core is what the big labels are drawn with (services/label_render.py).
 # It is here rather than vendored into the repo because DejaVu Sans is the one
@@ -41,7 +47,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl gnupg \
 # were lost — and multiplying the file's volume by ten, which is what was tried
 # instead, clipped it to +51 dBTP («звук как из бочки», owner, 25.08.2026).
 # `loudnorm` is EBU R128 done properly: measure the file, then apply one gain
-# behind a true-peak limiter (services/audio_pipeline.py).
+# behind a true-peak limiter (services/audio_pipeline.py). The same binary then
+# applies `audio_settings.announce_gain` on the way to the speaker, behind a
+# limiter of its own (services/broadcast_service.py).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends tzdata mpg123 pulseaudio-utils \
        ffmpeg fonts-dejavu-core \

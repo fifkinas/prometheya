@@ -83,10 +83,12 @@ def broken_synthesiser(monkeypatch):
 @pytest.fixture
 def speaker(monkeypatch):
     """Records what would have gone to the workshop."""
-    played: list[tuple[bytes, bool, int]] = []
+    played: list[tuple[bytes, bool, int, int]] = []
 
-    def fake(mp3: bytes, chime: bool = True, duck_percent: int = 10) -> None:
-        played.append((mp3, chime, duck_percent))
+    def fake(
+        mp3: bytes, chime: bool = True, duck_percent: int = 10, announce_gain: int = 250
+    ) -> None:
+        played.append((mp3, chime, duck_percent, announce_gain))
 
     monkeypatch.setattr(ann.broadcast_service, "play_announcement_audio", fake)
     return played
@@ -277,7 +279,28 @@ async def test_playing_a_slot_uses_the_configured_ducking(client, director, slot
     response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
 
     assert response.status_code == 200
-    assert speaker == [(MP3, True, 25)]
+    assert speaker == [(MP3, True, 25, 250)]
+
+
+@pytest.mark.asyncio
+async def test_playing_a_slot_uses_the_configured_loudness(client, director, slot, db, speaker):
+    """How loud an announcement is belongs to the plant, not to the slot.
+
+    Every path to the speakers reads it out of the one settings row, which is
+    what makes the slider the whole answer to «зробіть голосніше» — the owner
+    moves it and the next announcement is louder, without a slot being
+    re-recorded or a deploy going out.
+    """
+    _worker, headers = director
+    slot.audio = MP3
+    settings = await ann.get_settings(db)
+    settings.announce_gain = 180
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 200
+    assert speaker == [(MP3, slot.chime, 10, 180)]
 
 
 @pytest.mark.asyncio
@@ -340,6 +363,9 @@ async def test_the_settings_row_is_made_if_it_is_missing(db):
 
     assert settings.id == 1
     assert settings.duck_percent == 10
+    # 250, not 100: the announcements were inaudible at the recorded level, so
+    # a fresh database has to sound like the plant, not like the defect.
+    assert settings.announce_gain == 250
 
     again = await ann.get_settings(db)
     assert again.id == 1
@@ -593,7 +619,7 @@ async def test_the_journal_names_the_half_that_moved(client, director, with_a_vo
 
     response = await client.put(
         "/api/v1/audio/settings",
-        json={"voice_id": "voice-9", "duck_percent": 10},
+        json={"voice_id": "voice-9", "duck_percent": 10, "announce_gain": 250},
         headers=headers,
     )
     assert response.status_code == 200
@@ -617,10 +643,72 @@ async def test_a_save_that_changes_nothing_writes_no_line(client, director, with
 
     response = await client.put(
         "/api/v1/audio/settings",
-        json={"voice_id": "voice-7", "duck_percent": 10},
+        json={"voice_id": "voice-7", "duck_percent": 10, "announce_gain": 250},
         headers=headers,
     )
     assert response.status_code == 200
 
     after = len((await db.execute(select(AdminActionLog.id))).scalars().all())
     assert after == before
+
+
+@pytest.mark.asyncio
+async def test_the_journal_names_the_loudness_that_moved(client, director, with_a_voice, db):
+    _worker, headers = director
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={"voice_id": "voice-7", "duck_percent": 10, "announce_gain": 200},
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    res = await db.execute(
+        select(AdminActionLog.description)
+        .where(AdminActionLog.action_type == "Звук")
+        .order_by(AdminActionLog.id.desc())
+    )
+    line = res.scalars().first()
+    assert line is not None
+    assert "гучність оголошень — 200%" in line
+    assert "голос" not in line, "the voice did not move, so the journal must not say it did"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gain", [99, 301, 0])
+async def test_a_loudness_outside_the_range_is_refused(client, director, db, gain):
+    """The bounds are the ones the CHECK holds, so the panel never reaches it.
+
+    Below 100 is quieter than the recording, which is what ducking is for;
+    above 300 the limiter is doing all the work and the extra decibels arrive
+    as distortion — the «звук как из бочки» the loudness stage exists to end.
+    """
+    _worker, headers = director
+    before = (await ann.get_settings(db)).announce_gain
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={"voice_id": None, "duck_percent": 10, "announce_gain": gain},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert (await ann.get_settings(db)).announce_gain == before
+
+
+@pytest.mark.asyncio
+async def test_the_panel_is_told_every_setting_it_has_to_send_back(client, director):
+    """The PUT takes all three, so the GET has to answer all three.
+
+    The frontend validates this payload with zod and the whole «Звук» tab is
+    one query: a field the server stops returning is not a missing slider, it
+    is a blank screen.
+    """
+    _worker, headers = director
+
+    response = await client.get("/api/v1/audio/settings", headers=headers)
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert set(data) == {"voice_id", "duck_percent", "announce_gain", "elevenlabs_configured"}
+    assert data["announce_gain"] == 250
