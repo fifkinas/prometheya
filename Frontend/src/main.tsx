@@ -6,6 +6,7 @@ import * as Sentry from '@sentry/react';
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
 import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
+import { isUnattendedRoute } from '@/App/unattendedRoutes';
 import { applyThemeEarly } from '@/theme/useTheme';
 import { log } from '@/lib/log';
 
@@ -52,9 +53,15 @@ const queryClient = new QueryClient({
 
 const updateSW = registerSW({
     onNeedRefresh() {
-        // This used to be a native confirm() -- a browser dialog that blocks the page
-        // and can surface in the middle of a print job on the tablet.
-        // It is now an ordinary in-app panel (see UpdateBanner).
+        // The kiosk and the TV have nobody in front of them to tap a banner,
+        // so they take the new version immediately — the reload lands on the
+        // QR screen / the leaderboard, where it costs nothing. Everyone else
+        // gets the in-app panel (UpdateBanner) instead of a page that reloads
+        // itself out from under a half-filled form.
+        if (isUnattendedRoute(window.location.pathname)) {
+            void updateSW(true);
+            return;
+        }
         useAppUpdate.getState().announce(() => {
             void updateSW(true);
         });

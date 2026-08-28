@@ -212,6 +212,54 @@ describe('Modal and the page beneath it', () => {
         expect(root.hasAttribute('inert')).toBe(false);
     });
 
+    // Dialogs nest: the dossier opens the photo lightbox on top of itself.
+    // Escape must peel one layer, not the whole stack — both dialogs used to
+    // listen on document with capture, so one keypress closed the lightbox
+    // AND the dossier under it (owner, 28.08.2026, «фото не открывается»:
+    // it opened and everything vanished together).
+    it('Escape closes only the dialog on top of the stack', async () => {
+        const user = userEvent.setup();
+        const closeOuter = vi.fn();
+        const closeInner = vi.fn();
+        render(
+            <>
+                <Modal isOpen onClose={closeOuter} title="Досьє">
+                    досьє
+                </Modal>
+                <Modal isOpen onClose={closeInner} title="Фото">
+                    фото
+                </Modal>
+            </>,
+        );
+
+        await user.keyboard('{Escape}');
+
+        expect(closeInner).toHaveBeenCalledTimes(1);
+        expect(closeOuter).not.toHaveBeenCalled();
+    });
+
+    // And once the top one is gone, Escape reaches the one beneath it.
+    it('Escape reaches the dialog beneath after the top one closes', async () => {
+        const user = userEvent.setup();
+        const closeOuter = vi.fn();
+        const both = (innerOpen: boolean) => (
+            <>
+                <Modal isOpen onClose={closeOuter} title="Досьє">
+                    досьє
+                </Modal>
+                <Modal isOpen={innerOpen} onClose={() => {}} title="Фото">
+                    фото
+                </Modal>
+            </>
+        );
+        const { rerender } = render(both(true));
+
+        rerender(both(false));
+        await user.keyboard('{Escape}');
+
+        expect(closeOuter).toHaveBeenCalledTimes(1);
+    });
+
     // Dialogs nest: the dossier opens a confirmation on top of itself. The
     // page comes back when the LAST one closes, not the first.
     it('stays frozen when a nested dialog closes over an open one', () => {

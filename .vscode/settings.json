@@ -1,0 +1,21 @@
+{
+    // Backend imports resolve relative to Backend/ (`from core...`), because
+    // uvicorn and pytest run from inside that directory. Without this Pylance,
+    // opened at the repo root, marks every backend import unresolved — the
+    // wall of red underlines is the analyzer's working directory, not the code.
+    "python.defaultInterpreterPath": "${workspaceFolder}/Backend/venv/Scripts/python.exe",
+    "python.analysis.extraPaths": ["Backend"],
+    "python.testing.pytestEnabled": true,
+    "python.testing.cwd": "${workspaceFolder}/Backend",
+
+    // ESLint's config lives in Frontend/, not at the repo root.
+    "eslint.workingDirectories": ["Frontend"],
+
+    // Use the workspace TypeScript, so the editor agrees with `npm run build`.
+    "typescript.tsdk": "Frontend/node_modules/typescript/lib",
+
+    "[typescript][typescriptreact]": {
+        "editor.defaultFormatter": "esbenp.prettier-vscode"
+    },
+    "prettier.endOfLine": "auto"
+}

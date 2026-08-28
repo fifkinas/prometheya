@@ -74,6 +74,12 @@ export default function App() {
                         {/* Home page (phone/desktop) -- profile or registration */}
                         <Route path="/" element={<MobileAuth />} />
 
+                        {/* The worker cabinet, reachable by choice: `/` sends a
+                            panel holder to their panel, so the panels' own
+                            «Кабінет працівника» link needs a door that does not
+                            bounce them straight back. */}
+                        <Route path="/cabinet" element={<MobileAuth cabinet />} />
+
                         {/* Redirect from the old link so existing QR codes keep working. */}
                         <Route path="/auth" element={<Navigate to="/" replace />} />
 

@@ -17,7 +17,14 @@ export default defineConfig({
         babel({ presets: [reactCompilerPreset()] }),
 
         VitePWA({
-            registerType: 'autoUpdate',
+            // 'prompt', not 'autoUpdate': in auto mode the pwa client reloads
+            // the page by itself the moment a new service worker activates —
+            // including when ANOTHER tab activates it — which is the "the site
+            // reloads twice a few seconds after opening" the owner reported
+            // (28.08.2026). The onNeedRefresh handler in main.tsx was dead
+            // code in auto mode; now it is the only update path, and it still
+            // reloads unattended screens (kiosk, TV) on its own.
+            registerType: 'prompt',
             injectRegister: 'auto',
             workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,json}'],

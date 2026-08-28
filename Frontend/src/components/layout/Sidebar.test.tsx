@@ -12,10 +12,10 @@ const nav: NavItem[] = [
     { id: 'hr', label: 'Персонал', icon: Users, permission: 'MANAGE_STAFF' },
 ];
 
-function renderSidebar(permissions: string[] = ['MANAGE_STAFF', 'submit_reports']) {
+function renderSidebar(permissions: string[] = ['MANAGE_STAFF', 'submit_reports'], path = '/') {
     return render(
-        // useNavigate drives the foreman-panel button, so a router has to wrap it.
-        <MemoryRouter>
+        // useNavigate drives the panel links, so a router has to wrap it.
+        <MemoryRouter initialEntries={[path]}>
             <Sidebar
                 nav={nav}
                 active="main"
@@ -71,6 +71,27 @@ describe('Sidebar', () => {
 
         expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Вийти' })).toBeInTheDocument();
+    });
+
+    // The panels used to be islands: the only cross-links were foreman →
+    // control panel and shell → foreman, so «Програміст» — every right there
+    // is — had no door from HR or the warehouse into the control panel
+    // (owner, 28.08.2026).
+    it('offers a door to every panel the session may open', () => {
+        renderSidebar(['access_control_panel', 'view_all_logs', 'view_warehouse'], '/warehouse');
+
+        expect(screen.getByRole('button', { name: 'Панель керування' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'HR-календар' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Кабінет працівника' })).toBeInTheDocument();
+        // No right — no door; the server would refuse the screen anyway.
+        expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
+    });
+
+    it('does not offer the screen the person is already standing on', () => {
+        renderSidebar(['access_control_panel', 'view_warehouse'], '/control-panel');
+
+        expect(screen.queryByRole('button', { name: 'Панель керування' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Склад' })).toBeInTheDocument();
     });
 
     it('pins the rail to the viewport so the footer keeps the bottom corner', () => {

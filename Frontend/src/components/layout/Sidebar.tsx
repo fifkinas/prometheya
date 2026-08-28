@@ -1,7 +1,8 @@
-import { ClipboardCheck, LogOut, UserRound } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { LogOut, UserRound } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { ThemeToggleButton } from '@/components/ui';
+import { panelLinksFor } from './panelLinks';
 import type { NavItem } from './types';
 
 interface SidebarProps {
@@ -46,7 +47,9 @@ export default function Sidebar({
     permissions,
 }: SidebarProps) {
     const navigate = useNavigate();
+    const { pathname } = useLocation();
     const visible = nav.filter((item) => !item.permission || permissions.includes(item.permission));
+    const panelLinks = panelLinksFor(permissions, pathname);
 
     return (
         <aside className="hidden md:sticky md:top-0 md:flex md:h-screen md:self-start md:w-16 lg:w-60 shrink-0 flex-col border-r border-line bg-surface">
@@ -105,22 +108,23 @@ export default function Sidebar({
             </nav>
 
             <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-line p-2 lg:p-3">
-                {/* The one nav control that was drawn unconditionally, while
-                    every section above it went through the filter. An HR
-                    manager saw a «Панель бригадира» button on a screen that is
-                    supposed to be the attendance calendar and nothing else
-                    (owner, 19.08.2026). Same right the panel's own work needs. */}
-                {permissions.includes('submit_reports') && (
+                {/* Every other screen the session may open, permission-filtered
+                    the way the sections above are: a control drawn without its
+                    right teases a 403 (owner, 19.08.2026, about the foreman
+                    button HR could see). The list comes from panelLinks so the
+                    control panel, HR and the warehouse offer the same doors. */}
+                {panelLinks.map(({ to, label, icon: LinkIcon }) => (
                     <button
-                        title="Панель бригадира"
-                        aria-label="Панель бригадира"
-                        onClick={() => navigate('/foreman-dashboard')}
+                        key={to}
+                        title={label}
+                        aria-label={label}
+                        onClick={() => navigate(to)}
                         className="flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm font-semibold text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink"
                     >
-                        <ClipboardCheck size={20} aria-hidden="true" className="shrink-0" />
-                        <span className="hidden lg:inline">Панель бригадира</span>
+                        <LinkIcon size={20} aria-hidden="true" className="shrink-0" />
+                        <span className="hidden lg:inline">{label}</span>
                     </button>
-                )}
+                ))}
                 <div className="hidden lg:flex items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0">
                         <div className="truncate text-sm font-semibold text-ink">{userName}</div>

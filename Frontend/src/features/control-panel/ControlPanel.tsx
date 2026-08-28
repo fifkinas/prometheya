@@ -309,6 +309,7 @@ export default function ControlPanel() {
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
                         canSeePay={permissions.includes('export_salary')}
+                        canArchive={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
                         viewerCode={adminCode ?? null}

@@ -101,6 +101,19 @@ describe('TopBar', () => {
         expect(menu.getByRole('menuitem', { name: 'Вийти' })).toBeInTheDocument();
     });
 
+    it('carries the same panel doors the rail does, filtered the same way', async () => {
+        // The phone has no rail, so the hamburger is where «Програміст» finds
+        // the other panels — same registry, same permission filter.
+        const user = userEvent.setup();
+        renderTopBar({ permissions: ['access_control_panel', 'view_all_logs'] });
+
+        const menu = await openMenu(user);
+        expect(menu.getByRole('menuitem', { name: 'Панель керування' })).toBeInTheDocument();
+        expect(menu.getByRole('menuitem', { name: 'HR-календар' })).toBeInTheDocument();
+        expect(menu.getByRole('menuitem', { name: 'Кабінет працівника' })).toBeInTheDocument();
+        expect(menu.queryByRole('menuitem', { name: 'Склад' })).not.toBeInTheDocument();
+    });
+
     it('logs out through the handler it was given', async () => {
         const onLogout = vi.fn();
         const user = userEvent.setup();

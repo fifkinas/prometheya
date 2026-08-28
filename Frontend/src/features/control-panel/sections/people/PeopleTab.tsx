@@ -184,6 +184,7 @@ export default function PeopleTab({
                             // The same right the payroll workbook is behind;
                             // «Оплати» in the panel reads the same rows.
                             canSeePay={canSetEmployment}
+                            canArchive={canArchive}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}
                             liveAttendance={liveAttendance}

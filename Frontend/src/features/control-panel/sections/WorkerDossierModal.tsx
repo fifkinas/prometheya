@@ -47,6 +47,12 @@ interface WorkerDossierModalProps {
      * and the payroll workbook share.
      */
     canSeePay: boolean;
+    /**
+     * Whether the viewer holds `delete_workers`. «В архів» and «Видалити»
+     * used to be drawn for everyone who could open the dossier and let the
+     * server 403 — a control that only teases a refusal is not a control.
+     */
+    canArchive: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
@@ -81,6 +87,7 @@ export default function WorkerDossierModal({
     canEditContacts,
     canOverrideAttendance,
     canSeePay,
+    canArchive,
     viewerCode,
     viewerRole,
     onClose,
@@ -141,31 +148,35 @@ export default function WorkerDossierModal({
                 <Save size={16} aria-hidden="true" />
                 Зберегти
             </Button>
-            <Button
-                variant="secondary"
-                className="flex-1"
-                disabled={d.isFounder || d.isSaving}
-                isLoading={d.removingMode === 'archive'}
-                onClick={d.handleArchiveWorker}
-            >
-                <Archive size={16} aria-hidden="true" />В архів
-            </Button>
-            <Button
-                variant="danger"
-                className="flex-1"
-                disabled={d.isFounder || d.isSaving}
-                isLoading={d.removingMode === 'delete'}
-                onClick={d.handleDeleteWorker}
-            >
-                {d.isFounder ? (
-                    'Творець'
-                ) : (
-                    <>
-                        <Trash2 size={16} aria-hidden="true" />
-                        Видалити
-                    </>
-                )}
-            </Button>
+            {canArchive && (
+                <Button
+                    variant="secondary"
+                    className="flex-1"
+                    disabled={d.isFounder || d.isSaving}
+                    isLoading={d.removingMode === 'archive'}
+                    onClick={d.handleArchiveWorker}
+                >
+                    <Archive size={16} aria-hidden="true" />В архів
+                </Button>
+            )}
+            {canArchive && (
+                <Button
+                    variant="danger"
+                    className="flex-1"
+                    disabled={d.isFounder || d.isSaving}
+                    isLoading={d.removingMode === 'delete'}
+                    onClick={d.handleDeleteWorker}
+                >
+                    {d.isFounder ? (
+                        'Творець'
+                    ) : (
+                        <>
+                            <Trash2 size={16} aria-hidden="true" />
+                            Видалити
+                        </>
+                    )}
+                </Button>
+            )}
         </div>
     );
 

@@ -5,6 +5,7 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import ConflictBand from '@/features/control-panel/sections/widgets/ConflictBand';
 import {
     ABSENCE_REASONS,
+    EMPLOYMENT_TINT,
     ROSTER_STATE_FILTERS,
     formatTime,
     matchesStatusFilter,
@@ -196,9 +197,17 @@ const WorkerCard = memo(function WorkerCard({
             aria-label={`Відкрити досьє: ${worker.full_name}`}
             style={staggerDelayMs === null ? undefined : { animationDelay: `${staggerDelayMs}ms` }}
             // The Card-interactive treatment, kept on a real <button> so the
-            // card stays keyboard-reachable.
-            className={`${staggerDelayMs === null ? '' : 'stagger-item '}flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
+            // card stays keyboard-reachable. `relative isolate overflow-hidden`
+            // is what lets the employment wash live behind the content as a
+            // `-z-10` layer — see EMPLOYMENT_TINT in director.utils.
+            className={`${staggerDelayMs === null ? '' : 'stagger-item '}relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-line hover:border-line-strong'}`}
         >
+            {worker.employment_kind && (
+                <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[worker.employment_kind]}`}
+                />
+            )}
             {/* Below `sm` the badge takes its own line. The longest of them,
                 «Не потребує відмітки», is most of a phone's card width, and
                 next to it every name was cut to four letters (390px pass,
@@ -640,8 +649,14 @@ export default function RosterPanel({
                                     type="button"
                                     onClick={() => onSelectWorker(w)}
                                     aria-label={`Відкрити досьє: ${w.full_name}`}
-                                    className={`flex cursor-pointer flex-col rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
+                                    className={`relative isolate flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-surface p-5 text-left transition-[border-color,transform,box-shadow] duration-100 ease-swift hover:-translate-y-px hover:shadow-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${hasConflict ? 'border-danger/30' : 'border-accent/40 hover:border-accent'}`}
                                 >
+                                    {w.employment_kind && (
+                                        <span
+                                            aria-hidden="true"
+                                            className={`pointer-events-none absolute inset-0 -z-10 ${EMPLOYMENT_TINT[w.employment_kind]}`}
+                                        />
+                                    )}
                                     <span className="mb-5 flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                         <span className="flex min-w-0 items-start gap-3">
                                             <Avatar

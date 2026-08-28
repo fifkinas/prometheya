@@ -218,6 +218,19 @@ describe('PeopleTab', () => {
         expect(screen.getByText('Оберіть людину')).toBeInTheDocument();
         expect(screen.queryByRole('tablist', { name: 'Про людину' })).not.toBeInTheDocument();
     });
+
+    it('draws no «В архів» or «Видалити» on the card without the right', async () => {
+        // They used to be drawn for anybody who could open the card and tease
+        // a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
+        const user = userEvent.setup();
+        renderTab({ canArchive: false });
+
+        await user.click(screen.getByText('Петренко Петро'));
+
+        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+    });
 });
 
 /**

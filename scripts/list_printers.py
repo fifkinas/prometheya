@@ -11,7 +11,7 @@ or, from the repo root on the host:
 
     python scripts/list_printers.py
 
-It reads `/sys/class/usbmisc/lp*/device/serial` — the same files
+It reads `/sys/class/usbmisc/lp*/device/../serial` — the same files
 `printer_service.get_printer_port_by_serial` probes — so what it prints is
 exactly what the application can see. On a Windows or Mac workstation there is
 no such directory and it says so rather than pretending.
@@ -62,15 +62,20 @@ def main() -> int:
     found = 0
 
     for i in range(10):
-        sys_dir = USB_CLASS / f"lp{i}" / "device"
+        iface_dir = USB_CLASS / f"lp{i}" / "device"
         device = Path(f"/dev/usb/lp{i}")
-        if not sys_dir.is_dir():
+        if not iface_dir.is_dir():
             continue
 
         found += 1
-        serial = read(sys_dir / "serial")
-        manufacturer = read(sys_dir / "manufacturer")
-        product = read(sys_dir / "product")
+        # `device` is the USB *interface*; serial, manufacturer and product
+        # live on the device one level up. Reading them off the interface
+        # printed «(не читається)» for every real printer — the same bug
+        # printer_service.get_printer_port_by_serial had until 25.08.2026.
+        dev_dir = iface_dir / ".."
+        serial = read(dev_dir / "serial")
+        manufacturer = read(dev_dir / "manufacturer")
+        product = read(dev_dir / "product")
         owner = claimed.get(serial)
 
         print(f"lp{i}: {manufacturer} {product}".rstrip())

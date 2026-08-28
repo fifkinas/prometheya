@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ClipboardCheck, LogOut, Menu, UserRound } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { LogOut, Menu, UserRound } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import { Tabs, ThemeToggleButton } from '@/components/ui';
+import { panelLinksFor } from './panelLinks';
 import type { NavItem } from './types';
 
 interface TopBarProps {
@@ -41,9 +42,11 @@ export default function TopBar({
     onOpenProfile,
 }: TopBarProps) {
     const navigate = useNavigate();
+    const { pathname } = useLocation();
     const visible = (nav ?? []).filter(
         (item) => !item.permission || permissions.includes(item.permission),
     );
+    const panelLinks = panelLinksFor(permissions, pathname);
 
     // The rail's footer used to sit in this bar as four bare 44px icons. On a
     // 390px phone that is 176px of the row, and with the panel's own «Пошук»,
@@ -114,23 +117,24 @@ export default function TopBar({
                                 aria-label="Меню"
                                 className="absolute right-0 z-20 mt-1 flex w-60 flex-col gap-1 rounded-md border border-line bg-surface p-2 shadow-3"
                             >
-                                {permissions.includes('submit_reports') && (
+                                {panelLinks.map(({ to, label, icon: LinkIcon }) => (
                                     <button
+                                        key={to}
                                         type="button"
                                         role="menuitem"
                                         onClick={chose(() => {
-                                            void navigate('/foreman-dashboard');
+                                            void navigate(to);
                                         })}
                                         className={MENU_ROW}
                                     >
-                                        <ClipboardCheck
+                                        <LinkIcon
                                             size={20}
                                             aria-hidden="true"
                                             className="shrink-0"
                                         />
-                                        Панель бригадира
+                                        {label}
                                     </button>
-                                )}
+                                ))}
                                 <ThemeToggleButton labelled />
                                 {onOpenProfile && (
                                     <button

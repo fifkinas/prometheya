@@ -82,6 +82,7 @@ function renderDossier(
         canEditContacts?: boolean;
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
+        canArchive?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
@@ -105,6 +106,7 @@ function renderDossier(
             canEditContacts={overrides.canEditContacts ?? false}
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             canSeePay={overrides.canSeePay ?? false}
+            canArchive={overrides.canArchive ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}
@@ -1016,6 +1018,16 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
         // beside it, because the founder must not vanish by the softer door.
         expect(await screen.findByRole('button', { name: 'Творець' })).toBeDisabled();
         expect(screen.getByRole('button', { name: /В архів/ })).toBeDisabled();
+    });
+
+    it('draws neither button for a viewer without delete_workers', async () => {
+        // They used to be drawn for anybody who could open the dossier and
+        // tease a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
+        renderDossier({ canGrantElite: true, canArchive: false });
+
+        expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
     });
 });
 

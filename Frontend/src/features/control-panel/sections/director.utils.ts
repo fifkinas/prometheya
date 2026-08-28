@@ -67,6 +67,26 @@ export const ABSENCE_REASONS: AbsenceReason[] = [
     },
 ];
 
+/**
+ * The employment wash behind a person's card — «офіційно» green, «неофіційно» red.
+ *
+ * Deliberately weaker than anything else on the card — /8 against the card's
+ * surface reads as a shade of the card, not as a status. It is background
+ * information about the person, and it must never compete with the badge that
+ * says whether they are here today. Shared by the HR calendar and the «Огляд»
+ * roster so the same person is washed the same colour on both screens
+ * (owner, 28.08.2026: «в огляді таке саме, як в ейчар-панелі»).
+ *
+ * Render it as its own absolutely-positioned `-z-10` layer inside a
+ * `relative isolate overflow-hidden` card, never as a second `bg-*` class on
+ * the card itself: the card already sets a background utility, and two
+ * utilities for one property leave the winner to stylesheet order.
+ */
+export const EMPLOYMENT_TINT: Record<'official' | 'unofficial', string> = {
+    official: 'bg-success/8',
+    unofficial: 'bg-danger/8',
+};
+
 /** An absent mark with no reason set counts as «Прогул» — the backend's own default. */
 export const DEFAULT_ABSENCE_REASON = 'truancy';
 

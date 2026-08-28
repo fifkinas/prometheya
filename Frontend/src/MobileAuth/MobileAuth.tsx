@@ -22,7 +22,17 @@ import {
     useToast,
 } from '@/components/ui';
 
-export default function MobileAuth() {
+interface MobileAuthProps {
+    /**
+     * Render the worker cabinet even for a session that would normally be
+     * sent to a panel. `/cabinet` is the door back: without it, a director
+     * following «Кабінет працівника» would bounce straight off `/` into the
+     * control panel again.
+     */
+    cabinet?: boolean;
+}
+
+export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     const [searchParams] = useSearchParams();
     const sessionId = searchParams.get('session');
     const navigate = useNavigate();
@@ -60,7 +70,7 @@ export default function MobileAuth() {
         void fetchStats();
     });
 
-    const { data: session } = useQuery({
+    const { data: session, isFetched: sessionChecked } = useQuery({
         queryKey: foremanKeys.session(),
         queryFn: () => foremanApi.checkSession(),
         retry: false,
@@ -68,9 +78,8 @@ export default function MobileAuth() {
         gcTime: 0,
         enabled: status === 'success',
     });
-    const canPrintForTrainees =
-        session?.status === 'success' &&
-        (session.permissions ?? []).includes('print_trainee_labels');
+    const sessionPermissions = session?.status === 'success' ? (session.permissions ?? []) : [];
+    const canPrintForTrainees = sessionPermissions.includes('print_trainee_labels');
 
     const finishManagementLogin = async () => {
         // The 2FA poll has just set the cookie; ask the backend who it belongs
@@ -130,15 +139,39 @@ export default function MobileAuth() {
     }
 
     if (status === 'success') {
-        // «Керівник» works in the control panel. This branch is what stops
-        // management falling through to the plain worker dashboard — which is
-        // what happened before it existed, and what the two top bundles retired
-        // by e5b2c8a41f36 did until they were given their own arms here. Their
-        // holders all wear «Керівник» now, so one branch covers them.
-        if (role === 'super_admin') {
-            return <Navigate to="/control-panel" replace />;
+        // The landing is chosen by the session's permissions, not by a list of
+        // role names. A role list here is what stranded «Програміст» — every
+        // right there is, and a worker cabinet with no way out (28.08.2026) —
+        // and it is the same rule useManagementSession states: re-listing
+        // roles on the frontend once locked the director out of /director.
+        // `sub_admin` stays a named branch: its holders get the foreman
+        // shortcut over their cabinet rather than a redirect, and that is a
+        // different landing, not a different right.
+        if (!cabinet && role !== 'sub_admin') {
+            // check-session is already in flight for the trainee-labels
+            // button; the landing waits for the same answer instead of
+            // guessing from the role and flashing the wrong screen.
+            if (!sessionChecked) return <FullScreenLoader label="Перевіряємо сесію" />;
+            if (sessionPermissions.includes('access_control_panel')) {
+                return <Navigate to="/control-panel" replace />;
+            }
+            if (sessionPermissions.includes('view_all_logs')) {
+                return <Navigate to="/hr-dashboard" replace />;
+            }
         }
-        if (role === 'hr') return <Navigate to="/hr-dashboard" replace />;
+
+        // The best door this session can open — drawn as a button in the
+        // cabinet, so the way back out of «Кабінет працівника» is visible
+        // rather than remembered. Null for an ordinary worker.
+        const panelAction = sessionPermissions.includes('access_control_panel')
+            ? { label: 'Панель керування', onClick: () => navigate('/control-panel') }
+            : sessionPermissions.includes('view_all_logs')
+              ? { label: 'HR-календар', onClick: () => navigate('/hr-dashboard') }
+              : sessionPermissions.includes('view_warehouse')
+                ? { label: 'Склад', onClick: () => navigate('/warehouse') }
+                : sessionPermissions.includes('submit_reports')
+                  ? { label: 'Панель бригадира', onClick: () => navigate('/foreman-dashboard') }
+                  : null;
 
         return (
             <div className="min-h-screen w-full bg-canvas">
@@ -209,6 +242,7 @@ export default function MobileAuth() {
                             printLogic.setTargetWorkerCode(null);
                             printLogic.setIsPrintModalOpen(true);
                         }}
+                        {...(panelAction ? { panelAction } : {})}
                     />
                 )}
             </div>

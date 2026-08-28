@@ -128,51 +128,122 @@ function renderWithRole(role: string) {
     return renderWithAuth({ role });
 }
 
-describe('MobileAuth role routing', () => {
+/**
+ * The landing is chosen by the session's PERMISSIONS, not by a list of role
+ * names. The role list is what stranded «Програміст» — a role holding every
+ * right there is — in the worker cabinet with no way out (owner, 28.08.2026).
+ */
+describe('MobileAuth landing', () => {
     beforeEach(() => {
         withSession(null);
     });
 
-    it('sends «Керівник» to the control panel', () => {
+    it('sends whoever may open the control panel to the control panel', async () => {
+        withSession(['access_control_panel', 'view_all_logs']);
         renderWithRole('super_admin');
-        expect(screen.getByText('control-panel-page')).toBeInTheDocument();
+        expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
     });
 
-    it('sends hr to the hr dashboard', () => {
+    // The regression this describe exists for.
+    it('sends «Програміст» to the control panel too, though no list names it', async () => {
+        withSession(['access_control_panel', 'view_all_logs', 'delete_action_logs']);
+        renderWithRole('programmer');
+        expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
+    });
+
+    it('sends hr to the hr dashboard', async () => {
+        withSession(['view_all_logs']);
         renderWithRole('hr');
-        expect(screen.getByText('hr-dashboard-page')).toBeInTheDocument();
+        expect(await screen.findByText('hr-dashboard-page')).toBeInTheDocument();
     });
 
-    // The bug this file exists for: a management bundle used to fall through
-    // to the plain worker dashboard with no way into the foreman panel.
+    // The bug the older half of this file exists for: a management bundle
+    // used to fall through to the plain worker dashboard with no way into the
+    // foreman panel. `sub_admin` stays a named branch — its holders get the
+    // shortcut over their cabinet, not a redirect, even when elite access
+    // puts `access_control_panel` in their session.
     it('gives «Бригадир» the admin view with the foreman panel button', () => {
         renderWithRole('sub_admin');
         expect(screen.getByText('admin-dashboard-stub')).toBeInTheDocument();
         expect(screen.getByText('Відкрити панель бригадира')).toBeInTheDocument();
     });
 
-    it('leaves a retired bundle on the worker dashboard rather than guessing', () => {
+    it('leaves a retired bundle on the worker dashboard rather than guessing', async () => {
         // «Керівник зміни» is gone and nobody can hold it any more — the
         // foreign key on workers.system_role refuses the value. If one ever
         // reached this screen it must land somewhere honest, not in a panel
         // whose every request the server would refuse.
         renderWithRole('shift_supervisor');
-        expect(screen.getByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
     });
 
-    it('keeps a plain worker on the worker dashboard', () => {
+    it('keeps a plain worker on the worker dashboard', async () => {
         renderWithRole('worker');
-        expect(screen.getByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
     });
 
     // A senior signs in like management but works like a worker — no foreman
     // panel, no admin view, just the personal dashboard.
-    it('keeps a senior on the worker dashboard', () => {
+    it('keeps a senior on the worker dashboard', async () => {
         renderWithRole('senior');
-        expect(screen.getByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
         expect(screen.queryByText('Відкрити панель бригадира')).not.toBeInTheDocument();
+    });
+
+    it('holds the loader, not the wrong screen, until the session answers', () => {
+        // The redirect needs check-session's permissions. Painting the worker
+        // cabinet while they are on their way and then yanking it away reads
+        // as the page «хаотично перезагружается».
+        vi.mocked(foremanApi.checkSession).mockReturnValue(new Promise(() => undefined));
+        renderWithRole('super_admin');
+
+        // getAll: the loader says its label twice — once visibly, once sr-only.
+        expect(screen.getAllByText('Перевіряємо сесію').length).toBeGreaterThan(0);
+        expect(screen.queryByText('worker-dashboard-stub')).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * `/cabinet` — the way BACK from a panel. Without the flag a director
+ * following «Кабінет працівника» would bounce straight off `/` into the
+ * control panel again.
+ */
+describe('MobileAuth as the worker cabinet', () => {
+    it('shows the cabinet to a session the landing would redirect', async () => {
+        withSession(['access_control_panel']);
+        vi.mocked(useWorkerAuth).mockReturnValue({
+            status: 'success',
+            message: '',
+            workerNumber: '042',
+            workerName: 'Тест Людина',
+            role: 'super_admin',
+            hasQrSession: true,
+            isSubmitting: false,
+            canRetry: false,
+            retryCheck: vi.fn(),
+            login: vi.fn(),
+        } as unknown as ReturnType<typeof useWorkerAuth>);
+
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+        });
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ToastProvider>
+                    <MemoryRouter initialEntries={['/cabinet']}>
+                        <Routes>
+                            <Route path="/cabinet" element={<MobileAuth cabinet />} />
+                            <Route path="/control-panel" element={<div>control-panel-page</div>} />
+                        </Routes>
+                    </MemoryRouter>
+                </ToastProvider>
+            </QueryClientProvider>,
+        );
+
+        expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
+        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
     });
 });
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Printer, TrendingDown, TrendingUp } from 'lucide-react';
+import { Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
 
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import MyProfileModal from '@/features/profile/MyProfileModal';
@@ -12,6 +12,12 @@ interface DashboardProps {
     workerNumber: string;
     stats: WorkerStats | null;
     onPrintClick: () => void;
+    /**
+     * The best panel this session may open — «Панель керування» for the
+     * director, «Панель бригадира» for a senior. Absent for an ordinary
+     * worker, and then no such control exists on the screen.
+     */
+    panelAction?: { label: string; onClick: () => void };
 }
 
 /**
@@ -51,7 +57,13 @@ const trendBadge = (value: number | null | undefined) =>
 const displayCount = (value: number | string | undefined): number | string =>
     value === undefined || value === '-' ? '—' : value;
 
-export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: DashboardProps) {
+export function Dashboard({
+    workerName,
+    workerNumber,
+    stats,
+    onPrintClick,
+    panelAction,
+}: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
 
@@ -104,6 +116,16 @@ export function Dashboard({ workerName, workerNumber, stats, onPrintClick }: Das
             {/* The one thing this screen exists for — thumb-sized and pinned
                 to the bottom, where a hand holding a phone actually reaches. */}
             <div className="mt-auto flex flex-col items-center gap-3 pt-6">
+                {/* Above the print button, not among the ghost links below it:
+                    for the person who holds a panel this is the way back to
+                    their actual work, and it must not hide between
+                    «Мій профіль» and «Вийти». */}
+                {panelAction && (
+                    <Button size="lg" variant="secondary" onClick={panelAction.onClick}>
+                        <SlidersHorizontal size={16} aria-hidden="true" />
+                        {panelAction.label}
+                    </Button>
+                )}
                 <Button size="xl" onClick={onPrintClick}>
                     <Printer size={20} aria-hidden="true" />
                     Друк етикетки

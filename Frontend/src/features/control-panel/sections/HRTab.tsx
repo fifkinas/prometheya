@@ -22,6 +22,7 @@ import {
     ABSENCE_REASONS,
     ROSTER_STATE_FILTERS,
     formatMarkClock,
+    EMPLOYMENT_TINT,
     formatTime,
     matchesStatusFilter,
     resolveAttendanceStatus,
@@ -73,19 +74,6 @@ interface HRTabProps {
      */
     viewerCode: string | null;
 }
-
-/**
- * The faint wash that says how somebody is employed.
- *
- * Deliberately weaker than anything else on the card — /8 against a raised
- * surface reads as a shade of the card, not as a status. It is background
- * information about the person, and it must never compete with the badge that
- * says whether they are here today, which is what the screen is for.
- */
-const EMPLOYMENT_TINT: Record<'official' | 'unofficial', string> = {
-    official: 'bg-success/8',
-    unofficial: 'bg-danger/8',
-};
 
 /**
  * One row of the calendar: a person, and what the plant knows about their day.
