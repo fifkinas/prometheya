@@ -5,6 +5,24 @@ import type { WorkerInfo } from '@/types';
 /** PRINT and STAFF replace trips to the wall tablet — see features/staff. */
 export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF';
 
+/**
+ * What «Зберегти зміну» put on screen. Two questions and one refusal.
+ *
+ * - `initial` — hand today's shift in.
+ * - `overwrite` — it has already been handed in once today.
+ * - `self-unmarked` — it cannot be handed in yet: the person at the tablet has
+ *   not answered for their own day. Not a question, so ConfirmModal draws it
+ *   with one button.
+ *
+ * Declared here rather than beside the modal because this is where the value
+ * lives. It used to be written out twice, and the copy in the store was the one
+ * that decided what compiled.
+ */
+export interface ShiftModalConfig {
+    show: boolean;
+    type: 'initial' | 'overwrite' | 'self-unmarked' | null;
+}
+
 interface ForemanUIState {
     foremanStep: ForemanStep;
     searchQuery: string;
@@ -24,7 +42,7 @@ interface ForemanUIState {
      */
     activeFilters: Record<string, boolean>;
     selectedWorkerId: string;
-    modalConfig: { show: boolean; type: 'initial' | 'overwrite' | null };
+    modalConfig: ShiftModalConfig;
     infoModalWorker: WorkerInfo | null;
     deleteConfirmWorkerId: number | null;
 
@@ -44,7 +62,7 @@ interface ForemanUIState {
      */
     clearRosterFilters: () => void;
     setSelectedWorkerId: (id: string) => void;
-    setModalConfig: (config: { show: boolean; type: 'initial' | 'overwrite' | null }) => void;
+    setModalConfig: (config: ShiftModalConfig) => void;
     setInfoModalWorker: (worker: WorkerInfo | null) => void;
     setDeleteConfirmWorkerId: (id: number | null) => void;
 }

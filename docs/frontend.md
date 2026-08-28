@@ -187,6 +187,14 @@ of two people may not depend on anything that changes during the day.**
   shift; `get_allowed_workers` is the whole guard, so a forged `worker_id` meets
   the same rule. Read the SWITCH, never the attendance — a row that appeared or
   vanished when somebody was marked would be this bug again.
+- **And whoever IS in their own list must answer before the shift goes in.**
+  From 28.08.2026 «Зберегти зміну» opens a refusal instead of the confirmation
+  when `computed.me` has no row in `state.attendance`, and «Моя явка» draws
+  itself unanswered rather than switched on with nine hours. The server refuses
+  the same submit; the panel asks first because the tablet is regularly offline,
+  and a refusal that only existed on the server would let the queue swallow the
+  shift and report it saved. Both sides, and the deadlock the trade filter used
+  to create for a «Старший зварник», are in `docs/shifts-and-exports.md`.
 - **The one place a row is allowed to move: the presence tabs, late.** Keeping
   «Присутні / Відсутні» means a marked row belongs on the other tab, so it used
   to vanish from under the finger that marked it. `LINGER_MS` (1.2 s) holds it

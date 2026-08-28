@@ -726,6 +726,15 @@ as `action_type="Явка"`, and the row is written by the same
 lock, `marked_at` and `spec_code`, because a second would be a second set of
 rules and they would drift.
 
+**And from 28.08.2026 the shift will not go in until it is answered.** The
+predicate above is public — `may_mark_self` — because `foreman_service` asks
+the same question from the other side: `_assert_marked_self` refuses a submit
+from somebody who may mark themselves and has not. One predicate and two
+readers, deliberately, because a lock that demanded a mark this module would
+then refuse is a shift nobody can hand in. What that lock does and does not
+cover is in `docs/shifts-and-exports.md` («The submit will not take a day its
+holder has not answered for»).
+
 Which shift the row lands in, and why that decides whether it is ever paid, is
 in `docs/shifts-and-exports.md` («A self-mark closes the shift it had to
 create»). On screen: «Моя явка сьогодні» in the panel's «Огляд»

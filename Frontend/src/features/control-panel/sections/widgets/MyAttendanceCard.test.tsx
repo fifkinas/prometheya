@@ -132,6 +132,40 @@ describe('MyAttendanceCard', () => {
         expect(container).toBeEmptyDOMElement();
     });
 
+    it('asks for an unanswered day instead of merely reporting it', async () => {
+        // One card among a dozen on «Огляд». Neutral, it is scrolled past —
+        // which is how these people's hours went missing from the timesheet
+        // before the card existed at all.
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(state());
+        renderCard();
+
+        expect(await screen.findByText('Відмітьте свою явку')).toBeInTheDocument();
+        expect(screen.queryByText('Моя явка сьогодні')).not.toBeInTheDocument();
+    });
+
+    it('goes back to reporting once the day has an answer', async () => {
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+            state({ marked: true, hours: 8, marked_at: '2026-08-27T09:00:00Z' }),
+        );
+        renderCard();
+
+        expect(await screen.findByText('Моя явка сьогодні')).toBeInTheDocument();
+        expect(screen.queryByText('Відмітьте свою явку')).not.toBeInTheDocument();
+    });
+
+    it('does not ask a locked day for an answer nobody can give', async () => {
+        // Unmarked and locked at once — a director settled the day as an
+        // absence with no row of this person's own. The card has no control to
+        // offer, so pressing for one would be advice that cannot be taken.
+        vi.mocked(authApi.getMyAttendance).mockResolvedValue(
+            state({ marked: true, locked: true, marked_at: '2026-08-27T09:00:00Z' }),
+        );
+        renderCard();
+
+        expect(await screen.findByText(/закріпив керівник/)).toBeInTheDocument();
+        expect(screen.queryByText('Відмітьте свою явку')).not.toBeInTheDocument();
+    });
+
     it('still shows the day to somebody whose switch was turned off after it was marked', async () => {
         vi.mocked(authApi.getMyAttendance).mockResolvedValue(
             state({ allowed: false, marked: true, hours: 6, marked_at: '2026-08-27T09:00:00Z' }),

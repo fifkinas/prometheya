@@ -218,6 +218,22 @@ async def get_allowed_workers(db: AsyncSession, foreman: Worker) -> list[Worker]
                 Worker.specialization.in_(own_posts),
                 Worker.system_role.in_(mgmt),
                 Worker.specialization.in_(posts),
+                # And himself, whom this filter was quietly deleting.
+                #
+                # «Старший зварник» is not a welder and is not management, so
+                # none of the three arms above matched his own row: the switch
+                # said he was in his own list and the trade filter took him
+                # straight back out. Harmless while the panel wrote his hours
+                # for him -- and a dead end from 28.08.2026, when the submit
+                # started refusing a shift whose holder has not answered for
+                # his day: the block he had to answer in was never drawn, and
+                # the PUT behind it would have been refused by
+                # assert_worker_on_roster anyway.
+                #
+                # No new permission: the clause above still requires
+                # `can_mark_self`, so this arm can only readmit somebody the
+                # roster had already let in.
+                Worker.id == foreman.id,
             )
         )
 
@@ -550,6 +566,59 @@ async def _ensure_self_attendance(db: AsyncSession, shift: Shift) -> None:
     )
 
 
+async def _assert_marked_self(db: AsyncSession, shift: Shift, foreman: Worker) -> None:
+    """Refuse a shift from somebody who may answer for their own day and has not.
+
+    The owner, 28.08.2026: if they have not marked themselves, show them a
+    window saying so and do not let them past until they have. A management
+    person who holds the tablet is in
+    their own roster now (`can_mark_self`), and an unanswered row there is the
+    commonest way an hour goes missing from the timesheet — the panel is handed
+    in, everybody else's day is recorded, and the person who recorded it is not
+    in the document at all.
+
+    Three conditions narrow it to the case that is actually a mistake:
+
+    -   **They may mark themselves.** Exactly `may_mark_self`, the predicate the
+        write itself uses. Anything looser — the `can_mark_self` column alone —
+        would demand a mark from an HR manager, whom `mark_own_attendance`
+        refuses by name, and the shift could then never be handed in at all.
+        An ordinary foreman with the switch off is untouched: his presence is
+        still written for him by `_ensure_self_attendance` below.
+    -   **The shift is today's.** A tablet that spent the weekend offline
+        replays days whose answer can no longer be given, and the queue must
+        drain. Only the day a person can still speak for is held.
+    -   **The shift has not been exported.** Never ask for something the server
+        would then refuse: on the tablet «Моя явка» writes through
+        `assert_can_edit_shift`, which refuses an `exported` shift, so demanding
+        the mark there would leave the day unsubmittable by any route. The
+        SHIFT's status and not the day's, for the reason spelled out in that
+        function: a colleague's exported shift does not freeze this draft, and
+        the mark being asked for would go through perfectly well.
+
+    Deliberately not called from `close_shift_and_notify`: that is the
+    director's «Здати за бригадира» from the control panel, one person handing
+    in another person's shift. Holding it hostage to the ABSENT foreman's own
+    mark would block the very button that exists because he is not there.
+    """
+    from services.self_attendance import may_mark_self
+
+    if not may_mark_self(foreman):
+        return
+    if shift.date != today_kyiv() or shift.status == "exported":
+        return
+    own = await db.execute(
+        select(Attendance.id)
+        .where(Attendance.shift_id == shift.id, Attendance.worker_id == foreman.id)
+        .limit(1)
+    )
+    if own.scalar_one_or_none() is not None:
+        return
+    raise ShiftStateError(
+        "Ви не відмітили себе — відмітьте, будь ласка, свою явку і здайте зміну ще раз"
+    )
+
+
 async def _shift_state(db: AsyncSession, shift: Shift) -> dict:
     """The shift as the foreman panel renders it: attendance plus output."""
     res_all_atts = await db.execute(select(Attendance).where(Attendance.shift_id == shift.id))
@@ -656,7 +725,20 @@ async def get_or_create_shift(worker_code: str, db: AsyncSession) -> dict:
         # submit writes the auto-self row. Deliberately management_roles() and
         # not password_2fa_roles(): a `senior` logs in like management but is a
         # line worker in the «табель» and MUST keep the «авто-явка» default.
-        default_rows = [w for w in allowed_workers if w.system_role not in management_roles()]
+        #
+        # And nobody gets one in their OWN shift, whatever their bundle. The
+        # panel must be able to tell «has not said yet» from «said nine hours»,
+        # because from 28.08.2026 it refuses to hand the shift in until the
+        # person holding the tablet has answered for their own day (owner: do
+        # not let them past until they have marked themselves). A default row is
+        # already an answer, and a prefilled one at that. The `senior` in
+        # somebody ELSE'S roster is untouched -- `w.id != foreman.id` removes
+        # exactly one person from exactly one shift.
+        default_rows = [
+            w
+            for w in allowed_workers
+            if w.system_role not in management_roles() and w.id != foreman.id
+        ]
         # A worker whose day a director reset stays unmarked until a person
         # marks them again — the default insert must not resurrect the row.
         if default_rows:
@@ -1313,6 +1395,14 @@ async def process_offline_sync(
     # than merely unjoined.
     if payload.work_logs:
         await _replace_shift_output(db, shift, payload.work_logs, foreman.full_name)
+
+    # Nobody hands in a day they have not answered for. Between the payload's
+    # marks and the automatic one below, which is the only window where "no row"
+    # still means "was not asked" rather than "was filled in for him".
+    #
+    # Before the commit, so a refusal leaves the shift exactly as it was and the
+    # tablet's queue can replay the same payload once the mark is there.
+    await _assert_marked_self(db, shift, foreman)
 
     # Submitting IS the foreman's attendance -- after the payload's marks, so a
     # manual row for him (an old draft from IndexedDB, a supervisor's mark)

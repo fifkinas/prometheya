@@ -108,6 +108,20 @@ export default function ForemanDashboard({
     const isExported = state.shiftStatus === 'exported';
     const isSubmitted = state.shiftStatus === 'closed' || isExported;
 
+    // Nobody hands in a day they have not answered for (owner, 28.08.2026).
+    //
+    // `computed.me` is non-null only for the people who are in their own roster
+    // at all — «Може відмічати себе» on, rank above a line worker, not HR — so
+    // an ordinary foreman never sees this: his presence is still written for
+    // him by the submit itself. For everyone else «no row» means «has not said»
+    // since the auto-row was taken out of `get_or_create_shift`, and this is
+    // the same question `_assert_marked_self` asks on the server.
+    //
+    // Checked here rather than only there because the tablet is regularly
+    // offline: a refusal that only exists on the server would let the panel
+    // queue the shift, tell the foreman it was saved, and drop the answer.
+    const selfUnmarked = Boolean(computed.me && !state.attendance[computed.me.id] && !isExported);
+
     const handleReopenShift = async () => {
         if (!state.currentShiftId) return;
         const ok = await confirm({
@@ -146,6 +160,7 @@ export default function ForemanDashboard({
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
                     executeCloseShift={actions.executeCloseShift}
+                    goToAttendance={() => setForemanStep('ATTENDANCE')}
                 />
 
                 <AbsenceModal
@@ -300,7 +315,11 @@ export default function ForemanDashboard({
                             onClick={() =>
                                 setModalConfig({
                                     show: true,
-                                    type: isSubmitted ? 'overwrite' : 'initial',
+                                    type: selfUnmarked
+                                        ? 'self-unmarked'
+                                        : isSubmitted
+                                          ? 'overwrite'
+                                          : 'initial',
                                 })
                             }
                         >

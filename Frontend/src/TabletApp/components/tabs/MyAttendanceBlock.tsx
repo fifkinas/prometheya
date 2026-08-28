@@ -46,13 +46,22 @@ export default function MyAttendanceBlock({
     handleHoursBlur,
     handleMinutesChange,
 }: MyAttendanceBlockProps) {
-    const isPresent = record?.isPresent ?? true;
+    // No row means the question has not been answered — never «present, nine
+    // hours». It used to read `record?.isPresent ?? true`, so an untouched
+    // block drew itself switched on and full: the one line on this screen the
+    // reader is answerable for was the one line that answered itself. Since
+    // 28.08.2026 the shift will not go in until this is filled, so the block
+    // has to look unfilled when it is.
+    const isMarked = record !== undefined;
+    const isPresent = record?.isPresent ?? false;
     const isLocked = Boolean(record?.lockedAt);
 
     return (
         <section
             aria-label="Моя явка"
-            className="mb-4 rounded-lg border border-accent/30 bg-accent/5 p-3 sm:p-4"
+            className={`mb-4 rounded-lg border p-3 sm:p-4 ${
+                isMarked ? 'border-accent/30 bg-accent/5' : 'border-2 border-warning bg-warning/10'
+            }`}
         >
             <div className="flex flex-wrap items-center gap-3">
                 <Avatar
@@ -62,8 +71,12 @@ export default function MyAttendanceBlock({
                     size="md"
                 />
                 <div className="min-w-0 flex-1">
-                    <p className="mb-0 flex items-center gap-2 text-sm font-semibold text-ink">
-                        Моя явка
+                    <p
+                        className={`mb-0 flex items-center gap-2 text-sm font-semibold ${
+                            isMarked ? 'text-ink' : 'text-warning'
+                        }`}
+                    >
+                        {isMarked ? 'Моя явка' : 'Відмітьте свою явку'}
                         {isLocked && (
                             <Lock size={14} aria-hidden="true" className="shrink-0 text-warning" />
                         )}
@@ -124,6 +137,14 @@ export default function MyAttendanceBlock({
             {isLocked && (
                 <p className="mt-2 mb-0 text-xs text-warning">
                     Вашу явку закріпив керівник — змінити її може лише він.
+                </p>
+            )}
+
+            {/* Says what the refusal at «Зберегти зміну» will say, before the
+                foreman walks into it at the end of the day. */}
+            {!isMarked && !isLocked && (
+                <p className="mt-2 mb-0 text-xs text-ink-muted">
+                    Поки ви не відмітили себе, зміну здати не вийде.
                 </p>
             )}
         </section>

@@ -55,8 +55,14 @@ SELF_MARK_RANK = 1
 SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
 
 
-def _may_mark_self(worker: Worker) -> bool:
-    """All three: the rank's default, the named exclusion, and the person's switch."""
+def may_mark_self(worker: Worker) -> bool:
+    """All three: the rank's default, the named exclusion, and the person's switch.
+
+    Public because `foreman_service` asks the same question from the other side:
+    it refuses to accept a shift from somebody who may mark themselves and has
+    not. The two must agree exactly, or the panel demands a mark this module
+    would then refuse to record — so there is one predicate and both read it.
+    """
     return (
         role_rank(worker.system_role) >= SELF_MARK_RANK
         and worker.system_role not in SELF_MARK_EXCLUDED_ROLES
@@ -87,7 +93,7 @@ def _state(worker: Worker, row: Attendance | None) -> dict[str, Any]:
     """What the widget renders, whether or not the day has been marked yet."""
     return {
         "date": today_kyiv().isoformat(),
-        "allowed": _may_mark_self(worker),
+        "allowed": may_mark_self(worker),
         "marked": row is not None,
         "is_present": row.is_present if row else True,
         "hours": row.hours if row else 9,
@@ -144,7 +150,7 @@ async def mark_own_attendance(
     director has settled the day, and `ShiftStateError` once the date has gone
     to Drive — the same two refusals every other timesheet writer honours.
     """
-    if not _may_mark_self(worker):
+    if not may_mark_self(worker):
         raise ForbiddenError("Відмічати власну явку вам не дозволено — зверніться до керівництва")
 
     today = today_kyiv()

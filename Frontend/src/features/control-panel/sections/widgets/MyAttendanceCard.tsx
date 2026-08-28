@@ -106,13 +106,25 @@ export default function MyAttendanceCard() {
             : null;
     const readOnly = !data.allowed || data.locked;
 
+    // An unanswered day is drawn as one, the same as the tablet's «Моя явка»
+    // block. It is one card among a dozen on «Огляд», and a neutral one is
+    // scrolled past — which is how these people's hours went missing from the
+    // timesheet in the first place. Only for somebody who can still answer:
+    // a locked day, or a card that is read-only because marking is not
+    // allowed, is information rather than a task.
+    const needsAnswer = !data.marked && !readOnly;
+
     return (
-        <Card padding="md">
+        <Card padding="md" className={needsAnswer ? 'border-2 border-warning bg-warning/10' : ''}>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
                 <div className="min-w-0">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                    <span
+                        className={`flex items-center gap-2 text-sm font-semibold ${
+                            needsAnswer ? 'text-warning' : 'text-ink'
+                        }`}
+                    >
                         <Clock size={16} aria-hidden="true" />
-                        Моя явка сьогодні
+                        {needsAnswer ? 'Відмітьте свою явку' : 'Моя явка сьогодні'}
                     </span>
                     <p className="mt-1 mb-0 text-xs text-ink-muted">
                         {data.marked
