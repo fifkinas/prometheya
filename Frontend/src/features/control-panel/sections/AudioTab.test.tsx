@@ -73,6 +73,7 @@ const SLOTS: AnnouncementSlot[] = [
         text: "Увага! Перерва п'ять хвилин.",
         enabled: true,
         chime: true,
+        gain: 140,
         has_audio: true,
         stale: false,
         voice_id: 'voice-7',
@@ -83,6 +84,7 @@ const SLOTS: AnnouncementSlot[] = [
         text: 'Обідня перерва.',
         enabled: false,
         chime: false,
+        gain: null,
         has_audio: false,
         stale: true,
         voice_id: null,
@@ -289,6 +291,98 @@ describe('the schedule card', () => {
                 text: 'Обідня перерва.',
                 enabled: true,
                 chime: false,
+                gain: null,
+            }),
+        );
+    });
+
+    it('the toggle carries the slot loudness with it, or the PUT would clear it', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(within(await row("Увага! Перерва п'ять хвилин.")).getByRole('switch'));
+
+        await waitFor(() =>
+            expect(audioApi.editSlot).toHaveBeenCalledWith(10, {
+                time: '10:20',
+                text: "Увага! Перерва п'ять хвилин.",
+                enabled: false,
+                chime: true,
+                gain: 140,
+            }),
+        );
+    });
+
+    it('marks the row that overrides the plant-wide loudness, and only it', async () => {
+        renderTab();
+
+        expect(
+            within(await row("Увага! Перерва п'ять хвилин.")).getByText('Гучність 140%'),
+        ).toBeInTheDocument();
+        expect(
+            within(await row('Обідня перерва.')).queryByText(/Гучність \d+%/),
+        ).not.toBeInTheDocument();
+    });
+
+    it('sends the loudness typed into the editor as digits', async () => {
+        // The owner asked (28.08.2026) to type the loudness percentage as
+        // digits, per announcement — not only drag a slider.
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
+        fireEvent.change(within(dialog).getByLabelText('Гучність цього оголошення у відсотках'), {
+            target: { value: '140' },
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(audioApi.addSlot).toHaveBeenCalledWith({
+                time: '10:20',
+                text: 'Перекур',
+                enabled: false,
+                chime: false,
+                gain: 140,
+            }),
+        );
+    });
+
+    it('refuses a loudness outside 100–300 before it reaches the wire', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Оголошення$/ }));
+        const dialog = screen.getByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Текст'), 'Перекур');
+        fireEvent.change(within(dialog).getByLabelText('Гучність цього оголошення у відсотках'), {
+            target: { value: '99' },
+        });
+
+        expect(within(dialog).getByText('Від 100 до 300')).toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        expect(audioApi.addSlot).not.toHaveBeenCalled();
+    });
+
+    it('an emptied field hands the slot back to the plant-wide loudness', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: /Змінити оголошення о 10:20/ }));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText('Гучність цього оголошення у відсотках'), {
+            target: { value: '' },
+        });
+        await user.click(within(dialog).getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() =>
+            expect(audioApi.editSlot).toHaveBeenCalledWith(10, {
+                time: '10:20',
+                text: "Увага! Перерва п'ять хвилин.",
+                enabled: true,
+                chime: true,
+                gain: null,
             }),
         );
     });
@@ -375,6 +469,22 @@ describe('the settings card', () => {
         // voice must not quietly reset either of them to a default.
         await waitFor(() =>
             expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10, 250),
+        );
+    });
+
+    it('takes the loudness typed as digits beside the slider', async () => {
+        // A range input alone cannot land on 137; the owner asked for digits.
+        renderTab();
+        const user = userEvent.setup();
+
+        await screen.findByRole('button', { name: 'Прослухати Оксана' });
+        fireEvent.change(screen.getByLabelText('Гучність оголошень у відсотках'), {
+            target: { value: '137' },
+        });
+        await user.click(screen.getByRole('button', { name: 'Зберегти гучність' }));
+
+        await waitFor(() =>
+            expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10, 137),
         );
     });
 

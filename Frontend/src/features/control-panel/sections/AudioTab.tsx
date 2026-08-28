@@ -322,7 +322,16 @@ function RadioCard() {
 // THE ANNOUNCEMENTS
 // ==========================================
 
-const emptySlot = (): SlotPayload => ({ time: '10:20', text: '', enabled: false, chime: false });
+const emptySlot = (): SlotPayload => ({
+    time: '10:20',
+    text: '',
+    enabled: false,
+    chime: false,
+    gain: null,
+});
+
+/** The bounds of ck_announcement_slots_gain, refused here before the wire. */
+const gainOutOfRange = (gain: number | null) => gain !== null && (gain < 100 || gain > 300);
 
 /** What the badge beside a slot says, and why. */
 function slotBadge(slot: AnnouncementSlot) {
@@ -347,6 +356,15 @@ function ScheduleCard() {
         queryFn: audioApi.getSlots,
     });
 
+    // Shared with SettingsCard below (same key, one request): the editor's
+    // loudness slider parks at the plant-wide number while the slot has none
+    // of its own, so «як загальна» is a position, not a mystery.
+    const { data: settings } = useQuery({
+        queryKey: audioKeys.settings(),
+        queryFn: audioApi.getSettings,
+    });
+    const globalGain = settings?.announce_gain ?? 250;
+
     const refresh = () => queryClient.invalidateQueries({ queryKey: audioKeys.slots() });
 
     const saveMutation = useMutation({
@@ -367,12 +385,16 @@ function ScheduleCard() {
     });
 
     const toggleMutation = useMutation({
+        // The PUT replaces the whole row, so the toggle sends the slot back
+        // whole — a payload without `gain` is how a chosen loudness silently
+        // went back to «як загальна».
         mutationFn: ({ slot, enabled }: { slot: AnnouncementSlot; enabled: boolean }) =>
             audioApi.editSlot(slot.id, {
                 time: slot.time,
                 text: slot.text,
                 enabled,
                 chime: slot.chime,
+                gain: slot.gain,
             }),
         onSettled: () => setBusyId(null),
         onSuccess: () => void refresh(),
@@ -421,6 +443,7 @@ function ScheduleCard() {
             text: slot.text,
             enabled: slot.enabled,
             chime: slot.chime,
+            gain: slot.gain,
         });
         setModalOpen(true);
     };
@@ -482,6 +505,12 @@ function ScheduleCard() {
                             <div className="mt-1 flex flex-wrap items-center gap-2">
                                 {slotBadge(slot)}
                                 {slot.chime && <Badge tone="neutral">З гонгом</Badge>}
+                                {/* Only when the slot overrides the plant-wide
+                                    loudness — a badge on all seventeen rows
+                                    would say nothing. */}
+                                {slot.gain !== null && (
+                                    <Badge tone="neutral">Гучність {slot.gain}%</Badge>
+                                )}
                             </div>
                         </div>
 
@@ -583,6 +612,68 @@ function ScheduleCard() {
                             робиться одразу після збереження.
                         </p>
                     </div>
+                    <div>
+                        <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                            <span className="font-medium text-ink">Гучність цього оголошення</span>
+                            <span className="font-semibold text-ink">
+                                {draft.gain === null
+                                    ? `як загальна — ${globalGain}%`
+                                    : `${draft.gain}%`}
+                            </span>
+                        </div>
+                        <input
+                            type="range"
+                            min={100}
+                            max={300}
+                            step={10}
+                            value={draft.gain ?? globalGain}
+                            aria-label="Гучність цього оголошення"
+                            className="w-full accent-accent"
+                            onChange={(e) => setDraft({ ...draft, gain: Number(e.target.value) })}
+                        />
+                        <div className="mt-2 flex items-center gap-2">
+                            {/* The owner asked (28.08.2026) to type the
+                                percentage as digits. The field and the slider
+                                are the same value; emptying the field hands
+                                the slot back to the plant-wide setting. */}
+                            <div className="w-32">
+                                <Input
+                                    type="number"
+                                    inputSize="sm"
+                                    min={100}
+                                    max={300}
+                                    aria-label="Гучність цього оголошення у відсотках"
+                                    placeholder="як загальна"
+                                    value={draft.gain ?? ''}
+                                    error={
+                                        gainOutOfRange(draft.gain) ? 'Від 100 до 300' : undefined
+                                    }
+                                    onChange={(e) =>
+                                        setDraft({
+                                            ...draft,
+                                            gain:
+                                                e.target.value === ''
+                                                    ? null
+                                                    : Number(e.target.value),
+                                        })
+                                    }
+                                />
+                            </div>
+                            {draft.gain !== null && (
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setDraft({ ...draft, gain: null })}
+                                >
+                                    Як загальна
+                                </Button>
+                            )}
+                        </div>
+                        <p className="mt-2 text-sm text-ink-subtle">
+                            Порожнє поле — оголошення звучить на загальній гучності й далі йтиме за
+                            нею, коли її змінять.
+                        </p>
+                    </div>
                     <Switch
                         checked={draft.chime}
                         onChange={(chime) => setDraft({ ...draft, chime })}
@@ -602,7 +693,9 @@ function ScheduleCard() {
                         <Button
                             onClick={() => saveMutation.mutate(draft)}
                             isLoading={saveMutation.isPending}
-                            disabled={!draft.text.trim() || !draft.time}
+                            disabled={
+                                !draft.text.trim() || !draft.time || gainOutOfRange(draft.gain)
+                            }
                         >
                             Зберегти
                         </Button>
@@ -712,9 +805,27 @@ function SettingsCard() {
                     />
 
                     <div>
-                        <div className="mb-2 flex items-baseline gap-3 text-sm">
+                        <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
                             <span className="font-medium text-ink">Гучність оголошень</span>
-                            <span className="font-semibold text-ink">{announceGain}%</span>
+                            {/* The slider and the field are the same value —
+                                the owner asked to type the percent as digits
+                                (28.08.2026), and a range input alone cannot
+                                land on 137. */}
+                            <div className="w-24">
+                                <Input
+                                    type="number"
+                                    inputSize="sm"
+                                    min={100}
+                                    max={300}
+                                    aria-label="Гучність оголошень у відсотках"
+                                    value={announceGain}
+                                    error={
+                                        gainOutOfRange(announceGain) ? 'Від 100 до 300' : undefined
+                                    }
+                                    onChange={(e) => setGainDraft(Number(e.target.value))}
+                                />
+                            </div>
+                            <span className="text-ink-muted">%</span>
                         </div>
                         <input
                             type="range"
@@ -772,6 +883,7 @@ function SettingsCard() {
                                 })
                             }
                             isLoading={saveMutation.isPending}
+                            disabled={gainOutOfRange(announceGain)}
                         >
                             Зберегти гучність
                         </Button>

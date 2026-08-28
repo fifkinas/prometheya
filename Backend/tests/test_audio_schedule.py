@@ -283,13 +283,15 @@ async def test_playing_a_slot_uses_the_configured_ducking(client, director, slot
 
 
 @pytest.mark.asyncio
-async def test_playing_a_slot_uses_the_configured_loudness(client, director, slot, db, speaker):
-    """How loud an announcement is belongs to the plant, not to the slot.
+async def test_a_slot_without_its_own_loudness_follows_the_global(
+    client, director, slot, db, speaker
+):
+    """NULL gain means «як загальна» — and keeps meaning it when the knob moves.
 
-    Every path to the speakers reads it out of the one settings row, which is
-    what makes the slider the whole answer to «зробіть голосніше» — the owner
-    moves it and the next announcement is louder, without a slot being
-    re-recorded or a deploy going out.
+    The plant-wide slider stays the whole answer to «зробіть голосніше» for
+    every slot that never chose a loudness of its own: the owner moves it and
+    the next announcement is louder, without a slot being re-recorded or a
+    deploy going out.
     """
     _worker, headers = director
     slot.audio = MP3
@@ -301,6 +303,89 @@ async def test_playing_a_slot_uses_the_configured_loudness(client, director, slo
 
     assert response.status_code == 200
     assert speaker == [(MP3, slot.chime, 10, 180)]
+
+
+@pytest.mark.asyncio
+async def test_a_slot_with_its_own_loudness_plays_at_it(client, director, slot, db, speaker):
+    """The owner, 28.08.2026: a loudness «для каждого оповещения».
+
+    The test button plays exactly what the dispatcher will play at 10:20 —
+    the slot's own number, not the plant-wide one.
+    """
+    _worker, headers = director
+    slot.audio = MP3
+    slot.gain = 140
+    settings = await ann.get_settings(db)
+    settings.announce_gain = 250
+    await db.flush()
+
+    response = await client.post(f"/api/v1/audio/slots/{slot.id}/play", headers=headers)
+
+    assert response.status_code == 200
+    assert speaker == [(MP3, slot.chime, 10, 140)]
+
+
+@pytest.mark.asyncio
+async def test_a_new_slot_can_carry_its_own_loudness(
+    client, director, synthesiser, with_a_voice, db
+):
+    _worker, headers = director
+
+    response = await client.post(
+        "/api/v1/audio/slots",
+        json={"time": "12:30", "text": "Обідня перерва", "enabled": True, "gain": 140},
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["gain"] == 140
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gain", [99, 301, 0])
+async def test_a_slot_loudness_outside_the_range_is_refused(client, director, slot, db, gain):
+    """Same bounds as the plant-wide gain, refused at the edge, not by the CHECK."""
+    _worker, headers = director
+
+    response = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": True, "gain": gain},
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    await db.refresh(slot)
+    assert slot.gain is None
+
+
+@pytest.mark.asyncio
+async def test_the_slot_put_is_a_full_replace_gain_included(client, director, slot, db):
+    """A payload without `gain` clears it — the PUT replaces the whole row.
+
+    This is the contract that obliges every editor in the panel, the enable
+    toggle included, to send the slot back whole: a toggle that posted only
+    `enabled` used to be how a chosen loudness silently went back to
+    «як загальна».
+    """
+    _worker, headers = director
+    slot.gain = 140
+    await db.flush()
+
+    kept = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": False, "gain": 140},
+        headers=headers,
+    )
+    assert kept.status_code == 200
+    assert kept.json()["data"]["gain"] == 140
+
+    cleared = await client.put(
+        f"/api/v1/audio/slots/{slot.id}",
+        json={"time": "10:20", "text": slot.text, "enabled": False},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["data"]["gain"] is None
 
 
 @pytest.mark.asyncio

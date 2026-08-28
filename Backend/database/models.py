@@ -1551,6 +1551,13 @@ class AnnouncementSlot(Base):
     # The two-tone chime before the words. Off by default: seventeen of these a
     # day, each announced by a ding-dong, is what makes people stop hearing it.
     chime: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("false"))
+    # Playback loudness for THIS slot, percent of the recording. NULL means
+    # «як загальна гучність» — the row follows audio_settings.announce_gain,
+    # and keeps following it when that knob moves. Owner, 28.08.2026: the
+    # morning wake-up call and the quiet end-of-shift note are not the same
+    # loudness decision. Applied at playback, like the global gain: the stored
+    # mp3 stays the -14 LUFS master.
+    gain: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     audio: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     audio_hash: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -1567,6 +1574,12 @@ class AnnouncementSlot(Base):
         # The dispatcher asks "what is due at this minute" once a minute, all
         # day, and the panel lists the day in this order.
         Index("ix_announcement_slots_time", "time"),
+        # Same bounds and the same reasons as ck_audio_settings_announce_gain;
+        # NULL is allowed because NULL is «як загальна», not a loudness.
+        CheckConstraint(
+            "gain IS NULL OR (gain >= 100 AND gain <= 300)",
+            name="ck_announcement_slots_gain",
+        ),
     )
 
 

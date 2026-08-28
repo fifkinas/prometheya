@@ -1275,6 +1275,18 @@ def verify(conn: psycopg.Connection) -> None:
     check(refused(conn, "UPDATE audio_settings SET announce_gain = 301 WHERE id = 1"),
           "and so is louder than 300%, past which the limiter is doing all the work and "
           "the extra decibels arrive as the distortion loudnorm was introduced to end")
+    conn.execute("INSERT INTO announcement_slots (time, text, enabled, chime) "
+                 "VALUES (TIME '10:20', 'Перевірка гучності', false, false)")
+    check(one("SELECT gain FROM announcement_slots WHERE text = 'Перевірка гучності'") is None,
+          "a new slot carries no loudness of its own — NULL means «як загальна», so it "
+          "follows the plant-wide slider, including when that slider later moves")
+    check(refused(conn, "UPDATE announcement_slots SET gain = 99 "
+                        "WHERE text = 'Перевірка гучності'"),
+          "a slot's own loudness obeys the same floor as the plant-wide one")
+    check(refused(conn, "UPDATE announcement_slots SET gain = 301 "
+                        "WHERE text = 'Перевірка гучності'"),
+          "and the same ceiling")
+    conn.execute("DELETE FROM announcement_slots WHERE text = 'Перевірка гучності'")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
@@ -1293,6 +1305,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
         "uq_paid_days_worker_date", "ck_paid_days_hours", "ck_paid_days_amount",
         "ck_payouts_total", "ck_payouts_rates", "ck_audio_settings_announce_gain",
+        "ck_announcement_slots_gain",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

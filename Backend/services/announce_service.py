@@ -108,23 +108,27 @@ def is_stale(slot: AnnouncementSlot, house_voice: str | None) -> bool:
     return slot.audio_hash != audio_hash(slot.text, slot.voice_id)
 
 
-async def play_audio(db: AsyncSession, mp3: bytes, chime: bool) -> None:
+async def play_audio(db: AsyncSession, mp3: bytes, chime: bool, gain: int | None = None) -> None:
     """Put an mp3 out of the speakers, one announcement at a time.
 
     Playback is subprocesses from end to end (ffmpeg, paplay, pactl), so it
     goes to a thread — invariant 21, and the event loop here is also serving
     the tablets.
 
-    Both numbers come out of the settings row rather than being passed in: how
-    far the radio ducks and how loud the announcement is are properties of the
-    plant, not of the thing being said, and every caller here would otherwise
-    have to read the same row to say the same thing.
+    The ducking always comes out of the settings row: how far the radio steps
+    aside is a property of the plant, not of the thing being said. Loudness
+    used to be too; since 28.08.2026 a slot may carry its own (`gain` here,
+    the caller passes `slot.gain`), and None keeps the plant-wide setting —
+    both for slots that never chose one and for callers, like the director's
+    broadcast, that have no slot at all.
     """
     settings = await get_settings(db)
     duck = settings.duck_percent
-    gain = settings.announce_gain
+    effective_gain = gain if gain is not None else settings.announce_gain
     async with _speaking:
-        await asyncio.to_thread(broadcast_service.play_announcement_audio, mp3, chime, duck, gain)
+        await asyncio.to_thread(
+            broadcast_service.play_announcement_audio, mp3, chime, duck, effective_gain
+        )
 
 
 async def speak_text(db: AsyncSession, text: str, chime: bool = True) -> None:
@@ -196,7 +200,7 @@ async def announce_due_slots() -> None:
                 continue
             try:
                 logger.info(f"[ОГОЛОШЕННЯ] {slot.time:%H:%M} — {slot.text[:60]}")
-                await play_audio(db, slot.audio, slot.chime)
+                await play_audio(db, slot.audio, slot.chime, slot.gain)
             except Exception as exc:
                 # One slot that will not play must not take the rest of the
                 # minute's announcements with it. The failure still has to

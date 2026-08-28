@@ -160,6 +160,7 @@ CONSTRAINT_MESSAGES = {
     "ck_audio_settings_singleton": "Налаштування звуку зберігаються одним записом",
     "ck_audio_settings_duck_percent": "Приглушення радіо має бути від 0 до 100 відсотків",
     "ck_audio_settings_announce_gain": "Гучність оголошень має бути від 100 до 300 відсотків",
+    "ck_announcement_slots_gain": "Гучність оголошення має бути від 100 до 300 відсотків",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed

@@ -56,6 +56,11 @@ export const AnnouncementSlotSchema = z.object({
     text: z.string(),
     enabled: z.boolean(),
     chime: z.boolean(),
+    /**
+     * This slot's own playback loudness in percent, or null for «як загальна»
+     * — the slot follows the plant-wide gain, including when it later moves.
+     */
+    gain: z.number().nullable(),
     has_audio: z.boolean(),
     /** Recorded from wording, or in a voice, that no longer applies. */
     stale: z.boolean(),
@@ -94,6 +99,12 @@ export interface SlotPayload {
     text: string;
     enabled: boolean;
     chime: boolean;
+    /**
+     * Own loudness in percent (100–300), or null for «як загальна». The PUT
+     * replaces the whole row, so EVERY editor — the enable toggle included —
+     * must send this back or the server rightly reads its absence as a clear.
+     */
+    gain: number | null;
 }
 
 export interface StationPayload {

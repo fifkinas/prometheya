@@ -61,6 +61,12 @@ class SlotIn(BaseModel):
     text: str = Field(min_length=1, max_length=500)
     enabled: bool = True
     chime: bool = False
+    # This slot's own playback loudness; None follows the plant-wide
+    # announce_gain. Bounds match ck_announcement_slots_gain, so the panel is
+    # refused here with a field error rather than by the database with a
+    # constraint name. PUT replaces the whole row, so every editor — the
+    # enable toggle included — must send this field back or it resets.
+    gain: int | None = Field(default=None, ge=100, le=300)
 
 
 class SettingsIn(BaseModel):
@@ -96,6 +102,7 @@ def _slot_out(slot: AnnouncementSlot, house_voice: str | None) -> dict:
         "text": slot.text,
         "enabled": slot.enabled,
         "chime": slot.chime,
+        "gain": slot.gain,
         "has_audio": slot.audio is not None,
         "stale": announce_service.is_stale(slot, house_voice),
         "voice_id": slot.voice_id,
@@ -346,6 +353,7 @@ async def add_slot(
         text=payload.text.strip(),
         enabled=payload.enabled,
         chime=payload.chime,
+        gain=payload.gain,
     )
     db.add(slot)
     db.add(
@@ -379,6 +387,7 @@ async def edit_slot(
     slot.text = payload.text.strip()
     slot.enabled = payload.enabled
     slot.chime = payload.chime
+    slot.gain = payload.gain
 
     db.add(
         AdminActionLog(
@@ -489,7 +498,10 @@ async def play_slot_now(
         raise HTTPException(status_code=404, detail="Це оголошення ще не озвучено")
 
     try:
-        await announce_service.play_audio(db, slot.audio, slot.chime)
+        # The slot's own gain, exactly as the dispatcher would play it: the
+        # button exists to hear what 10:20 will sound like, not a preview at
+        # a loudness the real thing will not use.
+        await announce_service.play_audio(db, slot.audio, slot.chime, slot.gain)
     except Exception as exc:
         # The real message, unlike /broadcast: the caller holds MANAGE_SYSTEM,
         # is standing on this screen to diagnose the sound, and the alternative
