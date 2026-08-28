@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -41,6 +42,8 @@ if len(SECRET_KEY) < 32:
     raise RuntimeError(
         "КРИТИЧНА ПОМИЛКА: JWT_SECRET_KEY закороткий — потрібно щонайменше 32 символи."
     )
+
+logger = logging.getLogger("prometheya.security")
 
 ALGORITHM = "HS256"
 
@@ -380,6 +383,36 @@ def token_expiry(token: str) -> datetime | None:
     return datetime.fromtimestamp(float(exp), UTC)
 
 
+_long_session_flag_warned: set[str] = set()
+
+
+def warn_if_long_session_flag_cleared(system_role: str) -> None:
+    """Say so when a role that ships long-lived has had the flag taken off it.
+
+    `password_2fa_roles()` is read live from `roles.long_session`, so clearing
+    that tick in «Системні ролі» switches session adoption off for a whole
+    management bundle without a line of code changing. Everybody holding the
+    role then finds «Пристрої» empty and no cause anywhere: adoption is not
+    failing, it is not being attempted.
+
+    Once per role per process. The condition is true on every request such a
+    person makes -- their cookie never gains a `sid`, because that is the very
+    thing being skipped -- and a dashboard fires dozens on load.
+    """
+    code = system_role or ""
+    if code in _long_session_flag_warned:
+        return
+    record = BUILTIN_ROLES.get(code)
+    if record is None or not record.long_session:
+        return
+    _long_session_flag_warned.add(code)
+    logger.warning(
+        "Role %s ships with long_session but the roles table has it cleared: "
+        "no device is being recorded for anybody holding it",
+        code,
+    )
+
+
 def verify_token(token: str) -> TokenClaims:
     """Strict check: raises 401.
 
@@ -691,11 +724,37 @@ async def get_current_user(
     adopted_until: datetime | None = None
     if session_id is None and user.system_role in long_session_roles:
         expires_at = token_expiry(worker_code)
-        if expires_at is not None:
+        if expires_at is None:
+            # A signed cookie with no readable `exp`. There is no honest row to
+            # write -- the column says when the session dies -- so the cookie
+            # goes on working and stays off the list. Logged because the only
+            # symptom is a device list that is emptier than it should be, and
+            # a screen you visit to check for a session you did not open is a
+            # poor place to find out something was skipped in silence.
+            logger.warning(
+                "Session adoption skipped for %s: the cookie carries no readable expiry",
+                user.unique_code,
+            )
+        else:
             device = await adopt_legacy_cookie(db, user, request, worker_code, expires_at)
-            if device is not None:
+            if device is None:
+                # Only a rolled-back concurrent insert reaches here. Harmless
+                # once -- the next request adopts the same cookie to the same
+                # derived id -- and a real defect if it repeats.
+                logger.warning(
+                    "Session adoption failed for %s: the row could not be established",
+                    user.unique_code,
+                )
+            else:
                 session_id = device.jti
                 adopted_until = expires_at
+                logger.info(
+                    "Adopted a pre-sessions cookie for %s onto device %s",
+                    user.unique_code,
+                    device.jti,
+                )
+    elif session_id is None:
+        warn_if_long_session_flag_cleared(user.system_role)
 
     # Activity pushes a management session back (see `session_renewal`). It
     # happens here, after every check above has passed, so a cookie that is

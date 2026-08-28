@@ -15,7 +15,9 @@ a session you did not open.
 
 So `get_current_user` adopts such a cookie: it writes the row from the request
 in hand and re-mints the cookie carrying its id. The tests here are the three
-things that make that safe, and the one thing it must not touch.
+things that make that safe, the one thing it must not touch, and — since it
+did all of that in complete silence, success and failure alike — the line it
+now leaves behind whichever way it went.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -29,9 +31,11 @@ from core.security import (
     ALGORITHM,
     MANAGEMENT_SESSION_EXPIRE_MINUTES,
     SECRET_KEY,
+    _long_session_flag_warned,
     create_access_token,
     create_session_token,
     session_expire_minutes,
+    warn_if_long_session_flag_cleared,
 )
 from core.sessions import session_id_for_cookie
 from database.models import Worker, WorkerSession
@@ -258,3 +262,111 @@ class TestWhatItMustNotTouch:
         assert res.status_code == 200
         assert await rows_for(db, owner) == 1
         assert [s["is_current"] for s in res.json()["sessions"]] == [True]
+
+
+class TestItSaysWhatItDid:
+    """The adoption used to succeed and fail in exactly the same silence.
+
+    Its only symptom either way is a «Пристрої» list that is emptier than the
+    person expected -- and that screen is visited precisely by somebody who
+    already suspects the answer it gives. Every branch now leaves a line.
+    """
+
+    async def test_an_adoption_names_the_person_and_the_device(
+        self, client, db, make_worker, caplog
+    ):
+        owner = await make_worker(role="super_admin")
+        await db.commit()
+
+        with caplog.at_level("INFO", logger="prometheya.security"):
+            await client.get(DEVICES, headers=old_cookie(owner))
+
+        assert f"Adopted a pre-sessions cookie for {owner.unique_code}" in caplog.text
+
+    async def test_a_cookie_that_does_not_say_when_it_dies_says_why_it_was_skipped(
+        self, client, db, make_worker, caplog
+    ):
+        """No `exp`, so there is no honest `expires_at` to write.
+
+        The cookie keeps working -- that is the whole promise -- but it cannot
+        be put on a list whose column says when the session ends, and until now
+        nothing anywhere recorded that the attempt had been abandoned.
+        """
+        owner = await make_worker(role="super_admin")
+        await db.commit()
+        forever = jwt.encode(
+            {"sub": owner.unique_code, "ver": owner.token_version or 0},
+            SECRET_KEY,
+            algorithm=ALGORITHM,
+        )
+
+        with caplog.at_level("WARNING", logger="prometheya.security"):
+            res = await client.get(
+                DEVICES, headers={"Cookie": f"worker_code={forever}", "User-Agent": CHROME_WINDOWS}
+            )
+
+        assert res.status_code == 200
+        assert await rows_for(db, owner) == 0
+        assert "no readable expiry" in caplog.text
+        assert owner.unique_code in caplog.text
+
+
+class TestTheFlagBehindItAll:
+    """Adoption is gated on `roles.long_session`, read live from the table.
+
+    Clearing that tick in «Системні ролі» switches the whole thing off for a
+    management bundle without a line of code changing, and the only sign is
+    every one of those people finding «Пристрої» empty. Nothing distinguished
+    that from the adoption being broken.
+
+    The four below await nothing -- they call the guard directly. They are
+    `async` because this module is marked asyncio wholesale, and a plain `def`
+    under that mark is collected with a warning.
+    """
+
+    async def test_a_builtin_long_session_role_that_lost_its_flag_is_reported(self, caplog):
+        _long_session_flag_warned.discard("super_admin")
+
+        with caplog.at_level("WARNING", logger="prometheya.security"):
+            warn_if_long_session_flag_cleared("super_admin")
+
+        assert "super_admin" in caplog.text
+        assert "long_session" in caplog.text
+
+    async def test_but_only_once_for_the_role(self, caplog):
+        """The condition holds on every request such a person makes.
+
+        Their cookie never gains a `sid`, because writing one is the very thing
+        being skipped -- so a dashboard's load would file the same warning a
+        dozen times and the next one a dozen more.
+        """
+        _long_session_flag_warned.discard("super_admin")
+
+        with caplog.at_level("WARNING", logger="prometheya.security"):
+            for _ in range(5):
+                warn_if_long_session_flag_cleared("super_admin")
+
+        assert len([r for r in caplog.records if "super_admin" in r.getMessage()]) == 1
+
+    async def test_a_role_that_is_not_meant_to_last_a_week_is_not_reported(self, caplog):
+        """A plain worker's twelve hours from a QR scan are correct, not a fault."""
+        _long_session_flag_warned.discard("worker")
+
+        with caplog.at_level("WARNING", logger="prometheya.security"):
+            warn_if_long_session_flag_cleared("worker")
+
+        assert caplog.records == []
+
+    async def test_and_neither_is_a_bundle_the_director_invented(self, caplog):
+        """«Системні ролі» can create a role this code has never heard of.
+
+        Whether it should hold a long session is that role's own business,
+        recorded nowhere but the table, so there is nothing here to compare it
+        against and nothing to complain about.
+        """
+        _long_session_flag_warned.discard("night_watch")
+
+        with caplog.at_level("WARNING", logger="prometheya.security"):
+            warn_if_long_session_flag_cleared("night_watch")
+
+        assert caplog.records == []

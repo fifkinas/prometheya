@@ -601,6 +601,32 @@ test in `tests/test_legacy_cookie_adoption.py`:
 The whole thing ages out on its own: once no pre-sessions cookie is left alive
 anywhere, the branch is dead code and can go.
 
+**And it says which way it went.** For a day it did all of the above in
+silence, and both give-ups — a cookie whose `exp` will not decode, a row that
+could not be established — returned quietly to «carry on as before». That is
+the correct behaviour and the wrong amount of noise: the only symptom of either
+is a device list emptier than the person expected, on the one screen where an
+empty answer is indistinguishable from a true one. `prometheya.security` now
+logs an INFO on every adoption and a WARNING on each of the two refusals.
+
+There is a third way for the list to stay empty and it is not a bug in this
+code at all. Adoption is gated on `password_2fa_roles()`, read live from
+`roles.long_session`, so clearing that tick in «Системні ролі» switches the
+feature off for an entire management bundle without a line changing.
+`warn_if_long_session_flag_cleared` compares the live set against
+`BUILTIN_ROLES` and files one warning per role per process — once, not per
+request, because such a person's cookie never gains a `sid` and so takes the
+branch on every call they make. A role a director invented is not compared
+against anything: whether it should hold a week is recorded nowhere but the
+table.
+
+The three routes that read the cookie past `get_current_user` still do not
+adopt. They were considered and left alone: a row is only worth writing
+together with the re-minted cookie that names it, because «Завершити сеанс»
+next to a device whose cookie carries no `sid` is a button that cannot do what
+it says. Whoever holds a legacy cookie reaches a protected route within the
+same page load, and `get_current_user` does the whole job there.
+
 **A row is never deleted to end a session.** `revoked_at` and `revoked_reason`
 are stamped instead, because «вийшов о 14:20» beside a device is the answer
 somebody asking about a strange login actually needs. Revoked and expired rows
