@@ -20,7 +20,12 @@ private name imported from elsewhere is a contradiction the reader has to stop
 and check. That is the whole of the diff beyond the move.
 """
 
-from services.admin_archive import list_archived_workers, remove_worker, restore_worker
+from services.admin_archive import (
+    archived_worker_card,
+    list_archived_workers,
+    remove_worker,
+    restore_worker,
+)
 from services.admin_leaderboard import get_leaderboard_data, get_public_leaderboard
 from services.admin_people import (
     code_conflict_detail,
@@ -56,6 +61,7 @@ __all__ = [
     "KYIV_TZ",
     "MANAGEMENT_SPECIALIZATIONS",
     "MAX_EXPORT_ROWS",
+    "archived_worker_card",
     "code_conflict_detail",
     "contact_conflict_detail",
     "create_specialization",

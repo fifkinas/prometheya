@@ -24,13 +24,7 @@ vi.mock('@/features/control-panel/sections/widgets/LiveShiftsPanel', () => ({
 vi.mock('@/features/control-panel/sections/widgets/PrintMatrixPanel', () => ({
     default: () => null,
 }));
-vi.mock('@/features/control-panel/sections/widgets/SalaryRatesPanel', () => ({
-    default: () => null,
-}));
 vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => ({
-    default: () => null,
-}));
-vi.mock('@/features/control-panel/sections/widgets/BroadcastPanel', () => ({
     default: () => null,
 }));
 vi.mock('@/features/control-panel/sections/widgets/PhasesChart', () => ({ default: () => null }));
@@ -101,10 +95,6 @@ function renderMainTab(data: DashboardData) {
             setAttDate={vi.fn()}
             showDrafts={false}
             setShowDrafts={vi.fn()}
-            rateHigh={0}
-            setRateHigh={vi.fn()}
-            rateLow={0}
-            setRateLow={vi.fn()}
         />
     );
     const view = render(element(data), { wrapper });
@@ -121,6 +111,30 @@ beforeEach(() => {
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(adminApi.setWorkerElite).mockResolvedValue({ status: 'success' });
+});
+
+describe('the sections of «Огляд»', () => {
+    it('lists them in the order the owner asked for, with the print matrix last', () => {
+        renderMainTab(dataWith([]));
+
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+            'Огляд',
+            'Вивантаження й табель',
+            'Виробіток',
+            'Посади',
+            'Друк',
+        ]);
+    });
+
+    it('no longer carries the two sections that moved to other screens', () => {
+        // «Ставки» is on «Оплати» beside the money it decides, «Оголошення» on
+        // «Звук» beside the schedule. Leaving a copy here would mean two rate
+        // editors writing to one setting.
+        renderMainTab(dataWith([]));
+
+        expect(screen.queryByRole('tab', { name: 'Ставки' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Оголошення' })).not.toBeInTheDocument();
+    });
 });
 
 /**

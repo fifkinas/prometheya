@@ -7,6 +7,7 @@ import { directorKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardHeader, EmptyState, Modal, StatCard } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
+import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
 import {
     money,
     monthLabel,
@@ -18,6 +19,10 @@ import { todayLocalISO } from '@/lib/date';
 interface PaymentsTabProps {
     /** export_salary: the same right that opens the payroll workbook. */
     canPay: boolean;
+    rateHigh: number;
+    setRateHigh: (rate: number) => void;
+    rateLow: number;
+    setRateLow: (rate: number) => void;
 }
 
 /**
@@ -32,7 +37,13 @@ interface PaymentsTabProps {
  * hides them; this one must not, because settling somebody who has left is the
  * case that gets forgotten.
  */
-export default function PaymentsTab({ canPay }: PaymentsTabProps) {
+export default function PaymentsTab({
+    canPay,
+    rateHigh,
+    setRateHigh,
+    rateLow,
+    setRateLow,
+}: PaymentsTabProps) {
     const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
     const [openWorker, setOpenWorker] = useState<{ id: number; name: string } | null>(null);
 
@@ -58,12 +69,26 @@ export default function PaymentsTab({ canPay }: PaymentsTabProps) {
                     value={data ? money(data.totals.month_amount) : '—'}
                     hint={data ? monthLabel(data.month) : undefined}
                 />
+                {/* Named for the run it came from, because the editor below
+                    now carries the word «Ставки» too. */}
                 <StatCard
-                    label="Ставки"
+                    label="Ставки останнього розрахунку"
                     value={data ? `${data.rates.rate_high} / ${data.rates.rate_low} ₴` : '—'}
                     hint={data?.rates.source ?? 'Ще не рахували ЗП'}
                 />
             </div>
+
+            {/* «Ставки» moved off «Огляд» on the owner's instruction,
+                28.08.2026, and this is the screen it belongs on: it decides
+                the money in the grid below. Both cards say which rates they
+                mean — the one above is what the last run used, this one is
+                what the next run will. */}
+            <SalaryRatesPanel
+                rateHigh={rateHigh}
+                setRateHigh={setRateHigh}
+                rateLow={rateLow}
+                setRateLow={setRateLow}
+            />
 
             <Card padding="none">
                 <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">

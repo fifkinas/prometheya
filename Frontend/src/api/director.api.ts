@@ -516,8 +516,16 @@ export const directorApi = {
     closeShift: (shiftId: number) =>
         api.post<{ status: string; detail?: string }>(`/api/v1/foreman/shift/${shiftId}/close`),
 
+    /**
+     * `message` names the channel it actually went out on: «надіслано в Telegram»
+     * or «відтворено в цеху». Two different things happen behind one endpoint,
+     * and the toast should say which of them did.
+     */
     broadcast: (text: string, target: 'telegram' | 'audio') =>
-        api.post<{ status: string }>('/api/v1/director/broadcast', { text, target }),
+        api.post<{ status: string; message: string }>('/api/v1/director/broadcast', {
+            text,
+            target,
+        }),
 
     getAudioStatus: async (): Promise<AudioCheck[]> => {
         const res = await api.get<{ status: string; data: unknown }>(

@@ -31,6 +31,7 @@ from database.models import (
 )
 from services.admin_authority import assert_can_manage, has_full_authority
 from services.employment_dates import not_yet_started
+from services.photo_service import photo_versions
 
 
 async def remove_worker(
@@ -160,6 +161,58 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     )
     await db.commit()
     return {"full_name": str(worker.full_name), "unique_code": str(worker.unique_code)}
+
+
+async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: Worker) -> dict:
+    """Everything the plant still holds on one person it has parted with.
+
+    The owner, 28.08.2026: an archived person cannot be tapped, so none of their
+    details can be read. Nothing ever forbade it — the list simply drew rows and
+    no card, so the archive was the one place in the product where a person had
+    a name and nothing behind it.
+
+    A separate route rather than more fields on the list. The list is fetched
+    whole every time «Архів» is opened, and putting a phone number and an
+    employment status on every row of it would ship the personal details of
+    everybody who has ever left the plant to a browser that draws four of them.
+    One card at a time, when somebody asks for that person.
+
+    404 unless they really are archived, so this cannot become a second reader
+    for the live roster with a different permission on it: the answer here
+    carries contacts, and `assert_can_manage` is the same ladder that decides
+    who may read them from the dossier.
+    """
+    author = aliased(Worker)
+    row = (
+        await db.execute(
+            select(Worker, author.full_name)
+            .outerjoin(author, Worker.archived_by_id == author.id)
+            .where(Worker.id == worker_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+
+    worker, archived_by = row
+    if worker.archived_at is None:
+        raise HTTPException(status_code=404, detail=f"{worker.full_name} не в архіві")
+    assert_can_manage(current_user, worker)
+
+    versions = await photo_versions(db, [worker.id])
+    return {
+        "id": worker.id,
+        "unique_code": worker.unique_code,
+        "full_name": worker.full_name,
+        "specialization": worker.specialization or "",
+        "system_role": worker.system_role,
+        "phone": worker.phone,
+        "email": worker.email,
+        "photo_version": versions.get(worker.id),
+        "employment_kind": worker.employment_kind,
+        "employed_since": worker.employed_since.isoformat() if worker.employed_since else None,
+        "archived_at": worker.archived_at.isoformat(),
+        "archived_by": archived_by or "",
+    }
 
 
 async def list_archived_workers(db: AsyncSession) -> list[dict]:

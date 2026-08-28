@@ -34,6 +34,7 @@ import {
 } from '@/components/ui';
 import VoicePicker from '@/features/control-panel/sections/audio/VoicePicker';
 import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioStatusPanel';
+import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
 
 /**
  * «Звук» — everything the shop floor hears, on one screen.
@@ -44,14 +45,20 @@ import AudioStatusPanel from '@/features/control-panel/sections/widgets/AudioSta
  * one meant a terminal, a browser tab at ElevenLabs, and scp. The owner asked
  * for the whole errand to become a form.
  *
- * Three cards, in the order somebody actually uses them:
+ * Ordered on 28.08.2026 by what somebody came here to do, urgent first:
  *
- * 1. «Радіо» — what is playing and how loudly. MPD stays on the server on
- *    purpose, so the music survives a deploy; the price is that the container
- *    reaches it over a port the plant's firewall may still be closing, and
- *    this card says so plainly instead of showing an empty screen.
+ * 1. «Разове оголошення» — say something to the whole shop, now. It lived on
+ *    «Огляд» until the owner moved it here, which is where anybody looking for
+ *    it would have looked: it is an announcement, and this is the screen about
+ *    announcements.
  * 2. «Розклад оголошень» — the day, in the order it happens.
- * 3. «Налаштування» — the voice, and how far the radio ducks under it.
+ * 3. «Налаштування звуку» — the voice, and how far the radio ducks under it.
+ *    Directly under the two cards whose output it governs.
+ * 4. «Радіо» — what is playing and how loudly. Last of the four because it is
+ *    set once and left alone. MPD stays on the server on purpose, so the music
+ *    survives a deploy; the price is that the container reaches it over a port
+ *    the plant's firewall may still be closing, and this card says so plainly
+ *    instead of showing an empty screen.
  *
  * The speaker self-check lives at the bottom. It used to sit under
  * «Принтери», where it was the only non-printer on a screen about printers;
@@ -744,9 +751,10 @@ function SettingsCard() {
 export default function AudioTab() {
     return (
         <div className="flex flex-col gap-6">
-            <RadioCard />
+            <BroadcastPanel />
             <ScheduleCard />
             <SettingsCard />
+            <RadioCard />
             <AudioStatusPanel />
         </div>
     );

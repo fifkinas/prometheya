@@ -1,10 +1,22 @@
 import { useState } from 'react';
-import { Megaphone, Volume2 } from 'lucide-react';
+import { MessageSquare, Send, Volume2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { directorApi } from '@/api/director.api';
 import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
 
-/** Shop-wide announcements: Telegram broadcast or the floor speakers. */
+/**
+ * One announcement, said now: to every phone over Telegram, or out loud.
+ *
+ * It sat on «Огляд» and was called «Розсилка цеху» until 28.08.2026, when the
+ * owner moved it to «Звук». That put it directly above «Розклад оголошень»,
+ * and two cards about announcements need to say which is which in their
+ * titles: this one happens the moment the button is pressed and is never
+ * heard again, the one below happens at 10:20 every day. Hence «Разове».
+ *
+ * The icons split the same way. The schedule keeps the megaphone; here the
+ * header is a dispatch and each button names its own channel — a message to
+ * the phones, or the speakers over the shop floor.
+ */
 export default function BroadcastPanel() {
     const toast = useToast();
     const confirm = useConfirm();
@@ -12,8 +24,10 @@ export default function BroadcastPanel() {
 
     const broadcastMutation = useMutation({
         mutationFn: (target: 'telegram' | 'audio') => directorApi.broadcast(broadcastText, target),
-        onSuccess: () => {
-            toast.success('Повідомлення надіслано');
+        onSuccess: (res) => {
+            // The server's own words, because they name the channel: the same
+            // button press either reaches phones or comes out of a speaker.
+            toast.success(res.message || 'Повідомлення надіслано');
             setBroadcastText('');
         },
         onError: (error: Error) =>
@@ -41,10 +55,11 @@ export default function BroadcastPanel() {
             <CardHeader
                 title={
                     <span className="flex items-center gap-2">
-                        <Megaphone size={16} aria-hidden="true" />
-                        Розсилка цеху
+                        <Send size={16} aria-hidden="true" />
+                        Разове оголошення
                     </span>
                 }
+                subtitle="Сказати цеху щось просто зараз — один раз, без розкладу"
             />
             <div className="flex flex-col lg:flex-row gap-5 items-stretch lg:items-center">
                 <textarea
@@ -62,7 +77,7 @@ export default function BroadcastPanel() {
                         onClick={() => void handleBroadcast('telegram')}
                         disabled={isBroadcasting}
                     >
-                        <Megaphone size={16} aria-hidden="true" />
+                        <MessageSquare size={16} aria-hidden="true" />
                         Telegram
                     </Button>
                     <Button

@@ -1,0 +1,132 @@
+import { useQuery } from '@tanstack/react-query';
+
+import { adminApi } from '@/api/admin.api';
+import { directorKeys } from '@/api/queryKeys';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
+import { Avatar, Badge, EmptyState, Modal, Skeleton } from '@/components/ui';
+import { getRoleLabel, systemRoleLabel } from '@/lib/roles';
+
+interface ArchivedWorkerCardProps {
+    workerId: number;
+    /** Known from the row, so the modal has a title before the fetch lands. */
+    name: string;
+    onClose: () => void;
+}
+
+/** «14.03.2026», or '' for a date the server did not send. */
+function formatDay(iso: string | null): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function formatStamp(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString('uk-UA', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
+}
+
+const EMPLOYMENT_LABELS: Record<string, string> = {
+    official: 'Офіційно',
+    unofficial: 'Неофіційно',
+};
+
+/** One labelled fact. An empty value says so rather than leaving a gap. */
+function Field({ label, value }: { label: string; value: string }) {
+    return (
+        <div className="min-w-0">
+            <dt className="text-xs text-ink-subtle">{label}</dt>
+            <dd className="m-0 truncate text-sm font-semibold text-ink">
+                {value || <span className="font-normal text-ink-muted">не вказано</span>}
+            </dd>
+        </div>
+    );
+}
+
+/**
+ * Everything the plant still holds on somebody it has parted with.
+ *
+ * The owner, 28.08.2026: an archived person could be listed but not opened, so
+ * the archive was the one screen where a name led nowhere. This is the card it
+ * leads to — and it is read-only on purpose, not merely for want of time.
+ * Every edit on a live person's dossier is refused for an archived one
+ * (`assert_can_manage` passes, but the routes behind those controls all filter
+ * `archived_at`), so drawing the controls would be offering buttons that
+ * cannot work. «Повернути у штат» stays on the row behind this modal, which is
+ * the one action an archived person does have.
+ */
+export default function ArchivedWorkerCard({ workerId, name, onClose }: ArchivedWorkerCardProps) {
+    const { data, isLoading, isError, error } = useQuery({
+        queryKey: directorKeys.archivedCard(workerId),
+        queryFn: () => adminApi.getArchivedCard(workerId),
+    });
+
+    return (
+        <Modal isOpen onClose={onClose} title={data?.full_name ?? name} size="md">
+            {isLoading && <Skeleton lines={6} />}
+
+            {isError && (
+                <EmptyState
+                    title="Картку не вдалося відкрити"
+                    description={error.message || 'Немає зв’язку із сервером.'}
+                />
+            )}
+
+            {data && (
+                <div className="flex flex-col gap-5">
+                    <div className="flex items-center gap-4">
+                        <Avatar
+                            name={data.full_name}
+                            size="lg"
+                            src={workerPhotoUrl(data.id, 'full', data.photo_version)}
+                            fullSrc={workerPhotoUrl(data.id, 'full', data.photo_version)}
+                        />
+                        <div className="min-w-0">
+                            <p className="m-0 truncate text-sm text-ink-muted">
+                                № {data.unique_code} · {getRoleLabel(data.specialization)}
+                            </p>
+                            <p className="m-0 mt-1 truncate text-sm text-ink-muted">
+                                {systemRoleLabel(data.system_role)}
+                            </p>
+                            <Badge tone="neutral" size="sm" className="mt-2">
+                                В архіві
+                            </Badge>
+                        </div>
+                    </div>
+
+                    <dl className="m-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <Field label="Телефон" value={data.phone ?? ''} />
+                        <Field label="Пошта" value={data.email ?? ''} />
+                        <Field
+                            label="Працевлаштування"
+                            value={
+                                data.employment_kind
+                                    ? (EMPLOYMENT_LABELS[data.employment_kind] ??
+                                      data.employment_kind)
+                                    : ''
+                            }
+                        />
+                        <Field label="Перший робочий день" value={formatDay(data.employed_since)} />
+                    </dl>
+
+                    {/* The number is the reason this list exists at all: the
+                        refusal a director meets when reusing it names this
+                        person, and this is where they come to read why. */}
+                    <p className="m-0 rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink-muted">
+                        В архіві з {formatStamp(data.archived_at)}
+                        {data.archived_by ? ` · ${data.archived_by}` : ''}. Табельний номер{' '}
+                        {data.unique_code} закріплений за цією людиною назавжди — новачку його
+                        видати не можна.
+                    </p>
+                </div>
+            )}
+        </Modal>
+    );
+}

@@ -36,6 +36,26 @@ describe('Avatar', () => {
         expect(screen.getByText('П')).toBeInTheDocument();
     });
 
+    it('gives no name no colour', () => {
+        // The registration form draws this before anything is typed. A tinted
+        // «?» there reads as somebody whose photograph failed to load, rather
+        // than as an empty form, and it would then change colour on the first
+        // letter of a name.
+        const { container } = render(<Avatar name="" />);
+        const circle = container.querySelector('span');
+
+        expect(screen.getByText('?')).toBeInTheDocument();
+        expect(circle?.className).toContain('bg-surface-raised');
+        expect(circle?.className).not.toContain('bg-accent');
+        expect(circle?.className).not.toContain('bg-info');
+    });
+
+    it('takes a colour as soon as there is a name to take it from', () => {
+        const { container } = render(<Avatar name="Петренко Іван" />);
+
+        expect(container.querySelector('span')?.className).not.toContain('bg-surface-raised');
+    });
+
     /**
      * Not hypothetical: the photo route answers 404 for somebody whose picture
      * was deleted on another screen, and a roster two minutes stale still

@@ -107,7 +107,22 @@ to the browser's torn-page glyph — a 404 is the normal answer for a picture
 deleted on another screen while this roster was a couple of minutes stale. The
 tint comes from the name so it does not move when a list is re-sorted, and the
 palette is accent and info only: green and red already mean «відмічений» and
-«не відмічений» two centimetres away.
+«не відмічений» two centimetres away. **An empty name gets no tint at all** —
+a neutral surface and a «?». An empty name is not a person, and a coloured one
+there reads as somebody whose photograph failed to load.
+
+**A preview drawn FROM live input waits for the typing to stop.** The
+registration form's circle takes both its letters and its colour from the name,
+so «Петренко Іван» repainted it twelve times on the way in, a few centimetres
+from the field being typed in (owner, 28.08.2026). `hooks/useIdleValue` holds
+the value until it has been still for 1.2 s, trailing edge only — a leading one
+would put «П» on screen instantly and then change it, which is the flicker with
+an extra step in it. The call site clears it immediately when the field goes
+empty, because a form that has just saved is not «still typing» and holding the
+last person's initials over a blank form is the thing the pause was added to
+prevent. Do not reach for this hook to debounce a request: `useLabelPreview`
+does that, with a generation counter, because a stale answer arriving late is a
+different problem from a stale one sitting on screen.
 
 **A crop is offered back before it is accepted.** The server centres the face
 itself — the cut-out's alpha channel is a person-shaped mask, and the crown,
@@ -526,13 +541,32 @@ happened until the server says it did.**
 
 Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
 
-## «Огляд» is seven sections, not a page with a cellar
+## «Огляд» is five sections, not a page with a cellar
 
 Everything below the roster used to live in a `Collapsible` footer — «Виробіток»,
 «Друк», «Вивантаження», «Довідник посад», «Ставки», «Оголошення» — so reaching
 the rates meant scrolling past the whole plant and opening a drawer. It is a
-`Tabs` strip at the top of «Огляд» now, with the seven sections as
-`TabPanel`s (owner, 27.08.2026).
+`Tabs` strip at the top of «Огляд» now, with the sections as `TabPanel`s
+(owner, 27.08.2026).
+
+The order is `today → export → output → specs → print`, and it is the owner's
+of 28.08.2026: today's picture, the paperwork with a deadline on it, what was
+built, the dictionary, and the print matrix last as the one nobody opens twice
+a month. Nothing pins the order but `MainTab.test.tsx`, which reads the strip
+and compares the five labels — `focusRoster` addresses `'today'` by id.
+
+**Two sections left the strip the same day, each to the screen that already
+answers its question.** Neither is a copy: a second rate editor would be two
+controls writing one setting.
+
+- «Ставки» → «Оплати», directly under the `StatCard` of nearly the same name.
+  The two disagree on purpose and each says which it means: the card is
+  «Ставки останнього розрахунку», read out of `SalaryReportRun`, and the editor
+  applies to the next run. `ControlPanel` passes `rateHigh`/`rateLow` and their
+  setters to `PaymentsTab` now, and the header's «Зарплата» button is drawn on
+  `main || payments`.
+- «Оголошення» → «Звук», where the schedule and the volume already are. See
+  the card order in that tab below.
 
 What stays outside the strip, above it, is what is true of every section: the
 date the screen is showing, and «Моя явка сьогодні». `focusRoster` — the jump

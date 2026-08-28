@@ -70,6 +70,16 @@ function tintOf(name: string): string {
     return tints[sum % tints.length] ?? tints[0];
 }
 
+/**
+ * The circle for «nobody yet».
+ *
+ * An empty name is not a person, so it must not be handed a person's colour.
+ * The registration form draws this before anything is typed, and a tinted «?»
+ * there reads as somebody whose photo failed to load rather than as a blank
+ * form. Neutral surface, and no tint to change when a name does arrive.
+ */
+const EMPTY_TINT = 'bg-surface-raised text-ink-subtle';
+
 /** «Бражник Станіслав» → «БС». One letter for a single-word name. */
 function initialsOf(name: string): string {
     const words = name.trim().split(/\s+/).filter(Boolean);
@@ -151,7 +161,9 @@ export const Avatar: React.FC<AvatarProps> = ({
     return (
         <span
             aria-hidden="true"
-            className={`${shape} inline-flex items-center justify-center font-semibold ${tintOf(name)}`}
+            className={`${shape} inline-flex items-center justify-center font-semibold ${
+                name.trim() ? tintOf(name) : EMPTY_TINT
+            }`}
         >
             {initialsOf(name)}
         </span>

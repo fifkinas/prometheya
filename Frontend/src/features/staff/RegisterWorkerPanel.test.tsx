@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { ApiError } from '@/api/client';
@@ -401,5 +401,65 @@ describe('RegisterWorkerPanel and how the plant employs somebody', () => {
         expect(vi.mocked(staffApi.createWorker).mock.calls[0]?.[0]).toMatchObject({
             employment_kind: 'unofficial',
         });
+    });
+});
+
+/**
+ * «Аватарка мерцает, пока набираешь ПІБ» — the owner, 28.08.2026.
+ *
+ * The circle takes both its letters and its tint from the name, so it repainted
+ * on every keystroke a few centimetres from the field being typed in. The
+ * preview is worth keeping; watching it churn on the way to the answer is not.
+ */
+describe('RegisterWorkerPanel and the preview circle', () => {
+    beforeEach(() => {
+        // `shouldAdvanceTime`: react-query and testing-library both wait on
+        // real timers, so a frozen clock hangs the render before a single
+        // keystroke. The pause under test is still driven explicitly below.
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue([
+            { value: 'solderer', label: 'Паяльщик', default_role_label: 'Працівник' },
+        ]);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('stays neutral while a name is being typed, and settles when it stops', async () => {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+        renderPanel();
+
+        // One keystroke, then the assertion — how many letters follow is the
+        // hook's own test (useIdleValue). What matters here is that the very
+        // first one does not paint: a leading edge would put «П» on screen
+        // instantly and then change it, which is the flicker plus a step.
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'П');
+        expect(screen.getByText('?')).toBeInTheDocument();
+
+        await user.type(screen.getByLabelText(NAME_FIELD), 'етренко Іван');
+        await act(async () => {
+            vi.advanceTimersByTime(1200);
+            await Promise.resolve();
+        });
+
+        expect(screen.getByText('ПІ')).toBeInTheDocument();
+        expect(screen.queryByText('?')).not.toBeInTheDocument();
+    });
+
+    it('empties with the field rather than a second after it', async () => {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+        renderPanel();
+
+        await user.type(await screen.findByLabelText(NAME_FIELD), 'Петренко Іван');
+        await act(async () => {
+            vi.advanceTimersByTime(1200);
+            await Promise.resolve();
+        });
+        expect(screen.getByText('ПІ')).toBeInTheDocument();
+
+        await user.clear(screen.getByLabelText(NAME_FIELD));
+
+        // A cleared field is not «still typing»: this is the shape of the form
+        // right after a save, and holding the last person's initials over a
+        // blank form is the very thing the pause was added to prevent.
+        expect(screen.getByText('?')).toBeInTheDocument();
     });
 });

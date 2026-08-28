@@ -5,6 +5,7 @@ import { RotateCcw } from 'lucide-react';
 import { Button, Card, EmptyState, Input, Spinner, useConfirm, useToast } from '@/components/ui';
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
+import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
 import { getRoleLabel } from '@/lib/roles';
 
 /**
@@ -40,11 +41,21 @@ export default function ArchivedWorkersPanel() {
     const confirm = useConfirm();
     const queryClient = useQueryClient();
     const [query, setQuery] = useState('');
+    /**
+     * Whose card is open — an id, resolved against the list on every render.
+     *
+     * Holding the row object instead would keep the modal open over somebody
+     * who has just been restored out of this very list, describing them as
+     * archived while the roster behind already has them back.
+     */
+    const [openId, setOpenId] = useState<number | null>(null);
 
     const { data: archived = [], isLoading } = useQuery({
         queryKey: directorKeys.archivedWorkers(),
         queryFn: adminApi.getArchivedWorkers,
     });
+
+    const open = archived.find((person) => person.id === openId) ?? null;
 
     // Name, payroll number and post — the three things somebody arrives here
     // knowing. Matched case-insensitively and anywhere in the field, because
@@ -135,18 +146,34 @@ export default function ArchivedWorkersPanel() {
                         key={person.id}
                         className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-surface-raised px-4 py-3"
                     >
-                        <div className="min-w-0">
-                            <p className="truncate font-semibold text-ink">{person.full_name}</p>
-                            <p className="text-sm text-ink-muted">
+                        {/* A button, not the div it used to be: this row was
+                            the one place in the product where a person's name
+                            was on screen and led nowhere (owner, 28.08.2026).
+                            «Повернути» stays its sibling rather than moving
+                            inside — a button within a button is invalid, and
+                            the two do genuinely different things. */}
+                        <button
+                            type="button"
+                            className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            onClick={() => setOpenId(person.id)}
+                        >
+                            {/* Spans, not the paragraphs these were: a button
+                                may hold phrasing content only, and a <p> inside
+                                one is markup the browser is free to reflow
+                                around. `block` does the layout instead. */}
+                            <span className="block truncate font-semibold text-ink">
+                                {person.full_name}
+                            </span>
+                            <span className="block text-sm text-ink-muted">
                                 № {person.unique_code} · {getRoleLabel(person.specialization)}
-                            </p>
+                            </span>
                             {person.archived_at && (
-                                <p className="text-xs text-ink-muted">
+                                <span className="block text-xs text-ink-muted">
                                     В архіві з {formatStamp(person.archived_at)}
                                     {person.archived_by ? ` · ${person.archived_by}` : ''}
-                                </p>
+                                </span>
                             )}
-                        </div>
+                        </button>
                         <Button
                             variant="secondary"
                             onClick={() => void restore(person)}
@@ -158,6 +185,14 @@ export default function ArchivedWorkersPanel() {
                     </div>
                 ))}
             </div>
+
+            {open && (
+                <ArchivedWorkerCard
+                    workerId={open.id}
+                    name={open.full_name}
+                    onClose={() => setOpenId(null)}
+                />
+            )}
         </Card>
     );
 }

@@ -18,9 +18,7 @@ import ExportPanel from '@/features/control-panel/sections/widgets/ExportPanel';
 import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShiftsPanel';
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
 import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
-import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
-import BroadcastPanel from '@/features/control-panel/sections/widgets/BroadcastPanel';
 import ChangeFeed from '@/features/control-panel/sections/widgets/ChangeFeed';
 import MyAttendanceCard from '@/features/control-panel/sections/widgets/MyAttendanceCard';
 
@@ -60,14 +58,10 @@ interface MainTabProps {
     /** «Показати чернетки» — see useDirectorData. */
     showDrafts: boolean;
     setShowDrafts: (show: boolean) => void;
-    rateHigh: number;
-    setRateHigh: (rate: number) => void;
-    rateLow: number;
-    setRateLow: (rate: number) => void;
 }
 
 /**
- * The seven questions «Огляд» answers, one tab each.
+ * The questions «Огляд» answers, one tab each.
  *
  * Everything below the roster used to be a stack of Collapsible folds — six of
  * them, all shut, so reading the day's output or changing a rate meant
@@ -75,18 +69,21 @@ interface MainTabProps {
  * 27.08.2026). A tab strip says what the screen contains before anything is
  * opened, which is the thing a fold cannot do.
  *
- * Ordered by how often the plant asks: today's picture first, then what was
- * built, then the paperwork, then the three settings pages that change once a
- * season.
+ * Ordered by how often the plant asks, which the owner corrected on
+ * 28.08.2026: today's picture, then the paperwork that has a deadline on it,
+ * then what was built, then the dictionary — and the print matrix last, being
+ * the one nobody opens twice a month.
+ *
+ * Two tabs left this strip the same day, each to the screen that already
+ * answers its question. «Ставки» is in «Оплати», beside the money it decides;
+ * «Оголошення» is in «Звук», beside the schedule and the volume.
  */
 const OVERVIEW_TABS = [
     { id: 'today', label: 'Огляд' },
-    { id: 'output', label: 'Виробіток' },
-    { id: 'print', label: 'Друк' },
     { id: 'export', label: 'Вивантаження й табель' },
+    { id: 'output', label: 'Виробіток' },
     { id: 'specs', label: 'Посади' },
-    { id: 'rates', label: 'Ставки' },
-    { id: 'broadcast', label: 'Оголошення' },
+    { id: 'print', label: 'Друк' },
 ];
 
 export default function MainTab({
@@ -105,10 +102,6 @@ export default function MainTab({
     setAttDate,
     showDrafts,
     setShowDrafts,
-    rateHigh,
-    setRateHigh,
-    rateLow,
-    setRateLow,
 }: MainTabProps) {
     const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
 
@@ -135,10 +128,10 @@ export default function MainTab({
     // every dashboard push — see WorkerCard in RosterPanel.
     const selectWorker = useCallback((worker: StaffMember) => setSelectedWorkerId(worker.id), []);
 
-    // Which of the seven sections is open. Deliberately not persisted: unlike
-    // the folds it replaces, this strip is visible, so a panel that reopened on
-    // «Ставки» because somebody looked at rates last Tuesday would be a screen
-    // that had silently moved.
+    // Which section is open. Deliberately not persisted: unlike the folds it
+    // replaces, this strip is visible, so a panel that reopened on «Друк»
+    // because somebody looked at the print matrix last Tuesday would be a
+    // screen that had silently moved.
     const [section, setSection] = useState('today');
 
     // The roster's attendance filter lives here, not inside RosterPanel: the
@@ -319,19 +312,6 @@ export default function MainTab({
 
             <TabPanel id="specs" active={section}>
                 <SpecializationsPanel />
-            </TabPanel>
-
-            <TabPanel id="rates" active={section}>
-                <SalaryRatesPanel
-                    rateHigh={rateHigh}
-                    setRateHigh={setRateHigh}
-                    rateLow={rateLow}
-                    setRateLow={setRateLow}
-                />
-            </TabPanel>
-
-            <TabPanel id="broadcast" active={section}>
-                <BroadcastPanel />
             </TabPanel>
         </div>
     );

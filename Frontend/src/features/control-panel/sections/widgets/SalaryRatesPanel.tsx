@@ -10,7 +10,14 @@ interface SalaryRatesPanelProps {
     setRateLow: (rate: number) => void;
 }
 
-/** The two hourly rates, edited behind an explicit save/cancel pair. */
+/**
+ * The two hourly rates, edited behind an explicit save/cancel pair.
+ *
+ * It sat on «Огляд» until 28.08.2026 and now sits on «Оплати», directly under
+ * the StatCard that reports the rates the LAST payroll run used. Those two are
+ * different answers and will disagree for as long as nobody runs the report,
+ * so the subtitle here says which one this is.
+ */
 export default function SalaryRatesPanel({
     rateHigh,
     setRateHigh,
@@ -40,6 +47,7 @@ export default function SalaryRatesPanel({
                         Ставки зарплати
                     </span>
                 }
+                subtitle="Застосуються під час наступного розрахунку ЗП"
                 action={
                     !editRates ? (
                         <Button variant="secondary" size="sm" onClick={startEditing}>

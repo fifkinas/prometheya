@@ -201,18 +201,22 @@ export default function ControlPanel() {
                         export with a right of its own since the audit — a
                         foreman holds download_excel and has no business with
                         what his colleagues earn (M-4). */}
-                    {activeTab === 'main' && permissions.includes('export_salary') && (
-                        <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setShowSalaryModal(true)}
-                            aria-label="Зарплата"
-                            className="px-3 sm:px-4"
-                        >
-                            <Banknote size={16} aria-hidden="true" />
-                            <span className="hidden sm:inline">Зарплата</span>
-                        </Button>
-                    )}
+                    {/* On «Оплати» too since 28.08.2026: the rate editor moved
+                        there, and changing a rate is the moment somebody wants
+                        the payroll workbook it will apply to. */}
+                    {(activeTab === 'main' || activeTab === 'payments') &&
+                        permissions.includes('export_salary') && (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setShowSalaryModal(true)}
+                                aria-label="Зарплата"
+                                className="px-3 sm:px-4"
+                            >
+                                <Banknote size={16} aria-hidden="true" />
+                                <span className="hidden sm:inline">Зарплата</span>
+                            </Button>
+                        )}
                 </div>
             }
             userName={userName}
@@ -313,10 +317,6 @@ export default function ControlPanel() {
                         setAttDate={setAttDate}
                         showDrafts={showDrafts}
                         setShowDrafts={setShowDrafts}
-                        rateHigh={rateHigh}
-                        setRateHigh={setRateHigh}
-                        rateLow={rateLow}
-                        setRateLow={setRateLow}
                     />
                 )}
             </TabPanel>
@@ -358,7 +358,13 @@ export default function ControlPanel() {
                 )}
             </TabPanel>
             <TabPanel id="payments" active={activeTab}>
-                <PaymentsTab canPay={permissions.includes('export_salary')} />
+                <PaymentsTab
+                    canPay={permissions.includes('export_salary')}
+                    rateHigh={rateHigh}
+                    setRateHigh={setRateHigh}
+                    rateLow={rateLow}
+                    setRateLow={setRateLow}
+                />
             </TabPanel>
             {/* adminCode is the director's own payroll number -- PrintPanel only
                 uses it to gate the workers query, same as the foreman panel. */}

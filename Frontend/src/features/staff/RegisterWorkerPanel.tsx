@@ -17,6 +17,7 @@ import { ApiError } from '@/api/client';
 import { adminApi } from '@/api/admin.api';
 import { staffApi, type CreatedWorker, type WorkerCreatePayload } from '@/api/staff.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
+import { useIdleValue } from '@/hooks/useIdleValue';
 import { todayLocalISO } from '@/lib/date';
 import {
     digitsOnly,
@@ -57,6 +58,23 @@ export default function RegisterWorkerPanel({
     const queryClient = useQueryClient();
 
     const [fullName, setFullName] = useState('');
+    /**
+     * The name the preview circle is drawn from — the typed one, once it has
+     * been still for a moment.
+     *
+     * The circle takes both its letters and its colour from the name, so
+     * «Петренко Іван» repainted it on every keystroke: «П», then «Пе», each in
+     * whatever tint that string happened to hash to, a few centimetres from
+     * the field being typed in (owner, 28.08.2026). 1.2 s is a pause, not a
+     * gap between letters — long enough that nobody typing normally ever sees
+     * an intermediate state, short enough that the circle is already right
+     * when the eye moves down to it.
+     */
+    const idleName = useIdleValue(fullName.trim(), 1200);
+    // An empty field is not «still typing». The form clears itself in one go
+    // after a successful save, and waiting out the pause there would leave the
+    // person who has just been added lettered onto a blank form.
+    const previewName = fullName.trim() ? idleName : '';
     const [specialization, setSpecialization] = useState('');
     const [uniqueCode, setUniqueCode] = useState('');
     const [phone, setPhone] = useState('');
@@ -479,7 +497,7 @@ export default function RegisterWorkerPanel({
                     )}
 
                     <AvatarPicker
-                        name={fullName || '?'}
+                        name={previewName}
                         src={photoPreview ?? undefined}
                         size="lg"
                         disabled={createMut.isPending}

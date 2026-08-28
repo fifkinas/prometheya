@@ -41,7 +41,7 @@ vi.mock('@/api/audio.api', async (importOriginal) => {
 });
 
 vi.mock('@/api/director.api', () => ({
-    directorApi: { getAudioStatus: vi.fn(), testAudio: vi.fn() },
+    directorApi: { getAudioStatus: vi.fn(), testAudio: vi.fn(), broadcast: vi.fn() },
 }));
 
 const STATIONS = [
@@ -136,6 +136,47 @@ beforeEach(() => {
     vi.mocked(audioApi.addSlot).mockResolvedValue({ data: SLOTS[0]!, warning: null });
     vi.mocked(audioApi.updateSettings).mockResolvedValue({ status: 'success' });
     vi.mocked(directorApi.getAudioStatus).mockResolvedValue([]);
+    vi.mocked(directorApi.broadcast).mockResolvedValue({
+        status: 'success',
+        message: 'Оголошення відтворено в цеху',
+    });
+});
+
+describe('the order of the cards', () => {
+    it('puts the two ways to say something above the settings, and the radio last', async () => {
+        // The owner's order, 28.08.2026: whoever opens «Звук» in a hurry is
+        // there to announce something, not to change the station.
+        renderTab();
+
+        const headings = (await screen.findAllByRole('heading')).map((h) => h.textContent);
+
+        expect(headings).toEqual([
+            'Разове оголошення',
+            'Розклад оголошень',
+            'Налаштування звуку',
+            'Радіо',
+            'Гучномовець у цеху',
+        ]);
+    });
+
+    it('carries the one-off announcement form that used to live on «Огляд»', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        await user.type(
+            await screen.findByLabelText('Текст оголошення'),
+            'Обід через п’ять хвилин',
+        );
+        await user.click(screen.getByRole('button', { name: /Колонки/ }));
+        await user.click(await screen.findByRole('button', { name: 'Надіслати' }));
+
+        await waitFor(() =>
+            expect(directorApi.broadcast).toHaveBeenCalledWith('Обід через п’ять хвилин', 'audio'),
+        );
+        // The server names the channel; a bare «надіслано» would not say
+        // whether the shop heard it or every phone buzzed.
+        expect(await screen.findByText('Оголошення відтворено в цеху')).toBeInTheDocument();
+    });
 });
 
 describe('the radio card', () => {

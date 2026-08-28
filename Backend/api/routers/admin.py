@@ -757,6 +757,28 @@ async def list_archived_workers(
     return {"status": "success", "data": await admin_service.list_archived_workers(db)}
 
 
+@router.get("/worker/{worker_id}/archived-card")
+async def archived_worker_card(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """The whole card of somebody in the archive, read one person at a time.
+
+    REGISTER_WORKERS rather than the DELETE_WORKERS that opens the list, and
+    deliberately the weaker-looking of the two: the answer carries a phone
+    number and an email, and REGISTER_WORKERS is the right that gates contacts
+    everywhere else. Nobody is locked out by the difference — every bundle
+    holding DELETE_WORKERS holds REGISTER_WORKERS as well, so anybody who can
+    see the list can open a row on it.
+
+    404 for anybody not archived: this is not a second way to read the live
+    roster.
+    """
+    data = await admin_service.archived_worker_card(db, worker_id, current_user)
+    return {"status": "success", "data": data}
+
+
 @router.get("/workers/incomplete")
 async def list_incomplete_workers(
     db: AsyncSession = Depends(get_db),

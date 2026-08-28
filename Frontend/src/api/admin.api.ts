@@ -107,6 +107,24 @@ export const ArchivedWorkerSchema = z.object({
 });
 export type ArchivedWorker = z.infer<typeof ArchivedWorkerSchema>;
 
+/**
+ * One archived person, everything the plant still holds on them.
+ *
+ * The extra fields over `ArchivedWorkerSchema` are the reason this is a
+ * separate request and not a wider list: a phone number, an email and how the
+ * person was employed, for everybody who has ever left, would otherwise be
+ * shipped to a browser every time «Архів» is opened.
+ */
+export const ArchivedCardSchema = ArchivedWorkerSchema.extend({
+    archived_at: z.string(),
+    phone: z.string().nullable(),
+    email: z.string().nullable(),
+    photo_version: z.number().nullable(),
+    employment_kind: z.string().nullable(),
+    employed_since: z.string().nullable(),
+});
+export type ArchivedCard = z.infer<typeof ArchivedCardSchema>;
+
 /** Roles that may be handed material from the warehouse. */
 const FOREMAN_ROLES = new Set(['sub_admin']);
 
@@ -330,6 +348,19 @@ export const adminApi = {
             '/api/v1/admin/workers/archived',
         );
         return validateList(ArchivedWorkerSchema, res.data ?? [], 'admin/workers/archived');
+    },
+
+    /**
+     * One archived person's whole card, fetched when a row is opened.
+     *
+     * 404 for anybody who is not in the archive — the dossier is what reads a
+     * person who still works here.
+     */
+    getArchivedCard: async (workerId: number): Promise<ArchivedCard> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/archived-card`,
+        );
+        return validate(ArchivedCardSchema, res.data, 'admin/worker/archived-card');
     },
 
     /** Puts somebody back on the roster under the number that stayed theirs. */

@@ -14,9 +14,26 @@ The split is deliberate. MPD on the host means the plant does not go silent
 because a container is restarting. The ERP owning the schedule means adding a
 break is a form, not an SSH session.
 
+### The order of the cards on «Звук»
+
+«Разове оголошення» → «Розклад оголошень» → «Налаштування звуку» → «Радіо» →
+«Гучномовець у цеху» (owner, 28.08.2026). Whoever opens this screen in a hurry
+is there to announce something, not to change the station, so the two ways of
+saying something come first and the settings that govern them sit directly
+below. The radio is fourth because it is set once and left alone.
+
+The first card is the one that used to be «Розсилка цеху» on «Огляд». It was
+renamed on the way over: it is now sitting above a card that is also about
+announcements, and «разове» is the whole difference between them — this one
+happens when the button is pressed and is never heard again, the one below
+happens at 10:20 every day. It keeps both of its channels: Telegram to every
+phone, «Колонки» to the speakers. `AudioTab.test.tsx` pins the five headings in
+order.
+
 ## The chain, end to end
 
-1. **Text** — typed into «Розклад оголошень», or into «Колонки» for a one-off.
+1. **Text** — typed into «Розклад оголошень», or into «Разове оголошення» for a
+   one-off.
 2. **Voice** — ElevenLabs (`eleven_multilingual_v2`), keyed by
    `ELEVENLABS_API_KEY`. A scheduled slot is synthesised **once, when it is
    saved**, and the mp3 is stored in the row: 10:20 is not the moment to

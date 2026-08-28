@@ -144,6 +144,8 @@ export const directorKeys = {
     defectReasons: () => ['director', 'quality', 'reasons'] as const,
     /** Everyone parted with, and the payroll number each still holds. */
     archivedWorkers: () => ['director', 'archived-workers'] as const,
+    /** One of them, opened: the contacts and dates the list does not carry. */
+    archivedCard: (workerId: number) => ['director', 'archived-workers', workerId] as const,
     /**
      * Both payment screens at once.
      *

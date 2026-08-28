@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
         getArchivedWorkers: vi.fn(),
+        getArchivedCard: vi.fn(),
         restoreWorker: vi.fn(),
     },
 }));
@@ -97,6 +98,74 @@ describe('ArchivedWorkersPanel', () => {
         renderPanel();
 
         expect(await screen.findByText('Архів порожній')).toBeInTheDocument();
+    });
+});
+
+/**
+ * The owner, 28.08.2026: an archived person cannot be tapped and none of their
+ * details can be read. The row was a plain div, so the archive was the one
+ * screen in the product where a name led nowhere.
+ */
+describe('opening an archived person', () => {
+    const CARD = {
+        ...leaver,
+        archived_at: '2026-08-20T10:15:00+03:00',
+        phone: '+380671112233',
+        email: 'petro@example.com',
+        photo_version: 3,
+        employment_kind: 'official',
+        employed_since: '2021-04-01',
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([leaver]);
+        vi.mocked(adminApi.getArchivedCard).mockResolvedValue(CARD);
+    });
+
+    it('opens the whole card from the row', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+
+        expect(await screen.findByRole('dialog')).toBeInTheDocument();
+        expect(adminApi.getArchivedCard).toHaveBeenCalledWith(12);
+        // The three things the list deliberately does not carry.
+        expect(screen.getByText('+380671112233')).toBeInTheDocument();
+        expect(screen.getByText('petro@example.com')).toBeInTheDocument();
+        expect(screen.getByText('Офіційно')).toBeInTheDocument();
+    });
+
+    it('offers nothing to edit, because every edit route refuses an archived row', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+        const card = await screen.findByRole('dialog');
+
+        expect(within(card).queryByRole('textbox')).not.toBeInTheDocument();
+        expect(within(card).queryByRole('combobox')).not.toBeInTheDocument();
+        expect(within(card).queryByRole('switch')).not.toBeInTheDocument();
+    });
+
+    it('says why the payroll number is still spoken for', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Пішов Петро/ }));
+
+        expect(
+            await screen.findByText(/Табельний номер 101 закріплений за цією людиною назавжди/),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves «Повернути» outside the row button, where it can still be pressed', async () => {
+        // A button inside a button is invalid markup and the inner one stops
+        // reaching the DOM; the two also do genuinely different things.
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Повернути/ }));
+
+        expect(await screen.findByText(/під своїм табельним номером 101/)).toBeInTheDocument();
+        expect(adminApi.getArchivedCard).not.toHaveBeenCalled();
     });
 });
 
