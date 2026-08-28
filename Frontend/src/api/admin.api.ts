@@ -314,9 +314,11 @@ export const adminApi = {
      * replacement cookie and `session_refreshed: true`, so the panel refreshes
      * in place instead of dropping the actor onto the login form.
      *
-     * `needs_password` finishes the job: a role that signs in with a password
-     * is useless to somebody who has none, and a shop-floor worker never had
-     * one. The dossier offers to issue a temporary one on the spot.
+     * `needs_password` says the promotion left the person without a credential
+     * — a role that signs in with a password is useless to somebody who has
+     * none, and a shop-floor worker never had one. Nothing has to be done
+     * about it here: they choose their own the next time they type their
+     * number into the login form. The dossier just says so.
      */
     updateWorkerRole: (workerId: number, systemRole: string) =>
         api.put<{
@@ -327,16 +329,27 @@ export const adminApi = {
         }>(`/api/v1/admin/worker/${workerId}/role`, { system_role: systemRole }),
 
     /**
-     * Issues the first password of somebody's management life and returns it
-     * ONCE — it exists nowhere else, not in the log and not in Telegram. The
-     * person is forced to replace it on their first login, and their live
-     * session dies here because issuing a password is a credential reset.
+     * Sets somebody else's password, having been shown their current one.
+     *
+     * The current password is what makes this a change and not a seizure: the
+     * two of them are standing at the same screen. The person's session
+     * survives it, for the same reason.
      */
-    issueTempPassword: (workerId: number) =>
-        api.post<{ status: string; temp_password: string }>(
-            `/api/v1/admin/worker/${workerId}/temp-password`,
-            {},
-        ),
+    changeWorkerPassword: (workerId: number, currentPassword: string, newPassword: string) =>
+        api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/change-password`, {
+            current_password: currentPassword,
+            new_password: newPassword,
+        }),
+
+    /**
+     * The emergency door: takes the password away without knowing it.
+     *
+     * «Керівник» and «Програміст» only — the server checks the rank, not this
+     * file. Every session of theirs dies, and the next time they type their
+     * number the login form asks them to think of a new password.
+     */
+    resetWorkerPassword: (workerId: number) =>
+        api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/reset-password`, {}),
 
     /**
      * Everyone in the archive, newest first. Their numbers are still reserved,

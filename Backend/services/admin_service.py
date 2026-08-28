@@ -54,7 +54,12 @@ from services.admin_reports import (
     get_stats_dataframe,
     get_workers_dataframe,
 )
-from services.admin_roles import issue_temp_password, set_worker_elite, update_worker_role
+from services.admin_roles import (
+    change_worker_password,
+    reset_worker_password,
+    set_worker_elite,
+    update_worker_role,
+)
 
 __all__ = [
     "DEFAULT_EXPORT_DAYS",
@@ -62,6 +67,7 @@ __all__ = [
     "MANAGEMENT_SPECIALIZATIONS",
     "MAX_EXPORT_ROWS",
     "archived_worker_card",
+    "change_worker_password",
     "code_conflict_detail",
     "contact_conflict_detail",
     "create_specialization",
@@ -76,12 +82,12 @@ __all__ = [
     "get_stats_dataframe",
     "get_worker_contacts",
     "get_workers_dataframe",
-    "issue_temp_password",
     "list_archived_workers",
     "normalized_full_name",
     "normalized_worker_code",
     "remove_worker",
     "reorder_specializations",
+    "reset_worker_password",
     "restore_worker",
     "set_worker_elite",
     "update_specialization_flags",

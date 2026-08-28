@@ -1,4 +1,4 @@
-import { KeyRound, UserCog } from 'lucide-react';
+import { KeyRound, ShieldAlert, UserCog } from 'lucide-react';
 
 import { Button, Select, type SelectOption } from '@/components/ui';
 import { getRoleLabel } from '@/lib/roles';
@@ -26,8 +26,12 @@ interface DossierRightsProps {
     isRoleChanging: boolean;
     /** Whether this person's bundle signs in with a password rather than a code. */
     signsInWithPassword: boolean;
-    onIssuePassword: () => void;
-    isIssuingPassword: boolean;
+    /** Opens the form that asks for the person's current password first. */
+    onChangePassword: () => void;
+    /** Whether the viewer is «Керівник» or «Програміст» — the server checks too. */
+    canResetPassword: boolean;
+    onResetPassword: () => void;
+    isResettingPassword: boolean;
 }
 
 /**
@@ -37,10 +41,11 @@ interface DossierRightsProps {
  * the viewer may hand out (the server enforces the same ladder); below the top
  * tier the section turns read-only for a peer or superior.
  *
- * Promoting somebody with no Telegram is allowed and always was the point —
- * what they lack is a password, and the step below issues one. Telegram is then
- * demanded at their first login, which is where refusing it actually keeps
- * anybody out.
+ * Promoting somebody with no password, or no Telegram, is allowed and always
+ * was the point: both are demanded at their first login, which is where
+ * refusing them actually keeps anybody out. Since 28.08.2026 nobody hands a
+ * password over either — the person types one in themselves at that login — so
+ * the buttons below are repairs, not steps in the promotion.
  *
  * Presentational: every rule is decided in WorkerDossierModal and arrives here
  * already answered, so this file cannot disagree with the server about who may
@@ -61,8 +66,10 @@ export default function DossierRights({
     onRoleChange,
     isRoleChanging,
     signsInWithPassword,
-    onIssuePassword,
-    isIssuingPassword,
+    onChangePassword,
+    canResetPassword,
+    onResetPassword,
+    isResettingPassword,
 }: DossierRightsProps) {
     return (
         <div className="mt-6 rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">
@@ -124,27 +131,46 @@ export default function DossierRights({
                         </>
                     )}
 
-                    {/* A forgotten temporary password has no recovery — it is
-                        shown once and stored as bcrypt — so the only repair is
-                        a new one. Not offered on your own dossier: the server
-                        refuses it there, and the place to change your own is
-                        your own cabinet. */}
+                    {/* Two doors, and which one is right depends on whether the
+                        person still knows their password. Neither is offered on
+                        your own dossier: the server refuses both there, and your
+                        own password is changed in your own cabinet. */}
                     {!isSelf && signsInWithPassword && (
-                        <div className="mt-3 border-t border-line pt-3">
-                            <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                isLoading={isIssuingPassword}
-                                onClick={onIssuePassword}
-                            >
-                                <KeyRound size={16} aria-hidden="true" />
-                                Видати тимчасовий пароль
-                            </Button>
-                            <p className="mt-2 text-xs text-ink-muted">
-                                Якщо людина забула пароль або ще не отримала його. Старий перестане
-                                діяти, активну сесію буде завершено.
-                            </p>
+                        <div className="mt-3 flex flex-col gap-3 border-t border-line pt-3">
+                            <div>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={onChangePassword}
+                                >
+                                    <KeyRound size={16} aria-hidden="true" />
+                                    Змінити пароль
+                                </Button>
+                                <p className="mt-2 text-xs text-ink-muted">
+                                    Людина вводить свій поточний пароль, а потім новий. Активна
+                                    сесія зберігається — виходити з акаунта не доведеться.
+                                </p>
+                            </div>
+                            {canResetPassword && (
+                                <div>
+                                    <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="danger"
+                                        isLoading={isResettingPassword}
+                                        onClick={onResetPassword}
+                                    >
+                                        <ShieldAlert size={16} aria-hidden="true" />
+                                        Скинути пароль
+                                    </Button>
+                                    <p className="mt-2 text-xs text-ink-muted">
+                                        Якщо пароль забуто або скомпрометовано. Пароль зникає
+                                        негайно, усі сесії людини завершуються, а новий вона
+                                        придумає сама під час наступного входу.
+                                    </p>
+                                </div>
+                            )}
                         </div>
                     )}
                 </>

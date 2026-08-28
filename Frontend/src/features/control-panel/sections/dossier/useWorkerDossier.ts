@@ -20,7 +20,9 @@ import {
     draftFromRecord,
     type OverrideDraft,
 } from '@/features/control-panel/sections/dossier/attendance.utils';
+import { shortenName } from '@/features/control-panel/sections/director.utils';
 import {
+    FULL_AUTHORITY_RANK,
     MANAGEMENT_SPECIALIZATIONS,
     SYSTEM_ROLE_LABELS,
     SYSTEM_ROLE_ORDER,
@@ -112,13 +114,10 @@ export function useWorkerDossier({
     // swapped the session cookie, and the panel is re-reading itself under the
     // new rights. See the role mutation below.
     const [isRefreshingSession, setIsRefreshingSession] = useState(false);
-    // The temporary password, from the moment the server generates it until
-    // this modal closes. Held in state and nowhere else on purpose: it exists
-    // in exactly one response, and re-reading it means issuing a new one.
-    const [tempPassword, setTempPassword] = useState<string | null>(null);
-    // Raised right after a promotion the person cannot yet use — they hold a
-    // role that signs in with a password and have never had one.
-    const [needsPassword, setNeedsPassword] = useState(false);
+    // Whether the «Змінити пароль» form is up. It asks for the person's current
+    // password, so it is a thing the two of them do together at one screen —
+    // not a step the dossier can complete on its own.
+    const [passwordFormOpen, setPasswordFormOpen] = useState(false);
     // A SNAPSHOT of the subject, for the same reason the marks below are one.
     // MainTab derives this prop from useDirectorData, which refetches every
     // 120 s (invariant 24) AND on every notify_dashboard("attendance") — that
@@ -436,14 +435,16 @@ export function useWorkerDossier({
             );
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
             void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
-            // Half a promotion, and the half that is missing is the one that
-            // decides whether the person can work tomorrow: they now sign in
-            // with a password and have never had one. The modal stays open on
-            // that step rather than closing on a success that is not one.
+            // The promotion left the person without a credential, and there is
+            // nothing to do about it from here: the login form asks them for a
+            // password of their own the next time they type their number. Said
+            // out loud so nobody goes looking for the step that used to be here.
             if (res.needs_password) {
-                setWorker((prev) => ({ ...prev, system_role: newRole }));
-                setNeedsPassword(true);
-                return;
+                toast.info(
+                    `${shortenName(worker.full_name)} придумає собі пароль під час наступного входу — ` +
+                        'достатньо ввести свій номер телефону на сторінці входу.',
+                    9000,
+                );
             }
             loadData();
             onClose();
@@ -451,11 +452,28 @@ export function useWorkerDossier({
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
-    const passwordMutation = useMutation({
-        mutationFn: () => adminApi.issueTempPassword(worker.id),
-        onSuccess: (res) => {
-            setNeedsPassword(false);
-            setTempPassword(res.temp_password);
+    // Two different acts, and the difference is whether the current password is
+    // on the table. A change is consented to — the person typed their own
+    // password into the same form — so their session survives it. A reset is
+    // taken without them, which is why the server keeps it to «Керівник» and
+    // «Програміст» and kills every session they hold.
+    const changePasswordMutation = useMutation({
+        mutationFn: (vars: { current: string; next: string }) =>
+            adminApi.changeWorkerPassword(worker.id, vars.current, vars.next),
+        onSuccess: () => {
+            setPasswordFormOpen(false);
+            toast.success(`Пароль змінено: ${shortenName(worker.full_name)}`);
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
+    const resetPasswordMutation = useMutation({
+        mutationFn: () => adminApi.resetWorkerPassword(worker.id),
+        onSuccess: () => {
+            toast.success(
+                `Пароль скинуто. ${shortenName(worker.full_name)} придумає новий під час наступного входу.`,
+                9000,
+            );
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
@@ -479,8 +497,8 @@ export function useWorkerDossier({
                 (isSelf
                     ? 'Це ваш власний профіль — панель оновиться сама, виходити з акаунта не доведеться.'
                     : promotedToPasswordRole
-                      ? 'Людина вийде з акаунта. Для входу їй знадобиться тимчасовий пароль ' +
-                        '(видасте наступним кроком) і Telegram-бот.'
+                      ? 'Людина вийде з акаунта. Далі вона вводить свій номер на сторінці входу, ' +
+                        'сама придумує пароль і підтверджує себе в Telegram-боті.'
                       : 'Активну сесію користувача буде завершено — увійти доведеться заново.'),
             confirmLabel: 'Змінити роль',
             danger: true,
@@ -489,27 +507,18 @@ export function useWorkerDossier({
         roleMutation.mutate(newRole);
     };
 
-    const handleIssuePassword = async () => {
+    const handleResetPassword = async () => {
         const ok = await confirm({
-            title: 'Видати тимчасовий пароль?',
+            title: 'Скинути пароль?',
             message:
-                `${worker.full_name} отримає новий пароль, а старий (якщо був) перестане діяти. ` +
-                'Активну сесію буде завершено. Пароль показуємо один раз — передайте його особисто.',
-            confirmLabel: 'Видати пароль',
+                `${worker.full_name} втратить пароль негайно, разом з усіма активними сесіями. ` +
+                'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
+                'пароль. Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
+            confirmLabel: 'Скинути й завершити сесії',
             danger: true,
         });
         if (!ok) return;
-        passwordMutation.mutate();
-    };
-
-    // Leaving the password step is what finally closes the dossier: the role
-    // change landed a while ago, and the roster behind it is stale until the
-    // reload the normal success path would have done.
-    const closePasswordStep = () => {
-        setTempPassword(null);
-        setNeedsPassword(false);
-        loadData();
-        onClose();
+        resetPasswordMutation.mutate();
     };
 
     // Save, delete and override are mutations rather than hand-rolled async
@@ -752,9 +761,6 @@ export function useWorkerDossier({
         modalError,
         setModalError,
         isRefreshingSession,
-        needsPassword,
-        tempPassword,
-        closePasswordStep,
         specOptions,
         currentIsManagement,
         /** «Фото», ready to spread into DossierPhoto. */
@@ -815,8 +821,19 @@ export function useWorkerDossier({
         isChangingRole: roleMutation.isPending,
         /** Whether THIS person signs in with a password rather than a code. */
         signsInWithPassword: signsInWithPassword(worker.system_role),
-        handleIssuePassword,
-        isIssuingPassword: passwordMutation.isPending,
+        passwordFormOpen,
+        openPasswordForm: () => setPasswordFormOpen(true),
+        closePasswordForm: () => setPasswordFormOpen(false),
+        changePassword: (current: string, next: string) =>
+            changePasswordMutation.mutate({ current, next }),
+        isChangingPassword: changePasswordMutation.isPending,
+        /**
+         * The emergency door, mirroring the rank the service enforces. Drawing
+         * it for an HR manager would be a button that only ever answers 403.
+         */
+        canResetPassword: !isSelf && viewerRank >= FULL_AUTHORITY_RANK,
+        handleResetPassword,
+        isResettingPassword: resetPasswordMutation.isPending,
         panelAccessFromRole,
         setElite: (next: boolean) => eliteMutation.mutate(next),
         isSettingElite: eliteMutation.isPending,

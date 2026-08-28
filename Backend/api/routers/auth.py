@@ -1,7 +1,7 @@
 import logging
 from datetime import timedelta
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -48,6 +48,7 @@ from services.auth_service import (
     issue_login_ticket,
     issue_telegram_ticket,
     process_login,
+    set_first_password,
 )
 from services.ws_manager import manager
 
@@ -228,18 +229,30 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     outcome, worker = await identify_contact(data.contact, db)
 
     if worker is not None and outcome in ("management", "promoted"):
-        # A promoted account has no password yet, so the bot has nothing to
-        # check and must not be handed a pre-filled number. Its screen says so
-        # in words instead.
-        ticket = await issue_login_ticket(worker) if outcome == "management" else None
+        # `promoted` gets a login ticket too, since 28.08.2026: it is what
+        # /auth/set-first-password takes, and the screen behind it is now a
+        # password form rather than a page of instructions ending in
+        # «зверніться до керівника». The ticket is still an opaque ten-minute
+        # stand-in for the payroll number, so what the browser learns is
+        # unchanged.
+        #
+        # No Telegram ticket, though. That link binds a chat to an account, and
+        # the bot proves who you are by asking for a password this person does
+        # not have yet; set-first-password mints one in its own answer, after
+        # the password exists.
         return {
             "status": "success",
             "outcome": outcome,
-            "login_ticket": ticket,
+            "login_ticket": await issue_login_ticket(worker),
             "telegram_ticket": (
                 await issue_telegram_ticket(worker) if outcome == "management" else None
             ),
             "role_label": role_label(worker.system_role),
+            # Which of the two ways to have no password this is. Both look
+            # identical from here — no hash, no pin — and the screen has to
+            # say «вас підвищено» to one and «ваш пароль скинуло керівництво»
+            # to the other.
+            "password_reset": outcome == "promoted" and bool(worker.password_reset_required),
         }
 
     telegram_ticket = None
@@ -256,6 +269,44 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
         "login_ticket": None,
         "telegram_ticket": telegram_ticket,
         "role_label": None,
+        "password_reset": False,
+    }
+
+
+class FirstPasswordRequest(BaseModel):
+    ticket: str = Field(min_length=1, max_length=200)
+    # The same floor as «Змінити пароль» in the personal cabinet: four
+    # characters, because the people who sign in from a tablet keep using a
+    # PIN and a stricter rule here would be a rule only new managers meet.
+    password: str = Field(min_length=4, max_length=72)
+
+
+@router.post(
+    "/set-first-password",
+    dependencies=[
+        # Tighter than /identify, because this one writes a credential. The
+        # ticket is already a ten-minute secret; the limit is what stops a
+        # stolen one being used to hammer the route.
+        Depends(RateLimit("set_first_password", limit=10, window=600)),
+    ],
+)
+async def set_first_password_route(
+    data: FirstPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """A newly promoted manager, or one whose password was reset, chooses one.
+
+    No cookie leaves here, and that is deliberate rather than an omission: the
+    account is not signed in until Telegram is bound, which is a rule
+    `get_current_user` enforces on every request. What comes back is the link
+    that binds it, so the person goes password → Telegram → in, without ever
+    being told to find their director first.
+    """
+    worker = await set_first_password(data.ticket, data.password, db, background_tasks)
+    return {
+        "status": "success",
+        "telegram_ticket": await issue_telegram_ticket(worker),
     }
 
 

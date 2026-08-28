@@ -50,7 +50,15 @@ async def _identify(client, contact: str, session_id: str | None = None, wan: bo
 @pytest_asyncio.fixture(autouse=True)
 async def fresh_redis_connections():
     # Tickets live in Redis, and each test runs on its own event loop.
+    #
+    # The budget reset is a second, quieter problem: Redis is not rolled back
+    # between tests, /auth/identify allows 20 per address per ten minutes, and
+    # every test in the suite arrives from 127.0.0.1 — so this file shares one
+    # budget with every other file that identifies somebody, and the tests at
+    # the end collected a 429 that belongs to nobody.
     await redis_client.connection_pool.disconnect()
+    async for key in redis_client.scan_iter("rl:auth_identify:*"):
+        await redis_client.delete(key)
     yield
     await redis_client.connection_pool.disconnect()
 
@@ -77,8 +85,9 @@ async def test_a_managers_phone_is_answered_with_a_ticket_not_a_payroll_number(c
 
 
 async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_worker):
-    # No password issued yet — the dead end the plant kept reporting. Every
-    # screen this person knew answered «спробуйте ще раз».
+    # No password yet — which since 28.08.2026 is a step rather than the dead
+    # end the plant kept reporting. Every screen this person knew used to
+    # answer «спробуйте ще раз» or «зверніться до керівника».
     phone = _phone()
     await make_worker("hr", phone=phone)
 
@@ -88,9 +97,24 @@ async def test_a_promoted_manager_is_told_so_by_name_of_the_role(client, make_wo
     data = res.json()
     assert data["outcome"] == "promoted"
     assert data["role_label"] == "HR-Менеджер"
-    # Nothing to sign in with yet, so nothing is handed out to try it with.
-    assert data["login_ticket"] is None
+    # The ticket /auth/set-first-password takes. Still no payroll number.
+    assert data["login_ticket"]
+    # No bot link, though: redeeming one makes the bot ask for a password this
+    # person does not have. It is minted once the password exists.
     assert data["telegram_ticket"] is None
+    assert data["password_reset"] is False
+
+
+async def test_a_reset_account_is_told_apart_from_a_fresh_promotion(client, make_worker):
+    # Identical in the columns — no hash, no pin — and they need two different
+    # sentences on screen. The flag is the only thing that knows.
+    phone = _phone()
+    await make_worker("hr", phone=phone, password_reset_required=True)
+
+    data = (await _identify(client, phone)).json()
+
+    assert data["outcome"] == "promoted"
+    assert data["password_reset"] is True
 
 
 async def test_a_worker_and_a_stranger_are_answered_identically(client, make_worker):
@@ -330,7 +354,11 @@ async def test_a_manager_with_no_password_is_told_so_instead_of_being_locked_out
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
 
     assert chat not in auth_bot.user_states
-    assert "Пароль ще не видано" in fake_bot.texts_for(chat)
+    # And told where to go: since 28.08.2026 the repair is the person's own —
+    # the login page asks them for a password — not a director's to hand over.
+    said = fake_bot.texts_for(chat)
+    assert "Пароля ще немає" in said
+    assert "номер телефону" in said
 
 
 async def test_the_link_is_single_use(fake_bot, make_worker):

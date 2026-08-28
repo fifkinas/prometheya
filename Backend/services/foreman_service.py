@@ -314,7 +314,10 @@ async def process_auth_request(
     if not foreman.password_hash and not foreman.pin_code:
         raise HTTPException(
             status_code=403,
-            detail="Пароль ще не видано. Зверніться до керівника — він видасть тимчасовий пароль.",
+            detail=(
+                "Пароля ще немає. Відкрийте сторінку входу, введіть свій номер телефону — "
+                "і придумайте пароль самі."
+            ),
         )
 
     if not foreman.tg_chat_id:

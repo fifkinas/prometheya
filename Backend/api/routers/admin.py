@@ -689,30 +689,67 @@ async def update_worker_role(
     }
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
+    new_password: str = Field(min_length=4, max_length=72)
+
+
 @router.post(
-    "/worker/{worker_id}/temp-password",
-    dependencies=[Depends(RateLimit("temp_password", limit=20, window=600))],
+    "/worker/{worker_id}/change-password",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
 )
-async def issue_temp_password(
+async def change_worker_password(
+    worker_id: int,
+    payload: ChangePasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change somebody's password with them, using the one they have now.
+
+    Nothing comes back but a status: the manager typed the new password, so
+    there is nothing here they do not already know, and a plaintext password
+    in a JSON response is a plaintext password in a browser cache.
+
+    Rate-limited despite MANAGE_SYSTEM, because the route takes a guess at a
+    password on every call — twenty in ten minutes is a manager who mistyped,
+    not somebody working through a list.
+    """
+    await admin_service.change_worker_password(
+        db,
+        worker_id,
+        payload.current_password,
+        payload.new_password,
+        current_user,
+        background_tasks,
+    )
+    return {"status": "success"}
+
+
+@router.post(
+    "/worker/{worker_id}/reset-password",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def reset_worker_password(
     worker_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
-    """
-    Hand somebody the first password of their management life.
+    """Take the password off an account so its owner can set a new one.
 
-    The plaintext is in this response and nowhere else — not the log, not
-    AdminActionLog, not Telegram. Whoever asked for it has one chance to read
-    it off the screen and pass it on in person, which is also why the answer
-    carries no other field worth caching.
+    MANAGE_SYSTEM opens the door and the service narrows it to rank 6: the
+    permission is editable data, and «Керівник» and «Програміст» are who the
+    owner named. A reset ends every session the account has and lets whoever
+    knows its phone number set the next password, so it is the one operation
+    on a card that the rank ladder alone is not enough to guard.
 
-    Rate-limited despite MANAGE_SYSTEM: the route resets a credential and
-    revokes a session on every call, so a loop against it is a denial of
-    service aimed at exactly the accounts that run the plant.
+    Rate-limited for the same reason the old temporary-password route was: it
+    revokes every session on every call, which makes a loop against it a
+    denial of service aimed at the accounts that run the plant.
     """
-    code = await admin_service.issue_temp_password(db, worker_id, current_user, background_tasks)
-    return {"status": "success", "temp_password": code}
+    await admin_service.reset_worker_password(db, worker_id, current_user, background_tasks)
+    return {"status": "success"}
 
 
 @router.delete("/worker/{worker_id}")

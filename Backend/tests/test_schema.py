@@ -68,6 +68,10 @@ async def test_columns_the_application_writes_actually_exist():
             "must_change_password",
             "role_notice_from",
             "role_notice_at",
+            # And this one, for the same reason: it is the difference between
+            # the two ways an account can be sitting there with no password,
+            # and the login screen has a different sentence for each.
+            "password_reset_required",
         },
         "attendances": {"hours", "minutes", "absence_reason", "edited_by_id"},
         "work_logs": {

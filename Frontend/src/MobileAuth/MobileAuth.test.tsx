@@ -23,9 +23,12 @@ function withIdentify(outcome: 'management' | 'promoted' | 'telegram', over = {}
     vi.mocked(authApi.identify).mockResolvedValue({
         status: 'success',
         outcome,
-        login_ticket: outcome === 'management' ? 'ticket-1' : null,
+        // Both password doors get one: `management` spends it on the password
+        // form, `promoted` on the form where they invent a password.
+        login_ticket: outcome === 'telegram' ? null : 'ticket-1',
         telegram_ticket: null,
         role_label: outcome === 'telegram' ? null : 'Бригадир',
+        password_reset: false,
         ...over,
     });
 }
@@ -247,7 +250,7 @@ describe('MobileAuth login screen', () => {
         expect(screen.queryByLabelText('Табельний номер')).not.toBeInTheDocument();
     });
 
-    it('explains a promotion instead of refusing it', async () => {
+    it('lets a promotion finish itself instead of refusing it', async () => {
         const user = userEvent.setup();
         withIdentify('promoted');
         renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
@@ -255,7 +258,9 @@ describe('MobileAuth login screen', () => {
         await askAbout(user);
 
         expect(await screen.findByText('Вас підвищено')).toBeInTheDocument();
-        expect(screen.getByText(/тимчасовий пароль/)).toBeInTheDocument();
+        // A form, not a plaque telling them to go and find a director.
+        expect(screen.getByLabelText('Новий пароль')).toBeInTheDocument();
+        expect(screen.queryByText(/тимчасовий пароль/)).not.toBeInTheDocument();
     });
 
     it('sends a worker with no code to the QR instruction, and back', async () => {

@@ -16,7 +16,7 @@ import DossierAttendance from '@/features/control-panel/sections/dossier/Dossier
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
-import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
+import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
@@ -132,16 +132,14 @@ export default function PersonCard({
         // here and dragged the whole «Люди» grid out to 567px on a 390px
         // phone. The strip scrolls; the card must be allowed to be narrow.
         <Card padding="md" className="flex min-w-0 flex-col gap-4">
-            {/* The password half of a promotion, over the card: until it is
-                done the promotion does not work, and the person holds a role
-                that signs in with a password and has none. */}
-            {(d.needsPassword || d.tempPassword) && (
-                <DossierPasswordStep
+            {/* Over the card rather than inside «Права»: the person whose
+                password it is has to reach the keyboard themselves. */}
+            {d.passwordFormOpen && (
+                <DossierPasswordForm
                     fullName={d.worker.full_name}
-                    tempPassword={d.tempPassword}
-                    onIssue={() => void d.handleIssuePassword()}
-                    isIssuing={d.isIssuingPassword}
-                    onClose={d.closePasswordStep}
+                    onSubmit={d.changePassword}
+                    isSaving={d.isChangingPassword}
+                    onClose={d.closePasswordForm}
                 />
             )}
 
@@ -299,8 +297,10 @@ export default function PersonCard({
                                 onRoleChange={(code) => void d.handleRoleChange(code)}
                                 isRoleChanging={d.isChangingRole}
                                 signsInWithPassword={d.signsInWithPassword}
-                                onIssuePassword={() => void d.handleIssuePassword()}
-                                isIssuingPassword={d.isIssuingPassword}
+                                onChangePassword={d.openPasswordForm}
+                                canResetPassword={d.canResetPassword}
+                                onResetPassword={() => void d.handleResetPassword()}
+                                isResettingPassword={d.isResettingPassword}
                             />
                         )}
                         {canGrantElite && (

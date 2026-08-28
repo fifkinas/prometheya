@@ -18,7 +18,7 @@ import { ToastProvider } from '@/components/ui';
 import { UnifiedLogin } from './UnifiedLogin';
 
 vi.mock('@/api/authService', () => ({
-    authApi: { identify: vi.fn() },
+    authApi: { identify: vi.fn(), setFirstPassword: vi.fn() },
 }));
 
 function renderLogin(over: Partial<Parameters<typeof UnifiedLogin>[0]> = {}) {
@@ -43,11 +43,30 @@ function answersTelegram(telegramTicket: string | null) {
         login_ticket: null,
         telegram_ticket: telegramTicket,
         role_label: null,
+        password_reset: false,
     });
+}
+
+function answersPromoted(wasReset: boolean) {
+    vi.mocked(authApi.identify).mockResolvedValue({
+        status: 'success',
+        outcome: 'promoted',
+        login_ticket: 'tkt-promoted',
+        telegram_ticket: null,
+        role_label: 'HR-Менеджер',
+        password_reset: wasReset,
+    });
+}
+
+/** Type a phone number and press «Далі» — the start of every road here. */
+async function identify(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText('Номер телефону'), '501112233');
+    await user.click(screen.getByRole('button', { name: 'Далі' }));
 }
 
 beforeEach(() => {
     vi.mocked(authApi.identify).mockReset();
+    vi.mocked(authApi.setFirstPassword).mockReset();
 });
 
 describe('UnifiedLogin contact field', () => {
@@ -111,5 +130,83 @@ describe('UnifiedLogin bot link', () => {
 
         const link = await screen.findByText('Відкрити Telegram-бота');
         expect(link.closest('a')).toHaveAttribute('href', 'https://t.me/prometeya_auth_Bot');
+    });
+});
+
+/**
+ * What a promotion looks like from the promoted person's side.
+ *
+ * This screen used to be a plaque: four numbered steps, the first of which was
+ * «керівник видасть вам тимчасовий пароль». The owner threw the whole idea out
+ * on 28.08.2026 — the person is standing at the login form already, and the
+ * only thing between them and their account is a password they can invent
+ * themselves. So the plaque is a form, and the four steps are two.
+ */
+describe('UnifiedLogin first password', () => {
+    it('sends the ticket and the chosen password, then offers the bot', async () => {
+        const user = userEvent.setup();
+        answersPromoted(false);
+        vi.mocked(authApi.setFirstPassword).mockResolvedValue({
+            status: 'success',
+            telegram_ticket: 'tkt-bot',
+        });
+        renderLogin();
+        await identify(user);
+
+        expect(await screen.findByText('Вас підвищено')).toBeInTheDocument();
+        await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
+        await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
+        await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        await waitFor(() =>
+            expect(authApi.setFirstPassword).toHaveBeenCalledWith({
+                ticket: 'tkt-promoted',
+                password: 'мій-пароль',
+            }),
+        );
+        // The account is not signed in yet — Telegram is still owed — so the
+        // link that binds it is what the answer is for.
+        const link = await screen.findByText('Відкрити Telegram-бота');
+        expect(link.closest('a')).toHaveAttribute(
+            'href',
+            'https://t.me/prometeya_auth_Bot?start=lnk_tkt-bot',
+        );
+    });
+
+    it('names a reset as a reset, because the two empty states are not the same', async () => {
+        const user = userEvent.setup();
+        answersPromoted(true);
+        renderLogin();
+
+        await identify(user);
+
+        expect(await screen.findByText('Пароль скинуто')).toBeInTheDocument();
+        expect(screen.getByText(/Керівництво скинуло ваш пароль/)).toBeInTheDocument();
+    });
+
+    it('does not send a password the person mistyped the second time', async () => {
+        const user = userEvent.setup();
+        answersPromoted(false);
+        renderLogin();
+        await identify(user);
+
+        await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
+        await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-паролю');
+        await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        expect(await screen.findByText('Паролі не збігаються')).toBeInTheDocument();
+        expect(authApi.setFirstPassword).not.toHaveBeenCalled();
+    });
+
+    it('says nothing about a director having to issue anything', async () => {
+        const user = userEvent.setup();
+        answersPromoted(false);
+        renderLogin();
+
+        await identify(user);
+
+        await screen.findByText('Вас підвищено');
+        expect(screen.queryByText(/тимчасовий/i)).not.toBeInTheDocument();
     });
 });

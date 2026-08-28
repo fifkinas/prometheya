@@ -61,6 +61,13 @@ export const IdentifySchema = z.object({
     telegram_ticket: z.string().nullable(),
     /** «Вас підвищено до …» — only ever set for a management contact. */
     role_label: z.string().nullable(),
+    /**
+     * With `promoted`: whether this account lost its password to a reset
+     * rather than never having had one. The two states are identical in the
+     * database and need two different sentences on screen — «вас підвищено»
+     * and «ваш пароль скинуло керівництво».
+     */
+    password_reset: z.boolean(),
 });
 export type IdentifyResult = z.infer<typeof IdentifySchema>;
 
@@ -165,6 +172,21 @@ export const authApi = {
         const data = await api.post<unknown>('/api/v1/auth/login', payload);
         return validate(AuthResponseSchema, data, 'auth/login');
     },
+
+    /**
+     * The password a promoted manager chooses for themselves, and the Telegram
+     * link that comes back with it.
+     *
+     * No cookie: the account is not signed in until its Telegram chat is
+     * bound, so the answer is the link that binds it. That ordering is the
+     * whole design — the person goes password, then Telegram, then in, without
+     * a temporary code being read aloud to them across a shop floor.
+     */
+    setFirstPassword: (payload: { ticket: string; password: string }) =>
+        api.post<{ status: string; telegram_ticket: string }>(
+            '/api/v1/auth/set-first-password',
+            payload,
+        ),
 
     // No `register` here on purpose: a phone cannot create an account. New
     // hires are entered from «Штат» (staffApi.createWorker), where the payroll

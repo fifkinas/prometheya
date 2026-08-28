@@ -23,7 +23,8 @@ vi.mock('@/api/admin.api', () => ({
         setWorkerElite: vi.fn(),
         updateWorkerRole: vi.fn(),
         updateWorkerProfile: vi.fn(),
-        issueTempPassword: vi.fn(),
+        changeWorkerPassword: vi.fn(),
+        resetWorkerPassword: vi.fn(),
         getWorkerContacts: vi.fn(),
         uploadWorkerPhoto: vi.fn(),
         deleteWorkerPhoto: vi.fn(),
@@ -854,54 +855,87 @@ describe('WorkerDossierModal temporary password', () => {
         return found as HTMLSelectElement;
     }
 
-    it('warns that the promotion costs a password and a bot, not just a session', async () => {
+    it('warns that the promotion costs a session, and says who fixes the password', async () => {
         renderDossier({ canGrantElite: true });
         await openOtherRights();
 
         await userEvent.selectOptions(roleSelect('worker'), 'sub_admin');
 
-        expect(await screen.findByText(/знадобиться тимчасовий пароль/)).toBeInTheDocument();
+        expect(await screen.findByText(/сама придумує пароль/)).toBeInTheDocument();
         expect(screen.getByText(/Telegram-бот/)).toBeInTheDocument();
     });
 
-    it('stays open on the password step instead of closing on half a promotion', async () => {
+    it('closes on a promotion and says where the missing password comes from', async () => {
+        // Until 28.08.2026 this stopped on a screen handing out six digits.
+        // There is nothing left to do here — the person types a password of
+        // their own at the login form — so the only thing owed is the sentence
+        // that says so, or a director stands waiting for a step that is gone.
         vi.mocked(adminApi.updateWorkerRole).mockResolvedValue({
             status: 'success',
             system_role: 'sub_admin',
             session_refreshed: false,
             needs_password: true,
         });
-        vi.mocked(adminApi.issueTempPassword).mockResolvedValue({
-            status: 'success',
-            temp_password: '481902',
-        });
         renderDossier({ canGrantElite: true });
         await openOtherRights();
         await userEvent.selectOptions(roleSelect('worker'), 'sub_admin');
         await userEvent.click(await screen.findByRole('button', { name: 'Змінити роль' }));
 
-        expect(await screen.findByText(/тепер.*входить за паролем/)).toBeInTheDocument();
-
-        await userEvent.click(screen.getByRole('button', { name: /Видати тимчасовий пароль/ }));
-        await userEvent.click(await screen.findByRole('button', { name: 'Видати пароль' }));
-
-        // The code itself, and the warning that it is not coming back.
-        expect(await screen.findByText('481902')).toBeInTheDocument();
-        expect(screen.getByText(/більше не з/)).toBeInTheDocument();
-        await waitFor(() => {
-            expect(adminApi.issueTempPassword).toHaveBeenCalledWith(7);
-        });
+        expect(
+            await screen.findByText(/придумає собі пароль під час наступного входу/),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/тимчасовий пароль/i)).not.toBeInTheDocument();
     });
 
-    it('keeps the re-issue button for a manager who forgot theirs', async () => {
-        // A temporary password is shown once and stored as bcrypt, so a
-        // forgotten one has no recovery — only a replacement.
+    it('offers a change that asks for the password the person still knows', async () => {
         renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
         await showTab('Права');
 
-        expect(
-            await screen.findByRole('button', { name: /Видати тимчасовий пароль/ }),
-        ).toBeInTheDocument();
+        await userEvent.click(await screen.findByRole('button', { name: /Змінити пароль/ }));
+
+        await userEvent.type(screen.getByLabelText(/Поточний пароль/), 'старий-пароль');
+        await userEvent.type(screen.getByLabelText('Новий пароль'), 'новий-пароль');
+        await userEvent.type(screen.getByLabelText(/Повторіть новий пароль/), 'новий-пароль');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        await waitFor(() => {
+            expect(adminApi.changeWorkerPassword).toHaveBeenCalledWith(
+                7,
+                'старий-пароль',
+                'новий-пароль',
+            );
+        });
+    });
+
+    it('refuses to send a new password that was mistyped the second time', async () => {
+        renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
+        await showTab('Права');
+        await userEvent.click(await screen.findByRole('button', { name: /Змінити пароль/ }));
+
+        await userEvent.type(screen.getByLabelText(/Поточний пароль/), 'старий-пароль');
+        await userEvent.type(screen.getByLabelText('Новий пароль'), 'новий-пароль');
+        await userEvent.type(screen.getByLabelText(/Повторіть новий пароль/), 'новий-паролю');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
+
+        expect(await screen.findByText('Нові паролі не збігаються')).toBeInTheDocument();
+        expect(adminApi.changeWorkerPassword).not.toHaveBeenCalled();
+    });
+
+    it('keeps the reset behind a confirmation naming what it costs', async () => {
+        renderDossier({ worker: { ...worker, system_role: 'sub_admin' }, canGrantElite: true });
+        await showTab('Права');
+
+        await userEvent.click(await screen.findByRole('button', { name: /Скинути пароль/ }));
+
+        expect(await screen.findByText(/разом з усіма активними сесіями/)).toBeInTheDocument();
+        // The confirm names both halves of what it costs, so it reads
+        // differently from the button that opened it — and so a mis-scoped
+        // query here cannot pass by clicking the trigger a second time.
+        await userEvent.click(screen.getByRole('button', { name: 'Скинути й завершити сесії' }));
+
+        await waitFor(() => {
+            expect(adminApi.resetWorkerPassword).toHaveBeenCalledWith(7);
+        });
     });
 
     it('offers nothing to a worker who signs in by scanning a QR code', async () => {
@@ -909,9 +943,8 @@ describe('WorkerDossierModal temporary password', () => {
         await showTab('Права');
 
         await screen.findByText('Права: за посадою — Працівник');
-        expect(
-            screen.queryByRole('button', { name: /Видати тимчасовий пароль/ }),
-        ).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Змінити пароль/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Скинути пароль/ })).not.toBeInTheDocument();
     });
 });
 

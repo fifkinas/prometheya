@@ -972,6 +972,18 @@ def verify(conn: psycopg.Connection) -> None:
           "role, so a backfilled one would greet somebody with news of a change that "
           "never happened")
 
+    print("\n which kind of «no password» an account has")
+    check(one("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'workers' "
+              "AND column_name = 'password_reset_required'") == "NO",
+          "password_reset_required is NOT NULL — the login screen branches on it to "
+          "choose between «вас підвищено» and «ваш пароль скинуло керівництво», and a "
+          "NULL is neither")
+    check(one("SELECT count(*) FROM workers WHERE password_reset_required IS NOT FALSE") == 0,
+          "and everybody that predates e7a4d1c9b380 reads as false, including the "
+          "accounts already sitting there with no password: one of those is a promotion "
+          "nobody finished, not a reset, and telling them otherwise would blame "
+          "management for something that never happened")
+
     print("\n the post that is pinned to the top of every list")
     check(one("SELECT count(*) FROM specializations WHERE code = 'programmer'") == 1,
           "«Програміст» is there exactly once — the seed is ON CONFLICT DO NOTHING, so "

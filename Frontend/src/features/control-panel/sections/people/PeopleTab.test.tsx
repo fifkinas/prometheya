@@ -24,7 +24,8 @@ vi.mock('@/api/admin.api', () => ({
         setWorkerElite: vi.fn(),
         updateWorkerRole: vi.fn(),
         updateWorkerProfile: vi.fn(),
-        issueTempPassword: vi.fn(),
+        changeWorkerPassword: vi.fn(),
+        resetWorkerPassword: vi.fn(),
     },
 }));
 vi.mock('@/api/staff.api', () => ({

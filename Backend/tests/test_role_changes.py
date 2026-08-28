@@ -12,10 +12,12 @@ token_version, so the victim's live cookie answers 401 — not 403 — on its ne
 request.
 
 Telegram used to be a precondition of the promotion itself and is not any
-more; the second factor moved to the door instead of the appointment. What
-replaced it lives here too: the notice the person reads on their way back in,
-and the temporary password without which a new manager cannot get to the bot
-that would link their Telegram in the first place.
+more; the second factor moved to the door instead of the appointment. The
+notice the person reads on their way back in lives here too. The password does
+not: since 28.08.2026 a promotion deliberately leaves the account without one
+and the person invents their own at the login screen, which is
+tests/test_first_password.py — what is pinned here is that the promotion leaves
+it that way and that both doors still refuse the account until it is repaired.
 
 The per-person Control Panel grant («елітний бригадир») is tested here too: it
 is not a role, but it hands out access, and it is subject to the same ladder.
@@ -28,6 +30,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy.future import select
 
+from core.passwords import hash_secret
 from core.redis_client import redis_client
 from core.security import create_session_token
 from database.models import AdminActionLog, Worker
@@ -47,12 +50,12 @@ async def fresh_redis_connections():
     password started lifting the bot's fifteen-minute lockout.)
 
     The budget reset is the second half of the same problem. Redis is NOT
-    rolled back between tests, the temp-password limiter counts 20 per IP per
-    600 s, and every test here arrives from 127.0.0.1 — so the file spends one
-    shared budget and the tests at the end got a 429 that belongs to nobody.
+    rolled back between tests, the password limiter counts 20 per IP per 600 s,
+    and every test here arrives from 127.0.0.1 — so the file spends one shared
+    budget and the tests at the end got a 429 that belongs to nobody.
     """
     await redis_client.connection_pool.disconnect()
-    async for key in redis_client.scan_iter("rl:temp_password:*"):
+    async for key in redis_client.scan_iter("rl:worker_password:*"):
         await redis_client.delete(key)
     yield
     await redis_client.connection_pool.disconnect()
@@ -342,166 +345,89 @@ async def test_no_notice_is_the_ordinary_answer(client, make_worker, auth_cookie
 # ---------------------------------------------------------------------------
 # The first password of somebody's management life.
 #
-# Nothing in the system could write another person's password before this: the
-# managers on the plant got theirs typed straight into the database by hand.
-# That is why the Telegram precondition above was unfollowable — the bot asks
-# for a password before it will link a chat.
+# Nothing in the system could write another person's password before August
+# 2026: the managers on the plant got theirs typed straight into the database
+# by hand. That is why the Telegram precondition above was unfollowable — the
+# bot asks for a password before it will link a chat.
+#
+# The route that filled the gap issued a temporary six-digit code, and it went
+# on 28.08.2026: the person chooses their own at the login screen now
+# (tests/test_first_password.py), and the two routes that touch somebody else's
+# live in tests/test_worker_passwords.py. What stays here is the pair of rules
+# a role change owes: that a promotion leaves the account credential-less on
+# purpose, and that the two doors still refuse it until it is repaired.
 # ---------------------------------------------------------------------------
 
 
-async def _issue(client, actor_cookie, worker_id: int):
-    return await client.post(
-        f"/api/v1/admin/worker/{worker_id}/temp-password", headers=actor_cookie
-    )
+async def test_a_promotion_leaves_no_credential_behind_it(client, db, make_worker, auth_cookie):
+    """Deliberately, and it is the answer `needs_password` is about.
 
-
-async def test_the_issued_password_is_the_one_that_opens_the_account(
-    client, db, make_worker, auth_cookie
-):
-    from core.passwords import verify_and_upgrade_secret
-
+    Nothing in the dossier fills this in any more. The person types their phone
+    number at the login screen and invents a password there, which is the whole
+    of the repair.
+    """
     director = await make_worker("super_admin")
-    manager = await make_worker("hr", tg_chat_id="1000030")
+    target = await make_worker("worker", tg_chat_id="1000030")
 
-    resp = await _issue(client, auth_cookie(director), manager.id)
+    resp = await _change_role(client, auth_cookie(director), target.id, "hr")
     assert resp.status_code == 200, resp.text
-    code = resp.json()["temp_password"]
-    assert code.isdigit() and len(code) == 6, code
+    assert resp.json()["needs_password"] is True
 
-    await db.refresh(manager)
-    assert await verify_and_upgrade_secret(db, manager, code) is True
-    # The legacy column is where an unsalted hash or an outright plaintext
-    # password may still sit; a fresh credential must not leave it usable.
-    assert manager.pin_code is None
-    assert manager.must_change_password is True
-    # Issuing a password is a credential reset, and it revokes like one.
-    assert manager.token_version == 1
+    await db.refresh(target)
+    assert target.password_hash is None
+    assert target.pin_code is None
+    # A promotion, not a reset — the two look identical in the columns and the
+    # login screen owes them different sentences.
+    assert target.password_reset_required is False
+    # And no forced-change gate: there is no password to force out.
+    assert target.must_change_password is False
 
 
-async def test_the_password_is_never_written_down(client, db, make_worker, auth_cookie):
-    """The plaintext exists in one HTTP response and nowhere else."""
+async def test_the_temporary_password_route_no_longer_exists(client, make_worker, auth_cookie):
+    """Pinned rather than merely deleted. The shape of the old feature was
+    «here is a credential, carry it to somebody», and the owner threw that out
+    by name — it must not come back as a convenience."""
     director = await make_worker("super_admin")
     manager = await make_worker("hr", tg_chat_id="1000031")
 
-    resp = await _issue(client, auth_cookie(director), manager.id)
-    code = resp.json()["temp_password"]
-
-    logs = (
-        (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Паролі")))
-        .scalars()
-        .all()
+    resp = await client.post(
+        f"/api/v1/admin/worker/{manager.id}/temp-password", headers=auth_cookie(director)
     )
-    assert logs, "видача пароля має лишити слід в журналі"
-    assert any(manager.full_name in log.description for log in logs)
-    assert not any(code in log.description for log in logs), "код потрапив у журнал"
-
-
-async def test_issuing_a_password_lifts_the_lockout(client, db, make_worker, auth_cookie):
-    """
-    The line that makes the whole scheme work rather than merely compile.
-
-    The usual way somebody needs a password issued is three failed guesses in
-    the bot with a password they were never given — which leaves the account
-    locked for fifteen minutes. A new password behind that wall is not a
-    repair, it is the same dead end with an extra step.
-    """
-    director = await make_worker("super_admin")
-    manager = await make_worker("hr", tg_chat_id="1000032")
-
-    await redis_client.set(f"lockout:{manager.id}", "1", ex=900)
-    await redis_client.set(f"fails:{manager.id}", "3", ex=900)
-
-    resp = await _issue(client, auth_cookie(director), manager.id)
-    assert resp.status_code == 200, resp.text
-
-    assert await redis_client.get(f"lockout:{manager.id}") is None
-    assert await redis_client.get(f"fails:{manager.id}") is None
-
-
-async def test_a_plain_worker_gets_no_password(client, make_worker, auth_cookie):
-    """A worker scans a QR code. A password would be a credential nothing checks."""
-    director = await make_worker("super_admin")
-    worker = await make_worker("worker")
-
-    resp = await _issue(client, auth_cookie(director), worker.id)
-    assert resp.status_code == 409, resp.text
-    assert "керівну роль" in resp.json()["detail"]
-
-
-async def test_nobody_issues_themselves_a_password(client, make_worker, auth_cookie):
-    """Otherwise MANAGE_SYSTEM mints itself a credential without proving it
-    holds the old one — /foreman/change-pin is the door for your own."""
-    director = await make_worker("super_admin")
-
-    resp = await _issue(client, auth_cookie(director), director.id)
-    assert resp.status_code == 400, resp.text
-
-
-async def test_the_ladder_applies_to_passwords_too(client, make_worker, auth_cookie, peer_bundle):
-    """Resetting somebody's password is a write to their access.
-
-    Full authority may demote a peer, and may therefore also reset one — the
-    point is that the answer is the ladder's, not a separate rule invented for
-    credentials. The peer stands on a second rank-6 bundle, which is what the
-    plant has instead of «Директор» since e5b2c8a41f36.
-    """
-    director = await make_worker("super_admin")
-    peer = await make_worker(peer_bundle)
-
-    resp = await _issue(client, auth_cookie(director), peer.id)
-    assert resp.status_code == 200, resp.text
-
-
-async def test_a_foreman_cannot_reset_anybodys_password(client, make_worker, auth_cookie):
-    foreman = await make_worker("sub_admin")
-    manager = await make_worker("hr", tg_chat_id="1000033")
-
-    resp = await _issue(client, auth_cookie(foreman), manager.id)
-    assert resp.status_code == 403, resp.text
-
-
-async def test_a_missing_worker_has_no_password_to_issue(client, make_worker, auth_cookie):
-    director = await make_worker("super_admin")
-    resp = await _issue(client, auth_cookie(director), 999_999_999)
     assert resp.status_code == 404, resp.text
 
 
-async def test_changing_the_password_lifts_the_forced_change(client, db, make_worker, auth_cookie):
-    """The one exit from `must_change_password`, and the one door out of the
-    gate the frontend holds every panel shut behind."""
-    director = await make_worker("super_admin")
-    manager = await make_worker("hr", tg_chat_id="1000034")
+async def test_the_forced_change_gate_still_works_for_the_passwords_that_predate_this(
+    client, db, make_worker, auth_cookie
+):
+    """`must_change_password` outlived the feature that set it.
 
-    issued = await _issue(client, auth_cookie(director), manager.id)
-    code = issued.json()["temp_password"]
+    Accounts issued a temporary password before 28.08.2026 and not signed into
+    since still hold one a second person knows, and those people must still be
+    made to replace it. `change_own_pin` is the one exit, and the flag rides
+    `check-session`, which every panel reads on mount.
+    """
+    manager = await make_worker(
+        "hr",
+        tg_chat_id="1000034",
+        pin_code="481902",
+        must_change_password=True,
+    )
 
-    await db.refresh(manager)
-    resp = await client.post(
+    session = await client.get(
+        "/api/v1/foreman/check-session", headers=_cookie_after_the_bump(manager)
+    )
+    assert session.status_code == 200, session.text
+    assert session.json()["must_change_password"] is True
+
+    changed = await client.post(
         "/api/v1/foreman/change-pin",
-        json={"current_pin": code, "new_pin": "своя-таємниця"},
+        json={"current_pin": "481902", "new_pin": "своя-таємниця"},
         headers=_cookie_after_the_bump(manager),
     )
-    assert resp.status_code == 200, resp.text
+    assert changed.status_code == 200, changed.text
 
     await db.refresh(manager)
     assert manager.must_change_password is False
-
-
-async def test_the_session_answer_carries_the_forced_change(client, db, make_worker, auth_cookie):
-    """`check-session` is what every panel reads on mount, so it is where the
-    flag has to ride — the gate needs no route of its own."""
-    director = await make_worker("super_admin")
-    manager = await make_worker("hr", tg_chat_id="1000035")
-    await _issue(client, auth_cookie(director), manager.id)
-
-    await db.refresh(manager)
-    resp = await client.get(
-        "/api/v1/foreman/check-session", headers=_cookie_after_the_bump(manager)
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["status"] == "success", body
-    assert body["must_change_password"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -532,8 +458,9 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
 
     The person was sent to the bot first, and the bot then asked for a
     password they had never been given — three guesses later the account was
-    locked for fifteen minutes. Being told «пароль ще не видано» is a sentence
-    a director can act on; the binding screen was not.
+    locked for fifteen minutes. Being told there is no password yet, and where
+    to go and make one, is a sentence they can act on; the binding screen was
+    not.
     """
     director = await make_worker("super_admin")
     target = await make_worker("worker")
@@ -546,7 +473,9 @@ async def test_the_login_asks_for_the_password_before_the_bot(client, db, make_w
     )
     assert resp.status_code == 403, resp.text
     detail = resp.json()["detail"]
-    assert "Пароль ще не видано" in detail
+    assert "Пароля ще немає" in detail
+    # The repair is theirs, at the login page — not an errand to a director.
+    assert "номер телефону" in detail
     assert "Telegram" not in detail
 
     # And the refusal is not a failed guess: nothing was counted against them.
@@ -560,12 +489,15 @@ async def test_telegram_is_still_demanded_once_a_password_exists(
     director = await make_worker("super_admin")
     target = await make_worker("worker")
     await _change_role(client, auth_cookie(director), target.id, "hr")
-    await _issue(client, auth_cookie(director), target.id)
     await db.refresh(target)
+    # The state the person leaves /auth/set-first-password in: a password of
+    # their own, and a Telegram chat still unbound.
+    target.password_hash = hash_secret("своя-таємниця")
+    await db.flush()
 
     resp = await client.post(
         "/api/v1/foreman/request-auth",
-        json={"foreman_code": target.unique_code, "pin_code": "000000"},
+        json={"foreman_code": target.unique_code, "pin_code": "своя-таємниця"},
     )
     assert resp.status_code == 403, resp.text
     assert "Telegram" in resp.json()["detail"]

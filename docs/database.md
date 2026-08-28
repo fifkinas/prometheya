@@ -115,11 +115,17 @@ A wiped `roles` table does not lock the plant out: `core/role_registry.py` falls
 
 Changing somebody's role bumps `token_version`, which retires their cookie on the spot — so anything the change has to tell them cannot be told in the session it happened in. All three columns are written by somebody else and read by the subject on their way back in.
 
-- **`must_change_password`** — `BOOLEAN NOT NULL DEFAULT false`, NOT NULL with a server default for the same reason as `is_hidden` (invariant 4: a NULL silently breaks the filter). Set by `issue_temp_password`, cleared only by `change_own_pin`. While it is true the frontend holds every panel shut behind the change form.
+- **`must_change_password`** — `BOOLEAN NOT NULL DEFAULT false`, NOT NULL with a server default for the same reason as `is_hidden` (invariant 4: a NULL silently breaks the filter). **Nothing sets it any more** — `issue_temp_password` was deleted on 28.08.2026 with the rest of the temporary-password idea. It stays because accounts issued one before that date and not signed into since still hold a password a second person knows, and those people must still be made to replace it. While it is true the frontend holds every panel shut behind the change form; `change_own_pin`, `change_worker_password`, `reset_worker_password` and `set_first_password` all clear it.
 - **`role_notice_from`** — `VARCHAR NULL`, the role code the person wore **before**. The new one is `system_role`, so a second column would only be a copy that can disagree with it.
 - **`role_notice_at`** — `TIMESTAMP WITH TIME ZONE NULL`, written with `now_kyiv()` (invariant 2). Cleared together with `role_notice_from` by `POST /auth/role-notice/ack`.
 
 The migration is `ADD COLUMN IF NOT EXISTS` throughout, then repair-then-constrain on the boolean (invariant 10) — `UPDATE … WHERE must_change_password IS NULL` before the `ALTER … SET NOT NULL`, so it survives a database where an earlier partial run left the column nullable. `tests/test_schema.py` lists all three among the columns the application writes, so dropping one fails a test rather than a shift.
+
+### Which kind of «no password» this is (`workers.password_reset_required`, `e7a4d1c9b380`)
+
+`BOOLEAN NOT NULL DEFAULT false`. A promoted manager and a manager whose password was just reset are **identical in the columns** — no hash, no pin — and the login screen owes them two different sentences: «Вас підвищено, придумайте пароль» and «Ваш пароль скинуло керівництво». There is no way to tell them apart from `password_hash IS NULL`, which is the whole reason this is a column.
+
+Everybody starts `false`, including the accounts already sitting there without a password: an existing credential-less account is a promotion nobody finished, not a reset. `reset_worker_password` is the only writer that raises it; `set_first_password` and `change_worker_password` clear it. Same repair-then-constrain shape as above.
 
 ## When a person was marked (`attendances.marked_at`, `e4a9c7b2f651`)
 

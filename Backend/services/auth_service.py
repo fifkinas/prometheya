@@ -1,3 +1,4 @@
+import html
 import logging
 import re
 import secrets
@@ -5,15 +6,19 @@ from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy import func, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.passwords import hash_secret
+from core.permissions import Permission
 from core.redis_client import redis_client
-from core.role_registry import password_2fa_roles
+from core.role_registry import password_2fa_roles, role_label
 from core.security import payroll_number
-from database.models import PrintLog, Worker
+from database.models import AdminActionLog, PrintLog, Worker
+from services import telegram_service
+from services.role_service import workers_with_permission
 from services.ws_manager import manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -154,6 +159,112 @@ async def resolve_login_ticket(ticket: str) -> str | None:
     if value is None:
         return None
     return value.decode() if isinstance(value, bytes) else str(value)
+
+
+async def set_first_password(
+    ticket: str, password: str, db: AsyncSession, background_tasks: BackgroundTasks | None = None
+) -> Worker:
+    """The person themselves chooses the first password of their management life.
+
+    The plant used to do this the other way round: the director pressed
+    «Видати тимчасовий пароль», read six digits off the screen, and got them to
+    the person somehow. The owner threw it out on 28.08.2026 — you changed
+    somebody's rights, so their own screen should meet them with the news and
+    ask them to invent a password. He is right, and not only about the errand:
+    a password that travels by voice across a shop floor is known to two people
+    from the moment it exists, which is why it needed a forced change on first
+    use, which is a second screen to get wrong.
+
+    What guards this route, since a password set here signs nobody in on its
+    own:
+
+    - the ticket, which is minted only for a contact `/auth/identify` matched
+      to a real management account, lives ten minutes and never leaves Redis;
+    - the state, which is exact: the account holds no password of any kind. An
+      account WITH one is refused here and goes to «Змінити пароль», which asks
+      for the old one;
+    - Telegram, which is untouched. No cookie leaves this function; the person
+      then signs in the ordinary way, and `get_current_user` refuses anybody
+      whose chat is not bound. So a first password alone opens nothing;
+    - the journal and a message to everyone holding MANAGE_SYSTEM, because this
+      is the one credential in the system nobody in management authorised.
+
+    The residual risk is real and is the price of the owner's decision: anybody
+    who knows the phone number of a management account that has never had a
+    password can set one. It is bounded by the Telegram factor behind it and
+    by the fact that management is told the moment it happens (docs/auth.md).
+    """
+    code = await resolve_login_ticket(ticket)
+    if not code:
+        raise HTTPException(
+            status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
+        )
+
+    res = await db.execute(select(Worker).where(Worker.unique_code == code))
+    worker = res.scalar_one_or_none()
+    # The three refusals share one sentence on purpose. The ticket already
+    # names a row, so this is not the directory problem `identify_contact`
+    # guards against — it is that «ви вже маєте пароль» and «вас звільнено»
+    # are both answers this screen cannot act on, and a person who sees either
+    # of them is being told to go and find a human anyway.
+    if (
+        worker is None
+        or worker.archived_at is not None
+        or worker.system_role not in password_2fa_roles()
+        or worker.password_hash
+        or worker.pin_code
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Цей обліковий запис уже має пароль. Увійдіть із ним або зверніться до керівництва.",
+        )
+
+    worker.password_hash = hash_secret(password)
+    # Belt and braces: the branch above already refused a row holding either,
+    # and a credential set here must not leave a second one usable beside it.
+    worker.pin_code = None
+    worker.password_reset_required = False
+    # The temporary-password gate has nothing to force out — this password was
+    # never spoken aloud, and the person who chose it is the only one who knows
+    # it. Clearing it is what stops the new door leading straight into the old
+    # «придумайте новий пароль» screen.
+    worker.must_change_password = False
+
+    db.add(
+        AdminActionLog(
+            admin_name=worker.full_name,
+            action_type="Паролі",
+            description=f"Встановлено перший пароль: '{worker.full_name}' (№{worker.unique_code})",
+        )
+    )
+    await db.commit()
+    await db.refresh(worker)
+
+    # The account is almost certainly locked: the way somebody arrives here is
+    # having tried to sign in with a password they never had. A new password
+    # behind a fifteen-minute wall is not a repair.
+    try:
+        await redis_client.delete(f"lockout:{worker.id}", f"fails:{worker.id}")
+    except Exception as e:
+        logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
+
+    if background_tasks is not None:
+        keepers = await workers_with_permission(db, Permission.MANAGE_SYSTEM)
+        for keeper in keepers:
+            if keeper.tg_chat_id and keeper.id != worker.id:
+                background_tasks.add_task(
+                    telegram_service.send_message,
+                    keeper.tg_chat_id,
+                    "🔑 <b>Встановлено перший пароль</b>\n\n"
+                    f"{html.escape(worker.full_name)} (№{html.escape(worker.unique_code or '—')}) "
+                    f"— {html.escape(role_label(worker.system_role))}\n\n"
+                    "Людина сама придумала пароль під час входу. "
+                    "Якщо це не вона — негайно скиньте пароль у картці.",
+                    context="TG PASSWORD",
+                )
+
+    logger.info("[ПАРОЛІ] %s встановив собі перший пароль", worker.unique_code)
+    return worker
 
 
 async def issue_telegram_ticket(worker: Worker) -> str:

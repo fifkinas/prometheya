@@ -17,7 +17,7 @@ import DossierAttendance from '@/features/control-panel/sections/dossier/Dossier
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPanelAccess from '@/features/control-panel/sections/dossier/DossierPanelAccess';
-import DossierPasswordStep from '@/features/control-panel/sections/dossier/DossierPasswordStep';
+import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
@@ -178,17 +178,16 @@ export default function WorkerDossierModal({
         );
     }
 
-    // The password half of a promotion. Its own screen rather than a section
-    // buried in the dossier, because until it is done the promotion does not
-    // work: the person holds a role that signs in with a password and has none.
-    if (d.needsPassword || d.tempPassword) {
+    // Over the dossier rather than beside it: the person whose password it is
+    // has to reach the keyboard, and everything behind this form is theirs to
+    // read anyway.
+    if (d.passwordFormOpen) {
         return (
-            <DossierPasswordStep
+            <DossierPasswordForm
                 fullName={d.worker.full_name}
-                tempPassword={d.tempPassword}
-                onIssue={() => void d.handleIssuePassword()}
-                isIssuing={d.isIssuingPassword}
-                onClose={d.closePasswordStep}
+                onSubmit={d.changePassword}
+                isSaving={d.isChangingPassword}
+                onClose={d.closePasswordForm}
             />
         );
     }
@@ -309,8 +308,10 @@ export default function WorkerDossierModal({
                                 onRoleChange={(code) => void d.handleRoleChange(code)}
                                 isRoleChanging={d.isChangingRole}
                                 signsInWithPassword={d.signsInWithPassword}
-                                onIssuePassword={() => void d.handleIssuePassword()}
-                                isIssuingPassword={d.isIssuingPassword}
+                                onChangePassword={d.openPasswordForm}
+                                canResetPassword={d.canResetPassword}
+                                onResetPassword={() => void d.handleResetPassword()}
+                                isResettingPassword={d.isResettingPassword}
                             />
                         )}
                         {canGrantElite && (

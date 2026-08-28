@@ -26,7 +26,7 @@ import { Button, Card, Input, useToast } from '@/components/ui';
  * step is what both of them see.
  */
 
-type Step = 'CONTACT' | 'PASSWORD' | 'TELEGRAM' | 'PROMOTED';
+type Step = 'CONTACT' | 'PASSWORD' | 'TELEGRAM' | 'PROMOTED' | 'TELEGRAM_BIND';
 type ContactKind = 'phone' | 'email';
 
 interface UnifiedLoginProps {
@@ -120,29 +120,56 @@ export function UnifiedLogin({
         );
     }
 
-    if (step === 'PROMOTED') {
+    if (step === 'PROMOTED' && answer?.login_ticket) {
+        return (
+            <FirstPasswordScreen
+                ticket={answer.login_ticket}
+                roleLabel={answer.role_label}
+                wasReset={answer.password_reset}
+                onDone={(telegramTicket) => {
+                    setAnswer((prev) =>
+                        prev ? { ...prev, telegram_ticket: telegramTicket } : prev,
+                    );
+                    setStep('TELEGRAM_BIND');
+                }}
+                onBack={backToContact}
+            />
+        );
+    }
+
+    if (step === 'TELEGRAM_BIND') {
+        // Half the login is done: the password exists. What is left is the
+        // second factor, and until it is bound `get_current_user` refuses the
+        // account — so this screen is a step in a sequence, not the dead end
+        // the QR-code screen below is for somebody with no code.
+        const href = answer?.telegram_ticket
+            ? botStartLink(`lnk_${answer.telegram_ticket}`)
+            : TELEGRAM_BOT_URL;
         return (
             <Screen>
                 <Card padding="lg">
                     <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
-                        Вас підвищено
+                        Пароль збережено
                     </h1>
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Тепер ваша роль — {answer?.role_label ?? 'керівна'}. Такий обліковий запис
-                        входить за паролем, а не за QR-кодом.
+                        Залишився останній крок: підтвердіть себе в Telegram-боті. Без нього вхід не
+                        завершиться — так система переконується, що це справді ви.
                     </p>
-                    <div className="mb-6 rounded-lg border border-line bg-surface-raised p-5 text-sm leading-relaxed text-ink-muted">
-                        <ol className="list-decimal space-y-2 pl-5">
-                            <li>Керівник видасть вам тимчасовий пароль.</li>
-                            <li>Поверніться сюди і введіть свій номер та цей пароль.</li>
-                            <li>Придумаєте власний пароль — тимчасовий діє до першого входу.</li>
-                            <li>Підтвердите вхід у Telegram-боті.</li>
-                        </ol>
+                    <div className="flex flex-col gap-3">
+                        <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]"
+                        >
+                            <Send size={16} aria-hidden="true" />
+                            Відкрити Telegram-бота
+                        </a>
+                        <Button variant="ghost" onClick={backToContact}>
+                            <ArrowLeft size={16} aria-hidden="true" />
+                            Увійти з новим паролем
+                        </Button>
                     </div>
-                    <Button variant="ghost" onClick={backToContact}>
-                        <ArrowLeft size={16} aria-hidden="true" />
-                        Назад
-                    </Button>
                 </Card>
             </Screen>
         );
@@ -259,5 +286,126 @@ function Screen({ children }: { children: ReactNode }) {
         <div className="flex min-h-screen w-full items-center justify-center bg-canvas p-6">
             <div className="w-full max-w-[440px] animate-rise">{children}</div>
         </div>
+    );
+}
+
+interface FirstPasswordScreenProps {
+    /** Stands in for the payroll number — /auth/identify already knows who this is. */
+    ticket: string;
+    /** «Вас підвищено до …», when the server named the new post. */
+    roleLabel: string | null;
+    /** Whether the password is missing because somebody reset it, not because it never existed. */
+    wasReset: boolean;
+    /** Password stored; the ticket that binds Telegram comes back with it. */
+    onDone: (telegramTicket: string) => void;
+    onBack: () => void;
+}
+
+/**
+ * The screen that replaced the temporary password.
+ *
+ * Until 28.08.2026 a promotion ended here with a plaque: wait for a director,
+ * he will read you a six-digit code. The owner's word for it was «бред» — the
+ * code travelled by voice across a shop floor, lived in a chat, and existed
+ * only so the person could immediately replace it. So the person types the
+ * password they want, here, the first time they come to the door.
+ *
+ * No cookie comes back from this. The account is still short a second factor,
+ * and `get_current_user` refuses one without a bound Telegram chat — so the
+ * answer is the link that binds it, and TELEGRAM_BIND is the next step rather
+ * than the dashboard.
+ */
+function FirstPasswordScreen({
+    ticket,
+    roleLabel,
+    wasReset,
+    onDone,
+    onBack,
+}: FirstPasswordScreenProps) {
+    const [password, setPassword] = useState('');
+    const [repeat, setRepeat] = useState('');
+    const [error, setError] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
+
+    const submit = async (e: SyntheticEvent) => {
+        e.preventDefault();
+        if (password.length < 4) {
+            setError('Пароль має бути щонайменше 4 символи');
+            return;
+        }
+        if (password !== repeat) {
+            setError('Паролі не збігаються');
+            return;
+        }
+        setError(null);
+        setSaving(true);
+        try {
+            const res = await authApi.setFirstPassword({ ticket, password });
+            onDone(res.telegram_ticket);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Сервер не відповідає');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <Screen>
+            <Card padding="lg">
+                <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
+                    {wasReset ? 'Пароль скинуто' : 'Вас підвищено'}
+                </h1>
+                <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
+                    {wasReset ? (
+                        <>
+                            Керівництво скинуло ваш пароль. Придумайте новий — далі ви входитимете з
+                            ним.
+                        </>
+                    ) : (
+                        <>
+                            Тепер ваша роль — {roleLabel ?? 'керівна'}. Такий обліковий запис
+                            входить за паролем, а не за QR-кодом. Придумайте пароль — його не знає
+                            ніхто, крім вас.
+                        </>
+                    )}
+                </p>
+
+                <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
+                    <Input
+                        label="Новий пароль"
+                        type="password"
+                        inputSize="lg"
+                        maxLength={72}
+                        autoFocus
+                        required
+                        disabled={saving}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                    />
+                    <Input
+                        label="Повторіть пароль"
+                        type="password"
+                        inputSize="lg"
+                        maxLength={72}
+                        required
+                        disabled={saving}
+                        value={repeat}
+                        onChange={(e) => setRepeat(e.target.value)}
+                        error={error ?? undefined}
+                    />
+                    <Button type="submit" size="xl" isLoading={saving}>
+                        Зберегти пароль
+                    </Button>
+                    <Button type="button" variant="ghost" onClick={onBack} disabled={saving}>
+                        <ArrowLeft size={16} aria-hidden="true" />
+                        Назад
+                    </Button>
+                </form>
+
+                <p className="mt-6 text-center text-sm text-ink-subtle">
+                    Далі знадобиться підтвердження в Telegram — без нього вхід не завершиться.
+                </p>
+            </Card>
+        </Screen>
     );
 }

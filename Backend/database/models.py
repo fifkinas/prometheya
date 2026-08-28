@@ -79,12 +79,24 @@ class Worker(Base):
     # they only ever sign in through the tablet's QR code.
     password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
 
-    # Set by issue_temp_password, cleared by change_own_pin. A director-issued
-    # password is meant to survive exactly one login: it is spoken aloud across
-    # a shop floor, and until it is replaced two people know it. Same NOT NULL
-    # + server_default shape as is_hidden — a nullable boolean here would
-    # resurrect the NULL-rows bug documented below.
+    # Set by the temporary passwords the plant issued until 28.08.2026, cleared
+    # by change_own_pin. Such a password was meant to survive exactly one login:
+    # it was spoken aloud across a shop floor, and until it was replaced two
+    # people knew it. Nothing sets this any more — the column stays because the
+    # passwords issued before then are still in use, and their holders must
+    # still meet the gate. Same NOT NULL + server_default shape as is_hidden —
+    # a nullable boolean here would resurrect the NULL-rows bug documented below.
     must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+
+    # Whether this account's missing password is a reset rather than a
+    # promotion. Both states look identical in the columns — no hash, no pin —
+    # and they need two different sentences on the login screen, one opening
+    # «Вас підвищено» and one opening «Ваш пароль скинуло керівництво».
+    # Telling them apart is the whole reason this is a column and not a
+    # `password_hash IS NULL` check.
+    password_reset_required: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )
 
