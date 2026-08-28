@@ -124,3 +124,55 @@ async def test_nobody_is_offered_their_own_promotion(db, client, make_worker, au
 
     assert res.status_code == 200, res.text
     assert res.json()["data"]["role_suggestion"] is None
+
+
+async def test_the_senior_trades_are_offered_the_senior_bundle(
+    db, client, make_worker, auth_cookie
+):
+    """The two posts whose default cannot live in the dictionary at all.
+
+    `assert_usable_as_post_default` refuses a long-session bundle as a post's
+    default, and rightly: registering a new hire straight onto one would mint
+    an account that cannot sign in, because a password role with no Telegram is
+    answered 403. So «Старший зварник» stores `worker` and always will — and a
+    director moving somebody onto it was offered nothing whatsoever (owner,
+    28.08.2026, «почему права не подтягиваются автоматически»).
+    `SENIOR_POST_BUNDLES` overlays exactly those two.
+    """
+    boss = await make_worker("super_admin")
+    welder = await make_worker("worker", specialization="welder")
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{welder.id}/specialization",
+        headers=auth_cookie(boss),
+        json=_save("senior_welder"),
+    )
+
+    assert res.status_code == 200, res.text
+    suggestion = res.json()["data"]["role_suggestion"]
+    assert suggestion is not None
+    assert suggestion["role_code"] == "senior"
+    assert suggestion["current_role_code"] == "worker"
+
+
+async def test_and_a_post_the_director_invented_still_gets_the_dictionary(
+    db, client, make_worker, auth_cookie
+):
+    """The overlay is a claim about two job titles, not a rule about seniority.
+
+    Anything else asks «Довідник посад», which is the screen that exists to
+    answer it — including a post created this morning with «Старший» in the
+    name.
+    """
+    await _make_foreman_post(db, code="packer")
+    boss = await make_worker("super_admin")
+    worker = await make_worker("worker", specialization="solderer")
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json=_save("packer"),
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["role_suggestion"]["role_code"] == "sub_admin"

@@ -129,6 +129,30 @@ SUPERVISOR_RANK = 5
 # list is closed and will only ever shrink.
 LEGACY_MANAGEMENT_SPECIALIZATIONS = ("director", "shift_supervisor")
 
+# The posts whose default bundle cannot be written in «Довідник посад».
+#
+# `assert_usable_as_post_default` refuses a long-session bundle as a post's
+# default, and it is right to: registering a new hire straight onto such a post
+# would mint an account that cannot sign in at all, because a password role
+# with no linked Telegram is answered 403. The two senior trades are exactly
+# that shape -- their whole point is authority over their own trade, which is
+# the `senior` bundle -- so the dictionary holds `worker` for them and always
+# will.
+#
+# Which left a real hole. A director moves somebody onto «Старший зварник» and
+# the panel offers no rights at all, because the dictionary has nothing to
+# offer; the owner asked on 28.08.2026 why rights do not follow the post.
+# Moving an EXISTING person is not registering a new one: they already hold an
+# account, and the promotion path asks them for a password and a Telegram link
+# before the new rights are usable. So the suggestion is overlaid here instead.
+# Named, and short, because it is a claim about two specific job titles rather
+# than a rule; a post a director invents is not in it and gets the dictionary's
+# answer.
+SENIOR_POST_BUNDLES: dict[str, str] = {
+    "senior_solderer": "senior",
+    "senior_welder": "senior",
+}
+
 # A role nobody ordered sorts to the BOTTOM. Defaulting to 0 would park an
 # unknown role above «Керівник», which is the one place it must not be.
 UNORDERED_ROLE = 999
@@ -286,6 +310,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_LABELS,
             Permission.PRINT_TRAINEE_LABELS,
             Permission.VIEW_OWN_LOGS,
+            # Without this the bundle is a login and nothing else.
+            # «Старший зварник» is a foreman of one trade: marking that
+            # trade's attendance and closing its shift is the whole job.
+            # /foreman-dashboard is behind SUBMIT_REPORTS, so a clean
+            # «Старший» was bounced off the only screen the promotion
+            # existed for (owner, 28.08.2026).
+            Permission.SUBMIT_REPORTS,
         ],
     ),
     "worker": RoleRecord(

@@ -32,7 +32,14 @@ export default function DossierVisibility({ form, onChange }: DossierVisibilityP
     // no tablet, no panel — so on their card the switch is a control with
     // nothing behind it, and every one of them is already off. The owner,
     // 27.08.2026, after finding it on a solderer's card.
-    const marksAnyList = form.system_role !== 'worker';
+    //
+    // «Ейчар-менеджер» is the second such card, decided by name rather than by
+    // rank: HR sits between the foreman and the director, both of whom do mark
+    // themselves (owner, 28.08.2026, «кроме ейчар менеджер»). The server
+    // refuses their own mark regardless — `SELF_MARK_EXCLUDED_ROLES` in
+    // services/self_attendance.py — so leaving the switch drawn would be a
+    // control that saves and then does nothing.
+    const marksAnyList = form.system_role !== 'worker' && form.system_role !== 'hr';
 
     return (
         <div className="rounded-lg border border-line-strong bg-surface-raised/40 p-4 transition-colors hover:border-accent/50">

@@ -559,6 +559,26 @@ describe('WorkerDossierModal self-marking switch', () => {
             await screen.findByRole('switch', { name: /Може відмічати себе/ }),
         ).toBeInTheDocument();
     });
+
+    /**
+     * The second card it does not belong on, and this one decided by name.
+     *
+     * `f1b6d3e9c257` switched self-marking on for every rank at or above
+     * «Старший», which swept HR in with the seniors and the director. The
+     * owner drew the line on 28.08.2026: «кроме ейчар менеджер». Rank cannot
+     * say it — HR sits between the foreman and the director, and both of those
+     * do mark themselves — so the server refuses HR by code, and a switch left
+     * drawn here would save and then do nothing.
+     */
+    it('is not on an HR card either, though the rank is above a foreman', async () => {
+        renderDossier({
+            worker: { ...worker, id: 22, system_role: 'hr' },
+            canGrantElite: true,
+        });
+
+        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(selfMark()).not.toBeInTheDocument();
+    });
 });
 
 /**

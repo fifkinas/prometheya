@@ -18,6 +18,7 @@ from sqlalchemy.future import select
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.role_registry import (
+    SENIOR_POST_BUNDLES,
     role_label,
 )
 from core.schemas import EMPLOYMENT_KIND_LABELS, ROLE_TRANSLATIONS
@@ -415,8 +416,16 @@ async def _default_role_suggestion(
     Nothing is offered that the actor could not carry out: both refusals are
     the ones `set_worker_role` would raise, asked in advance rather than after
     the button produces a 403.
+
+    `SENIOR_POST_BUNDLES` overlays the dictionary for the two senior trades.
+    Their default cannot be stored in the column — see the constant — so
+    without it a move to «Старший зварник» offered nothing at all, and the
+    screen's whole promise («посада дає права») held for every post but the two
+    where it matters most.
     """
-    default_code = await default_role_for_specialization(db, spec_code)
+    default_code = SENIOR_POST_BUNDLES.get(spec_code) or await default_role_for_specialization(
+        db, spec_code
+    )
     if default_code == worker.system_role:
         return None
     if self_role_change_refusal(actor, worker, default_code):

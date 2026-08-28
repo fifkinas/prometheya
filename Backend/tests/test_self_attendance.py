@@ -53,13 +53,15 @@ async def test_a_director_marking_himself_lands_in_a_shift_the_export_will_claim
 
 
 async def test_marking_twice_corrects_the_day_rather_than_doubling_it(db, make_worker):
-    hr = await make_worker("hr", can_mark_self=True)
+    senior = await make_worker("senior", can_mark_self=True)
 
-    await self_attendance.mark_own_attendance(db, hr, mark(hours=4))
-    state = await self_attendance.mark_own_attendance(db, hr, mark(hours=8))
+    await self_attendance.mark_own_attendance(db, senior, mark(hours=4))
+    state = await self_attendance.mark_own_attendance(db, senior, mark(hours=8))
 
     rows = (
-        (await db.execute(select(Attendance).where(Attendance.worker_id == hr.id))).scalars().all()
+        (await db.execute(select(Attendance).where(Attendance.worker_id == senior.id)))
+        .scalars()
+        .all()
     )
     assert len(rows) == 1
     assert rows[0].hours == 8
@@ -150,6 +152,38 @@ async def test_a_manager_whose_switch_was_turned_off_is_refused(db, make_worker)
         await self_attendance.mark_own_attendance(db, senior, mark())
 
 
+async def test_hr_is_refused_however_the_switch_is_set(db, make_worker):
+    """The one bundle above the floor that does not record its own day.
+
+    `f1b6d3e9c257` turned the switch on for every rank at or above `senior`,
+    which swept HR in with them. The owner drew the line by name on 28.08.2026
+    («кроме ейчар менеджер»): HR keeps everybody else's calendar, and their own
+    hours are not theirs to enter. Rank cannot express it — HR sits at 4,
+    between the foreman at 3 and the director at 6, and both of those do mark
+    themselves.
+    """
+    hr = await make_worker("hr", can_mark_self=True)
+
+    with pytest.raises(ForbiddenError):
+        await self_attendance.mark_own_attendance(db, hr, mark())
+
+    assert await own_row(db, hr) is None
+
+
+async def test_and_hr_is_told_so_rather_than_shown_a_form(db, make_worker):
+    """Reading is not writing: the widget still says what the day holds.
+
+    `allowed: false` with the real state, so «Моя явка» renders a sentence
+    instead of a switch that would be refused on the way out.
+    """
+    hr = await make_worker("hr", can_mark_self=True)
+
+    state = await self_attendance.own_attendance(db, hr)
+
+    assert state["allowed"] is False
+    assert state["marked"] is False
+
+
 async def test_an_exported_day_is_refused_like_every_other_timesheet_write(
     db, make_worker, make_shift
 ):
@@ -162,12 +196,16 @@ async def test_an_exported_day_is_refused_like_every_other_timesheet_write(
 
 
 async def test_the_mark_is_named_in_the_journal(db, make_worker):
-    hr = await make_worker("hr", can_mark_self=True, full_name="Кадрова Олена")
+    senior = await make_worker("senior", can_mark_self=True, full_name="Старший Олег")
 
-    await self_attendance.mark_own_attendance(db, hr, mark(hours=5, minutes=0))
+    await self_attendance.mark_own_attendance(db, senior, mark(hours=5, minutes=0))
 
     logs = (
-        (await db.execute(select(AdminActionLog).where(AdminActionLog.admin_name == hr.full_name)))
+        (
+            await db.execute(
+                select(AdminActionLog).where(AdminActionLog.admin_name == senior.full_name)
+            )
+        )
         .scalars()
         .all()
     )

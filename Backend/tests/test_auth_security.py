@@ -214,6 +214,22 @@ async def test_check_session_accepts_a_senior_and_names_them(client, make_worker
     assert body["full_name"] == "Старший Тест"
 
 
+async def test_a_senior_may_open_the_roster_the_promotion_was_for(client, make_worker, auth_cookie):
+    """The bundle used to be a login and nothing else.
+
+    «Старший зварник» is a foreman of one trade — marking that trade's
+    attendance and closing its shift is the job — and every route behind
+    /foreman-dashboard is gated on SUBMIT_REPORTS, which the bundle did not
+    hold. So the panel answered 403 to the one screen the promotion existed for
+    (owner, 28.08.2026, on rights not following the post).
+    """
+    senior = await make_worker(role="senior")
+
+    resp = await client.get("/api/v1/foreman/workers", headers=auth_cookie(senior))
+
+    assert resp.status_code == 200, resp.text
+
+
 # ---------------------------------------------------------------------------
 # Elite access: the per-person Control Panel override («елітний бригадир»)
 

@@ -113,7 +113,13 @@ INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
     (9001, 'Бригадир Дубль', 'D001', 'sub_admin', false),
     (9002, 'Робітник Один',  'D002', 'worker',    false),
     (9003, 'Робітник Два',   'D003', NULL,        false),
-    (9004, 'Роль З Майбутнього', 'D004', 'overlord', false);
+    (9004, 'Роль З Майбутнього', 'D004', 'overlord', false),
+    -- The HR manager exists here for one reason: two migrations disagree about
+    -- her, and the order they run in is the whole point. f1b6d3e9c257 switches
+    -- can_mark_self ON for every rank at or above 1 and sweeps her up with the
+    -- seniors; a3f7c81b5d24 takes it back off by name. Without a row to bite,
+    -- the check that she cannot mark herself passes over an empty table.
+    (9012, 'Кадровичка Дубль', 'D012', 'hr', false);
 
 -- A post the code-level list never knew, and one spelled like a management
 -- role. The dictionary migration must capture the first as retired (not
@@ -1224,6 +1230,26 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT count(*) FROM paid_days WHERE worker_id = 9005") == 0,
           "deleting a payout takes its day lines with it — a paid day whose receipt is "
           "gone would make a day look settled with nothing behind it")
+
+    print("\n the senior who may hand a shift in, and the HR manager who may not")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'senior' "
+              "AND permission_code = 'submit_reports'") == 1,
+          "«Старший» holds submit_reports exactly once — a3f7c81b5d24 is an INSERT ... ON "
+          "CONFLICT DO NOTHING, so a director who ticked it by hand this morning gains no "
+          "duplicate row")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'worker' "
+              "AND permission_code = 'submit_reports'") == 0,
+          "and the line worker did not follow him up — the grant names one bundle, it does "
+          "not walk the ladder below it")
+    check(one("SELECT count(*) FROM workers WHERE system_role = 'hr' "
+              "AND can_mark_self IS NOT FALSE") == 0,
+          "no HR manager records their own day. f1b6d3e9c257 switched it on for every rank "
+          "at or above 1 and swept HR in with the seniors; the owner drew the line by name "
+          "on 28.08.2026, and rank cannot express it — HR sits at 4, between the foreman at "
+          "3 and the director at 6, both of whom do mark themselves")
+    check(one("SELECT can_mark_self FROM workers WHERE id = 9001") is True,
+          "while «Бригадир Дубль» keeps his: the UPDATE is keyed on the one code, so the "
+          "ranks either side of HR are untouched")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

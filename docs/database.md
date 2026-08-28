@@ -390,6 +390,43 @@ false, and so does the row whose `system_role` is `NULL`.
 outlives this migration in both directions, and switching it back off would
 also take away the foreman rosters it was serving before any of this.
 
+## The senior who submits, and the HR manager who does not (`a3f7c81b5d24`)
+
+Two corrections to what a bundle means, both reported on 28.08.2026, and the
+reason they travel together is that the migration above is half of each.
+
+**«Старший» gains `submit_reports`.** The bundle shipped with two printers and
+a view of its holder's own logs, and every route behind `/foreman-dashboard`
+is gated on this right — so a clean «Старший» was bounced off the only screen
+a promotion to it was for. It is a row in `role_permissions`, inserted `ON
+CONFLICT (role_code, permission_code) DO NOTHING`, so a director who had
+already ticked it in «Системні ролі» is left alone. `BUILTIN_ROLES` carries the
+same grant, and `test_permissions.py` names it: `SENIOR_EXTRAS` is the list of
+everything a senior holds that a line worker does not, and it fails the moment
+that list grows without somebody writing down why.
+
+**HR stops marking their own day.** `f1b6d3e9c257` switched `can_mark_self` on
+for every rank at or above 1, which swept HR in with the seniors and the
+director. The owner drew the line by name — HR keeps everybody else's
+calendar, and their own hours are not theirs to enter. Rank cannot express it:
+HR sits at 4, between the foreman at 3 and the director at 6, and both of
+those do mark themselves. So it is a code, in two places that must agree —
+`SELF_MARK_EXCLUDED_ROLES` in `services/self_attendance.py`, which is what
+actually refuses the write, and this `UPDATE`, which clears the switch the
+earlier migration set. The dossier stops drawing the switch on an HR card for
+the same reason it never drew it on a line worker's: a control that saves and
+then does nothing.
+
+Both halves touch only rows that disagree with them, so a second run is a
+no-op. `downgrade()` removes the grant — it is a row this migration wrote —
+and deliberately does **not** hand the switch back: which of those rows said
+true beforehand is recorded nowhere, and guessing would restore a right the
+owner asked to have taken away.
+
+`check_migration_repairs.py` asserts all four claims on a broken database, and
+carries an HR fixture (`9012`) for the purpose: without a row for the `UPDATE`
+to bite, «no HR manager marks themselves» passes over an empty table.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

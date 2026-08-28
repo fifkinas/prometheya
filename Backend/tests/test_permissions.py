@@ -234,17 +234,24 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
         assert role in ROLE_PERMISSIONS, f"{role} входить без QR, але прав не має"
 
 
-# The one right a senior holds that a line worker does not, granted on the
-# owner's instruction in batch 11: a trainee turns up for a trial day and is
-# handed to the senior solderer, who has to put a number on what they build.
-SENIOR_EXTRAS = {Permission.PRINT_TRAINEE_LABELS}
+# The rights a senior holds that a line worker does not. Two, and each was
+# granted for a stated reason:
+#
+# - PRINT_TRAINEE_LABELS, on the owner's instruction in batch 11: a trainee
+#   turns up for a trial day and is handed to the senior solderer, who has to
+#   put a number on what they build.
+# - SUBMIT_REPORTS, 28.08.2026. «Старший зварник» is a foreman of one trade,
+#   and /foreman-dashboard is behind this right — without it the bundle was a
+#   login and nothing else, and a clean «Старший» was bounced off the only
+#   screen the promotion existed for.
+SENIOR_EXTRAS = {Permission.PRINT_TRAINEE_LABELS, Permission.SUBMIT_REPORTS}
 
 
-def test_senior_rights_are_a_workers_plus_one_named_extra():
+def test_senior_rights_are_a_workers_plus_two_named_extras():
     """
     The senior role carries the password login and nothing else that management
     has. The moment its permission list drifts further from the worker's than
-    the line above admits, it has silently become a fourth management tier
+    the lines above admit, it has silently become a fourth management tier
     nobody designed — so the difference is spelled out rather than allowed.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])

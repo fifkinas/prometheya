@@ -45,10 +45,23 @@ from services.foreman_service import get_or_insert_shift, write_attendance_row
 # worker, whose day is recorded by whoever watched them work.
 SELF_MARK_RANK = 1
 
+# The one bundle above the floor that does not record its own day.
+#
+# A code rather than a rank, because rank cannot say it: HR sits at 4, between
+# the foreman at 3 and the director at 6, and both of those do mark themselves.
+# The owner drew the line by name on 28.08.2026 («кроме ейчар менеджер») —
+# HR keeps the calendar and the paperwork for everybody else, and their own
+# hours are entered the way any office worker's are, by whoever runs payroll.
+SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
+
 
 def _may_mark_self(worker: Worker) -> bool:
-    """Both halves: the plant's default for the rank, and this person's switch."""
-    return role_rank(worker.system_role) >= SELF_MARK_RANK and worker.can_mark_self is True
+    """All three: the rank's default, the named exclusion, and the person's switch."""
+    return (
+        role_rank(worker.system_role) >= SELF_MARK_RANK
+        and worker.system_role not in SELF_MARK_EXCLUDED_ROLES
+        and worker.can_mark_self is True
+    )
 
 
 async def _own_row(db: AsyncSession, worker: Worker) -> Attendance | None:

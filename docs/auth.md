@@ -318,6 +318,8 @@ The raise is one number and four consequences, and each one had to be built:
 - **`specializations.programmer.default_role_code = 'programmer'`** would have made the post «Програміст» impossible to register anybody onto. `assert_usable_as_post_default` refuses a long-session bundle as a post default and re-checks at every registration, and its reasoning is sound: a password bundle needs a linked Telegram account, a new hire has none, and the account would be created unable to log in. The post still grants «Працівник», and the bundle is handed out from the dossier afterwards. Pinned by `TestThePostStillGrantsWhatItAlwaysDid` and by `check_migration_repairs.py`.
 - **Inserting the bundle over one the plant had already made by hand.** The migration inserts `programmer` only when no row holds that code, and logs it when one does. Overwriting would have silently promoted whoever was wearing the director's own bundle to full authority.
 
+**The same refusal left a hole on the other side, and `SENIOR_POST_BUNDLES` fills it.** The rule above is about *registration*: a new hire put straight onto a password post would be created unable to log in. It is not about moving somebody who already has an account. But `_default_role_suggestion` read the column and nothing else, so a director changing a solderer's post to «Старший паяльщик» was offered no rights at all, and the panel's whole promise — that a post carries a default bundle — held for every post but the two where it matters most (owner, 28.08.2026). The map lives in `core/role_registry.py`, names exactly `senior_solderer` and `senior_welder`, and overlays the dictionary for those two only; anything else, including a post invented this morning with «Старший» in its name, still gets `default_role_for_specialization`. It changes what is *offered*, never what is applied: the answer still goes through `set_worker_role` with its ladder check, its session revocation and its journal line, and both refusals are asked in advance so nothing is offered that would end in a 403. `test_post_role_suggestion.py`.
+
 ### Two screens on one right, and what that cost
 
 `VIEW_ALL_LOGS` opened two unrelated things: the attendance calendar and the warehouse (`/warehouse` plus `GET /warehouse/materials` and `GET /warehouse/specs`). Nobody had reason to notice until the owner asked for an HR manager who sees the calendar **and nothing else** (19.08.2026) — at which point there was no way to hand over one without the other. Neither obvious move works: taking `VIEW_ALL_LOGS` off `hr` takes the calendar with it, and re-gating the warehouse reads on `MANAGE_WAREHOUSE` shuts the screen to everyone who may look but not touch.
@@ -684,10 +686,10 @@ own.
 ## «Моя явка» — the one timesheet write whose subject is the writer
 
 `GET`/`PUT /auth/profile/attendance` (`services/self_attendance.py`). A senior,
-a foreman, a shift lead, HR and the director record how many hours they were at
-the plant today, themselves. Before this the only writer of an attendance row
-was a foreman submitting a shift, so anybody not in a crew reached the timesheet
-only if somebody else thought of them (owner, 27.08.2026).
+a foreman, a shift lead and the director record how many hours they were at the
+plant today, themselves. Before this the only writer of an attendance row was a
+foreman submitting a shift, so anybody not in a crew reached the timesheet only
+if somebody else thought of them (owner, 27.08.2026).
 
 **The route carries no worker id and no date, and that is the guard.** There is
 nothing on the wire to point the write at somebody else or at another day: the
@@ -695,7 +697,7 @@ cookie names the person, `today_kyiv()` names the day. Correcting a colleague,
 or any day but today, stays where it was — the dossier and the foreman panel,
 both behind `override_attendance`.
 
-Two conditions, and both must hold:
+Three conditions, and all of them must hold:
 
 - **Rank ≥ `SELF_MARK_RANK` (1).** Compared through `role_rank`, not against a
   list of codes, so a bundle the plant invents at rank 2 is management here
@@ -703,6 +705,15 @@ Two conditions, and both must hold:
   refused even with the switch on: their day is recorded by whoever watched
   them work, and on a `worker` card `can_mark_self` was a control with nothing
   behind it.
+- **The bundle is not in `SELF_MARK_EXCLUDED_ROLES`.** One entry, `hr`, and it
+  is a code rather than a rank because rank cannot say it: HR sits at 4,
+  between the foreman at 3 and the director at 6, and both of those do mark
+  themselves. The owner drew the line by name on 28.08.2026 — HR keeps the
+  calendar and the paperwork for everybody else, and their own hours are
+  entered the way any office worker's are. `a3f7c81b5d24` clears the switch
+  that `f1b6d3e9c257` had set for them, and the dossier stops drawing it on an
+  HR card; the check here is what actually refuses the write, and the other two
+  exist so nothing offers a control that would be refused.
 - **`can_mark_self` is true.** Still a switch per person, and `f1b6d3e9c257`
   turned it on for the management ranks that now have somewhere to record it.
   Turning it off for one person takes the card away and leaves everything else
@@ -719,7 +730,9 @@ Which shift the row lands in, and why that decides whether it is ever paid, is
 in `docs/shifts-and-exports.md` («A self-mark closes the shift it had to
 create»). On screen: «Моя явка сьогодні» in the panel's «Огляд»
 (`sections/widgets/MyAttendanceCard.tsx`, absent entirely for somebody who may
-not mark themselves) and a «Моя явка» block above the crew on the tablet
+not mark themselves — HR included, who reads `allowed: false` with the real
+state rather than a refusal, so the widget can say what the day holds without
+offering a form) and a «Моя явка» block above the crew on the tablet
 (`TabletApp/components/tabs/MyAttendanceBlock.tsx`). In the roster the mark
 reads as «сам про себе» — `director_live.py` sends `is_self` beside `is_auto`,
 because a day nobody else witnessed is worth reading differently from one a
