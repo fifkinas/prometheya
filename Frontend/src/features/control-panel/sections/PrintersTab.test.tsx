@@ -16,6 +16,9 @@ vi.mock('@/api/staff.api', () => ({
         deletePrinter: vi.fn(),
         assignLabelKind: vi.fn(),
         testPrint: vi.fn(),
+        getKioskPassword: vi.fn(),
+        changeKioskPassword: vi.fn(),
+        resetKioskPassword: vi.fn(),
     },
 }));
 
@@ -78,7 +81,7 @@ const PAYLOAD: PrintersPayload = {
     ],
 };
 
-function renderTab() {
+function renderTab(viewerRole = 'super_admin') {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -89,7 +92,7 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PrintersTab />, { wrapper });
+    return render(<PrintersTab viewerRole={viewerRole} />, { wrapper });
 }
 
 /** Opens one machine's card by the name printed on it. */
@@ -111,6 +114,12 @@ beforeEach(() => {
         state: 'serial',
         device: '/dev/usb/lp0',
     });
+    vi.mocked(staffApi.getKioskPassword).mockResolvedValue({
+        configured: true,
+        updated_at: '2026-08-28T14:05:00+03:00',
+    });
+    vi.mocked(staffApi.changeKioskPassword).mockResolvedValue({ status: 'success' });
+    vi.mocked(staffApi.resetKioskPassword).mockResolvedValue({ status: 'success' });
 });
 
 describe('PrintersTab', () => {
@@ -261,5 +270,85 @@ describe('PrintersTab', () => {
         await user.click(screen.getByRole('button', { name: 'Тестовий друк' }));
 
         expect(await screen.findByText(/наклейка не друкувалася/)).toBeInTheDocument();
+    });
+});
+
+describe('the tablets password', () => {
+    it('says the kiosk is open until a password is set', async () => {
+        vi.mocked(staffApi.getKioskPassword).mockResolvedValue({
+            configured: false,
+            updated_at: null,
+        });
+        renderTab();
+
+        expect(await screen.findByText(/Пароль не встановлено/)).toBeInTheDocument();
+        // There is no current password to prove, and a field for one would be
+        // a question with no answer.
+        expect(screen.queryByLabelText('Поточний пароль')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Встановити пароль' })).toBeInTheDocument();
+    });
+
+    it('sends the current and the new password, and empties the form only on success', async () => {
+        renderTab();
+        const user = userEvent.setup();
+
+        const current = await screen.findByLabelText('Поточний пароль');
+        await user.type(current, 'Стара-2026');
+        await user.type(screen.getByLabelText('Новий пароль'), 'Нова-2026');
+        await user.click(screen.getByRole('button', { name: 'Змінити пароль' }));
+
+        await waitFor(() => {
+            expect(staffApi.changeKioskPassword).toHaveBeenCalledWith('Стара-2026', 'Нова-2026');
+        });
+        // Invariant 29: emptied because the server said yes.
+        await waitFor(() => {
+            expect(screen.getByLabelText('Поточний пароль')).toHaveValue('');
+            expect(screen.getByLabelText('Новий пароль')).toHaveValue('');
+        });
+    });
+
+    it('a refused change stays on screen in the server’s words', async () => {
+        vi.mocked(staffApi.changeKioskPassword).mockRejectedValue(
+            new Error('Поточний пароль планшетів невірний'),
+        );
+        renderTab();
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Поточний пароль'), 'не той');
+        await user.type(screen.getByLabelText('Новий пароль'), 'Нова-2026');
+        await user.click(screen.getByRole('button', { name: 'Змінити пароль' }));
+
+        expect(await screen.findByText('Поточний пароль планшетів невірний')).toBeInTheDocument();
+        // The typed passwords survive the refusal — nothing pretended to save.
+        expect(screen.getByLabelText('Поточний пароль')).toHaveValue('не той');
+        expect(screen.getByLabelText('Новий пароль')).toHaveValue('Нова-2026');
+    });
+
+    it('offers the emergency reset to rank six only, behind a question', async () => {
+        renderTab('hr');
+        await screen.findByLabelText('Поточний пароль');
+        expect(
+            screen.queryByRole('button', { name: 'Не знаю поточного пароля' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('the emergency reset asks first and sets the new password in the same motion', async () => {
+        renderTab('super_admin');
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Не знаю поточного пароля' }));
+        // The reset flow replaces the change flow: no field for a password
+        // nobody knows.
+        expect(screen.queryByLabelText('Поточний пароль')).not.toBeInTheDocument();
+        await user.type(screen.getByLabelText('Новий пароль'), 'Нова-2026');
+        await user.click(screen.getByRole('button', { name: 'Скинути і встановити новий' }));
+
+        const dialog = await screen.findByRole('dialog', { name: /Скинути пароль планшетів/ });
+        expect(staffApi.resetKioskPassword).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Скинути' }));
+
+        await waitFor(() => {
+            expect(staffApi.resetKioskPassword).toHaveBeenCalledWith('Нова-2026');
+        });
     });
 });

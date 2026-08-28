@@ -85,6 +85,8 @@ export const staffKeys = {
     printableBatteries: () => ['staff', 'printable-batteries'] as const,
     /** The printer cards and the label-to-printer assignment (GET /admin/printers). */
     printers: () => ['staff', 'printers'] as const,
+    /** Whether the wall tablets have a password, and when it last moved. */
+    kioskPassword: () => ['staff', 'kiosk-password'] as const,
     /**
      * «До заповнення»: the cards still short of something (GET
      * /admin/workers/incomplete).

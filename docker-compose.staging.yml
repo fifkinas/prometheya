@@ -85,6 +85,13 @@ services:
     command: ["upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+psycopg://staging:staging@staging-db:5432/prometheya_staging
+      # f2c7a91e4d63 seeds the kiosk password row from these two. Passed
+      # through from the caller's shell — NOT from Backend/.env, which this
+      # stack deliberately never reads — so a rehearsal can exercise the
+      # seeded path by exporting them; unset, it rehearses a plant that never
+      # set the variable, which is also a real path.
+      TABLET_KIOSK_PASSWORD: ${TABLET_KIOSK_PASSWORD:-}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
     depends_on:
       - staging-db
     networks:

@@ -32,7 +32,11 @@ from core.logger import logger
 from core.observability import init_sentry
 from core.printer_registry import refresh_printers
 from core.role_registry import refresh_roles
-from core.security import kiosk_password_is_set, session_security_warnings
+from core.security import (
+    kiosk_password_is_set,
+    refresh_kiosk_settings,
+    session_security_warnings,
+)
 from database.config import AsyncSessionLocal
 from services import telegram_service
 from services.health_service import health_snapshot
@@ -64,6 +68,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # leaves the map that ships in the image, so the shop keeps printing on
         # this morning's geometry rather than not at all.
         await refresh_printers(db)
+        # The tablet password, same trade again: until this read succeeds the
+        # kiosk checks answer from TABLET_KIOSK_PASSWORD exactly as they did
+        # before the table existed, so a database that is up but not yet
+        # migrated still lets the wall tablets show their QR.
+        await refresh_kiosk_settings(db)
 
     # Said on every start, not once in a document: the settings that decide
     # how long an intercepted cookie is worth something are environment
@@ -161,6 +170,8 @@ CONSTRAINT_MESSAGES = {
     "ck_audio_settings_duck_percent": "Приглушення радіо має бути від 0 до 100 відсотків",
     "ck_audio_settings_announce_gain": "Гучність оголошень має бути від 100 до 300 відсотків",
     "ck_announcement_slots_gain": "Гучність оголошення має бути від 100 до 300 відсотків",
+    # Same shape as the audio singleton: one row, upserted by the service.
+    "ck_kiosk_settings_singleton": "Пароль планшетів зберігається одним записом",
     # Both are floors under `services/trainee_promotions.py` rather than
     # anything a foreman can type: the tablet sends a post code and the row is
     # filled in by the nightly pass. They are here because a half-closed

@@ -27,7 +27,7 @@ from core.role_registry import (
 )
 from core.sessions import adopt_legacy_cookie, extend_session, live_session, touch_session
 from database.config import get_db
-from database.models import Worker
+from database.models import KioskSettings, Worker
 
 # The token signing key. This used to have a default value right there in the code --
 # so anyone with access to the repository could forge a token for any payroll
@@ -471,30 +471,82 @@ def session_matches(worker: "Worker", token_version: int) -> bool:
     return token_version == (worker.token_version or 0)
 
 
+# The kiosk password's home moved from the TABLET_KIOSK_PASSWORD variable to
+# the `kiosk_settings` row on 28.08.2026, so the owner can change it from the
+# panel instead of asking for a GitHub secret and a deploy. This snapshot is
+# `core/printer_registry.py`'s trade a third time, with one addition: until
+# the first successful read, every function below answers from the variable
+# exactly as it did before the table existed. That floor is what keeps a
+# database that is up but not yet migrated — and every existing test that
+# monkeypatches the variable — behaving as before, and it is why none of the
+# signatures here changed.
+class KioskSnapshot(NamedTuple):
+    """What the kiosk checks run on once the database has spoken."""
+
+    # bcrypt, or None for «no password set» — the fail-open state.
+    password_hash: str | None
+    # The value a valid cookie must carry as `kiosk_ver`. Compared, never
+    # derived: a random tag says nothing about the password, and replacing it
+    # is how a password change revokes every year-long cookie at once.
+    version_tag: str
+
+
+_kiosk_snapshot: KioskSnapshot | None = None
+
+
+async def refresh_kiosk_settings(db: AsyncSession) -> None:
+    """
+    Pull the kiosk password row into the in-process snapshot.
+
+    Called at startup and after every write to the row. A failed read keeps
+    the last snapshot — or the env floor, if there never was one — because a
+    database hiccup must not flip every wall tablet in the plant between
+    locked and open. One backend replica, same as the role and printer caches.
+    """
+    global _kiosk_snapshot
+    try:
+        res = await db.execute(select(KioskSettings).where(KioskSettings.id == 1))
+        row = res.scalar_one_or_none()
+    except Exception as e:  # any read failure means "keep the floor"
+        logger.warning("[ПЛАНШЕТИ] Не вдалося прочитати пароль планшетів: %s", e)
+        return
+    if row is None:
+        # The table exists and is empty: the migration has not seeded it.
+        # The env floor is still the truth, so leave the snapshot alone.
+        return
+    _kiosk_snapshot = KioskSnapshot(row.password_hash, row.version_tag)
+
+
 def kiosk_password_is_set() -> bool:
     """
     Whether the plant configured a kiosk password at all.
 
     Read through a function, not captured at import, so the tests can set the
-    variable without reimporting half the application.
+    variable without reimporting half the application — and so the database
+    snapshot can take over from the variable without call sites noticing.
     """
+    if _kiosk_snapshot is not None:
+        return _kiosk_snapshot.password_hash is not None
     return bool(os.getenv("TABLET_KIOSK_PASSWORD", "").strip())
 
 
 def kiosk_password_matches(candidate: str) -> bool:
     """
-    Constant-time comparison against the configured kiosk password.
+    Whether this is the kiosk password currently in force.
 
     The secret stays inside this module — call sites pass a candidate and get
     a yes or no, so it never has to be read into a router to be checked.
 
-    Compared as UTF-8 bytes, for the reason `core.passwords` already carries:
-    `compare_digest` on `str` accepts ASCII only and raises TypeError on
-    anything else. So one Cyrillic character typed on a wall tablet answered
-    500 instead of «невірний пароль» — and a kiosk password SET in Cyrillic
-    would have made every unlock attempt in the plant fail that way, with no
-    device ever able to show a QR again.
+    Against the database it is a bcrypt check (`core/passwords`). Against the
+    env floor it is compared as UTF-8 bytes, for the reason `core.passwords`
+    already carries: `compare_digest` on `str` accepts ASCII only and raises
+    TypeError on anything else. So one Cyrillic character typed on a wall
+    tablet answered 500 instead of «невірний пароль» — and a kiosk password
+    SET in Cyrillic would have made every unlock attempt in the plant fail
+    that way, with no device ever able to show a QR again.
     """
+    if _kiosk_snapshot is not None:
+        return verify_secret(candidate, _kiosk_snapshot.password_hash)
     expected = os.getenv("TABLET_KIOSK_PASSWORD", "").strip()
     if not expected:
         return False
@@ -505,21 +557,30 @@ def kiosk_password_fingerprint() -> str:
     """
     Which kiosk password a token was minted against.
 
-    Derived, not stored, and that is the point: the tokens last a year, so
-    changing the password used to revoke nothing at all. Every tablet unlocked
-    before the change kept working, which meant a leaked password could not be
-    taken back — the one thing changing a password is supposed to do.
+    The tokens last a year, so changing the password used to revoke nothing at
+    all. Every tablet unlocked before the change kept working, which meant a
+    leaked password could not be taken back — the one thing changing a
+    password is supposed to do.
 
-    A keyed hash rather than a counter, so there is nothing for the owner to
-    remember to bump. Keyed with the JWT secret, so a stolen cookie cannot be
-    used to guess the password offline: without that secret the fingerprint is
-    not reproducible. And if the JWT secret itself is rotated, every kiosk
-    token fails on its signature anyway, which is the same answer by a
-    different road.
+    From the database this is the stored `version_tag`: random, replaced on
+    every password write, carrying nothing about the password itself. The
+    migration seeds it with the env floor's value below, which is what keeps
+    the tablets' existing cookies alive across the cutover.
+
+    The env floor derives it instead of storing it: a keyed hash rather than a
+    counter, so there is nothing for the owner to remember to bump. Keyed with
+    the JWT secret, so a stolen cookie cannot be used to guess the password
+    offline: without that secret the fingerprint is not reproducible. And if
+    the JWT secret itself is rotated, every kiosk token fails on its signature
+    anyway, which is the same answer by a different road.
 
     Sixteen hex characters — enough to tell two passwords apart, short enough
-    to be worth nobody's time as a target.
+    to be worth nobody's time as a target. The seeding migration
+    (`kiosk password moves to the database`) replicates this derivation
+    byte for byte; change one and you have changed both.
     """
+    if _kiosk_snapshot is not None:
+        return _kiosk_snapshot.version_tag
     secret = os.getenv("TABLET_KIOSK_PASSWORD", "").strip()
     digest = hmac.new(SECRET_KEY.encode("utf-8"), secret.encode("utf-8"), hashlib.sha256)
     return digest.hexdigest()[:16]

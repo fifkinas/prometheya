@@ -273,6 +273,17 @@ export const PrinterCardSchema = z.object({
 });
 export type PrinterCard = z.infer<typeof PrinterCardSchema>;
 
+/**
+ * Whether the wall tablets have a password at all — never the password or
+ * its hash. `updated_at` also moves on an emergency reset, which is exactly
+ * the event «коли востаннє мінявся» should count.
+ */
+export const KioskPasswordStatusSchema = z.object({
+    configured: z.boolean(),
+    updated_at: z.string().nullable(),
+});
+export type KioskPasswordStatus = z.infer<typeof KioskPasswordStatusSchema>;
+
 export const LabelKindSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
@@ -484,6 +495,32 @@ export const staffApi = {
     assignLabelKind: (code: string, printerCode: string) =>
         api.put<{ status: string }>(`/api/v1/admin/label-kinds/${code}`, {
             printer_code: printerCode,
+        }),
+
+    getKioskPassword: async (): Promise<KioskPasswordStatus> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/kiosk-password',
+        );
+        return validate(KioskPasswordStatusSchema, res.data, 'admin/kiosk-password');
+    },
+
+    /**
+     * Change the tablets' shared password, proving the one in force now.
+     * The current password is omitted for the first setting — the server is
+     * what decides whether one is required, and answers 403 in words if the
+     * proof fails.
+     */
+    changeKioskPassword: (currentPassword: string, newPassword: string) =>
+        api.post<{ status: string }>('/api/v1/admin/kiosk-password/change', {
+            current_password: currentPassword,
+            new_password: newPassword,
+        }),
+
+    /** Re-key every tablet without the current password — rank 6 answers 200,
+     *  everybody else a 403 the card shows verbatim. */
+    resetKioskPassword: (newPassword: string) =>
+        api.post<{ status: string }>('/api/v1/admin/kiosk-password/reset', {
+            new_password: newPassword,
         }),
 
     /**

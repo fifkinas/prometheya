@@ -22,6 +22,8 @@ import {
     useToast,
 } from '@/components/ui';
 import { staffKeys } from '@/api/queryKeys';
+import { formatFullDate } from '@/lib/date';
+import { FULL_AUTHORITY_RANK, SYSTEM_ROLE_RANK } from '@/lib/roles';
 
 /**
  * «Принтери та формати» — the machines, their rolls, and what prints on each.
@@ -96,7 +98,157 @@ const probeColour = (state: PrinterProbe['state']): string => {
     return 'text-success';
 };
 
-export default function PrintersTab() {
+/**
+ * «Пароль планшетів» — the one password every wall tablet trades for its
+ * year-long cookie, changeable here instead of a GitHub secret and a deploy
+ * (the owner's ask, 28.08.2026).
+ *
+ * The current password goes in the form, so a stolen management session
+ * alone cannot re-key the plant. The emergency door — re-keying without it —
+ * is offered to rank 6 only, and the server enforces the same line, so the
+ * gate here is honesty about what pressing the button would do, not the
+ * protection itself.
+ */
+function KioskPasswordCard({ canEmergencyReset }: { canEmergencyReset: boolean }) {
+    const toast = useToast();
+    const confirm = useConfirm();
+    const queryClient = useQueryClient();
+
+    const [currentPassword, setCurrentPassword] = useState('');
+    const [newPassword, setNewPassword] = useState('');
+    // The reset flow replaces the change flow on screen rather than living
+    // beside it: two «новий пароль» fields on one card is how somebody types
+    // into the wrong one.
+    const [emergency, setEmergency] = useState(false);
+
+    const { data: status } = useQuery({
+        queryKey: staffKeys.kioskPassword(),
+        queryFn: staffApi.getKioskPassword,
+    });
+
+    // Invariant 29: the fields empty and the mode resets only after the
+    // server said yes — a refused write stays on screen in its own words.
+    const afterSaved = (message: string) => {
+        setCurrentPassword('');
+        setNewPassword('');
+        setEmergency(false);
+        void queryClient.invalidateQueries({ queryKey: staffKeys.kioskPassword() });
+        toast.success(message, 8000);
+    };
+
+    const changeMutation = useMutation({
+        mutationFn: () => staffApi.changeKioskPassword(currentPassword, newPassword),
+        onSuccess: () =>
+            afterSaved(
+                status?.configured
+                    ? 'Пароль планшетів змінено — кожен планшет попросить новий пароль'
+                    : 'Пароль встановлено — QR-екран тепер лише за паролем',
+            ),
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося змінити пароль', 6000),
+    });
+
+    const resetMutation = useMutation({
+        mutationFn: () => staffApi.resetKioskPassword(newPassword),
+        onSuccess: () =>
+            afterSaved('Пароль планшетів скинуто — кожен планшет попросить новий пароль'),
+        onError: (error: Error) => toast.error(error.message || 'Не вдалося скинути пароль', 6000),
+    });
+
+    const askThenReset = async () => {
+        const yes = await confirm({
+            title: 'Скинути пароль планшетів?',
+            message:
+                'Поточний пароль перестане діяти, і кожен планшет у цеху попросить новий ' +
+                'при наступному розблокуванні.',
+            confirmLabel: 'Скинути',
+            danger: true,
+        });
+        if (yes) resetMutation.mutate();
+    };
+
+    if (!status) return null;
+
+    const needsCurrent = status.configured && !emergency;
+    const tooShort = newPassword.length > 0 && newPassword.length < 4;
+
+    return (
+        <Card padding="lg" className="mt-6">
+            <h3 className="mb-1 text-lg font-semibold tracking-tight text-ink">Пароль планшетів</h3>
+            <p className="mb-4 text-sm text-ink-muted">
+                {status.configured
+                    ? `Пароль встановлено${
+                          status.updated_at
+                              ? `, востаннє змінювався ${formatFullDate(status.updated_at.slice(0, 10))}`
+                              : ''
+                      }. Планшет питає його один раз і тримає рік.`
+                    : 'Пароль не встановлено — QR-екран може показати будь-який пристрій у мережі заводу.'}
+            </p>
+
+            <div className="flex max-w-sm flex-col gap-3">
+                {needsCurrent && (
+                    <Input
+                        type="password"
+                        label="Поточний пароль"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        autoComplete="off"
+                    />
+                )}
+                <Input
+                    type="password"
+                    label="Новий пароль"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="off"
+                    error={tooShort ? 'Щонайменше 4 символи' : undefined}
+                />
+            </div>
+
+            {emergency && (
+                <p className="mt-3 text-sm text-danger">
+                    Аварійне скидання не питає поточний пароль. Кожен планшет попросить новий при
+                    наступному розблокуванні.
+                </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap gap-2">
+                {!emergency && (
+                    <Button
+                        onClick={() => changeMutation.mutate()}
+                        isLoading={changeMutation.isPending}
+                        disabled={
+                            newPassword.length < 4 || (needsCurrent && currentPassword.length === 0)
+                        }
+                    >
+                        {status.configured ? 'Змінити пароль' : 'Встановити пароль'}
+                    </Button>
+                )}
+                {!emergency && status.configured && canEmergencyReset && (
+                    <Button variant="outline" onClick={() => setEmergency(true)}>
+                        Не знаю поточного пароля
+                    </Button>
+                )}
+                {emergency && (
+                    <>
+                        <Button
+                            variant="danger"
+                            onClick={() => void askThenReset()}
+                            isLoading={resetMutation.isPending}
+                            disabled={newPassword.length < 4}
+                        >
+                            Скинути і встановити новий
+                        </Button>
+                        <Button variant="outline" onClick={() => setEmergency(false)}>
+                            Скасувати
+                        </Button>
+                    </>
+                )}
+            </div>
+        </Card>
+    );
+}
+
+export default function PrintersTab({ viewerRole }: { viewerRole: string }) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -313,6 +465,13 @@ export default function PrintersTab() {
                     </div>
                 </Card>
             )}
+
+            {/* On this tab rather than its own, by the same logic as the roll
+                sizes: it is device administration, and MANAGE_SYSTEM is the
+                right that opens both. */}
+            <KioskPasswordCard
+                canEmergencyReset={(SYSTEM_ROLE_RANK[viewerRole] ?? 0) >= FULL_AUTHORITY_RANK}
+            />
 
             <Modal
                 isOpen={modalOpen}

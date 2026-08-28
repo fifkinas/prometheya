@@ -1288,6 +1288,22 @@ def verify(conn: psycopg.Connection) -> None:
           "and the same ceiling")
     conn.execute("DELETE FROM announcement_slots WHERE text = 'Перевірка гучності'")
 
+    print("\n the tablets' password moves in from the environment")
+    check(one("SELECT count(*) FROM kiosk_settings") == 1,
+          "the singleton is seeded — a panel with no row to edit would be a card that "
+          "cannot close an open kiosk")
+    check(one("SELECT password_hash IS NULL OR password_hash LIKE '$2%' "
+              "FROM kiosk_settings WHERE id = 1") is True,
+          "seeded from whatever TABLET_KIOSK_PASSWORD held: either open (NULL) or bcrypt, "
+          "never the password itself in a readable form")
+    check(one("SELECT length(version_tag) BETWEEN 16 AND 32 FROM kiosk_settings WHERE id = 1")
+          is True,
+          "and the version tag the kiosk cookies are checked against is in place")
+    check(refused(conn, "INSERT INTO kiosk_settings (id, password_hash, version_tag) "
+                        "VALUES (2, NULL, 'druhyi')"),
+          "one row is all there is — a second one would be a second password some check "
+          "might read instead")
+
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "
               "AND column_name = 'current_stock'") == "numeric",
@@ -1305,7 +1321,7 @@ def verify(conn: psycopg.Connection) -> None:
         "ck_trainee_promotions_resolved", "ck_trainee_promotions_days",
         "uq_paid_days_worker_date", "ck_paid_days_hours", "ck_paid_days_amount",
         "ck_payouts_total", "ck_payouts_rates", "ck_audio_settings_announce_gain",
-        "ck_announcement_slots_gain",
+        "ck_announcement_slots_gain", "ck_kiosk_settings_singleton",
         # ck_workers_stealth_reason is deliberately absent: a4e7c2b9f513 drops
         # it. Its going is checked by name above, in «stealth that predates the
         # paperwork» — leaving it listed here would fail this check instead.

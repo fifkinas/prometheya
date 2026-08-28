@@ -373,7 +373,7 @@ export default function ControlPanel() {
                 <PrintPanel foremanCode={adminCode || ''} permissions={permissions} />
             </TabPanel>
             <TabPanel id="printers" active={activeTab}>
-                <PrintersTab />
+                <PrintersTab viewerRole={role || ''} />
             </TabPanel>
             <TabPanel id="audio" active={activeTab}>
                 <AudioTab />

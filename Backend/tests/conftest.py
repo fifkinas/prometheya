@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # nothing but tokens inside the tests.
 os.environ.setdefault("JWT_SECRET_KEY", "test-key-" + "0" * 32)
 
+from core import security
 from core.role_registry import BUILTIN_ROLES, refresh_roles
 from core.security import (
     PASSWORD_2FA_ROLES,
@@ -123,8 +124,14 @@ def no_kiosk_password(monkeypatch):
     for a QR would start getting `kiosk_locked` instead, and the whole
     WebSocket file would fail on the server while passing in CI, which has no
     .env at all. Tests that exercise the lock set the variable themselves.
+
+    The database snapshot is cleared for the same reason: once one test runs
+    `refresh_kiosk_settings`, the module-level snapshot outlives that test and
+    would silently override every later monkeypatch of the variable — the
+    snapshot is exactly what is DESIGNED to beat the env floor.
     """
     monkeypatch.delenv("TABLET_KIOSK_PASSWORD", raising=False)
+    monkeypatch.setattr(security, "_kiosk_snapshot", None)
 
 
 @pytest.fixture(autouse=True)

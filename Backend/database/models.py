@@ -1632,6 +1632,39 @@ class AudioSettings(Base):
     )
 
 
+class KioskSettings(Base):
+    """The one password every wall tablet trades for its year-long cookie.
+
+    A single row (`id = 1`, enforced like `audio_settings`) rather than the
+    `TABLET_KIOSK_PASSWORD` variable it replaces, because changing that
+    variable meant a GitHub secret, a deploy, and the owner asking somebody
+    else to do both. The migration seeds this row FROM the variable, so the
+    day this ships nothing about the plant's tablets changes.
+
+    `version_tag` is the value the kiosk cookie carries as `kiosk_ver`. It is
+    seeded with the legacy HMAC fingerprint of the env password — that is what
+    keeps the three tablets' existing cookies alive across the cutover — and
+    every later password write replaces it with a fresh random tag, which is
+    what makes changing the password revoke every cookie bought with the old
+    one. The tag is compared, never derived, so it carries no information
+    about the password at all.
+    """
+
+    __tablename__ = "kiosk_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # bcrypt via core/passwords, like every management password. NULL means no
+    # password is set and every device may act as a kiosk — the fail-open
+    # state the env variable had when unset, said in the schema.
+    password_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    version_tag: Mapped[str] = mapped_column(String(32), nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_kiosk_settings_singleton"),)
+
+
 class TraineePromotion(Base):
     """A trial period that has ended, and what was decided about it.
 

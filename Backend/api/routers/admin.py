@@ -42,6 +42,7 @@ from database.models import Worker
 from services import (
     admin_incomplete,
     admin_service,
+    kiosk_service,
     photo_service,
     printer_admin_service,
     printer_service,
@@ -749,6 +750,74 @@ async def reset_worker_password(
     denial of service aimed at the accounts that run the plant.
     """
     await admin_service.reset_worker_password(db, worker_id, current_user, background_tasks)
+    return {"status": "success"}
+
+
+class KioskPasswordChange(BaseModel):
+    # Empty is the legal value for the first setting — there is no current
+    # password to know when the kiosk is still open. The service is what
+    # decides whether one is required.
+    current_password: str = Field(default="", max_length=72)
+    new_password: str = Field(min_length=4, max_length=72)
+
+
+class KioskPasswordReset(BaseModel):
+    new_password: str = Field(min_length=4, max_length=72)
+
+
+@router.get("/kiosk-password")
+async def kiosk_password_status(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Whether the tablets have a password, and when it last moved.
+
+    Never the password or its hash: the card only needs to say «встановлено»
+    or «кіоск відкритий», and a hash in a JSON response is a hash in every
+    browser cache on the management floor.
+    """
+    return {"status": "success", "data": await kiosk_service.kiosk_status(db)}
+
+
+@router.post(
+    "/kiosk-password/change",
+    dependencies=[Depends(RateLimit("kiosk_password", limit=10, window=600))],
+)
+async def change_kiosk_password(
+    payload: KioskPasswordChange,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Change the password every wall tablet unlocks with.
+
+    Same trust shape as a worker's password change above: the current
+    password goes in the form, so a stolen management session alone cannot
+    re-key the plant's tablets. Rate-limited for the same reason too — the
+    route takes a guess at a password on every call.
+    """
+    await kiosk_service.change_kiosk_password(
+        db, payload.current_password, payload.new_password, current_user
+    )
+    return {"status": "success"}
+
+
+@router.post(
+    "/kiosk-password/reset",
+    dependencies=[Depends(RateLimit("kiosk_password", limit=10, window=600))],
+)
+async def reset_kiosk_password(
+    payload: KioskPasswordReset,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Re-key the tablets when nobody remembers the current password.
+
+    MANAGE_SYSTEM opens the door and the service narrows it to rank 6, like a
+    worker's password reset and for the same reason. Unlike that reset this
+    one takes a NEW password in the same motion: a kiosk with no password is
+    not locked out, it is wide open.
+    """
+    await kiosk_service.reset_kiosk_password(db, payload.new_password, current_user)
     return {"status": "success"}
 
 
