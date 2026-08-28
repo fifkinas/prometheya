@@ -25,6 +25,22 @@ export const WorkerInfoSchema = z.object({
     system_role: z.string(),
     specialization: z.string().nullable(),
     is_hidden: z.boolean(),
+    /**
+     * The director's drag-order of «Довідник посад», and whether the post is a
+     * management one — both computed per person by `/foreman/workers`.
+     *
+     * Declared here or they never arrive. `WorkerInfo` types both as optional,
+     * so nothing on the tablet failed to compile while zod quietly dropped
+     * them off every roster it parsed, and three things went wrong at once:
+     * the «Керівництво» chip was permanently empty and could not be tapped
+     * (owner, 28.08.2026); the post chips ignored the dictionary's order and
+     * came out in whatever order the roster happened to arrive; and every
+     * manager was labelled «Не відмічено» in warning colours rather than
+     * «Не потребує відмітки» — the warning that is always on, and so never
+     * read by anybody.
+     */
+    spec_order: z.number().optional(),
+    is_management: z.boolean().optional(),
     // Which photograph is current, null for the people who have none. Declared
     // here or it never arrives: zod drops what a schema does not name, so an
     // undeclared key is a face the attendance list would never draw.

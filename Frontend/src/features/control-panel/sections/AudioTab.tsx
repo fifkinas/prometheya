@@ -637,10 +637,23 @@ function SettingsCard() {
     const voiceId = voiceDraft === undefined ? (settings?.voice_id ?? null) : voiceDraft;
     const duckPercent = duckDraft ?? settings?.duck_percent ?? 10;
 
+    /**
+     * Both settings go over one PUT, so every save states both values.
+     *
+     * `done` is what the toast says. Picking a voice saves it on the spot —
+     * the row paints a tick the moment it is tapped, and for as long as the
+     * only way to keep it was a «Зберегти» button below the ducking slider,
+     * that tick was a lie: the choice died on the next reload, and on merely
+     * leaving the tab, because an inactive `TabPanel` is unmounted (owner,
+     * 28.08.2026). The slider keeps the button — a range input fires on every
+     * pixel of the drag, and each one of those would be a PUT and a journal
+     * line.
+     */
     const saveMutation = useMutation({
-        mutationFn: () => audioApi.updateSettings(voiceId, duckPercent),
-        onSuccess: () => {
-            toast.success('Налаштування збережено');
+        mutationFn: (vars: { voice: string | null; duck: number; done: string }) =>
+            audioApi.updateSettings(vars.voice, vars.duck),
+        onSuccess: (_data, vars) => {
+            toast.success(vars.done);
             void queryClient.invalidateQueries({ queryKey: audioKeys.settings() });
             // A new house voice does not re-record anything — seventeen slots
             // is seventeen paid calls — but it does change which recordings
@@ -677,7 +690,14 @@ function SettingsCard() {
                         voices={voices}
                         value={voiceId}
                         disabled={!configured}
-                        onChange={(id) => setVoiceDraft(id)}
+                        onChange={(id) => {
+                            setVoiceDraft(id);
+                            saveMutation.mutate({
+                                voice: id,
+                                duck: duckPercent,
+                                done: 'Голос оголошень збережено',
+                            });
+                        }}
                     />
 
                     <div>
@@ -703,10 +723,16 @@ function SettingsCard() {
 
                     <div className="flex justify-end">
                         <Button
-                            onClick={() => saveMutation.mutate()}
+                            onClick={() =>
+                                saveMutation.mutate({
+                                    voice: voiceId,
+                                    duck: duckPercent,
+                                    done: 'Приглушення радіо збережено',
+                                })
+                            }
                             isLoading={saveMutation.isPending}
                         >
-                            Зберегти
+                            Зберегти приглушення
                         </Button>
                     </div>
                 </div>

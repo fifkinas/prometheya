@@ -273,16 +273,41 @@ describe('the schedule card', () => {
 });
 
 describe('the settings card', () => {
-    it('saves the voice and the ducking together', async () => {
+    it('saves the ducking on the button, carrying the voice with it', async () => {
         renderTab();
         const user = userEvent.setup();
 
         // The card's header is drawn while the settings are still loading;
         // a voice in the list is what says they have arrived.
         await screen.findByRole('button', { name: 'Прослухати Оксана' });
-        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await user.click(screen.getByRole('button', { name: 'Зберегти приглушення' }));
 
         await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-7', 10));
+    });
+
+    /**
+     * The owner, 28.08.2026: he picks a voice, reloads, and it is gone.
+     *
+     * The row paints a tick the instant it is tapped, so the pick reads as
+     * kept — while the only thing that kept it was a «Зберегти» button further
+     * down the card, past the ducking slider. Leaving the tab was enough to
+     * lose it: an inactive `TabPanel` is unmounted, and the draft went with it.
+     */
+    it('saves a picked voice on the spot, without any button', async () => {
+        vi.mocked(audioApi.getVoices).mockResolvedValue([
+            { voice_id: 'voice-7', name: 'Оксана' },
+            { voice_id: 'voice-9', name: 'Тарас' },
+        ]);
+        renderTab();
+        const user = userEvent.setup();
+
+        // Exact: the row carries a «Прослухати Тарас» button too, and that one
+        // auditions the voice rather than choosing it.
+        await user.click(await screen.findByRole('button', { name: 'Тарас' }));
+
+        // The ducking rides along because the two share one PUT — picking a
+        // voice must not quietly reset the slider to a default.
+        await waitFor(() => expect(audioApi.updateSettings).toHaveBeenCalledWith('voice-9', 10));
     });
 
     it('says plainly when the server has no ElevenLabs key', async () => {

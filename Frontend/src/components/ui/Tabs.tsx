@@ -28,6 +28,18 @@ export interface TabsProps {
      * reader two unnamed tablists are indistinguishable.
      */
     label?: string;
+    /**
+     * Divide the row's width between the tabs instead of letting each take
+     * what it wants.
+     *
+     * The default is a scroller: ten tabs of a director's panel cannot share
+     * 400px and must run off the edge. A two-tab strip in a fixed rail is the
+     * opposite problem — «Присутні 59 / Відсутні 5» wants ~260px, the tablet's
+     * filter rail is 240px, and `overflow-x-auto scrollbar-hide` answered by
+     * severing «Відсутні» with nothing on screen to say it was there (owner,
+     * 28.08.2026). Use it where the tab count is small and fixed.
+     */
+    fill?: boolean;
 }
 
 /**
@@ -36,7 +48,15 @@ export interface TabsProps {
  * Width/left are measured, not animated as layout properties — the element
  * moves with transform only, so the animation runs on the compositor.
  */
-export function Tabs({ tabs, active, onChange, className = '', label, size = 'md' }: TabsProps) {
+export function Tabs({
+    tabs,
+    active,
+    onChange,
+    className = '',
+    label,
+    size = 'md',
+    fill = false,
+}: TabsProps) {
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
 
@@ -118,7 +138,9 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
             role="tablist"
             aria-label={label}
             onKeyDown={onKeyDown}
-            className={`relative flex gap-1 overflow-x-auto scrollbar-hide rounded-md border border-line bg-surface p-1 ${className}`}
+            className={`relative flex gap-1 rounded-md border border-line bg-surface p-1 ${
+                fill ? '' : 'overflow-x-auto scrollbar-hide'
+            } ${className}`}
         >
             {thumb && (
                 <span
@@ -143,7 +165,13 @@ export function Tabs({ tabs, active, onChange, className = '', label, size = 'md
                         // a director's tablist is read at arm's length with a
                         // mouse, and stretching every one of its ten tabs to
                         // thumb size there buys nothing and costs a line.
-                        className={`relative z-[1] flex shrink-0 items-center gap-2 rounded-sm px-4 text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                        // `px-2` under `fill`: the two tabs are sharing a fixed
+                        // rail, and 32px of horizontal padding each is what
+                        // tipped «Присутні / Відсутні» over 240px in the first
+                        // place. The 44px target is a height, and it is kept.
+                        className={`relative z-[1] flex items-center gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                            fill ? 'min-w-0 flex-1 basis-0 justify-center px-2' : 'shrink-0 px-4'
+                        } ${
                             size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'
                         } ${selected ? 'text-ink' : 'text-ink-muted hover:text-ink'}`}
                     >

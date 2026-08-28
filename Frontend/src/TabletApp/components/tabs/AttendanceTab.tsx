@@ -333,6 +333,10 @@ export default function AttendanceTab({
                 {/* Status */}
                 <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Статус</span>
+                    {/* `fill`: two tabs sharing the 240px rail. Left to size
+                        themselves they wanted ~260px and «Відсутні» was cut
+                        off at the rail's edge, silently — the strip hides its
+                        own scrollbar. */}
                     <Tabs
                         tabs={presenceTabs}
                         active={presenceFilter}
@@ -341,6 +345,7 @@ export default function AttendanceTab({
                             setShowAbsent(id === 'absent');
                         }}
                         size="lg"
+                        fill
                     />
                 </div>
 
@@ -351,19 +356,28 @@ export default function AttendanceTab({
                         invisible, so the last chip simply looked cut off mid-word
                         and nobody knew there was more past the edge. */}
                     <div className="flex flex-row flex-wrap lg:flex-col lg:flex-nowrap gap-2 pb-1">
-                        {MACRO_CATS.map((cat) => {
-                            const isActive = isCategoryActive(cat.key);
-                            return (
-                                <button
-                                    key={cat.key}
-                                    aria-pressed={isActive}
-                                    onClick={() => toggleCategory(cat.key)}
-                                    className={`${chipBase} ${isActive ? chipSelected : chipIdle}`}
-                                >
-                                    {cat.label}
-                                </button>
-                            );
-                        })}
+                        {/* Only the groups somebody on this roster belongs to.
+                            An empty group used to render in the same grey as a
+                            group the foreman had switched off, and swallow the
+                            tap — indistinguishable from a broken button, and
+                            reported as one (owner, 28.08.2026). «Комплектувальники»
+                            is the standing case: the group is the single post
+                            `assembler`, which nobody in the plant holds. */}
+                        {MACRO_CATS.filter((cat) => (categorySpecs[cat.key]?.length ?? 0) > 0).map(
+                            (cat) => {
+                                const isActive = isCategoryActive(cat.key);
+                                return (
+                                    <button
+                                        key={cat.key}
+                                        aria-pressed={isActive}
+                                        onClick={() => toggleCategory(cat.key)}
+                                        className={`${chipBase} ${isActive ? chipSelected : chipIdle}`}
+                                    >
+                                        {cat.label}
+                                    </button>
+                                );
+                            },
+                        )}
                         <button
                             onClick={() => setShowAdvancedFilters(true)}
                             className={`${chipBase} ${chipIdle} inline-flex items-center gap-1.5`}

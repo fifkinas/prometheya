@@ -276,6 +276,86 @@ describe('AttendanceTab confirms the row that was just marked', () => {
     });
 });
 
+/**
+ * The owner, 28.08.2026: «кнопка керівництво и комплектувальники нерабочие».
+ *
+ * A group holding none of the roster's posts renders in the same grey as one
+ * the foreman has switched off, and its tap is swallowed silently
+ * (`toggleCategory` returns early). The two states are indistinguishable, so a
+ * chip that CANNOT do anything looks exactly like one that is merely off — and
+ * the plant reads it as broken. «Комплектувальники» is the standing case: the
+ * group is the single post `assembler`, which nobody on the shop floor holds.
+ */
+describe('AttendanceTab post-group chips', () => {
+    // What the plant's own roster looks like: management by bundle, two trades,
+    // and not one `assembler` among the sixty-four (prod, 28.08.2026).
+    const PROD_SPECS = [
+        'director',
+        'group_leader',
+        'senior_solderer',
+        'shift_supervisor',
+        'solderer',
+        'welder',
+        'handyman',
+        'trainee',
+    ];
+    const PROD_MANAGEMENT = new Set([
+        'director',
+        'group_leader',
+        'senior_solderer',
+        'shift_supervisor',
+    ]);
+
+    const renderChips = () => {
+        useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
+        return render(
+            <ConfirmProvider>
+                <AttendanceTab
+                    me={null}
+                    attendance={{}}
+                    filteredWorkers={[worker]}
+                    rosterInTab={1}
+                    tabCounts={{ present: 1, absent: 0 }}
+                    justMarked={[]}
+                    availableSpecs={PROD_SPECS}
+                    managementSpecs={PROD_MANAGEMENT}
+                    othersComments={[]}
+                    toggleAttendance={vi.fn()}
+                    handleHoursChange={vi.fn()}
+                    handleHoursBlur={vi.fn()}
+                    handleMinutesChange={vi.fn()}
+                    deleteWorker={vi.fn()}
+                    onSaveComment={vi.fn()}
+                />
+            </ConfirmProvider>,
+        );
+    };
+
+    it('draws no chip for a group nobody on the roster belongs to', () => {
+        renderChips();
+
+        expect(screen.queryByRole('button', { name: 'Комплектувальники' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the groups that do hold somebody, and lets them be switched off', async () => {
+        renderChips();
+
+        const management = screen.getByRole('button', { name: 'Керівництво' });
+        expect(management).toHaveAttribute('aria-pressed', 'true');
+
+        await userEvent.click(management);
+
+        expect(management).toHaveAttribute('aria-pressed', 'false');
+        // Every post in the group, not only the one that answered for it.
+        expect(useForemanStore.getState().activeFilters).toMatchObject({
+            director: false,
+            group_leader: false,
+            senior_solderer: false,
+            shift_supervisor: false,
+        });
+    });
+});
+
 describe('AttendanceTab says which emptiness this is', () => {
     /**
      * One line, «Співробітників не знайдено», was shown to three unrelated

@@ -15,7 +15,13 @@ from sqlalchemy import select
 
 import services.announce_service as ann
 from core.redis_client import redis_client
-from database.models import AnnouncementSlot, AudioSettings, RadioStation, VoicePreview
+from database.models import (
+    AdminActionLog,
+    AnnouncementSlot,
+    AudioSettings,
+    RadioStation,
+    VoicePreview,
+)
 
 MP3 = b"pretend-this-is-speech"
 
@@ -569,3 +575,52 @@ async def test_a_foreman_cannot_audition_voices(client, make_worker, auth_cookie
     )
 
     assert response.status_code == 403
+
+
+# --- the settings themselves ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_journal_names_the_half_that_moved(client, director, with_a_voice, db):
+    """The panel saves a voice the moment it is picked.
+
+    So this route now fires on either half alone, and the line it writes has to
+    say which. It used to name the ducking percent every time — which meant the
+    journal recorded «приглушення радіо — 10%» for a change that was really the
+    plant's announcing voice, and recorded the voice changing nowhere at all.
+    """
+    _worker, headers = director
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={"voice_id": "voice-9", "duck_percent": 10},
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    res = await db.execute(
+        select(AdminActionLog.description)
+        .where(AdminActionLog.action_type == "Звук")
+        .order_by(AdminActionLog.id.desc())
+    )
+    line = res.scalars().first()
+    assert line is not None
+    assert "голос оголошень — voice-9" in line
+    assert "приглушення" not in line, "the slider did not move, so the journal must not say it did"
+
+
+@pytest.mark.asyncio
+async def test_a_save_that_changes_nothing_writes_no_line(client, director, with_a_voice, db):
+    """Picking the voice that is already chosen is not an event."""
+    _worker, headers = director
+    before = len((await db.execute(select(AdminActionLog.id))).scalars().all())
+
+    response = await client.put(
+        "/api/v1/audio/settings",
+        json={"voice_id": "voice-7", "duck_percent": 10},
+        headers=headers,
+    )
+    assert response.status_code == 200
+
+    after = len((await db.execute(select(AdminActionLog.id))).scalars().all())
+    assert after == before

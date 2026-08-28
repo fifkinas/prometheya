@@ -41,7 +41,10 @@ export interface WorkerInfo {
     is_hidden?: boolean;
     // Roster sort rank from the director's drag-order of «Довідник посад»
     // (backend spec_order). Missing → sort last (UNORDERED_SPEC).
-    spec_order?: number;
+    // `| undefined` spelled out, like photo_version below: under
+    // exactOptionalPropertyTypes a bare `?: number` refuses the
+    // `number | undefined` that zod's `.optional()` produces.
+    spec_order?: number | undefined;
     /**
      * Does this person's presence get ticked by somebody, or is it simply
      * known? Computed on the backend from `management_roles()` — both the
@@ -49,7 +52,7 @@ export interface WorkerInfo {
      * here: a management post a director invents this morning has to count
      * too, and a hardcoded array can only ever know the ones that shipped.
      */
-    is_management?: boolean;
+    is_management?: boolean | undefined;
     /**
      * Which photograph is current, or null/absent for somebody without one.
      * The number only — the image is fetched separately by the `<img>` tag,

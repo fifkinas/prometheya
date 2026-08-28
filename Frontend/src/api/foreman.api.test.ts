@@ -83,3 +83,33 @@ describe('addWorkLog', () => {
         expect(payload).toHaveProperty('is_defect', false);
     });
 });
+
+describe('getWorkers', () => {
+    /**
+     * Zod strips what its schema does not name, and `WorkerInfo` types both of
+     * these as optional — so the compiler saw nothing while every roster the
+     * tablet parsed arrived with them missing. That is what made «Керівництво»
+     * a chip that could not be tapped (owner, 28.08.2026): the group is filled
+     * from `is_management` on the people themselves, and there was never a
+     * person carrying it.
+     */
+    it('keeps the post order and the management flag the roster is grouped by', async () => {
+        vi.mocked(api.get).mockResolvedValue([
+            {
+                id: 1,
+                unique_code: '001',
+                full_name: 'Бражник Станіслав',
+                system_role: 'sub_admin',
+                specialization: 'group_leader',
+                is_hidden: false,
+                spec_order: 3,
+                is_management: true,
+                photo_version: 4,
+            },
+        ]);
+
+        const [worker] = await foremanApi.getWorkers();
+
+        expect(worker).toMatchObject({ spec_order: 3, is_management: true });
+    });
+});

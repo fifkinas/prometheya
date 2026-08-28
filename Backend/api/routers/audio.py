@@ -618,14 +618,26 @@ async def update_settings(
     recording no longer matches and offers the button.
     """
     settings = await announce_service.get_settings(db)
+
+    # Read before writing, and name only what moved. The panel saves a voice
+    # the moment it is picked, so this route now fires on either half alone --
+    # and a journal that says «приглушення радіо — 10%» every time is a journal
+    # that never records the voice changing at all.
+    changed: list[str] = []
+    if settings.voice_id != payload.voice_id:
+        changed.append(f"голос оголошень — {payload.voice_id or 'не обрано'}")
+    if settings.duck_percent != payload.duck_percent:
+        changed.append(f"приглушення радіо — {payload.duck_percent}%")
+
     settings.voice_id = payload.voice_id
     settings.duck_percent = payload.duck_percent
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Звук",
-            description=f"Змінив налаштування звуку (приглушення радіо — {payload.duck_percent}%)",
+    if changed:
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Звук",
+                description=f"Змінив налаштування звуку ({', '.join(changed)})",
+            )
         )
-    )
     await db.commit()
     return {"status": "success"}
