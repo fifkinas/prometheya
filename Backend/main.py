@@ -74,6 +74,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # migrated still lets the wall tablets show their QR.
         await refresh_kiosk_settings(db)
 
+    # The kiosk password binds the QR screen to the plant's own tablets. Unset,
+    # the LAN gate is all that is left, and inside the plant that gate admits
+    # any phone on the wifi — which can then show a genuine QR and print under
+    # whoever scans it. Deliberately NOT fail-closed: a missing password must
+    # not stop the shop floor printing labels, so it fails open and says so on
+    # every boot. Checked HERE, after the database has spoken — at import time
+    # only the env floor is visible, and since the password moved into
+    # `kiosk_settings` an empty variable is the normal state, not an alarm.
+    if not kiosk_password_is_set():
+        logger.critical(
+            "[KIOSK] Пароль планшетів не встановлено — QR-екран відкритий будь-якому "
+            "пристрою в мережі заводу. Встановіть його в панелі: "
+            "«Принтери та формати» → «Пароль планшетів»."
+        )
+
     # Said on every start, not once in a document: the settings that decide
     # how long an intercepted cookie is worth something are environment
     # variables, and nothing else reports what they are set to.
@@ -287,17 +302,6 @@ if not telegram_service.public_button_url():
     logger.critical(
         f"[TG] FRONTEND_URL={os.getenv('FRONTEND_URL') or '(порожній)'} — Telegram не прийме "
         "кнопки-посилання з такою адресою. Задайте публічний домен у секреті GitHub FRONTEND_URL."
-    )
-
-# The kiosk password binds the QR screen to the plant's own tablets. Unset, the
-# LAN gate is all that is left, and inside the plant that gate admits any phone
-# on the wifi — which can then show a genuine QR and print under whoever scans
-# it. Deliberately NOT fail-closed: a forgotten variable must not stop the
-# shop floor printing labels, so it fails open and says so on every boot.
-if not kiosk_password_is_set():
-    logger.critical(
-        "[KIOSK] TABLET_KIOSK_PASSWORD не задано — QR-екран відкритий будь-якому пристрою "
-        "в мережі заводу. Задайте пароль у секреті GitHub TABLET_KIOSK_PASSWORD."
     )
 
 # Said once at boot rather than once a minute by the job itself. Without this

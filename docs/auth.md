@@ -247,7 +247,11 @@ genuine QR code, and print labels under the payroll number of whoever scanned
 it. The print grant does not help — it proves a worker scanned *something*,
 not that they scanned the wall tablet.
 
-`TABLET_KIOSK_PASSWORD` (a GitHub **Secret**, not a Variable) closes it:
+The kiosk password closes it. It lives in the `kiosk_settings` row and is
+changed from the panel («Принтери та формати» → «Пароль планшетів»); the
+`TABLET_KIOSK_PASSWORD` variable survives only as the pre-database floor for
+tests and not-yet-migrated databases — the GitHub secret was deleted after the
+migration that seeded the row (`f2c7a91e4d63`, deployed 29.08.2026):
 
 - `POST /api/v1/auth/kiosk-unlock` takes the password, compares it with
   `secrets.compare_digest`, and sets `kiosk_token` — a signed cookie carrying

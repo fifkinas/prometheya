@@ -288,11 +288,13 @@ jobs:
           # falls back to its default (loopback + 192.168.0.0/24) — loudly.
           echo "FACTORY_LAN_CIDRS=${{ vars.FACTORY_LAN_CIDRS || secrets.FACTORY_LAN_CIDRS }}" >> ./Backend/.env
 
-          # The wall tablets' password. A Secret, not a Variable — Variables are
-          # readable in the UI and this one is a credential. Unset, the QR screen
-          # stays open to every device on the plant wifi and the backend logs
-          # CRITICAL on every boot until it is set.
-          echo "TABLET_KIOSK_PASSWORD=${{ secrets.TABLET_KIOSK_PASSWORD }}" >> ./Backend/.env
+          # The wall tablets' password is NOT here any more: it lives in the
+          # `kiosk_settings` row and is changed from the panel («Принтери» →
+          # «Пароль планшетів»). The seeding migration read the old
+          # TABLET_KIOSK_PASSWORD variable exactly once, on the deploy that
+          # created the table (f2c7a91e4d63, 29.08.2026); the secret was
+          # deleted after that deploy. Do not reintroduce the env line — an
+          # empty variable is the normal state now.
 
           # The ElevenLabs key, which is what the shop-floor announcements are
           # spoken with. A Secret for the ordinary reason — it is billable —
