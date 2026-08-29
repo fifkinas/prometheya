@@ -309,7 +309,8 @@ export default function ControlPanel() {
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canEditContacts={permissions.includes('register_workers')}
                         canSeePay={permissions.includes('export_salary')}
-                        canArchive={permissions.includes('delete_workers')}
+                        canArchive={permissions.includes('archive_workers')}
+                        canDelete={permissions.includes('delete_workers')}
                         goToJournal={() => setActiveTab('audit')}
                         viewerRole={role || ''}
                         viewerCode={adminCode ?? null}
@@ -346,9 +347,12 @@ export default function ControlPanel() {
                         canAssignRoles={permissions.includes('assign_roles')}
                         canOverrideAttendance={permissions.includes('override_attendance')}
                         canRegister={permissions.includes('register_workers')}
-                        // The HR manager adds people but does not remove them,
-                        // so the archive is not there to be opened.
-                        canArchive={permissions.includes('delete_workers')}
+                        // Two rights since batch «Г5»: «This person has left»
+                        // lands on HR's desk first, so HR archives and
+                        // restores; deleting a row outright stays a separate,
+                        // rarer right.
+                        canArchive={permissions.includes('archive_workers')}
+                        canDelete={permissions.includes('delete_workers')}
                         canSetEmployment={permissions.includes('export_salary')}
                         viewerCode={adminCode ?? null}
                         viewerRole={role || ''}

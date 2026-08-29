@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import WorkerCardModal from './WorkerCardModal';
 import { adminApi, type StaffMember } from '@/api/admin.api';
+import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 
 vi.mock('@/api/admin.api', () => ({
@@ -17,6 +18,9 @@ vi.mock('@/api/admin.api', () => ({
         uploadWorkerPhoto: vi.fn(),
         deleteWorkerPhoto: vi.fn(),
     },
+}));
+vi.mock('@/api/foreman.api', () => ({
+    foremanApi: { deleteWorker: vi.fn() },
 }));
 vi.mock('@/api/staff.api', () => ({
     staffApi: { getSpecializations: vi.fn() },
@@ -35,7 +39,11 @@ const worker = {
 
 const onClose = vi.fn();
 
-function renderCard(subject: StaffMember = worker, highlightFields?: string[]) {
+function renderCard(
+    subject: StaffMember = worker,
+    highlightFields?: string[],
+    canArchive?: boolean,
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -51,6 +59,7 @@ function renderCard(subject: StaffMember = worker, highlightFields?: string[]) {
             worker={subject}
             onClose={onClose}
             {...(highlightFields ? { highlightFields } : {})}
+            {...(canArchive !== undefined ? { canArchive } : {})}
         />,
         { wrapper },
     );
@@ -471,5 +480,66 @@ describe('WorkerCardModal marks the blanks it was opened for', () => {
         await contactsLoaded();
 
         expect(screen.getByLabelText('Телефон')).not.toHaveClass('border-warning');
+    });
+});
+
+/**
+ * Batch «Г5»: «ця людина звільнилась» lands on the HR manager's desk first,
+ * and archive_workers split off delete_workers so she can act on it from her
+ * own card — the same route and the same words as the dossier's «В архів»,
+ * without the delete button that frees a payroll number.
+ */
+describe('WorkerCardModal archives for a holder of archive_workers', () => {
+    it('offers no «В архів» unless the caller says the viewer holds the right', async () => {
+        renderCard();
+        await contactsLoaded();
+
+        expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+    });
+
+    it('archives with the number kept, and says so before it happens', async () => {
+        vi.mocked(foremanApi.deleteWorker).mockResolvedValue({
+            status: 'success',
+            data: { mode: 'archive', full_name: 'Тестовий Працівник', unique_code: '007' },
+        });
+        renderCard(worker, undefined, true);
+        await contactsLoaded();
+
+        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+
+        expect(
+            await screen.findByText(/лишається закріпленим за ним назавжди/),
+        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Перевести в архів' }));
+
+        await waitFor(() => expect(foremanApi.deleteWorker).toHaveBeenCalledWith(7, 'archive'));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+    });
+
+    it('sends nothing when the confirmation is dismissed', async () => {
+        renderCard(worker, undefined, true);
+        await contactsLoaded();
+
+        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(foremanApi.deleteWorker).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('keeps the card open and says why when the server refuses', async () => {
+        // The ladder still stands: HR archives workers, not foremen. The
+        // refusal arrives as the server's own words, not as a silent close.
+        vi.mocked(foremanApi.deleteWorker).mockRejectedValue(
+            new Error('Відмова: архівувати керівництво може лише «Керівник»!'),
+        );
+        renderCard(worker, undefined, true);
+        await contactsLoaded();
+
+        await userEvent.click(screen.getByRole('button', { name: /В архів/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Перевести в архів' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(/архівувати керівництво/);
+        expect(onClose).not.toHaveBeenCalled();
     });
 });

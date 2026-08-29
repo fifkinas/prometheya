@@ -38,10 +38,13 @@ interface PersonCardProps {
     /** export_salary — whether «Оплати» is one of this card's tabs. */
     canSeePay: boolean;
     /**
-     * delete_workers — whether «В архів» and «Видалити» are drawn at all.
-     * Without the right they only teased a 403 from the server.
+     * archive_workers — whether «В архів» is drawn. Without the right the
+     * button only teased a 403 from the server. Split from `canDelete` in
+     * batch «Г5»: HR archives leavers but may not delete a row.
      */
     canArchive: boolean;
+    /** delete_workers — whether «Видалити» is drawn. */
+    canDelete: boolean;
     viewerCode: string | null;
     viewerRole: string;
     liveAttendance: LiveAttendanceRow[];
@@ -74,6 +77,7 @@ export default function PersonCard({
     canEditContacts,
     canSeePay,
     canArchive,
+    canDelete,
     viewerCode,
     viewerRole,
     liveAttendance,
@@ -235,7 +239,7 @@ export default function PersonCard({
                                 <Archive size={16} aria-hidden="true" />В архів
                             </Button>
                         )}
-                        {canArchive && (
+                        {canDelete && (
                             <Button
                                 variant="danger"
                                 className="flex-1"

@@ -307,6 +307,19 @@ INSERT INTO attendance_history (id, worker_id, work_date, actor_name, action, de
 
 
 # --------------------------------------------------------------------------
+# Also at ROLES_ARE_DATA: half of d4b7e2a9c163's grant already in place —
+# the same trap BATCH_19_DRIFT sets for the override right. The permission
+# column is a plain string, so a row for a right the code does not know yet
+# is exactly what a hand edit leaves behind; the seed must step over it
+# rather than fail the deploy on uq_role_permissions_role_perm.
+# --------------------------------------------------------------------------
+ARCHIVE_TICKED_BY_HAND = """
+INSERT INTO role_permissions (role_code, permission_code) VALUES
+    ('hr', 'archive_workers');
+"""
+
+
+# --------------------------------------------------------------------------
 # Also at ROLES_ARE_DATA: the two bundles e5b2c8a41f36 retires, both in use.
 #
 # Production has neither shape — «Керівник зміни» never had a holder, and every
@@ -501,6 +514,7 @@ def main() -> int:
             conn.execute(DRAFT_STILL_OPEN)
             conn.execute(BATCH_17_DRIFT)
             conn.execute(BATCH_19_DRIFT)
+            conn.execute(ARCHIVE_TICKED_BY_HAND)
             conn.execute(RETIRED_BUNDLES_IN_USE)
 
         print(f"[6/9] alembic upgrade {PRINTERS_LANDED}, then a registry somebody emptied, "
@@ -716,13 +730,15 @@ def verify(conn: psycopg.Connection) -> None:
     # again the day export_salary was, which is what it is for. The last four
     # are splits, not grants: the capability was already inside view_all_logs,
     # manage_system, view_all_logs again, and view_all_logs once more (the
-    # payroll workbook, audit M-4), and assign_roles from c8f3d1a7b264 is the
+    # payroll workbook, audit M-4); assign_roles from c8f3d1a7b264 is the
     # sixteenth — the same kind of split again, so that putting a bundle on a
-    # person stopped requiring the right to rewrite what bundles contain.
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 16,
+    # person stopped requiring the right to rewrite what bundles contain —
+    # and archive_workers from d4b7e2a9c163 is the seventeenth, split off
+    # delete_workers so that HR could archive without being able to delete.
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'") == 17,
           "«Керівник» kept every right it held in the hardcoded map, and gained only the "
           "trainee labels, the warehouse read, the posts dictionary, the attendance "
-          "correction and the payroll export split out of it")
+          "correction, the payroll export and the archive door split out of it")
     check(one("SELECT count(*) FROM role_permissions "
               "WHERE role_code = 'hr' AND permission_code = 'manage_posts'") == 1,
           "the HR manager keeps the posts dictionary — the owner's ask of 21.08.2026, and "
@@ -1064,7 +1080,7 @@ def verify(conn: psycopg.Connection) -> None:
     check(one("SELECT rank FROM roles WHERE code = 'programmer'") == 6,
           "«Програміст» sits at full authority — the tier where equals edit equals, so "
           "the owner can take the bundle back from whoever holds it")
-    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'") == 17,
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'") == 18,
           "every right «Керівник» holds, plus delete_action_logs")
     check(one("SELECT count(*) FROM role_permissions "
               "WHERE permission_code = 'assign_roles' AND role_code = 'hr'") == 1,
@@ -1303,6 +1319,28 @@ def verify(conn: psycopg.Connection) -> None:
                         "VALUES (2, NULL, 'druhyi')"),
           "one row is all there is — a second one would be a second password some check "
           "might read instead")
+
+    print("\n archiving splits off deletion")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+              "AND role_code IN ('super_admin', 'programmer', 'sub_admin')") == 3,
+          "every bundle that held delete_workers kept what it could already do — the "
+          "split follows the capability, like view_warehouse before it")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+              "AND permission_code = 'archive_workers'") == 1,
+          "the HR manager holds it exactly once — the fixture ticked the box by hand "
+          "before d4b7e2a9c163 ran, and ON CONFLICT DO NOTHING stepped over the row "
+          "instead of failing the deploy")
+    check(one("SELECT count(*) FROM role_permissions WHERE role_code = 'hr' "
+              "AND permission_code = 'delete_workers'") == 0,
+          "and still cannot delete outright, which is the whole point of the split: the "
+          "archive is reversible and the deletion frees the payroll number for good")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+              "AND role_code IN ('worker', 'senior')") == 0,
+          "the line did not pick it up")
+    check(one("SELECT count(*) FROM role_permissions WHERE permission_code = 'archive_workers' "
+              "AND role_code IN ('night_lead', 'stock_keeper')") == 0,
+          "nor did a bundle the director invented without delete_workers — a rights "
+          "migration hands out names for capabilities, not new keys")
 
     print("\n types and constraints")
     check(one("SELECT data_type FROM information_schema.columns WHERE table_name = 'materials' "

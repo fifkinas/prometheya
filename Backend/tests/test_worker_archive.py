@@ -324,3 +324,99 @@ async def test_both_choices_are_written_down(db, make_worker):
     texts = [log.description for log in logs]
     assert any("Архів Андрій" in t and "закріплено" in t for t in texts)
     assert any("Видалений Вадим" in t and "звільнено" in t for t in texts)
+
+
+# --- batch «Г5»: archiving splits off deletion -------------------------------
+#
+# «This person has left» lands on the HR manager's desk first, so she holds
+# ARCHIVE_WORKERS now — and NOT delete_workers, because the archive is
+# reversible and the deletion frees the payroll number for good. The route
+# checks the right by mode, and the ladder still keeps management out of her
+# reach in both directions.
+
+
+async def test_hr_archives_and_restores_a_worker_from_the_panel(
+    client, db, make_worker, auth_cookie
+):
+    hr = await make_worker(role="hr", tg_chat_id="2000001")
+    leaver = await make_worker(role="worker", full_name="Сезонний Семен")
+    leaver_id = leaver.id
+
+    archived = await client.delete(
+        f"/api/v1/admin/worker/{leaver_id}?mode=archive", headers=auth_cookie(hr)
+    )
+    assert archived.status_code == 200, archived.text
+    assert archived.json()["data"]["mode"] == "archive"
+
+    listed = await client.get("/api/v1/admin/workers/archived", headers=auth_cookie(hr))
+    assert listed.status_code == 200, listed.text
+    assert any(row["full_name"] == "Сезонний Семен" for row in listed.json()["data"])
+
+    restored = await client.post(
+        f"/api/v1/admin/worker/{leaver_id}/restore", headers=auth_cookie(hr)
+    )
+    assert restored.status_code == 200, restored.text
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == leaver_id))).scalar_one()
+    assert row.archived_at is None
+
+
+async def test_hr_may_not_delete_outright(client, db, make_worker, auth_cookie):
+    hr = await make_worker(role="hr", tg_chat_id="2000002")
+    worker = await make_worker(role="worker", full_name="Цілий Прокіп")
+    worker_id = worker.id
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{worker_id}?mode=delete", headers=auth_cookie(hr)
+    )
+
+    assert res.status_code == 403, res.text
+    assert "delete_workers" in res.json()["detail"]
+    db.expire_all()
+    row = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one()
+    assert row.archived_at is None
+
+
+async def test_a_foreman_still_archives_his_leavers(client, db, make_worker, auth_cookie):
+    """The split follows the capability: whoever could archive yesterday still can."""
+    foreman = await make_worker(role="sub_admin", tg_chat_id="2000003")
+    leaver = await make_worker(role="worker")
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{leaver.id}?mode=archive", headers=auth_cookie(foreman)
+    )
+
+    assert res.status_code == 200, res.text
+
+
+async def test_hr_may_not_archive_management(client, make_worker, auth_cookie):
+    """The ladder holds: the right opens the door, not the foremen behind it."""
+    hr = await make_worker(role="hr", tg_chat_id="2000004")
+    foreman = await make_worker(role="sub_admin", tg_chat_id="2000005")
+
+    res = await client.delete(
+        f"/api/v1/admin/worker/{foreman.id}?mode=archive", headers=auth_cookie(hr)
+    )
+
+    assert res.status_code == 403, res.text
+    assert "архівувати керівництво" in res.json()["detail"]
+
+
+async def test_hr_may_not_restore_management_either(client, db, make_worker, auth_cookie):
+    """Restoring re-arms an account: the mirror of the guard on archiving."""
+    boss = await make_worker(role="super_admin")
+    hr = await make_worker(role="hr", tg_chat_id="2000006")
+    foreman = await make_worker(role="sub_admin", tg_chat_id="2000007")
+    foreman_id = foreman.id
+    await remove_worker(db, foreman_id, boss, mode="archive")
+
+    refused = await client.post(
+        f"/api/v1/admin/worker/{foreman_id}/restore", headers=auth_cookie(hr)
+    )
+    assert refused.status_code == 403, refused.text
+    assert "повертати керівництво" in refused.json()["detail"]
+
+    allowed = await client.post(
+        f"/api/v1/admin/worker/{foreman_id}/restore", headers=auth_cookie(boss)
+    )
+    assert allowed.status_code == 200, allowed.text

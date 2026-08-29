@@ -19,8 +19,10 @@ interface PeopleTabProps {
     canOverrideAttendance: boolean;
     /** Whether the viewer may add people — «Новий працівник» is absent without it. */
     canRegister: boolean;
-    /** Whether the viewer may remove people — HR adds but does not archive. */
+    /** archive_workers — «В архів», «Повернути» and the «Архів» section. */
     canArchive: boolean;
+    /** delete_workers — «Видалити» on the person's card. Split in batch «Г5». */
+    canDelete: boolean;
     /** Whether «Оформлення» is asked for on the registration form (export_salary). */
     canSetEmployment: boolean;
     viewerCode: string | null;
@@ -68,6 +70,7 @@ export default function PeopleTab({
     canOverrideAttendance,
     canRegister,
     canArchive,
+    canDelete,
     canSetEmployment,
     viewerCode,
     viewerRole,
@@ -124,9 +127,9 @@ export default function PeopleTab({
         'people_section',
         'roster',
     );
-    // The remembered section may be one this viewer cannot open — HR adds
-    // people but does not archive them — so fall back rather than paint an
-    // empty panel.
+    // The remembered section may be one this viewer cannot open — a bundle
+    // can hold register_workers without archive_workers — so fall back
+    // rather than paint an empty panel.
     const section: PeopleSectionId = sections.some((s) => s.id === storedSection)
         ? storedSection
         : 'roster';
@@ -185,6 +188,7 @@ export default function PeopleTab({
                             // «Оплати» in the panel reads the same rows.
                             canSeePay={canSetEmployment}
                             canArchive={canArchive}
+                            canDelete={canDelete}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}
                             liveAttendance={liveAttendance}

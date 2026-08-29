@@ -89,6 +89,7 @@ function renderMainTab(data: DashboardData) {
             canEditContacts
             canSeePay
             canArchive
+            canDelete
             viewerCode={null}
             viewerRole="super_admin"
             loadData={vi.fn()}

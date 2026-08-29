@@ -94,6 +94,30 @@ def test_hr_reads_the_calendar_and_not_the_warehouse():
     assert Permission.PRINT_LABELS not in perms
 
 
+def test_hr_archives_without_the_right_to_delete():
+    """
+    Batch «Г5» (the owner, 28.08.2026): «this person has left» lands on HR's
+    desk first, but the only right that could archive also deleted outright —
+    the row gone and the payroll number back in circulation. The pair pinned
+    here IS the feature: gaining the first right must not smuggle the second.
+    """
+    perms = ROLE_PERMISSIONS["hr"]
+    assert Permission.ARCHIVE_WORKERS in perms
+    assert Permission.DELETE_WORKERS not in perms
+
+
+def test_every_deleter_can_also_archive():
+    """The split follows the capability: archiving was inside DELETE_WORKERS,
+    so whoever could archive yesterday still can — a split renames a
+    capability and is not allowed to take one away (the view_warehouse
+    lesson, third time round)."""
+    for role, record in BUILTIN_ROLES.items():
+        if Permission.DELETE_WORKERS in record.permissions:
+            assert Permission.ARCHIVE_WORKERS in record.permissions, (
+                f"роль {role} втратила архів у розколі"
+            )
+
+
 def test_the_warehouse_split_took_the_screen_from_nobody_else():
     """
     Before VIEW_WAREHOUSE, VIEW_ALL_LOGS opened `/warehouse`. Every other

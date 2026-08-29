@@ -32,6 +32,7 @@ from core.security import (
     COOKIE_PARAMS,
     RequirePermission,
     create_session_token,
+    get_current_user,
     permissions_for,
     session_expire_minutes,
     session_id_of,
@@ -826,14 +827,27 @@ async def delete_worker(
     worker_id: int,
     mode: Literal["archive", "delete"] = "delete",
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+    current_user: Worker = Depends(get_current_user),
 ):
     """Take a person off the roster, one of the two ways the owner asked for.
 
     «Или удалить человека полностью, или поместить его тоже в архив»
     (20.08.2026). `mode` defaults to `delete` so a client that has not been
     updated behaves exactly as it did; every screen sends it explicitly.
+
+    One route, two rights, checked by mode rather than by RequirePermission:
+    archiving became HR's work (ARCHIVE_WORKERS), while deleting outright —
+    which frees the payroll number and cannot be undone — stays behind
+    DELETE_WORKERS. The rights are independently editable data, so neither
+    may gate the other's mode.
     """
+    required = Permission.DELETE_WORKERS if mode == "delete" else Permission.ARCHIVE_WORKERS
+    if required not in permissions_for(current_user):
+        # Word for word what RequirePermission answers, so the two refusals
+        # are indistinguishable to a client.
+        raise HTTPException(
+            status_code=403, detail=f"Відмова в доступі. Потрібне право: {required.value}"
+        )
     data = await admin_service.remove_worker(db, worker_id, current_user, mode)
     return {"status": "success", "data": data}
 
@@ -842,7 +856,7 @@ async def delete_worker(
 async def restore_worker(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+    current_user: Worker = Depends(RequirePermission(Permission.ARCHIVE_WORKERS)),
 ):
     """Bring somebody back out of the archive.
 
@@ -857,7 +871,7 @@ async def restore_worker(
 @router.get("/workers/archived")
 async def list_archived_workers(
     db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(RequirePermission(Permission.DELETE_WORKERS)),
+    current_user: Worker = Depends(RequirePermission(Permission.ARCHIVE_WORKERS)),
 ):
     """Everyone the plant has parted with, and the number still held by each."""
     return {"status": "success", "data": await admin_service.list_archived_workers(db)}
@@ -871,11 +885,11 @@ async def archived_worker_card(
 ):
     """The whole card of somebody in the archive, read one person at a time.
 
-    REGISTER_WORKERS rather than the DELETE_WORKERS that opens the list, and
+    REGISTER_WORKERS rather than the ARCHIVE_WORKERS that opens the list, and
     deliberately the weaker-looking of the two: the answer carries a phone
     number and an email, and REGISTER_WORKERS is the right that gates contacts
     everywhere else. Nobody is locked out by the difference — every bundle
-    holding DELETE_WORKERS holds REGISTER_WORKERS as well, so anybody who can
+    holding ARCHIVE_WORKERS holds REGISTER_WORKERS as well, so anybody who can
     see the list can open a row on it.
 
     404 for anybody not archived: this is not a second way to read the live

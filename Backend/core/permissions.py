@@ -48,6 +48,16 @@ class Permission(str, Enum):
     EXPORT_SALARY = "export_salary"
     REGISTER_WORKERS = "register_workers"
     DELETE_WORKERS = "delete_workers"
+    # Putting a person into the archive and bringing them back, split off
+    # DELETE_WORKERS on 29.08.2026 for the HR manager. She registers everybody
+    # and keeps their cards, so «this person has left» lands on her desk first
+    # — but the only right that could archive also deleted outright, and
+    # deleting erases the row, frees the payroll number and takes the person's
+    # name off every report already printed. The archive is reversible and the
+    # deletion is not, and a bundle should be able to hold the first without
+    # the second. The rank ladder still applies on top: holding the right does
+    # not reach management, exactly as with DELETE_WORKERS.
+    ARCHIVE_WORKERS = "archive_workers"
     SUBMIT_REPORTS = "submit_reports"
     # Reading stock: the `/warehouse` screen and the two GET routes behind it.
     # Split off VIEW_ALL_LOGS on 20.08.2026, when the owner asked for an HR
@@ -137,6 +147,7 @@ PERMISSION_LABELS = {
     Permission.EXPORT_SALARY: "Завантажує зарплатну відомість",
     Permission.REGISTER_WORKERS: "Додає нових працівників",
     Permission.DELETE_WORKERS: "Видаляє працівників",
+    Permission.ARCHIVE_WORKERS: "Архівує і повертає працівників",
     Permission.SUBMIT_REPORTS: "Здає звіти змін (панель бригадира)",
     Permission.VIEW_WAREHOUSE: "Бачить склад і залишки",
     Permission.MANAGE_WAREHOUSE: "Керує складом і матеріалами",

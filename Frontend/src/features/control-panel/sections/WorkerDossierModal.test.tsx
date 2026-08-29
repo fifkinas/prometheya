@@ -83,6 +83,7 @@ function renderDossier(
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
         canArchive?: boolean;
+        canDelete?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
@@ -107,6 +108,7 @@ function renderDossier(
             canOverrideAttendance={overrides.canOverrideAttendance ?? true}
             canSeePay={overrides.canSeePay ?? false}
             canArchive={overrides.canArchive ?? true}
+            canDelete={overrides.canDelete ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'super_admin'}
             onClose={vi.fn()}
@@ -1020,13 +1022,23 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
         expect(screen.getByRole('button', { name: /В архів/ })).toBeDisabled();
     });
 
-    it('draws neither button for a viewer without delete_workers', async () => {
+    it('draws neither button for a viewer with neither right', async () => {
         // They used to be drawn for anybody who could open the dossier and
         // tease a 403 — the owner's «дыры в безопасности» list, 28.08.2026.
-        renderDossier({ canGrantElite: true, canArchive: false });
+        renderDossier({ canGrantElite: true, canArchive: false, canDelete: false });
 
         expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
+    });
+
+    it('draws «В архів» without «Видалити» for archive_workers alone', async () => {
+        // Batch «Г5»: the two rights split so HR archives leavers without
+        // holding the door that frees a payroll number. Each button now reads
+        // its own right.
+        renderDossier({ canGrantElite: true, canArchive: true, canDelete: false });
+
+        expect(await screen.findByRole('button', { name: /В архів/ })).toBeEnabled();
         expect(screen.queryByRole('button', { name: 'Видалити' })).not.toBeInTheDocument();
     });
 });

@@ -397,6 +397,35 @@ anybody without the right. The monthly pass beside it is a different mechanism
 with a different shape — it takes no argument and therefore cannot be aimed;
 `docs/database.md` and `docs/shifts-and-exports.md` have it.
 
+### Archiving splits off deletion
+
+`DELETE_WORKERS` carried two acts that only share a button row: the archive,
+which is reversible and keeps the payroll number reserved forever, and the
+deletion, which frees the number for the next hire and cannot be taken back.
+«Ця людина звільнилась» lands on the HR manager's desk first — she registers
+everybody and keeps their cards — and the owner's ask of 28.08.2026 was that
+she holds the first act without the second. `ARCHIVE_WORKERS` is seeded by
+`d4b7e2a9c163` the same way `c3a8f1e7d420` was: by capability (every bundle
+holding `delete_workers` keeps what it could already do) plus `hr` by code,
+`ON CONFLICT DO NOTHING` so a right already ticked by hand in «Системні ролі»
+does not fail the deploy. `POST /worker/{id}/restore` and `GET
+/workers/archived` moved to the new right with it — the person HR archives has
+to be somewhere she can bring them back from.
+
+Two of the routes are one route. `DELETE /admin/worker/{id}` serves both acts,
+told apart by `?mode=`, and `RequirePermission` cannot read a query parameter —
+so the handler resolves the right itself and raises the dependency's own 403
+wording. Neither right may gate the other's mode: both are ordinary
+`role_permissions` rows a director can tick independently, so a bundle with
+only `archive_workers` must archive and only that. The rank ladder is
+untouched — HR archives workers and seniors, never management — and it grew a
+mirror: `restore_worker` now refuses management below full authority too,
+because restoring re-arms an account, and whoever may not put a foreman INTO
+the archive must not hand back the login she cannot take away. The refusal
+verbs name the mode («архівувати»/«видаляти»/«повертати»), so the journalled
+403 says which door was tried. `tests/test_worker_archive.py` (the «Г5»
+section) and the two structural pins in `tests/test_permissions.py`.
+
 ### What the roster answers with, and to whom
 
 Gating a screen is not gating a payload. `GET /admin/leaderboard` is the plant's people list and it is open to every `VIEW_ALL_LOGS` holder — every foreman, and HR. Its four pay rates were already gated on `FULL_AUTHORITY_RANK` (`api/routers/admin.py`) and have since left the payload altogether — nothing read them, so finding M-6 took the fields off the screens and the roster both; four columns beside them were not gated at all, and went to everybody: `stealth_reason`, `stealth_set_by_id`, `stealth_set_at`, `stealth_until` (audit 26.08.2026, finding H-3). The reason somebody is hidden is written by a director for a director; «на лікарняному, не поширювати» reaching a foreman's browser is the disclosure the feature exists to prevent, and it never appeared on any screen — it sat in the JSON.

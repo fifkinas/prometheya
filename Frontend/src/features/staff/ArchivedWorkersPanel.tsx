@@ -36,7 +36,17 @@ function formatStamp(iso: string | null): string {
     });
 }
 
-export default function ArchivedWorkersPanel() {
+export default function ArchivedWorkersPanel({
+    title,
+}: {
+    /**
+     * A heading inside the card, for hosts that stack it under other panels.
+     * «Люди» leaves it unset — there the panel fills a tab already labeled
+     * «Архів», and a second «Архів» directly under the first would read as
+     * two different archives.
+     */
+    title?: string;
+} = {}) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -101,6 +111,9 @@ export default function ArchivedWorkersPanel() {
     return (
         <Card>
             <div className="flex flex-col gap-3">
+                {title && (
+                    <h2 className="m-0 text-lg font-semibold tracking-tight text-ink">{title}</h2>
+                )}
                 <p className="text-sm leading-relaxed text-ink-muted">
                     Ці люди більше не працюють, але їхні табельні номери закріплені за ними назавжди
                     — видати такий номер новачку не можна.

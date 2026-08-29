@@ -105,6 +105,9 @@ vi.mock('@/features/control-panel/sections/HRTab', () => ({
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({
     default: () => <div>Форма реєстрації</div>,
 }));
+vi.mock('@/features/staff/ArchivedWorkersPanel', () => ({
+    default: () => <div>Архів звільнених</div>,
+}));
 // Stubbed so the prop is readable: the panel itself is tested where it lives,
 // and what matters here is that HR gets it WITHOUT the rights matrix.
 vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => ({
@@ -222,6 +225,52 @@ describe('HRDashboardDirect', () => {
         renderDashboard();
 
         expect(screen.queryByRole('button', { name: 'Посади' })).not.toBeInTheDocument();
+    });
+
+    it('shows the archive under the staff list for a holder of archive_workers', async () => {
+        // Batch «Г5»: «ця людина звільнилась» lands on HR's desk first, so the
+        // right to archive came to her bundle — and the person she archives
+        // has to be somewhere she can bring them back from.
+        session.permissions = ['view_all_logs', 'register_workers', 'archive_workers'];
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.getByText('Архів звільнених')).toBeInTheDocument();
+    });
+
+    it('offers no archive section without the right', async () => {
+        session.permissions = ['view_all_logs', 'register_workers'];
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
+        expect(screen.queryByText('Архів звільнених')).not.toBeInTheDocument();
+    });
+
+    it('puts «В архів» on the worker card exactly when the right is held', async () => {
+        session.permissions = ['view_all_logs', 'register_workers', 'archive_workers'];
+        const user = userEvent.setup();
+        const { unmount } = renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
+        expect(
+            within(await screen.findByRole('dialog')).getByRole('button', { name: /В архів/ }),
+        ).toBeEnabled();
+        unmount();
+
+        session.permissions = ['view_all_logs', 'register_workers'];
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
+        expect(
+            within(await screen.findByRole('dialog')).queryByRole('button', { name: /В архів/ }),
+        ).not.toBeInTheDocument();
     });
 
     it('leaves a card the backend would refuse without a button', async () => {

@@ -181,6 +181,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.EXPORT_SALARY,
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
+            Permission.ARCHIVE_WORKERS,
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
@@ -218,6 +219,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.EXPORT_SALARY,
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
+            Permission.ARCHIVE_WORKERS,
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
             Permission.MANAGE_WAREHOUSE,
@@ -243,6 +245,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.DOWNLOAD_EXCEL,
             Permission.REGISTER_WORKERS,
             Permission.DELETE_WORKERS,
+            Permission.ARCHIVE_WORKERS,
             Permission.SUBMIT_REPORTS,
             Permission.VIEW_WAREHOUSE,
         ],
@@ -286,6 +289,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.DOWNLOAD_EXCEL,
             Permission.EXPORT_SALARY,
             Permission.REGISTER_WORKERS,
+            # «This person has left» lands on HR's desk first (the owner,
+            # 28.08.2026). The right archives and restores, and nothing more:
+            # deleting outright stays with DELETE_WORKERS, which she does not
+            # hold, and the rank ladder still keeps management out of her
+            # reach either way.
+            Permission.ARCHIVE_WORKERS,
             Permission.MANAGE_POSTS,
             # The door the rank raise needed. She keeps a foreman's card, and
             # the bundle is part of it; the ladder still refuses her anything

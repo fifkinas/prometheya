@@ -63,15 +63,17 @@ async def remove_worker(
         raise HTTPException(status_code=400, detail="Не можна видалити самого себе")
     assert_can_manage(current_user, worker)
 
-    # Management is deleted only from the top tier. assert_can_manage stops
-    # peers and superiors, but `hr` ranks BELOW a foreman — without this line a
-    # foreman could delete the HR manager's account outright. The message names
-    # the bundle rather than a job title: an earlier one said «Бригадирам…»
-    # while the check fired on more than foremen, and «директор» stopped being
-    # a bundle anybody holds when e5b2c8a41f36 retired it.
+    # Management leaves the roster only from the top tier, whichever door it
+    # is. assert_can_manage stops peers and superiors, but `hr` ranked BELOW a
+    # foreman for a long while — without this line a foreman could delete the
+    # HR manager's account outright, and since ARCHIVE_WORKERS reached HR the
+    # archive half genuinely fires: she archives workers, not foremen. The
+    # message names the bundle rather than a job title, and the verb names the
+    # mode that was refused.
     if worker.system_role in management_roles() and not has_full_authority(current_user):
+        verb = "архівувати" if mode == "archive" else "видаляти"
         raise HTTPException(
-            status_code=403, detail="Відмова: видаляти керівництво може лише «Керівник»!"
+            status_code=403, detail=f"Відмова: {verb} керівництво може лише «Керівник»!"
         )
     if worker.system_role == "super_admin" and worker.id == 1:
         raise HTTPException(status_code=403, detail="Неможливо видалити найпершого Творця!")
@@ -147,6 +149,15 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
     assert_can_manage(current_user, worker)
+    # The mirror of the guard in remove_worker, added when ARCHIVE_WORKERS
+    # reached HR: restoring re-arms an account, and whoever may not put a
+    # foreman INTO the archive must not be able to bring one OUT of it either
+    # — that would be handing back the password login she cannot take away.
+    if worker.system_role in management_roles() and not has_full_authority(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Відмова: повертати керівництво з архіву може лише «Керівник»!",
+        )
     if worker.archived_at is None:
         raise HTTPException(status_code=409, detail=f"{worker.full_name} не в архіві")
 

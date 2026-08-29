@@ -48,11 +48,15 @@ interface WorkerDossierModalProps {
      */
     canSeePay: boolean;
     /**
-     * Whether the viewer holds `delete_workers`. «В архів» and «Видалити»
-     * used to be drawn for everyone who could open the dossier and let the
-     * server 403 — a control that only teases a refusal is not a control.
+     * Whether the viewer holds `archive_workers` — «В архів» only. Both
+     * buttons used to be drawn for everyone who could open the dossier and
+     * let the server 403 — a control that only teases a refusal is not a
+     * control. The two rights split in batch «Г5»: HR archives leavers but
+     * may not delete a row, so each button reads its own right.
      */
     canArchive: boolean;
+    /** Whether the viewer holds `delete_workers` — «Видалити» only. */
+    canDelete: boolean;
     /** The viewer's own payroll number — a dossier may be their own. */
     viewerCode: string | null;
     /** The viewer's own system role: it decides which roles the Select offers. */
@@ -88,6 +92,7 @@ export default function WorkerDossierModal({
     canOverrideAttendance,
     canSeePay,
     canArchive,
+    canDelete,
     viewerCode,
     viewerRole,
     onClose,
@@ -159,7 +164,7 @@ export default function WorkerDossierModal({
                     <Archive size={16} aria-hidden="true" />В архів
                 </Button>
             )}
-            {canArchive && (
+            {canDelete && (
                 <Button
                     variant="danger"
                     className="flex-1"

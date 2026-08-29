@@ -6,6 +6,7 @@ import { useDirectorData } from '@/features/control-panel/sections/useDirectorDa
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
+import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
@@ -263,6 +264,15 @@ export default function HRDashboardDirect() {
                             Натисніть на людину, щоб змінити посаду, табельний номер або контакти.
                         </p>
                     </Card>
+
+                    {/* Since batch «Г5» HR holds archive_workers:
+                        «ця людина звільнилась» lands on her desk first, and
+                        the person she archives has to be somewhere she can
+                        bring them back from. Behind the right, not the role —
+                        a bundle without it gets no empty section. */}
+                    {permissions.includes('archive_workers') && (
+                        <ArchivedWorkersPanel title="Архів" />
+                    )}
                 </div>
             )}
 
@@ -290,6 +300,7 @@ export default function HRDashboardDirect() {
                 <WorkerCardModal
                     worker={editing}
                     highlightFields={highlightFields}
+                    canArchive={permissions.includes('archive_workers')}
                     onClose={() => {
                         setEditingId(null);
                         setHighlightFields([]);

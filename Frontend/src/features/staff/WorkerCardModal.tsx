@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Archive } from 'lucide-react';
 
 import { AvatarPicker, Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { postRoleConfirm } from '@/features/staff/postRolePrompt';
@@ -9,6 +10,7 @@ import {
     type StaffMember,
     type WorkerProfileUpdate,
 } from '@/api/admin.api';
+import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 import { workerPhotoSourceUrl, workerPhotoUrl } from '@/api/workerPhotos.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
@@ -47,6 +49,7 @@ export default function WorkerCardModal({
     worker: liveWorker,
     onClose,
     highlightFields = [],
+    canArchive = false,
 }: {
     worker: StaffMember;
     onClose: () => void;
@@ -59,6 +62,16 @@ export default function WorkerCardModal({
      * the server says they are, not when this list empties.
      */
     highlightFields?: string[];
+    /**
+     * archive_workers — whether «В архів» is offered on this card.
+     *
+     * «This person has left» lands on the HR manager's desk first, and until
+     * batch «Г5» she had to walk the card to the director: the only right
+     * that reached the archive also deleted rows outright. Off by default —
+     * the callers that open this card next to a full dossier keep the act
+     * there.
+     */
+    canArchive?: boolean;
 }) {
     const missing = (field: string) => highlightFields.includes(field);
 
@@ -232,6 +245,37 @@ export default function WorkerCardModal({
         if (ok) photoRemoval.mutate();
     };
 
+    // The same route and the same words as the dossier's «В архів» — two
+    // doors, one act. Everything that draws this person refetches: the
+    // director prefix also covers the «Архів» list the row lands in.
+    const archiveMut = useMutation({
+        mutationFn: () => foremanApi.deleteWorker(worker.id, 'archive'),
+        onSuccess: (res) => {
+            toast.success(
+                `${res.data.full_name} — в архіві. Номер ${res.data.unique_code} лишається за ним.`,
+                6000,
+            );
+            void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            void queryClient.invalidateQueries({ queryKey: staffKeys.roster() });
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.workers() });
+            onClose();
+        },
+        onError: (e: Error) => setError(e.message || 'Помилка сервера'),
+    });
+
+    const askThenArchive = async () => {
+        const ok = await confirm({
+            title: `Перевести ${worker.full_name} в архів?`,
+            message:
+                `Зникне з явки, з ростера і з дошки в цеху. Табельний номер ` +
+                `${worker.unique_code} лишається закріпленим за ним назавжди — ` +
+                'нікому іншому його видати не можна. Явка та виробіток за минулі ' +
+                'зміни залишаються у звітах і у зарплаті. Повернути можна у «Штат» → «Архів».',
+            confirmLabel: 'Перевести в архів',
+        });
+        if (ok) archiveMut.mutate();
+    };
+
     const save = useMutation({
         mutationFn: () => {
             const payload: WorkerProfileUpdate = {
@@ -281,16 +325,30 @@ export default function WorkerCardModal({
             title="Картка працівника"
             size="sm"
             footer={
-                <Button
-                    variant="success"
-                    size="lg"
-                    className="flex-1"
-                    onClick={() => save.mutate()}
-                    isLoading={save.isPending}
-                    disabled={!changed || Boolean(problem)}
-                >
-                    Зберегти
-                </Button>
+                <>
+                    <Button
+                        variant="success"
+                        size="lg"
+                        className="flex-[2]"
+                        onClick={() => save.mutate()}
+                        isLoading={save.isPending}
+                        disabled={!changed || Boolean(problem) || archiveMut.isPending}
+                    >
+                        Зберегти
+                    </Button>
+                    {canArchive && (
+                        <Button
+                            variant="secondary"
+                            size="lg"
+                            className="flex-1"
+                            onClick={() => void askThenArchive()}
+                            isLoading={archiveMut.isPending}
+                            disabled={save.isPending}
+                        >
+                            <Archive size={16} aria-hidden="true" />В архів
+                        </Button>
+                    )}
+                </>
             }
         >
             <div className="flex flex-col gap-4">
