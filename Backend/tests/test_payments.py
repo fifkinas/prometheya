@@ -501,7 +501,9 @@ class TestFlexiblePayments:
         boss = await make_worker("super_admin", full_name="Скасувальник Тест")
         person = await make_worker("worker", specialization="pay_f5")
         await worked(foreman, person, days_ago(2))
-        paid = await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        paid = await payments.pay_days(
+            db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss
+        )
 
         await payments.void_payout(db, paid["payout_id"], boss)
 
@@ -526,7 +528,9 @@ class TestFlexiblePayments:
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="pay_f6")
         await worked(foreman, person, days_ago(2))
-        paid = await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        paid = await payments.pay_days(
+            db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss
+        )
         url = f"/api/v1/director/payments/payout/{paid['payout_id']}"
 
         refused = await client.delete(url, headers=auth_cookie(foreman))

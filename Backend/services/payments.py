@@ -171,9 +171,7 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         "month": f"{first:%Y-%m}",
         "rates": rates,
         "days": month_days,
-        "absences": [
-            {"date": a.work_date.isoformat(), "reason": a.reason} for a in absent
-        ],
+        "absences": [{"date": a.work_date.isoformat(), "reason": a.reason} for a in absent],
         "unpaid": unpaid,
         "debt": {
             "days": len(unpaid),
@@ -318,9 +316,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     """
     payout = (
         await db.execute(
-            select(Payout)
-            .options(selectinload(Payout.days))
-            .where(Payout.id == payout_id)
+            select(Payout).options(selectinload(Payout.days)).where(Payout.id == payout_id)
         )
     ).scalar_one_or_none()
     if payout is None:

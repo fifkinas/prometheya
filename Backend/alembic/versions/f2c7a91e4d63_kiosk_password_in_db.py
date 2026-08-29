@@ -106,8 +106,7 @@ def upgrade() -> None:
     else:
         conn.execute(
             sa.text(
-                "INSERT INTO kiosk_settings (id, password_hash, version_tag) "
-                "VALUES (1, NULL, :tag)"
+                "INSERT INTO kiosk_settings (id, password_hash, version_tag) VALUES (1, NULL, :tag)"
             ),
             {"tag": secrets.token_hex(8)},
         )

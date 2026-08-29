@@ -44,7 +44,9 @@ async def fresh_redis_connections():
 
 async def _seed_row(db, password_hash, version_tag):
     """Put the singleton into a known state, as the migration or a write would."""
-    row = (await db.execute(select(KioskSettings).where(KioskSettings.id == 1))).scalar_one_or_none()
+    row = (
+        await db.execute(select(KioskSettings).where(KioskSettings.id == 1))
+    ).scalar_one_or_none()
     if row is None:
         row = KioskSettings(id=1, password_hash=password_hash, version_tag=version_tag)
         db.add(row)
@@ -61,9 +63,7 @@ async def director(make_worker, auth_cookie):
     return worker, auth_cookie(worker)
 
 
-async def test_an_open_kiosk_takes_its_first_password_without_a_current_one(
-    client, db, director
-):
+async def test_an_open_kiosk_takes_its_first_password_without_a_current_one(client, db, director):
     """NULL hash is «кіоск відкритий», and the first set is how it closes."""
     _worker, headers = director
 
@@ -103,11 +103,7 @@ async def test_a_change_needs_the_current_password_and_journals_the_wrong_guess(
     # The guess is on the record, with the manager's name rather than a
     # tablet's address: this route is behind a management session.
     lines = (
-        (
-            await db.execute(
-                select(AdminActionLog).where(AdminActionLog.action_type == "Планшет")
-            )
-        )
+        (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Планшет")))
         .scalars()
         .all()
     )
@@ -134,9 +130,7 @@ async def test_a_change_revokes_every_kiosk_cookie(client, db, director):
     assert kiosk_token_is_valid(create_kiosk_token())
 
 
-async def test_the_emergency_reset_is_rank_six_only(
-    client, db, make_worker, auth_cookie, director
-):
+async def test_the_emergency_reset_is_rank_six_only(client, db, make_worker, auth_cookie, director):
     """MANAGE_SYSTEM opens the route; the service narrows it to rank 6.
 
     The permission is editable data, so the narrowing is tested with what it
@@ -182,9 +176,7 @@ async def test_the_emergency_reset_is_rank_six_only(
     assert not kiosk_password_matches("Забутий-2026")
 
 
-async def test_cookies_bought_under_the_env_password_survive_the_migration(
-    db, monkeypatch
-):
+async def test_cookies_bought_under_the_env_password_survive_the_migration(db, monkeypatch):
     """The seeded version_tag IS the legacy fingerprint, so nothing re-asks.
 
     A cookie minted while the env variable governed carries the derived HMAC
